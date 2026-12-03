@@ -15,8 +15,6 @@ import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 
-// Rows drawn at a time; more come as the list scrolls to its end.
-const PAGE = 50;
 const ROW_H = 32;
 const ROW_SX = {
   display: "flex",
@@ -197,12 +195,22 @@ FoldedGroup.propTypes = {
 };
 
 /**
- * Which scenarios run, in the standard bulk selection: one header checkbox for everything that can run, the count
- * that will run, and search. What can't run never looks ticked: held back for these versions, and can't run in this
- * environment, each fold into their own group at the bottom with the reason on hover. Rows render a page at a time.
+ * Which scenarios run, in the standard bulk selection: one header checkbox for the whole suite, the count that will
+ * run, and search. The server searches and sends the list a page at a time; more load as it scrolls. What can't run
+ * never looks ticked: held back for these versions, and can't run in this environment, each fold into their own
+ * group at the bottom with the reason on hover.
  */
 export default function ScenarioChecklist({
   members,
+  total = null,
+  picked = null,
+  asked = null,
+  allState = "none",
+  query = "",
+  onQueryChange,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   loading = false,
   isPicked,
   heldBack = {},
@@ -211,11 +219,9 @@ export default function ScenarioChecklist({
   disabled = false,
   locked = false,
   onToggle,
-  onSet,
+  onAll,
   onFixHeld,
 }) {
-  const [query, setQuery] = useState("");
-  const [shown, setShown] = useState(PAGE);
   const listRef = useRef(null);
   const endRef = useRef(null);
   const all = members || [];
@@ -224,48 +230,36 @@ export default function ScenarioChecklist({
   const runnable = all.filter(
     (one) => !isHeld(one.scenario_key) && !isOut(one.scenario_key),
   );
-  const runKeys = runnable.map((one) => one.scenario_key);
-  const picked = runKeys.filter(isPicked).length;
-  const heldRows = all.filter((one) => isHeld(one.scenario_key));
-  const outRows = all.filter(
-    (one) => isOut(one.scenario_key) && !isHeld(one.scenario_key),
-  );
+  // Held and can't-run scenarios come by key from the server; a row not loaded yet shows its key.
+  const byKey = new Map(all.map((one) => [one.scenario_key, one]));
+  const rowOf = (key) => byKey.get(key) || { scenario_key: key };
+  const heldRows = Object.keys(heldBack).map(rowOf);
+  const outRows = Object.keys(cantRun)
+    .filter((key) => !isHeld(key))
+    .map(rowOf);
   const heldPicked = heldRows.filter((one) =>
     isPicked(one.scenario_key),
   ).length;
-  const outPicked = outRows.filter((one) => isPicked(one.scenario_key)).length;
-  const asked = picked + heldPicked + outPicked;
-  const q = query.trim().toLowerCase();
-  const matches = q
-    ? runnable.filter((one) =>
-        [one.name, one.scenario_key, one.use_case].some((text) =>
-          String(text || "")
-            .toLowerCase()
-            .includes(q),
-        ),
-      )
-    : runnable;
-  const allOn = runKeys.length > 0 && picked === runKeys.length;
-  const someOn = picked > 0 && !allOn;
-  const total = matches.length;
+  const allOn = allState === "all";
+  const someOn = allState === "some";
 
-  useEffect(() => setShown(PAGE), [q]);
+  // The next page loads as the list's end scrolls into view.
   useEffect(() => {
     const end = endRef.current;
-    if (!end || shown >= total) return undefined;
+    if (!end || !hasMore || loadingMore) return undefined;
     const watch = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) setShown((n) => n + PAGE);
+        if (entry.isIntersecting) onLoadMore?.();
       },
       { root: listRef.current, rootMargin: "120px" },
     );
     watch.observe(end);
     return () => watch.disconnect();
-  }, [shown, total]);
+  }, [hasMore, loadingMore, onLoadMore, all.length]);
 
   const cantRunCount = Object.keys(cantRun).length;
   let emptyText = COPY.nothingRuns;
-  if (runKeys.length) emptyText = COPY.noMatch;
+  if (query.trim()) emptyText = COPY.noMatch;
   else if (heldRows.length) emptyText = COPY.nothingUntilFixed;
 
   return (
@@ -298,12 +292,12 @@ export default function ScenarioChecklist({
             size="small"
             checked={allOn}
             indeterminate={someOn}
-            disabled={disabled || locked || !runKeys.length}
-            onChange={() => onSet(runKeys, !allOn)}
+            disabled={disabled || locked || !total}
+            onChange={() => onAll(!allOn)}
             inputProps={{ "aria-label": COPY.selectEvery }}
             sx={{ p: 0.5 }}
           />
-          {members ? (
+          {members && asked != null ? (
             <Typography
               noWrap
               data-testid="run-scenarios-count"
@@ -316,7 +310,7 @@ export default function ScenarioChecklist({
               }}
             >
               {/* Of the picked; with none picked, of every one listed. */}
-              {COPY.willRunOf(picked, asked || all.length)}
+              {COPY.willRunOf(picked ?? asked, asked)}
               {heldPicked > 0 && (
                 <Box
                   component="span"
@@ -337,7 +331,7 @@ export default function ScenarioChecklist({
           )}
           <FormSearchField
             searchQuery={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => onQueryChange(event.target.value)}
             inputProps={{ "aria-label": COPY.searchScenarios }}
             sx={{
               width: 168,
@@ -370,7 +364,7 @@ export default function ScenarioChecklist({
             </Box>
           ) : (
             <>
-              {matches.slice(0, shown).map((member) => (
+              {runnable.map((member) => (
                 <ScenarioRow
                   key={member.scenario_key}
                   member={member}
@@ -380,8 +374,24 @@ export default function ScenarioChecklist({
                   onToggle={onToggle}
                 />
               ))}
-              {shown < total && <Box ref={endRef} sx={{ height: 1 }} />}
-              {!matches.length && (
+              {hasMore && <Box ref={endRef} sx={{ height: 1 }} />}
+              {loadingMore && (
+                <Box
+                  role="progressbar"
+                  aria-busy="true"
+                  aria-label={COPY.scenariosTitle}
+                  sx={{ ...ROW_SX, ...SKELETON_SX }}
+                >
+                  <Skeleton
+                    variant="rounded"
+                    width={16}
+                    height={16}
+                    sx={{ m: 0.5 }}
+                  />
+                  <Skeleton variant="rounded" width="44%" height={12} />
+                </Box>
+              )}
+              {!runnable.length && !hasMore && (
                 <Typography
                   sx={{
                     ...ROW_SX,
@@ -422,7 +432,7 @@ export default function ScenarioChecklist({
 }
 
 ScenarioChecklist.propTypes = {
-  // The scenario version's members, in order; undefined until they load.
+  // The loaded pages of the scenario version's scenarios matching the search, in order; undefined until one loads.
   members: PropTypes.arrayOf(
     PropTypes.shape({
       scenario_key: PropTypes.string.isRequired,
@@ -430,6 +440,18 @@ ScenarioChecklist.propTypes = {
       use_case: PropTypes.string,
     }),
   ),
+  // Every scenario matching the search, loaded or not.
+  total: PropTypes.number,
+  // How many of the picked will run, and how many are picked; null until known.
+  picked: PropTypes.number,
+  asked: PropTypes.number,
+  // The header checkbox: the whole suite picked, some, or none.
+  allState: PropTypes.oneOf(["all", "some", "none"]),
+  query: PropTypes.string,
+  onQueryChange: PropTypes.func.isRequired,
+  hasMore: PropTypes.bool,
+  loadingMore: PropTypes.bool,
+  onLoadMore: PropTypes.func,
   loading: PropTypes.bool,
   isPicked: PropTypes.func.isRequired,
   // Picked scenarios readiness holds back for these versions: key → why.
@@ -441,8 +463,8 @@ ScenarioChecklist.propTypes = {
   // Shows the ticks without letting them change: a split runs whole.
   locked: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
-  // (keys, on) ticks or unticks every one of keys.
-  onSet: PropTypes.func.isRequired,
+  // (on) picks the whole suite, or none.
+  onAll: PropTypes.func.isRequired,
   // Opens the Ready to run line that fixes what's held back; absent when none shows.
   onFixHeld: PropTypes.func,
 };

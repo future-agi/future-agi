@@ -469,33 +469,57 @@ export default function ScenariosStep({
       pick,
     });
 
+  // The selection as the run reads it, by scenario key: every scenario but the unticked ones when the whole
+  // unfiltered list is picked (so any number runs), else the picked keys. Rows only the unsaved changes add have
+  // nothing saved to run.
+  const resolvePick = async () => {
+    if (sel.mode === "all" && !hasSearchOrFilters) {
+      const unticked = new Set(sel.idList);
+      const rows = await resolveScenarioSelection(env?.id, {
+        mode: "all",
+        pick: (row) => [runnableScenarioKey(row), row.id],
+      });
+      // Only rows the unsaved changes add left ticked: nothing saved runs.
+      if (!rows.some(([key, id]) => key && !unticked.has(id)))
+        return { keys: [] };
+      const exclude = rows
+        .filter(([key, id]) => key && unticked.has(id))
+        .map(([key]) => key);
+      return { keys: undefined, exclude };
+    }
+    return {
+      keys: (await resolveSelection(runnableScenarioKey)).filter(Boolean),
+    };
+  };
+
   // Run → start a run scoped to the selection × k. The run route reads
   // scenario keys, not row ids, so the selection is resolved to keys first.
   const handleRunSelected = async (k) => {
-    let keys;
+    let pick;
     try {
-      // Rows only the unsaved changes add have nothing saved to run.
-      keys = (await resolveSelection(runnableScenarioKey)).filter(Boolean);
+      pick = await resolvePick();
     } catch {
       enqueueSnackbar("Couldn't start the run. Try again", {
         variant: "error",
       });
       return;
     }
-    if (!keys.length) {
+    if (pick.keys && !pick.keys.length) {
       enqueueSnackbar(DRAFTS_COPY.saveToRunSelected, { variant: "info" });
       return;
     }
-    onStartRun?.(keys, k || trials);
+    onStartRun?.(pick.keys, k || trials, { exclude: pick.exclude });
   };
 
   usePlanSelectionSync({
     envId: env?.id,
     selection: sel,
     selectionSig: `${sel.mode}:${sel.count}:${sel.idList.join(",")}`,
-    resolveKeys: () => resolveSelection(runnableScenarioKey),
+    resolveKeys: resolvePick,
     planOpen: Boolean(runPlan),
     planKeys: runPlan?.keys,
+    planExclude: runPlan?.exclude,
+    allButFits: !hasSearchOrFilters,
     onPlanKeysChange: onRunPlanKeysChange,
   });
 
@@ -1002,7 +1026,11 @@ ScenariosStep.propTypes = {
   onStartRun: PropTypes.func,
   runDialogOpen: PropTypes.bool,
   // The open run plan, null while it is closed; its keys are undefined while it runs every scenario.
-  runPlan: PropTypes.shape({ keys: PropTypes.arrayOf(PropTypes.string) }),
+  // The open run plan's pick: only keys, or every scenario but exclude.
+  runPlan: PropTypes.shape({
+    keys: PropTypes.arrayOf(PropTypes.string),
+    exclude: PropTypes.arrayOf(PropTypes.string),
+  }),
   // Runs open the run plan, which sets trials; the selection bar has no picker of its own.
   trialsInPlan: PropTypes.bool,
   // (keys) when the table's pick changes while the run plan is open.

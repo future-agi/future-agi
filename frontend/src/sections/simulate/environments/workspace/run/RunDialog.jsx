@@ -19,7 +19,7 @@ import {
   useDrafts,
   useEnvironmentVersions,
   useRunPlan,
-  useSuiteMembers,
+  useSuiteMembersPage,
 } from "src/api/simulate-environments/versions";
 import {
   useReadiness,
@@ -100,6 +100,7 @@ export default function RunDialog({
   open,
   env,
   scenarioIds,
+  excludeIds,
   trials = 1,
   onTrialsChange,
   onScenarioIdsChange,
@@ -191,11 +192,40 @@ export default function RunDialog({
   );
 
   const suite = options.suite.find((one) => one.id === selected.suite);
-  // The scenarios ticked in the plan's own list; null keeps the ones it was opened with.
+  // The plan's own pick: every scenario but `keys` (all), or only `keys`; null follows the scenarios table's.
   const [chosen, setChosen] = useState(null);
   // Scenarios picked elsewhere (the scenarios table) replace the list's own ticks.
-  const idsSig = scenarioIds ? scenarioIds.join("\n") : null;
+  const idsSig = scenarioIds
+    ? `i:${scenarioIds.join("\n")}`
+    : `x:${(excludeIds || []).join("\n")}`;
   useEffect(() => setChosen(null), [idsSig]);
+  const fromTable = useMemo(
+    () =>
+      scenarioIds
+        ? { all: false, keys: new Set(scenarioIds) }
+        : { all: true, keys: new Set(excludeIds || []) },
+    // idsSig stands for both lists.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [idsSig],
+  );
+  const current = chosen ?? fromTable;
+  const choose = (next) => {
+    setChosen(next);
+    onScenarioIdsChange?.(
+      next.all ? undefined : [...next.keys],
+      next.all ? [...next.keys] : undefined,
+    );
+  };
+  // Another scenario version may not have the left-out ones: a new pick of it starts from all of it.
+  const lastSuite = useRef(selected.suite);
+  useEffect(() => {
+    if (lastSuite.current === selected.suite) return;
+    lastSuite.current = selected.suite;
+    if (current.all && current.keys.size)
+      choose({ all: true, keys: new Set() });
+    // Only a new scenario version resets the pick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected.suite]);
   const lockedVersion = currentLockedVersion(
     data?.lockedVersions,
     selected.environment,
@@ -203,87 +233,85 @@ export default function RunDialog({
   );
   const runSplit = lockedVersion ? split : null;
   // A split runs whole: its list is locked, and picks made here or in the scenarios table wait until All scenarios.
-  const ownPicks = chosen ? [...chosen] : scenarioIds;
-  const picksSetAside = runSplit && ownPicks ? ownPicks.length : 0;
-  const noPicks = Boolean(runSplit) || (!chosen && scenarioIds === undefined);
+  const picksSetAside = runSplit && !current.all ? current.keys.size : 0;
+  // Every scenario of the picked suite, as the server counts them.
+  const suiteTotal = suite?.scenarioCount ?? null;
+  // The whole suite with none left out: sent as no list, so a suite of any size runs.
+  const runAll = Boolean(runSplit) || (current.all && current.keys.size === 0);
+  const runIds = runAll || current.all ? undefined : [...current.keys];
+  // The whole suite but these: sent as an exclude list, so a suite of any size runs.
+  const leftOut = runAll || !current.all ? undefined : [...current.keys];
+  // How many are picked; null until the suite's count is known.
+  let pickedCount = runIds?.length ?? null;
+  if (leftOut)
+    pickedCount = suiteTotal == null ? null : suiteTotal - leftOut.length;
+  else if (runAll && !runSplit) pickedCount = suiteTotal;
   // Run-all names no scenarios: the server runs the picked suite whole, or the split's scenarios of it. With
   // versioning on that is a saved version, whose scenarios say how many run.
   const needsMembers =
-    noPicks &&
+    runAll &&
     !runSplit &&
     Boolean(picks.suite || (env?.versioning?.enabled && selected.suite));
-  const membersWanted = Boolean(selected.suite) && (!noPicks || needsMembers);
-  // A versioned plan lists the suite's scenarios to tick, so it reads them whenever a suite is picked.
-  const members = useSuiteMembers(env?.id, selected.suite, {
-    enabled: open && (membersWanted || (versioned && Boolean(selected.suite))),
-  });
-  const memberKeys = members.data?.map((member) => member.scenario_key);
-  // A split's scenarios, from its whole-split plan: the list shows only those. The lock's, less those the run can't
-  // play now.
+  // A split's scenarios, from its whole-split plan: readiness reads them by name. The lock's, less those the run
+  // can't play now.
   const splitPlan = useRunPlan(env?.id, picks, {
     enabled: open && versionsReady && Boolean(runSplit),
     split: runSplit,
   });
   const splitKeys = runSplit ? splitPlan.data?.scenario_keys ?? null : null;
-  const splitSet = useMemo(() => splitKeys && new Set(splitKeys), [splitKeys]);
-  const shownMembers =
-    runSplit && members.data
-      ? splitSet && members.data.filter((one) => splitSet.has(one.scenario_key))
-      : members.data;
-  const shownKeys = shownMembers?.map((member) => member.scenario_key);
-  const picked = chosen
-    ? memberKeys?.filter((key) => chosen.has(key)) ?? [...chosen]
-    : scenarioIds;
-  // Every scenario ticked is the whole suite: sent as no list, so a suite of any size runs.
-  const pickedSet = new Set(picked ?? []);
-  const runAll =
-    noPicks ||
-    (Boolean(memberKeys?.length) &&
-      memberKeys.every((key) => pickedSet.has(key)));
-  const missing =
-    !runAll && memberKeys
-      ? picked.filter((key) => !memberKeys.includes(key))
-      : [];
-  // Selected scenarios the picked suite lacks are skipped.
-  const runIds = runAll
-    ? undefined
-    : picked.filter((key) => !missing.includes(key));
+  if (runSplit) pickedCount = splitKeys?.length ?? null;
+  // The list to tick, read a page at a time and searched on the server; a split lists only its own.
+  const [search, setSearch] = useState("");
+  const searched = useDebounce(search.trim(), KEYS_SETTLE_MS);
+  const members = useSuiteMembersPage(env?.id, selected.suite, {
+    search: searched,
+    split: runSplit,
+    enabled: open && versioned && Boolean(selected.suite),
+  });
+  const listed = useMemo(
+    () => members.data?.pages.flatMap((page) => page.items || []),
+    [members.data],
+  );
+  const listedTotal = members.data?.pages[0]?.total ?? null;
   // The list to tick shows once the suite's scenarios are read; it says what runs, so the one-line count steps aside.
   // A split whose scenarios couldn't be read lists none: its failure says why instead.
   const splitFailed = Boolean(runSplit) && splitPlan.isError;
   const checklist =
-    versioned && Boolean(selected.suite) && !members.isError && !splitFailed;
-  const isPicked = (key) => (runAll ? true : runIds.includes(key));
-  const choose = (next) => {
-    setChosen(next);
-    onScenarioIdsChange?.(
-      memberKeys ? memberKeys.filter((key) => next.has(key)) : [...next],
-    );
-  };
+    versioned &&
+    Boolean(selected.suite) &&
+    !(members.isError && !members.data) &&
+    !splitFailed;
+  const isPicked = (key) =>
+    runSplit || (current.all ? !current.keys.has(key) : current.keys.has(key));
   const tick = (key) => {
-    const next = new Set(runAll ? shownKeys : runIds);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    choose(next);
+    const keys = new Set(current.keys);
+    if (keys.has(key)) keys.delete(key);
+    else keys.add(key);
+    choose({ all: current.all, keys });
   };
 
   // Quick ticks in the list ask the server once, when the ticking stops; "*" is every scenario.
-  const keysSig = runIds ? runIds.join("\n") : "*";
+  let keysSig = "*";
+  if (runIds) keysSig = ["i", ...runIds].join("\n");
+  else if (leftOut) keysSig = ["x", ...leftOut].join("\n");
   const settledSig = useDebounce(keysSig, KEYS_SETTLE_MS);
-  const lookupKeys = useMemo(() => {
-    if (settledSig === "*") return null;
-    return settledSig ? settledSig.split("\n") : [];
+  const [lookupKeys, lookupLeftOut] = useMemo(() => {
+    if (settledSig === "*") return [null, null];
+    const [kind, ...keys] = settledSig.split("\n");
+    return kind === "i" ? [keys, null] : [null, keys];
   }, [settledSig]);
   const keysPending = !runSplit && settledSig !== keysSig;
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
   // A split runs whole at once: picks still settling from before it don't apply.
   const askKeys = runSplit ? null : lookupKeys;
+  const askLeftOut = runSplit ? null : lookupLeftOut;
 
   const plan = useRunPlan(env?.id, picks, {
     // None of the picks in the split: the blocked line says so, nothing to ask.
     enabled: open && versionsReady && splitSettled,
     scenarioKeys: askKeys,
+    excludeKeys: askLeftOut,
     split: runSplit,
     keepPrevious: true,
   });
@@ -296,14 +324,12 @@ export default function RunDialog({
   );
   // What readiness holds back for these picks and scenarios, and how many run; a whole split, its scenarios.
   const selectionKeys = askKeys ?? (runSplit ? splitKeys : null);
-  // A selection is asked about only once settled: the suite's scenarios loaded and at least one picked, else the
-  // server refuses the keys.
+  // A selection is asked about only once settled and with at least one picked, else the server refuses the keys.
   const selectionSettled =
-    splitSettled &&
-    (selectionKeys === null ||
-      (!(membersWanted && !memberKeys) && selectionKeys.length > 0));
+    splitSettled && (selectionKeys === null || selectionKeys.length > 0);
   const readiness = useReadiness(env?.id, picks, {
     keys: selectionKeys,
+    exclude: askLeftOut,
     trials,
     enabled: open && versioned && versionsReady && selectionSettled,
     keepPrevious: true,
@@ -339,6 +365,11 @@ export default function RunDialog({
   const refusedPlan =
     planRefusal(plan.error) ||
     (splitFailed ? planRefusal(splitPlan.error) : null);
+  // Picked scenarios the picked suite lacks: the server names them.
+  const unknownPicks =
+    readiness.error?.error === "scenario_selection_unknown"
+      ? readiness.error.message
+      : null;
   // A whole split's plan is the split's own read: its failure already has a note.
   const planFailed =
     plan.isError &&
@@ -388,14 +419,13 @@ export default function RunDialog({
   let blocked = null;
   if (runAll && runSplit && lockedVersion[runSplit] === 0) {
     blocked = COPY.split.empty(runSplit);
-  } else if (needsMembers && memberKeys?.length === 0) {
+  } else if (needsMembers && suiteTotal === 0) {
     blocked = COPY.emptySuite(named(suite));
-  } else if (!runAll && picked.length === 0) {
+  } else if (!runAll && pickedCount === 0) {
     blocked = RUN_PLAN_COPY.noneSelected;
-  } else if (!runAll && runIds.length === 0) {
-    blocked = COPY.noneInSuite(named(suite));
   }
-  if (!blocked && runIds) blocked = runsProblem(runIds.length, trials);
+  // The server caps every run, a whole suite's too, at its scenarios times the repeats.
+  if (!blocked && pickedCount) blocked = runsProblem(pickedCount, trials);
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)
@@ -460,8 +490,8 @@ export default function RunDialog({
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
     !readyView?.holdsRun &&
     !sendingCheck &&
-    !(!runAll && members.isLoading) &&
-    (!needsMembers || memberKeys?.length > 0);
+    !unknownPicks &&
+    (!needsMembers || suiteTotal !== 0);
 
   // With readiness, the button says how many run; held ones are never sent, so nothing reads "anyway".
   let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
@@ -473,8 +503,7 @@ export default function RunDialog({
     sendingCheck ||
     !versionsReady ||
     rerun === "checking" ||
-    (!plan.data && !planFailed) ||
-    (!runAll && members.isLoading);
+    (!plan.data && !planFailed);
   // A failed split read waits on the user's retry, not on the server.
   if (waiting && !blocked && !splitFailed) runLabel = RUN_PLAN_COPY.waiting;
   if (submitting) runLabel = COPY.starting;
@@ -499,6 +528,7 @@ export default function RunDialog({
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
+      leftOut,
     );
   };
 
@@ -631,9 +661,7 @@ export default function RunDialog({
   // How many scenarios the trials multiply: the server's count once readiness has one, else the picked keys.
   const scenarioCount = Number.isInteger(selection?.running)
     ? selection.running
-    : runIds?.length ??
-      (runSplit ? splitKeys?.length : suite?.scenarioCount) ??
-      null;
+    : pickedCount;
   const trialsRow = () => (
     <PlanRow label={RUN_PLAN_COPY.trialsLabel} htmlFor="run-trials">
       <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
@@ -666,15 +694,17 @@ export default function RunDialog({
   const scenarioLine = () => {
     const repeats = trials > 1 ? ` ${COPY.trials(trials)}` : "";
     if (blocked) return null;
-    if (!runAll) return `${COPY.selectedScenarios(runIds.length)}${repeats}`;
+    if (!runAll)
+      return pickedCount == null
+        ? null
+        : `${COPY.selectedScenarios(pickedCount)}${repeats}`;
     // The Split row says it.
     if (runSplit) return null;
     if (!selected.suite) return null;
     if (!needsMembers)
       return `${COPY.allCurrentScenarios(named(suite))}${repeats}`;
-    if (members.isLoading) return COPY.membersLoading;
-    if (!memberKeys) return null;
-    return `${COPY.allScenarios(memberKeys.length, named(suite))}${repeats}`;
+    if (suiteTotal == null) return null;
+    return `${COPY.allScenarios(suiteTotal, named(suite))}${repeats}`;
   };
 
   // The held-back box names every reason, the blocked tools' among them.
@@ -777,12 +807,13 @@ export default function RunDialog({
               envId={env?.id}
               picks={picks}
               keys={selectionKeys}
+              exclude={askLeftOut}
               trials={trials}
               readiness={readiness}
               view={readyView}
               selection={selection}
               stale={refreshing}
-              nothingPicked={runIds?.length === 0}
+              nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
               runHeld={Boolean(blocked) || Boolean(readyView?.holdsRun)}
@@ -816,10 +847,26 @@ export default function RunDialog({
         {!versioned && heldNotes}
         {checklist && (
           <ScenarioChecklist
-            members={shownMembers}
-            loading={
-              members.isLoading || (Boolean(runSplit) && splitPlan.isLoading)
+            members={listed}
+            total={listedTotal}
+            // The server's count once it answers about these ticks; until then, the ticks.
+            picked={
+              Number.isInteger(selection?.running) && !refreshing
+                ? selection.running
+                : pickedCount
             }
+            // With none picked, of every one listed.
+            asked={pickedCount || suiteTotal}
+            allState={
+              (runAll && "all") ||
+              (current.keys.size || current.all ? "some" : "none")
+            }
+            query={search}
+            onQueryChange={setSearch}
+            hasMore={Boolean(members.hasNextPage)}
+            loadingMore={members.isFetchingNextPage}
+            onLoadMore={() => members.fetchNextPage()}
+            loading={members.isLoading}
             isPicked={isPicked}
             heldBack={heldKeys}
             cantRun={cantRunKeys}
@@ -828,11 +875,7 @@ export default function RunDialog({
             // A split runs whole.
             locked={Boolean(runSplit)}
             onToggle={tick}
-            onSet={(keys, on) => {
-              const next = new Set(runAll ? shownKeys : runIds);
-              keys.forEach((key) => (on ? next.add(key) : next.delete(key)));
-              choose(next);
-            }}
+            onAll={(on) => choose({ all: on, keys: new Set() })}
             onFixHeld={firstHeldArea ? () => fixHeld(firstHeldArea) : null}
           />
         )}
@@ -850,6 +893,7 @@ export default function RunDialog({
             saved={saved}
             // Another suite may hold scenarios this one lacks.
             keys={piece === "suite" ? scenarioIds ?? null : selectionKeys}
+            exclude={piece === "suite" ? null : askLeftOut}
             trials={trials}
             enabled={selectionSettled}
             onSwitch={() => pick(piece, saved.id)}
@@ -906,6 +950,23 @@ export default function RunDialog({
             {blocked}
           </Typography>
         )}
+        {unknownPicks && (
+          <RunPlanNote
+            severity="warning"
+            data-testid="run-unknown-picks"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => choose({ all: true, keys: new Set() })}
+              >
+                {COPY.pickAll}
+              </Button>
+            }
+          >
+            {unknownPicks}
+          </RunPlanNote>
+        )}
         {members.isError && !members.data && (
           <RunPlanNote
             severity="warning"
@@ -939,11 +1000,6 @@ export default function RunDialog({
             }
           >
             {COPY.split.loadError(runSplit)}
-          </RunPlanNote>
-        )}
-        {missing.length > 0 && !blocked && (
-          <RunPlanNote severity="warning">
-            {COPY.notInSuite(missing, named(suite))}
           </RunPlanNote>
         )}
         {/* Kept rendered while empty so the live region is announced. */}
@@ -1064,12 +1120,15 @@ RunDialog.propTypes = {
     // The agent the environment tests, named beside its version picker.
     testSubject: PropTypes.shape({ name: PropTypes.string }),
   }),
-  // Undefined runs every scenario.
+  // Undefined runs every scenario, less excludeIds.
   scenarioIds: PropTypes.arrayOf(PropTypes.string),
+  // With scenarioIds undefined, the scenarios left out of the whole suite.
+  excludeIds: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   // (n) when the plan's Trials per scenario changes; without it the field is read only.
   onTrialsChange: PropTypes.func,
-  // (keys) when the plan's own list changes which scenarios run, so the scenarios table can follow.
+  // (keys, excluded) when the plan's own list changes which scenarios run, so the scenarios table can follow: keys
+  // for only these, else undefined with the ones left out of the whole suite.
   onScenarioIdsChange: PropTypes.func,
   // Opens where the agent's workers are listed in full; absent where that can't open.
   onViewWorkers: PropTypes.func,
@@ -1086,7 +1145,7 @@ RunDialog.propTypes = {
   onGoToChat: PropTypes.func,
   // Opens the review of the unsaved changes; absent where that can't open.
   onReviewChanges: PropTypes.func,
-  // (picks, scenarioIds, resolved version ids, seed or null, split or null)
+  // (picks, scenarioIds, resolved version ids, seed or null, split or null, left-out ids or undefined)
   onSubmit: PropTypes.func,
   submitting: PropTypes.bool,
   error: PropTypes.object,

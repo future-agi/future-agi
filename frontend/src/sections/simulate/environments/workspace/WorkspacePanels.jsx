@@ -404,7 +404,11 @@ WorkspacePanels.propTypes = {
   runDialogOpen: PropTypes.bool,
   // The open run plan's scenario keys (undefined runs every scenario), kept in step with the scenarios table; null
   // while it is closed.
-  runPlan: PropTypes.shape({ keys: PropTypes.arrayOf(PropTypes.string) }),
+  // The open run plan's pick: only keys, or every scenario but exclude.
+  runPlan: PropTypes.shape({
+    keys: PropTypes.arrayOf(PropTypes.string),
+    exclude: PropTypes.arrayOf(PropTypes.string),
+  }),
   trialsInPlan: PropTypes.bool,
   onRunPlanKeysChange: PropTypes.func,
   // Whether the env is runnable; gates the scenarios selection-bar Run.

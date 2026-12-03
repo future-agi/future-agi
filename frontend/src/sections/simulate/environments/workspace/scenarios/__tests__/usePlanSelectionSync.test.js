@@ -15,14 +15,14 @@ vi.mock("src/api/simulate-environments/scenarioSelection", () => ({
 }));
 
 const setup = (props) => {
-  const selection = { replace: vi.fn() };
+  const selection = { replace: vi.fn(), replaceAll: vi.fn() };
   const onPlanKeysChange = vi.fn();
   const view = renderHook((p) => usePlanSelectionSync(p), {
     initialProps: {
       envId: "env-1",
       selection,
       selectionSig: "include:0:",
-      resolveKeys: vi.fn(async () => []),
+      resolveKeys: vi.fn(async () => ({ keys: [] })),
       planOpen: true,
       planKeys: undefined,
       onPlanKeysChange,
@@ -57,15 +57,36 @@ describe("usePlanSelectionSync: the scenarios table and the run plan as one pick
     rerender({
       ...base,
       selectionSig: "include:1:r1",
-      resolveKeys: async () => ["k1"],
+      resolveKeys: async () => ({ keys: ["k1"] }),
     });
     // The user ticks another row in the table.
     rerender({
       ...base,
       selectionSig: "include:2:r1,r2",
-      resolveKeys: async () => ["k1", "k2"],
+      resolveKeys: async () => ({ keys: ["k1", "k2"] }),
     });
     await waitFor(() => expect(onPlanKeysChange).toHaveBeenCalledTimes(1));
-    expect(onPlanKeysChange).toHaveBeenCalledWith(["k1", "k2"]);
+    expect(onPlanKeysChange).toHaveBeenCalledWith(["k1", "k2"], undefined);
+  });
+
+  it("passes every scenario but some both ways: the table all but those rows, the plan all but those keys", async () => {
+    const { rerender, selection, onPlanKeysChange } = setup({
+      planExclude: ["k2"],
+    });
+    await waitFor(() =>
+      expect(selection.replaceAll).toHaveBeenCalledWith(["r2"]),
+    );
+    rerender({
+      envId: "env-1",
+      selection,
+      planOpen: true,
+      planExclude: ["k2"],
+      onPlanKeysChange,
+      selectionSig: "all:0:r1,r2",
+      resolveKeys: async () => ({ keys: undefined, exclude: ["k1", "k2"] }),
+    });
+    await waitFor(() =>
+      expect(onPlanKeysChange).toHaveBeenCalledWith(undefined, ["k1", "k2"]),
+    );
   });
 });

@@ -85,6 +85,7 @@ export const READY_TO_RUN_COPY = {
     toLook: (n) => `${plural(n, "line", "lines")} to re-check`,
     noVersions: "No versions yet",
     loadError: "Couldn't check",
+    unknownPicks: "Not checked: some picked scenarios aren't in this version",
     nothingPicked: "Pick scenarios to check",
     cantStart: "Can't start",
     willRunOf: (n, of) => `${n} of ${of} will run`,

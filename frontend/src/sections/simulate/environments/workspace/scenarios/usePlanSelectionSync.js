@@ -2,12 +2,16 @@ import { useEffect, useRef } from "react";
 import { resolveScenarioSelection } from "src/api/simulate-environments/scenarioSelection";
 
 const sigOf = (keys) => [...keys].sort().join("\n");
+// One pick as a signature: only these keys, or every scenario but these.
+const pickSig = (keys, exclude) =>
+  keys ? `i:${sigOf(keys)}` : `x:${sigOf(exclude || [])}`;
 
 /**
  * Keeps the scenarios table's selection and the open run plan's list as one pick, matched by scenario key: a tick in
- * either shows in the other. The table holds row ids, so the plan's keys are found through the list. A key the table
- * doesn't list (another scenario version's) stays picked in the plan only. While the plan runs everything its keys
- * are undefined, which leaves the table as it is.
+ * either shows in the other. A pick is either only some keys, or every scenario but some (the left-out ones). The
+ * table holds row ids, so the plan's keys are found through the list. A key the table doesn't list (another scenario
+ * version's) stays picked in the plan only. While the plan runs everything, with none left out, the table stays as
+ * it is.
  */
 export default function usePlanSelectionSync({
   envId,
@@ -16,11 +20,17 @@ export default function usePlanSelectionSync({
   resolveKeys,
   planOpen,
   planKeys,
+  planExclude,
+  // False while the table is searched or filtered: its "all" is then only the matches, so the plan's all-but pick
+  // stays in the plan.
+  allButFits = true,
   onPlanKeysChange,
 }) {
-  // The keys both sides last agreed on, so neither answers its own echo.
+  // The pick both sides last agreed on, so neither answers its own echo.
   const agreed = useRef(null);
-  const planSig = planOpen && planKeys ? sigOf(planKeys) : null;
+  let planSig = null;
+  if (planOpen && (planKeys || planExclude?.length))
+    planSig = pickSig(planKeys, planExclude);
 
   // The plan's pick → the table.
   useEffect(() => {
@@ -29,6 +39,10 @@ export default function usePlanSelectionSync({
       return undefined;
     }
     if (planSig === null || planSig === agreed.current) return undefined;
+    if (!planKeys && !allButFits) {
+      agreed.current = planSig;
+      return undefined;
+    }
     let live = true;
     resolveScenarioSelection(envId, {
       mode: "all",
@@ -36,16 +50,18 @@ export default function usePlanSelectionSync({
     })
       .then((rows) => {
         if (!live) return;
-        const wanted = new Set(planKeys);
+        const wanted = new Set(planKeys || planExclude);
         const shown = rows.filter(([key]) => wanted.has(key));
-        agreed.current = sigOf(shown.map(([key]) => key));
-        selection.replace(shown.map(([, id]) => id));
+        const keys = shown.map(([key]) => key);
+        agreed.current = planKeys ? pickSig(keys) : pickSig(null, keys);
+        if (planKeys) selection.replace(shown.map(([, id]) => id));
+        else selection.replaceAll(shown.map(([, id]) => id));
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-    // planSig stands for planKeys; selection.replace is stable.
+    // planSig stands for planKeys and planExclude; selection.replace is stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [envId, planOpen, planSig]);
 
@@ -58,13 +74,13 @@ export default function usePlanSelectionSync({
     if (!planOpen || !onPlanKeysChange) return undefined;
     let live = true;
     resolveKeys()
-      .then((keys) => {
+      .then(({ keys, exclude }) => {
         if (!live) return;
-        const picked = keys.filter(Boolean);
-        const sig = sigOf(picked);
+        const picked = keys?.filter(Boolean);
+        const sig = pickSig(picked, exclude);
         if (sig === agreed.current) return;
         agreed.current = sig;
-        onPlanKeysChange(picked);
+        onPlanKeysChange(picked, picked ? undefined : exclude);
       })
       .catch(() => {});
     return () => {

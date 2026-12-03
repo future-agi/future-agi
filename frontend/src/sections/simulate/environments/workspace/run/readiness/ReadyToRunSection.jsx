@@ -93,6 +93,7 @@ export default function ReadyToRunSection({
   envId,
   picks,
   keys = null,
+  exclude = null,
   trials = 1,
   readiness,
   view,
@@ -197,6 +198,17 @@ export default function ReadyToRunSection({
             {COPY.summary.noVersions}
           </Typography>
         </CustomTooltip>,
+      );
+    }
+    // The pick names scenarios this version lacks: the plan's note says which, and a retry can't help.
+    if (readiness.error?.error === "scenario_selection_unknown") {
+      return onlyRow(
+        <Typography
+          data-testid="ready-to-run-unknown-picks"
+          sx={{ typography: "s1", color: "text.secondary" }}
+        >
+          {COPY.summary.unknownPicks}
+        </Typography>,
       );
     }
     if (readiness.isError) {
@@ -305,6 +317,7 @@ export default function ReadyToRunSection({
         envId={envId}
         picks={picks}
         keys={keys}
+        exclude={exclude}
         trials={trials}
         report={view.computedAt}
         open={shownArea === line.area}
@@ -580,6 +593,8 @@ ReadyToRunSection.propTypes = {
   envId: PropTypes.string,
   picks: PropTypes.object,
   keys: PropTypes.arrayOf(PropTypes.string),
+  // The whole suite but these, when keys is null.
+  exclude: PropTypes.arrayOf(PropTypes.string),
   // Repeats per scenario; more than one needs World resets.
   trials: PropTypes.number,
   // The readiness query for these picks and scenarios.

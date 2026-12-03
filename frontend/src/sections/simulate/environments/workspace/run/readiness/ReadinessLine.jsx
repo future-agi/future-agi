@@ -44,10 +44,11 @@ GridRow.propTypes = { label: PropTypes.string, children: PropTypes.node };
 const WAITS_NAMES = 3;
 
 // The scenarios this line's row holds back, by name; nothing until some load.
-function WaitsOn({ envId, picks, keys, trials, line, report }) {
+function WaitsOn({ envId, picks, keys, exclude, trials, line, report }) {
   const cases = useReadinessCases(envId, {
     picks,
     keys,
+    exclude,
     trials,
     row: line.rowId,
     report,
@@ -69,6 +70,8 @@ WaitsOn.propTypes = {
   envId: PropTypes.string,
   picks: PropTypes.object,
   keys: PropTypes.arrayOf(PropTypes.string),
+  // The whole suite but these, when keys is null.
+  exclude: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   line: PropTypes.object.isRequired,
   report: PropTypes.string,
@@ -140,6 +143,7 @@ export default function ReadinessLine({
   envId,
   picks,
   keys,
+  exclude,
   trials,
   report,
   open,
@@ -305,6 +309,7 @@ export default function ReadinessLine({
                   envId={envId}
                   picks={picks}
                   keys={keys}
+                  exclude={exclude}
                   trials={trials}
                   line={line}
                   report={report}
@@ -395,6 +400,8 @@ ReadinessLine.propTypes = {
   // What the opened line's scenario names are read for.
   picks: PropTypes.object,
   keys: PropTypes.arrayOf(PropTypes.string),
+  // The whole suite but these, when keys is null.
+  exclude: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   report: PropTypes.string,
   open: PropTypes.bool,

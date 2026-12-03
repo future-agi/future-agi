@@ -75,6 +75,12 @@ export default function useSelection(total = 0) {
     setIds(new Set(next));
   }, []);
 
+  // Every row but these, from outside the table (the run plan's list with some left out).
+  const replaceAll = useCallback((except) => {
+    setMode("all");
+    setIds(new Set(except));
+  }, []);
+
   // A stable ref so callers can reset selection when the query changes without
   // adding `clear` to their effect deps and re-running on every render.
   const clearRef = useRef(clear);
@@ -117,6 +123,7 @@ export default function useSelection(total = 0) {
     selectAllMatching,
     clear,
     replace,
+    replaceAll,
     clearRef,
     pageState,
     payload,

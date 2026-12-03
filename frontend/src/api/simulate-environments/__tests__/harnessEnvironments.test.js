@@ -152,6 +152,21 @@ describe("runHarnessEnvironment", () => {
     expect(body).not.toHaveProperty("scenario_ids");
   });
 
+  it("runs the whole suite but the left-out ones, naming only those", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      undefined,
+      1,
+      "request-5",
+      {},
+      null,
+      null,
+      ["scenario-b"],
+    );
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).toEqual({ trials: 1, exclude_scenario_ids: ["scenario-b"] });
+  });
+
   it("sends the selected scenarios with their split", async () => {
     await runHarnessEnvironment(
       "env-6",

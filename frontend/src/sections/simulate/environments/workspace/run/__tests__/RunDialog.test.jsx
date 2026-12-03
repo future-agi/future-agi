@@ -25,6 +25,7 @@ const PLAN_OK = {
 const planCalls = [];
 const refetchPlan = vi.fn();
 const refetchMembers = vi.fn();
+const membersCalls = [];
 const refetchVersions = vi.fn();
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
@@ -32,10 +33,18 @@ vi.mock("src/api/simulate-environments/versions", async () => {
   );
   return {
     ...actual,
+    // A suite version's count is its members', as the server counts them.
     useEnvironmentVersions: vi.fn((envId, { enabled } = {}) => ({
       data:
         enabled && state.versions
-          ? actual.toVersions(state.versions)
+          ? actual.toVersions({
+              ...state.versions,
+              suite: (state.versions.suite || []).map((one) =>
+                Array.isArray(state.members[one.id])
+                  ? { ...one, scenario_count: state.members[one.id].length }
+                  : one,
+              ),
+            })
           : undefined,
       isLoading: enabled && !state.versions && !state.versionsError,
       isError: Boolean(state.versionsError),
@@ -43,26 +52,28 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       refetch: refetchVersions,
     })),
     // A plan is its data, `{ loading: true }` or `{ error }`.
-    useRunPlan: vi.fn((envId, picks, { enabled, scenarioKeys, split } = {}) => {
-      planCalls.push({ picks, enabled, scenarioKeys, split });
-      // A split's plan is `state.plans["split:<split>"]` over the picks' own.
-      const plan = {
-        ...PLAN_OK,
-        ...state.plans[JSON.stringify(picks)],
-        ...(split ? state.plans[`split:${split}`] : {}),
-      };
-      if (!enabled) return { isLoading: false, isError: false };
-      if (plan.loading) return { isLoading: true, isError: false };
-      if (plan.error) {
-        return {
-          isLoading: false,
-          isError: true,
-          error: plan.error,
-          refetch: refetchPlan,
+    useRunPlan: vi.fn(
+      (envId, picks, { enabled, scenarioKeys, excludeKeys, split } = {}) => {
+        planCalls.push({ picks, enabled, scenarioKeys, excludeKeys, split });
+        // A split's plan is `state.plans["split:<split>"]` over the picks' own.
+        const plan = {
+          ...PLAN_OK,
+          ...state.plans[JSON.stringify(picks)],
+          ...(split ? state.plans[`split:${split}`] : {}),
         };
-      }
-      return { data: plan, isLoading: false, isError: false };
-    }),
+        if (!enabled) return { isLoading: false, isError: false };
+        if (plan.loading) return { isLoading: true, isError: false };
+        if (plan.error) {
+          return {
+            isLoading: false,
+            isError: true,
+            error: plan.error,
+            refetch: refetchPlan,
+          };
+        }
+        return { data: plan, isLoading: false, isError: false };
+      },
+    ),
     useDrafts: vi.fn((envId, { enabled } = {}) => ({
       data: enabled && state.drafts ? actual.toDrafts(state.drafts) : undefined,
     })),
@@ -71,28 +82,48 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       reset,
       isPending: false,
     })),
+    // One page of `state.members[id]`, searched and narrowed to a split's plan keys as the server does;
     // `state.members[id] === "error"` fails that version's read.
-    useSuiteMembers: vi.fn((envId, id) =>
-      state.members[id] === "error"
-        ? { isLoading: false, isError: true, refetch: refetchMembers }
-        : {
-            data: state.members[id],
-            isLoading: !state.members[id],
-            isError: false,
-          },
-    ),
+    useSuiteMembersPage: vi.fn((envId, id, { search = "", split } = {}) => {
+      membersCalls.push({ id, search, split });
+      if (state.members[id] === "error")
+        return { isLoading: false, isError: true, refetch: refetchMembers };
+      if (!state.members[id]) return { isLoading: true, isError: false };
+      const splitKeys = split && state.plans[`split:${split}`]?.scenario_keys;
+      const items = state.members[id].filter(
+        (one) =>
+          (!splitKeys || splitKeys.includes(one.scenario_key)) &&
+          (!search ||
+            [one.scenario_key, one.name].some((text) =>
+              String(text || "").includes(search),
+            )),
+      );
+      return {
+        data: { pages: [{ items, total: items.length, next: null }] },
+        isLoading: false,
+        isError: false,
+        hasNextPage: false,
+        fetchNextPage: vi.fn(),
+        isFetchingNextPage: false,
+      };
+    }),
   };
 });
 
 // The readiness report is `state.report`, else a report holding only `state.selection`.
 vi.mock("src/api/simulate-environments/readiness", () => ({
-  useReadiness: vi.fn(() => ({
-    data:
-      state.report ??
-      (state.selection ? { selection: state.selection } : undefined),
-    isLoading: false,
-    isError: false,
-  })),
+  // `state.readinessError` is the server's refusal of the selection.
+  useReadiness: vi.fn(() =>
+    state.readinessError
+      ? { isLoading: false, isError: true, error: state.readinessError }
+      : {
+          data:
+            state.report ??
+            (state.selection ? { selection: state.selection } : undefined),
+          isLoading: false,
+          isError: false,
+        },
+  ),
   useReadinessCases: vi.fn((envId, { enabled } = {}) => ({
     data: enabled ? state.cases : undefined,
   })),
@@ -189,6 +220,7 @@ describe("RunDialog", () => {
     state.drafts = null;
     state.versionsError = undefined;
     state.selection = undefined;
+    state.readinessError = undefined;
     state.fixRun = null;
   });
 
@@ -327,6 +359,7 @@ describe("RunDialog", () => {
       resolved({ agent: "a3" }),
       null,
       null,
+      undefined,
     );
 
     await pickOption(user, "Agent", "v4 (default)");
@@ -337,6 +370,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -369,6 +403,7 @@ describe("RunDialog", () => {
       resolved({ agent: "a3" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -393,6 +428,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -409,18 +445,21 @@ describe("RunDialog", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
 
     await pickOption(user, "Scenarios", "v2");
     await pickOption(user, "Environment", "v2 (default)");
     await waitForRun();
     await user.click(screen.getByRole("button", { name: "Run" }));
+    // The picks go as they are: the server names any the picked suite lacks.
     expect(onSubmit).toHaveBeenLastCalledWith(
       { suite: "s2" },
-      ["k1"],
+      ["k1", "k2"],
       resolved({ suite: "s2" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -458,6 +497,7 @@ describe("RunDialog", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -563,6 +603,7 @@ describe("RunDialog", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
     expect(screen.queryByTestId("rerun-fallback")).toBeNull();
   });
@@ -641,10 +682,11 @@ describe("RunDialog", () => {
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
       kept,
-      ["k1"],
+      ["k1", "k2"],
       resolved(kept),
       null,
       null,
+      undefined,
     );
   });
 
@@ -670,10 +712,11 @@ describe("RunDialog", () => {
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
       kept,
-      ["k1"],
+      ["k1", "k2"],
       resolved(kept),
       null,
       null,
+      undefined,
     );
   });
 
@@ -708,10 +751,11 @@ describe("RunDialog", () => {
     const kept = { environment: "e1", suite: "s2" };
     expect(onSubmit).toHaveBeenCalledWith(
       kept,
-      ["k1"],
+      ["k1", "k2"],
       resolved(kept),
       null,
       null,
+      undefined,
     );
   });
 
@@ -742,6 +786,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -771,6 +816,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
 
     // Picking again drops the note.
@@ -840,6 +886,7 @@ describe("RunDialog", () => {
       resolved({ suite: "s2" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -852,7 +899,14 @@ describe("RunDialog", () => {
     // The default suite runs the server's current list, so no count is promised.
     expect(screen.getByText("Runs all scenarios in v3.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      null,
+      undefined,
+    );
   });
 
   it("runs the default suite's own scenarios with versioning on, even before the drafts are known", async () => {
@@ -860,7 +914,14 @@ describe("RunDialog", () => {
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
     expect(checklistCount(3)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      null,
+      undefined,
+    );
   });
 
   it("runs only the scenarios left ticked in the plan's list", async () => {
@@ -872,17 +933,14 @@ describe("RunDialog", () => {
     });
     await user.click(screen.getByRole("checkbox", { name: /k2/ }));
     expect(checklistCount(2)).toBeInTheDocument();
-    // The scenarios table follows the plan's list.
-    expect(onScenarioIdsChange).toHaveBeenCalledWith(["k1", "k3"]);
+    // The whole suite but the unticked one: the scenarios table follows, and the run names only the one left out.
+    expect(onScenarioIdsChange).toHaveBeenCalledWith(undefined, ["k2"]);
     await waitForRun();
+    expect(planCalls.at(-1).excludeKeys).toEqual(["k2"]);
     await user.click(runButton());
-    expect(onSubmit).toHaveBeenCalledWith(
-      {},
-      ["k1", "k3"],
-      DEFAULTS,
-      null,
-      null,
-    );
+    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null, [
+      "k2",
+    ]);
 
     // Every one ticked again is the whole suite: no list goes out, so its size has no cap.
     await user.click(screen.getByRole("checkbox", { name: /k2/ }));
@@ -895,6 +953,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       null,
       null,
+      undefined,
     );
   });
 
@@ -904,10 +963,10 @@ describe("RunDialog", () => {
     await user.click(screen.getByRole("checkbox", { name: /k1/ }));
     await user.click(screen.getByRole("checkbox", { name: /k2/ }));
     await waitForRun();
-    const asked = planCalls.map((call) => JSON.stringify(call.scenarioKeys));
-    expect(asked).toContain(JSON.stringify(["k3"]));
+    const asked = planCalls.map((call) => JSON.stringify(call.excludeKeys));
+    expect(asked).toContain(JSON.stringify(["k1", "k2"]));
     // The pick between the two ticks was never sent.
-    expect(asked).not.toContain(JSON.stringify(["k2", "k3"]));
+    expect(asked).not.toContain(JSON.stringify(["k1"]));
   });
 
   it("keeps Run off once every scenario is unticked", async () => {
@@ -1072,44 +1131,22 @@ describe("RunDialog", () => {
     expect(runButton()).toBeDisabled();
   });
 
-  it("waits for another suite's scenarios before running all of them", async () => {
+  it("shows the server's word on picks the picked suite lacks, keeps Run off, and starts again from all", async () => {
     const user = userEvent.setup();
-    delete state.members.s2;
-    renderDialog({ scenarioIds: undefined });
-    await pickOption(user, "Scenarios", "v2");
-    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
-  });
-
-  it("warns when selected scenarios are not in the picked suite", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-    expect(screen.queryByText(/isn't in|aren't in/)).toBeNull();
-
-    await pickOption(user, "Scenarios", "v2");
-    expect(
-      screen.getByText(
-        "1 selected scenario isn't in v2 and will be skipped: k2",
-      ),
-    ).toBeInTheDocument();
-    expect(checklistCount(1)).toBeInTheDocument();
-  });
-
-  it("keeps Run off when none of the selected scenarios are in the picked suite", async () => {
-    const user = userEvent.setup();
-    renderDialog({ scenarioIds: ["k2", "k3"] });
-    await pickOption(user, "Scenarios", "v2");
-    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
-      "None of the selected scenarios are in v2.",
+    const onScenarioIdsChange = vi.fn();
+    state.readinessError = {
+      error: "scenario_selection_unknown",
+      message: "k2 is not in this scenario version",
+    };
+    renderDialog({ onScenarioIdsChange });
+    const note = screen.getByTestId("run-unknown-picks");
+    expect(note).toHaveTextContent("k2 is not in this scenario version");
+    expect(runButton()).toBeDisabled();
+    await user.click(
+      within(note).getByRole("button", { name: "Select all scenarios" }),
     );
-    expect(runButton()).toBeDisabled();
+    expect(onScenarioIdsChange).toHaveBeenLastCalledWith(undefined, []);
   });
-
-  it("waits for the picked suite's scenarios before running a selection", () => {
-    delete state.members.s3;
-    renderDialog();
-    expect(runButton()).toBeDisabled();
-  });
-
   it("explains a refused run inline", () => {
     renderDialog({
       error: {
@@ -1256,6 +1293,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       "9223372036854775808",
       null,
+      undefined,
     );
   });
 
@@ -1300,6 +1338,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       "42",
       null,
+      undefined,
     );
   });
 
@@ -1314,6 +1353,7 @@ describe("RunDialog", () => {
       DEFAULTS,
       "7902065059689103066",
       null,
+      undefined,
     );
   });
 });
@@ -1405,6 +1445,7 @@ describe("RunDialog split of a locked version", () => {
       DEFAULTS,
       null,
       "test",
+      undefined,
     );
   });
 
@@ -1490,6 +1531,7 @@ describe("RunDialog split of a locked version", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -1518,6 +1560,7 @@ describe("RunDialog split of a locked version", () => {
       DEFAULTS,
       null,
       "test",
+      undefined,
     );
 
     await pickOption(user, "Split", "All scenarios");
@@ -1564,6 +1607,7 @@ describe("RunDialog split of a locked version", () => {
       DEFAULTS,
       null,
       "test",
+      undefined,
     );
   });
 
@@ -1583,6 +1627,7 @@ describe("RunDialog split of a locked version", () => {
       resolved({ environment: "e1" }),
       null,
       null,
+      undefined,
     );
   });
 
@@ -1841,10 +1886,6 @@ describe("RunDialog split of a locked version", () => {
 
     it("asks for readiness only once the selection has settled", () => {
       const readinessAsked = () => useReadiness.mock.lastCall[2].enabled;
-      state.members = {};
-      renderDialog();
-      expect(readinessAsked()).toBe(false);
-      state.members = { s3: members("k1", "k2", "k3") };
       renderDialog({ scenarioIds: [] });
       expect(readinessAsked()).toBe(false);
       renderDialog();

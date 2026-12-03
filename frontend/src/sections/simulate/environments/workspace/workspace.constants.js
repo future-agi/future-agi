@@ -611,12 +611,10 @@ export const RUN_DIALOG_COPY = {
       : `Runs all ${n} scenarios in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,
   emptySuite: (suite) => `${suite} has no scenarios to run.`,
-  noneInSuite: (suite) => `None of the selected scenarios are in ${suite}.`,
   selectedScenarios: (n) => `Runs ${n} selected scenario${n === 1 ? "" : "s"}.`,
-  membersLoading: "Loading the scenarios in this version…",
   membersError: "Couldn't load the scenarios in this version.",
-  notInSuite: (keys, suite) =>
-    `${keys.length} selected scenario${keys.length === 1 ? " isn't" : "s aren't"} in ${suite} and will be skipped: ${keys.join(", ")}`,
+  // Starts the pick again from every scenario of the picked version.
+  pickAll: "Select all scenarios",
   trials: (n) => `${n} repeat${n === 1 ? "" : "s"} each.`,
   // The train or test split of the picked versions' lock.
   split: {

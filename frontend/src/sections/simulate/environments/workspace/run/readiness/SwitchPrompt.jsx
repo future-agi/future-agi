@@ -13,6 +13,7 @@ export default function SwitchPrompt({
   picks,
   saved,
   keys,
+  exclude = null,
   trials,
   enabled,
   onSwitch,
@@ -21,7 +22,7 @@ export default function SwitchPrompt({
   const selection = useReadiness(
     envId,
     { ...picks, [piece]: saved.id },
-    { keys, trials, enabled },
+    { keys, exclude, trials, enabled },
   ).data?.selection;
   return (
     <RunPlanNote
@@ -50,6 +51,8 @@ SwitchPrompt.propTypes = {
   picks: PropTypes.object.isRequired,
   saved: PropTypes.shape({ id: PropTypes.string }).isRequired,
   keys: PropTypes.arrayOf(PropTypes.string),
+  // The whole suite but these, when keys is null.
+  exclude: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   // False until the selection has settled, as the plan's own read.
   enabled: PropTypes.bool,
