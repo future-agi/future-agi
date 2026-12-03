@@ -2929,6 +2929,80 @@ class TestBorrowedValues:
         assert "error=RuntimeError" in caplog.text
         _no_values(caplog.text)
 
+    def test_a_discarded_version_lends_nothing(
+        self, user, workspace, storage, scheduled
+    ):
+        environment = _environment(user, workspace, "av-borrow-discarded", storage)
+        a2 = _create(
+            _a1(environment),
+            environment,
+            secret_values={"LIVEKIT_API_KEY": "val-lk-key-new"},
+        )
+        assert (
+            ProviderCredentials.objects.get(agent_version=a2).get_api_key()
+            == "val-lk-key-new"
+        )
+        discard_agent_version(a2)
+        _forget_stored_secrets(user.organization)
+        _pin_names_only(environment, LIVEKIT_NAMES)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            PlatformSecretResolver().resolve(environment)
+
+        assert refused.value.code == "credential_unavailable"
+
+    def test_a_pin_holding_one_provider_key_borrows_none_of_the_others(
+        self, user, workspace, storage, scheduled
+    ):
+        environment = _environment(user, workspace, "av-borrow-held", storage)
+        url_ref = copy.deepcopy(environment.payload["agent"]["secret_refs"])[
+            "LIVEKIT_URL"
+        ]
+        _create(
+            _a1(environment),
+            environment,
+            secret_values={"LIVEKIT_API_KEY": "val-lk-key-new"},
+        )
+        HostedHarnessSecret.no_workspace_objects.filter(
+            organization=user.organization
+        ).exclude(name=url_ref["key"]).delete()
+        _pin_names_only(environment, ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
+        payload = copy.deepcopy(environment.payload)
+        payload["agent"]["secret_refs"]["LIVEKIT_URL"] = url_ref
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload=payload
+        )
+        environment.refresh_from_db()
+
+        with pytest.raises(HostedHarnessError) as refused:
+            PlatformSecretResolver().resolve(environment)
+
+        assert refused.value.code == "credential_unavailable"
+
+    def test_a_pin_holding_one_provider_key_reads_the_rest_from_its_own_refs(
+        self, user, workspace, storage, scheduled
+    ):
+        environment = _environment(user, workspace, "av-borrow-held-own", storage)
+        url_ref = copy.deepcopy(environment.payload["agent"]["secret_refs"])[
+            "LIVEKIT_URL"
+        ]
+        _create(
+            _a1(environment),
+            environment,
+            secret_values={"LIVEKIT_API_KEY": "val-lk-key-new"},
+        )
+        _names_only_refs(environment, ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"))
+        payload = copy.deepcopy(environment.payload)
+        payload["agent"]["secret_refs"]["LIVEKIT_URL"] = url_ref
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload=payload
+        )
+        environment.refresh_from_db()
+
+        assert PlatformSecretResolver().resolve(environment) == {
+            alias: OLD[alias] for alias in LIVEKIT_NAMES
+        }
+
 
 class TestAgentPin:
     def _build(self, user, workspace, key):

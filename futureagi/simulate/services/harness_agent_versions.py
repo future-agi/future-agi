@@ -3603,6 +3603,7 @@ def _borrow_sources(job: HostedHarnessJob, version: AgentVersion) -> Iterable[An
             workspace_id=job.workspace_id,
         )
         .exclude(id=version.id)
+        .exclude(harness_runtime__preflight_status=Status.DISCARDED)
         .order_by("-version_number")
         .values_list("id", flat=True)
     )
@@ -3677,11 +3678,13 @@ def borrowed_credential_values(
     job: HostedHarnessJob,
     version_id: Any,
     names: Iterable[str],
+    held: Iterable[str] = (),
 ) -> dict[str, str]:
     """Values for names-only refs of ``version_id``, a version with no credential set:
     from its own legacy refs, then the nearest version of the same agent, newest first,
     then the agent's own stored credential. A provider's keys come together from one
-    source with the run's destination."""
+    source with the run's destination; one whose keys ``held`` names comes only from
+    the version itself."""
     wanted = {str(name) for name in names}
     version = (
         AgentVersion.no_workspace_objects.filter(
@@ -3698,11 +3701,19 @@ def borrowed_credential_values(
         for provider, aliases in _PROVIDER_ALIASES.items()
         if wanted & set(aliases)
     }
+    held_names = {str(name) for name in held}
+    kept = {
+        provider
+        for provider, aliases in _PROVIDER_ALIASES.items()
+        if held_names & set(aliases)
+    }
     loose = wanted - set(hashing.PROVIDER_CREDENTIAL_ALIASES)
     borrowed_secrets: dict[str, str] = {}
     for source, destination, secret_values in _borrow_sources(job, version):
         taken: list[str] = []
         for provider, needed in list(families.items()):
+            if provider in kept and source != str(version.id):
+                continue
             if needed <= secret_values.keys() and _same_destination(run, destination):
                 taken.extend(needed)
                 del families[provider]

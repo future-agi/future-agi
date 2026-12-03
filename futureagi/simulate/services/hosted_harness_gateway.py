@@ -1733,7 +1733,10 @@ class PlatformSecretResolver:
             environment_secrets = environment_credential_values(job)
             if environment_secrets is None:
                 borrowed_secrets = borrowed_credential_values(
-                    job, environment_version_id(job), names_only
+                    job,
+                    environment_version_id(job),
+                    names_only,
+                    held=secret_refs.keys() - names_only,
                 )
                 environment_secrets = {}
         resolved_secrets: dict[str, str] = {}
