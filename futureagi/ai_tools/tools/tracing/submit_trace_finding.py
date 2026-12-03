@@ -126,6 +126,7 @@ class SubmitTraceFindingTool(BaseTool):
                     analysis = TraceErrorAnalysis.objects.get(
                         id=params.analysis_id,
                         trace=trace,
+                        project=trace.project,
                     )
                 except TraceErrorAnalysis.DoesNotExist:
                     # Invalid analysis_id — create a new one
