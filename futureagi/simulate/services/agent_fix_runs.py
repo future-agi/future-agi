@@ -59,6 +59,7 @@ from simulate.services.harness_usage import (
 )
 from simulate.services.harness_versioning.locked_versions import (
     run_locked_version,
+    run_test_keys,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -76,11 +77,14 @@ logger = structlog.get_logger(__name__)
 
 def locked_test_keys(source_run: HostedHarnessJob) -> frozenset[str]:
     """The run's scenarios that may never be must-pass: its locked version's test split,
-    or off a locked version, cases earlier Epochs on this environment held back."""
+    or off a locked version, cases an earlier lock tested or earlier Epochs on this
+    environment held back."""
     locked_version = run_locked_version(source_run)
     if locked_version is not None:
         return locked_version.test_keys
-    return carried_held_back_keys(source_run.environment_id)
+    return run_test_keys(source_run, None) | carried_held_back_keys(
+        source_run.environment_id
+    )
 
 
 def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
@@ -172,20 +176,21 @@ def launch_fix_run(
             status_code=400,
         )
     locked_version = run_locked_version(source_run)
-    history = (
-        environment_split_history(source_run.environment_id)
-        if locked_version is None
-        else SplitHistory()
-    )
-    # A must-pass case steers the search, so a test-split or carried held-back one
-    # would teach the fix.
-    if locked_version and set(protected_scenario_keys) & locked_version.test_keys:
+    tested = run_test_keys(source_run, locked_version)
+    # A must-pass case steers the search, so a test-split one would teach the fix. Off a
+    # locked version, a case an earlier lock tested is still a test case.
+    if set(protected_scenario_keys) & tested:
         raise HostedHarnessError(
             "fix_protected_in_test",
             "Cases in the test split can't be must-pass: the Epoch would learn from"
             " them.",
             status_code=422,
         )
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
     if locked_version is None and set(protected_scenario_keys) & history.carried:
         raise HostedHarnessError(
             "fix_protected_in_held_back",
@@ -204,12 +209,23 @@ def launch_fix_run(
             status_code=422,
         )
     failing_cases = sum(1 for names in by_scenario.values() if names)
-    held_back = held_back_keys(source_run, by_scenario, locked_version, history=history)
-    if len(held_back) == failing_cases:
-        if locked_version is not None:
-            raise all_in_test_split(failing_cases)
-        if all(key in history.carried for key, names in by_scenario.items() if names):
-            raise all_held_back(failing_cases)
+    held_back = held_back_keys(
+        source_run,
+        by_scenario,
+        locked_version,
+        history=history,
+        earlier_tested=tested if locked_version is None else None,
+    )
+    # Refused when every failing case is a test case, not by the count held back: off a
+    # lock, split_held_back's sample is no test split.
+    if all(key in tested for key, names in by_scenario.items() if names):
+        raise all_in_test_split(failing_cases)
+    if locked_version is None and all(
+        key in tested or key in history.carried
+        for key, names in by_scenario.items()
+        if names
+    ):
+        raise all_held_back(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
     variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
     if failing_cases < fewest_failing_cases():

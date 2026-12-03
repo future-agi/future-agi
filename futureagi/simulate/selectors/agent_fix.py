@@ -36,7 +36,7 @@ from django.db.models import (
 )
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce, Greatest, Now
-from django.db.models.lookups import GreaterThan
+from django.db.models.lookups import Exact, GreaterThan, IsNull
 from django.utils import timezone
 
 from simulate.models import (
@@ -306,12 +306,10 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
         lost_models=list(recent_lost_models(fix_run.engine_notes)),
         last_attempt=fix_run.candidates.aggregate(last=Max("attempt"))["last"] or 0,
         committed_usd=float(committed_usd(fix_run)),
-        worst_case_usd_per_execution=float(
-            worst_case_usd_per_execution(fix_run, graded=False)
-        ),
-        worst_case_usd_per_graded_execution=float(
-            worst_case_usd_per_execution(fix_run, graded=True)
-        ),
+        worst_case_usd_per_execution=float(worst_case_usd_per_execution()),
+        # Evals are reserved and capped only once a winner is graded, so Verify reserves
+        # simulation cost alone — matching check-run budget admission.
+        worst_case_usd_per_graded_execution=float(worst_case_usd_per_execution()),
         deadline_at=fix_deadline(fix_run).isoformat(),
         source_failures=source_failures(
             fix_run.source_run, request, variations_run(fix_run)
@@ -843,13 +841,10 @@ def is_graded_label(label: str) -> bool:
     return bool(_BASELINE_LABEL.match(label) or _FINALIST_LABEL.match(label))
 
 
-def worst_case_usd_per_execution(fix_run: AgentFixRun, *, graded: bool) -> Decimal:
-    """What a check run reserves of the fix's budget for each execution: its simulation,
-    and each billed eval only when a winner's grading reads the run."""
-    evals = (
-        len(runnable_eval_config_ids(fix_run.environment.run_test_id)) if graded else 0
-    )
-    return _worst_case(evals)
+def worst_case_usd_per_execution() -> Decimal:
+    """What a check run reserves of the fix's budget for each execution: its simulation
+    worst case. Platform evals are reserved and capped only once a winner is graded."""
+    return _worst_case(0)
 
 
 # The repeats of the baseline and of the final check an outside attempt is sized for.
@@ -873,20 +868,21 @@ def outside_attempt_hold_usd(
     request: FixRequest,
     attempt_of: AgentFixRun | None,
 ) -> Decimal:
-    """The most an outside attempt's check runs hold of its budget, so an attempt with this
-    budget is never refused for its own runs. A hold, not spend: what a check run reserves
-    until its usage is sealed (with_spend).
+    """The most an outside attempt's check runs and winner grading hold of its budget, so an
+    attempt auto-sized with this budget is never refused for its own runs or forced to drop
+    platform evals when grading its winner.
 
     The screen runs each searched target twice at most and each held-back case once,
-    ungraded. The final check runs every scenario OUTSIDE_REPEATS times, graded, and its
-    must-pass check may re-run every scenario OUTSIDE_REPEATS times more, ungraded: a
-    re-run the budget refused would read as broken and refuse a good fix. The baseline
-    runs every scenario OUTSIDE_REPEATS times, graded, except for a repeat an earlier
-    attempt on the run finished that the next one reads again (_reused_baselines): it
-    still holds its evals, which a winner's grading runs, unless an earlier winner claimed
-    it and every finished call holds a verdict of every eval. A claimed run stays with
-    its claim (start_check_run), so the repeat then holds nothing; one that lacks a
-    verdict is topped up by this attempt's winner, so it holds its evals."""
+    ungraded. The final check runs every scenario OUTSIDE_REPEATS times, plus its platform
+    evals if it wins, and its must-pass check may re-run every scenario OUTSIDE_REPEATS
+    times more, ungraded: a re-run the budget refused would read as broken and refuse a good
+    fix. The baseline runs every scenario OUTSIDE_REPEATS times, plus winner evals, except
+    for a repeat an earlier attempt on the run finished that the next one reads again
+    (_reused_baselines): its simulation is already paid, so this attempt only needs budget
+    for its evals unless an earlier winner claimed it and every finished call already holds
+    a verdict of every eval. Unlike check-run admission (which reserves simulation cost
+    only), outside attempts intentionally keep eval headroom in their auto-sized budget so
+    winner grading fits without dropping evals."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -918,16 +914,18 @@ def with_spend(
 ) -> QuerySet[AgentFixRun]:
     """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls,
     every check run's sealed usage and what its evals billed. ``committed_usd`` is what the
-    fix's limit is held against: a check run not settled yet (usage not sealed, or evals
-    still grading) holds at least a worst case for each execution, and a settled run a
-    winner's grading may read still holds its evals' worst case while the fix goes on.
+    fix's limit is held against: an unsettled simulation holds at least its simulation worst
+    case per execution, and once a winner exists, its graded runs actively in ``EVALUATING``
+    hold the worst case of the queued evals until grading settles. Ungraded runs and
+    pre-winner post-call scoring hold no eval reserve; winner grading caps queued evals to
+    what remains of the budget.
 
     A retry reads again the runs the failed fix finished, and grades them: their evals count
     for the retry (``graded_for``), never for the failed fix that paid their simulation.
 
-    ``eval_count`` replaces the environment's live count of billed evals in the holds: a
-    winner's grading passes 0 to read what is held without them, and prices the evals it
-    queues itself."""
+    ``eval_count`` replaces the queued/live count of billed evals in the holds: a winner's
+    grading passes 0 to read what is held without them, and prices the evals it queues
+    itself."""
     live = Q(check_runs__deleted=False)
     money = DecimalField(max_digits=12, decimal_places=4)
     actual = ExpressionWrapper(
@@ -942,31 +940,42 @@ def with_spend(
         ),
         output_field=money,
     )
+    live_evals = Coalesce(
+        Subquery(
+            runnable_eval_configs(OuterRef("environment__run_test_id"))
+            .values("run_test_id")
+            .annotate(total=Count("id"))
+            .values("total")
+        ),
+        0,
+        output_field=IntegerField(),
+    )
     evals: Any = (
         eval_count
         if eval_count is not None
         else Coalesce(
-            Subquery(
-                runnable_eval_configs(OuterRef("environment__run_test_id"))
-                .values("run_test_id")
-                .annotate(total=Count("id"))
-                .values("total")
-            ),
-            0,
+            Cast(KT("engine_notes__grading_eval_count"), IntegerField()),
+            live_evals,
+            output_field=IntegerField(),
         )
     )
-    graded = Q(check_runs__fix_label__regex=_BASELINE_LABEL.pattern) | Q(
-        check_runs__fix_label__regex=_FINALIST_LABEL.pattern
+    winner_version = Subquery(
+        AgentFixCandidate.no_workspace_objects.filter(
+            fix_run=OuterRef("pk"),
+            outcome=AgentFixCandidate.Outcome.WINNER,
+        ).values("agent_version_id")[:1],
+        output_field=UUIDField(),
     )
-    per_execution = Case(
-        When(graded, then=_worst_case(evals)),
-        default=Value(_worst_case(0)),
+    eval_per_execution = evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
+    eval_reserve = ExpressionWrapper(
+        F("check_runs__scenario_count") * eval_per_execution,
         output_field=money,
     )
-    held = Greatest(
+    sim_held = Greatest(
         actual,
         ExpressionWrapper(
-            F("check_runs__scenario_count") * per_execution, output_field=money
+            F("check_runs__scenario_count") * Value(_worst_case(0), output_field=money),
+            output_field=money,
         ),
         output_field=money,
     )
@@ -975,35 +984,46 @@ def with_spend(
         Q(check_runs__test_execution__status__in=_SETTLED_RUN_STATUSES)
         | Q(check_runs__graded_for__isnull=False)
     )
-    # A graded run settles before its fix has a winner, and the winner's grading runs its
-    # evals later. So while the fix goes on, they stay held on top of what it billed.
-    # Only a run that completed is ever graded.
-    awaiting_grading = (
-        graded
-        & Q(state__in=AgentFixRun.ACTIVE_STATES)
-        & Q(check_runs__test_execution__status=TestExecution.ExecutionStatus.COMPLETED)
-        & Q(check_runs__graded_for__isnull=True)
+    # Evals are held only once a winner exists and its graded runs (baselines and the
+    # winner's own final checks) are actively in EVALUATING — never during pre-winner
+    # post-call CSAT scoring or on a rejected finalist's runs.
+    winner_graded = (
+        Q(check_runs__fix_label__regex=_BASELINE_LABEL.pattern)
+        & Q(IsNull(winner_version, False))
+    ) | (
+        Q(check_runs__fix_label__regex=_FINALIST_LABEL.pattern)
+        & Q(Exact(F("check_runs__agent_version_id"), winner_version))
     )
-    pending_evals = Case(
-        When(
-            awaiting_grading,
-            then=ExpressionWrapper(
-                F("check_runs__scenario_count") * (_worst_case(evals) - _worst_case(0)),
+    evaluating = (
+        winner_graded
+        & Q(check_runs__graded_for__isnull=True)
+        & Q(check_runs__test_execution__status=TestExecution.ExecutionStatus.EVALUATING)
+    )
+    grading_held = Greatest(
+        actual,
+        Case(
+            When(
+                check_runs__fix_cost_usd__isnull=False,
+                then=ExpressionWrapper(
+                    F("check_runs__fix_cost_usd") + eval_reserve,
+                    output_field=money,
+                ),
+            ),
+            default=ExpressionWrapper(
+                F("check_runs__scenario_count") * _worst_case(evals),
                 output_field=money,
             ),
+            output_field=money,
         ),
-        default=Value(Decimal(0)),
         output_field=money,
     )
     spent = Coalesce(Sum(actual, filter=live), Value(Decimal(0)), output_field=money)
     committed = Coalesce(
         Sum(
             Case(
-                When(
-                    settled,
-                    then=ExpressionWrapper(actual + pending_evals, output_field=money),
-                ),
-                default=held,
+                When(settled, then=actual),
+                When(evaluating, then=grading_held),
+                default=sim_held,
                 output_field=money,
             ),
             filter=live,
@@ -1012,7 +1032,7 @@ def with_spend(
         output_field=money,
     )
     # The runs it read again: what their evals billed, and the worst case of the evals its
-    # winner's grading runs on them, while it goes on and while that grading runs.
+    # winner's grading runs on them, only once a winner exists and grading is in progress.
     adopted = HostedHarnessJob.no_workspace_objects.filter(
         graded_for=OuterRef("pk"), deleted=False
     ).values("graded_for")
@@ -1028,12 +1048,15 @@ def with_spend(
         )
 
     grading = adopted.exclude(test_execution__status__in=_SETTLED_RUN_STATUSES)
-    adopted_held = ExpressionWrapper(
-        Case(
-            When(state__in=AgentFixRun.ACTIVE_STATES, then=adopted_executions(adopted)),
-            default=adopted_executions(grading),
-        )
-        * (_worst_case(evals) - _worst_case(0)),
+    adopted_held = Case(
+        When(
+            IsNull(winner_version, False),
+            then=ExpressionWrapper(
+                adopted_executions(grading) * eval_per_execution,
+                output_field=money,
+            ),
+        ),
+        default=Value(Decimal(0)),
         output_field=money,
     )
     # In-flight model calls reserve budget once per fix, not once per check run.
@@ -1071,8 +1094,8 @@ def committed_usd(
     eval_count: int | None = None,
     model_held_usd: Decimal | None = None,
 ) -> Decimal:
-    """What the fix's limit is held against: its spend, and a worst case for each check run
-    whose usage is not sealed yet. ``eval_count`` is ``with_spend``'s."""
+    """What the fix's limit is held against: its spend, simulation worst cases for unsettled
+    check runs, and active winner-grading eval reserves. ``eval_count`` is ``with_spend``'s."""
     # committed_usd is with_spend's annotation, which the Django plugin cannot see.
     committed: Decimal = (
         with_spend(  # type: ignore[misc]
@@ -1861,11 +1884,13 @@ def split_held_back(
     A variation (a key of ``parents``) goes with the case it varies: a case and its
     variations are held back together or not at all.
 
-    ``held`` names cases already held back (with a case go its variations): they still count
-    toward the floor of twelve and the one in three, so the sample takes only what is left of
-    that share; it never picks them, and they are not left to search on. ``excluded`` names
-    cases earlier Epochs already searched (with their variations): they count toward the floor
-    and share and stay searchable for sub-goal coverage, but are never sampled into held-back."""
+    ``held`` names cases already held back for another reason (with a case go its
+    variations). They still count towards the floor of twelve and the one in three, so
+    the sample takes only what is left of that share; it never picks them, and they are
+    not left to search on, so a sampled case always leaves another, unheld one for each
+    sub-goal it fails. ``excluded`` names cases earlier Epochs already searched (with
+    their variations): they count towards the floor and share and stay searchable for
+    sub-goal coverage, but are never sampled into held-back."""
     parents = parents or {}
     cases = [key for key, names in failing.items() if names]
     if len(cases) < HELD_BACK_MIN_CASES:
@@ -1973,35 +1998,45 @@ def carried_held_back_keys(
 def unlocked_held_back(
     seed: str,
     failing: Mapping[str, list[str]],
-    prior_held: Collection[str],
-    prior_searched: Collection[str] = (),
+    tested: Collection[str],
     parents: Mapping[str, str] | None = None,
+    *,
+    excluded: Collection[str] = (),
 ) -> list[str]:
-    """Off a locked version: every failing case in ``prior_held`` (with its variations),
-    however few, then ``split_held_back``'s sample of new failing cases (never sampling
-    ``prior_searched``). Both carried and previously searched cases count toward the floor
-    of twelve and the one-in-three share; only new cases fill what ``prior_held`` leaves.
-    When the carried cases and sample together would hold back every failing case, the
-    sample is dropped so something stays to search on."""
+    """Off a locked version: every failing case in ``tested`` (cases an earlier lock
+    tested or an earlier Epoch held back), with its variations (keys of ``parents``),
+    however few, then ``split_held_back``'s sample of the other failing cases (never
+    sampling ``excluded``, cases earlier Epochs already searched). The sample is sized
+    against every failing case, so its floor of twelve and its one in three count
+    ``tested`` and ``excluded`` too, and it takes only what ``tested`` leaves of that
+    share. It never takes the last searchable case of a failing sub-goal: a held-back
+    case is never searched on. With nothing in ``tested`` or ``excluded``, it is
+    ``split_held_back``'s sample of every failing case, as before. When ``tested`` and
+    the sample together would hold back every failing case, only ``tested`` is held
+    back, so something is left to learn from."""
     parents = parents or {}
-    held_set = set(prior_held) - set(prior_searched)
-    carried = [
+    held_set = set(tested) - set(excluded)
+    held = [
         key
         for key, names in failing.items()
         if names and (key in held_set or parents.get(key, key) in held_set)
     ]
-    if not carried and not prior_searched:
+    if not held and not excluded:
         return (
             split_held_back(seed, failing, parents)
             if parents
             else split_held_back(seed, failing)
         )
-    sample = split_held_back(
-        seed, failing, parents, held=carried, excluded=prior_searched
+    sample = (
+        split_held_back(seed, failing, parents, held=held, excluded=excluded)
+        if excluded
+        else split_held_back(seed, failing, parents, held=held)
     )
-    combined = list(dict.fromkeys([*carried, *sample]))
+    combined = list(dict.fromkeys([*held, *sample]))
     if all(key in combined for key, names in failing.items() if names):
-        return carried
+        # The forced cases and the sample together would leave nothing to learn from:
+        # the forced cases stay held back and prove the fix; the sample is dropped.
+        return held
     return combined
 
 
@@ -2014,13 +2049,19 @@ def held_back_keys(
     exclude_fix_run_id: UUID | None = None,
     extra_held: Collection[str] = (),
     history: SplitHistory | None = None,
+    earlier_tested: Collection[str] | None = None,
 ) -> list[str]:
     """The failing cases the worker never sees. On a run of a locked version they are the
     failing cases of its test split, however few. On any other run, they are the failing
-    cases earlier Epochs on the same environment held back (carried forward so a later
-    Epoch never searches them), plus ``split_held_back``'s environment-seeded sample of
-    new failing cases (never sampling cases earlier Epochs searched)."""
+    cases an earlier lock tested or earlier Epochs on the same environment held back
+    (carried forward so a later Epoch never searches them), plus ``split_held_back``'s
+    environment-seeded sample of new failing cases (never sampling cases earlier Epochs
+    searched)."""
     if locked_version is None:
+        from simulate.services.harness_versioning.locked_versions import (
+            earlier_test_keys,
+        )
+
         resolved = (
             history
             if history is not None
@@ -2028,16 +2069,21 @@ def held_back_keys(
                 source_run.environment_id, exclude_fix_run_id=exclude_fix_run_id
             )
         )
-        # Anything this launch explicitly held back stays held back even if an earlier
-        # run's history overlaps it.
+        tested = (
+            earlier_test_keys(source_run)
+            if earlier_tested is None
+            else frozenset(earlier_tested)
+        )
+        # Anything an earlier lock tested or this launch explicitly held back stays held
+        # back even if an earlier run's history overlaps it.
         extra = frozenset(extra_held)
-        forced = resolved.carried | extra
+        forced = tested | resolved.carried | extra
         return unlocked_held_back(
             split_seed(source_run),
             failing,
             forced,
-            resolved.searched - extra,
-            parents=parents,
+            parents,
+            excluded=resolved.searched - tested - extra,
         )
     return [
         key
@@ -2377,7 +2423,10 @@ def _kind_or_none(environment: HostedHarnessJob) -> AgentKind | None:
 def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     """Everything the launch form shows and prefills for a finished run of an environment."""
     # Imported here, as drafts is above.
-    from simulate.services.harness_versioning.locked_versions import run_locked_version
+    from simulate.services.harness_versioning.locked_versions import (
+        earlier_test_keys,
+        run_locked_version,
+    )
 
     environment = source_run.environment
     kind = _kind_or_none(environment)
@@ -2405,12 +2454,21 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         key: origin.import_id for origin in origins for key in origin.scenario_keys
     }
     locked_version = run_locked_version(source_run)
+    earlier_tested: frozenset[str] = (
+        frozenset() if locked_version else earlier_test_keys(source_run)
+    )
     history = (
         environment_split_history(source_run.environment_id)
         if locked_version is None
         else SplitHistory()
     )
-    splits = locked_version.splits if locked_version else {}
+    # Off a locked version, a case an earlier lock tested still reads as test: a later
+    # lock tests it again, so it is never suggested as must-pass.
+    splits = (
+        locked_version.splits
+        if locked_version
+        else dict.fromkeys(earlier_tested, TaskSplit.TEST.value)
+    )
     scenarios = [
         one.model_copy(
             update={
@@ -2517,7 +2575,11 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         # first, they are picked after with the variations unless earlier Epochs already
         # held back some of these targets.
         held_back_scenario_keys=held_back_keys(
-            source_run, targets, locked_version, history=history
+            source_run,
+            targets,
+            locked_version,
+            history=history,
+            earlier_tested=earlier_tested,
         )
         if locked_version or not variations or bool(history.carried & set(targets))
         else None,

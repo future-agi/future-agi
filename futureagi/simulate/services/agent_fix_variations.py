@@ -43,9 +43,11 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
+    environment_split_history,
     fresh_draft_pieces,
-    held_back_keys,
     scenario_results,
+    split_seed,
+    unlocked_held_back,
     unsaved_changes,
     variations_minutes,
     variations_source_moved,
@@ -667,21 +669,26 @@ def _settle(
                 else VariationsStep.ENDED
             )
         if request.locked_version_id is None:
-            # What earlier Epochs on this environment (or this launch) held back stays
-            # held back with its variations; new cases are sampled with the environment
-            # seed, never picking cases earlier Epochs already searched.
-            held_back = held_back_keys(
-                source_run,
+            # What the launch held back (an earlier lock's test cases or earlier Epochs'
+            # carried cases) and anything earlier Epochs on this environment held back
+            # stays held back with its variations. A sample of new failing cases joins
+            # it using the environment seed, never sampling cases earlier Epochs
+            # searched. A lock since the launch changes nothing.
+            history = environment_split_history(
+                source_run.environment_id, exclude_fix_run_id=fix_run.id
+            )
+            launched = frozenset(request.held_back_scenario_keys)
+            held_back = unlocked_held_back(
+                split_seed(source_run),
                 failing,
-                None,
-                parents=kept,
-                exclude_fix_run_id=fix_run.id,
-                extra_held=request.held_back_scenario_keys,
+                launched | history.carried,
+                kept,
+                excluded=history.searched - launched,
             )
         else:
             # The launch held back the locked version's failing test cases. Their
             # variations go with them, and an unlock since then changes nothing.
-            launched = set(request.held_back_scenario_keys)
+            launched = frozenset(request.held_back_scenario_keys)
             held_back = [key for key in failing if kept.get(key, key) in launched]
         settled = request.model_copy(
             update={

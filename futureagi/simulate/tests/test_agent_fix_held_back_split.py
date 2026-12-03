@@ -25,6 +25,7 @@ from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.temporal.types.agent_fix import VariationsStep
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
+    _locked_version,
     _receipts,
     _run,
     temporal,
@@ -92,7 +93,7 @@ class TestUnlockedHeldBackSplit:
     def test_carried_held_back_cases_stay_held_back_below_twelve(self):
         failing = {f"s{i}": ["refunded"] for i in range(6)}
 
-        held = unlocked_held_back("env-1", failing, prior_held={"s1", "s3"})
+        held = unlocked_held_back("env-1", failing, {"s1", "s3"})
 
         assert held == ["s1", "s3"]
 
@@ -101,9 +102,7 @@ class TestUnlockedHeldBackSplit:
         prior_searched = {f"s{i}" for i in range(8)}
 
         for seed in (f"env-{n}" for n in range(40)):
-            held = unlocked_held_back(
-                seed, failing, prior_held=(), prior_searched=prior_searched
-            )
+            held = unlocked_held_back(seed, failing, (), excluded=prior_searched)
             assert set(held).isdisjoint(prior_searched)
             assert len(held) == 4
             assert set(held) == {f"s{i}" for i in range(8, 12)}
@@ -121,9 +120,7 @@ class TestUnlockedHeldBackSplit:
         prior_searched = {f"s{i}" for i in range(6)}
 
         for seed in (f"env-{n}" for n in range(40)):
-            held = unlocked_held_back(
-                seed, failing, prior_held={"h0"}, prior_searched=prior_searched
-            )
+            held = unlocked_held_back(seed, failing, {"h0"}, excluded=prior_searched)
             assert "h0" in held
             assert "n_only" not in held
             assert set(held).isdisjoint(prior_searched)
@@ -135,12 +132,7 @@ class TestUnlockedHeldBackSplit:
         failing = {f"s{i}": ["refunded"] for i in range(12)}
 
         for seed in (f"env-{n}" for n in range(20)):
-            held = unlocked_held_back(
-                seed,
-                failing,
-                prior_held={"s0", "s1"},
-                prior_searched={"s0"},
-            )
+            held = unlocked_held_back(seed, failing, {"s0", "s1"}, excluded={"s0"})
             assert "s1" in held
             assert "s0" not in held
             assert len(held) == 4
@@ -155,9 +147,9 @@ class TestUnlockedHeldBackSplit:
             held = unlocked_held_back(
                 seed,
                 failing,
-                prior_held={"s0"},
-                prior_searched={"s1", "s2", "s3"},
-                parents=parents,
+                {"s0"},
+                parents,
+                excluded={"s1", "s2", "s3"},
             )
             assert set(held) == {"s0", "s0-v1", "s0-v2", "s0-v3"}
 
@@ -168,7 +160,7 @@ class TestUnlockedHeldBackSplit:
         with patch(
             "simulate.selectors.agent_fix.split_held_back", return_value=["s11"]
         ):
-            held = unlocked_held_back("env-1", failing, prior_held=prior_held)
+            held = unlocked_held_back("env-1", failing, prior_held)
 
         assert set(held) == prior_held
         assert "s11" not in held
@@ -558,3 +550,93 @@ class TestPerEnvironmentHeldBackAcrossEpochs:
         assert set(epoch_2.request["held_back_scenario_keys"]) == set(
             held_back_keys(run_2, {key: ["refunded"] for key in failing_2}, None)
         )
+
+    def test_earlier_lock_test_case_and_carried_epoch_held_back_compose(
+        self, env_18, user, settings
+    ):
+        failing_1 = CASE_KEYS[:15]
+        run_1 = _source_run(env_18, failing_keys=failing_1, key="compose-run-1")
+        earlier_tested = CASE_KEYS[0]
+        _locked_version(
+            run_1,
+            test=[earlier_tested],
+            train=CASE_KEYS[1:],
+            unlocked=True,
+        )
+        epoch_1 = _launch_unlocked(run_1, user, targets=failing_1)
+        held_1 = list(epoch_1.request["held_back_scenario_keys"])
+        assert earlier_tested in held_1
+        assert len(held_1) == 5
+        carried_only = [key for key in held_1 if key != earlier_tested]
+        close_fix_run(epoch_1.id, AgentFixRun.State.READY)
+
+        # On run_2, earlier_tested and one carried_only case pass; neither is suggested
+        # as must-pass, and locked_test_keys guards both.
+        failing_2 = [
+            key for key in failing_1 if key not in {earlier_tested, carried_only[0]}
+        ]
+        run_2 = _source_run(env_18, failing_keys=failing_2, key="compose-run-2")
+        options = launch_options(run_2)
+        assert earlier_tested not in options.suggested.protected_scenario_keys
+        assert carried_only[0] not in options.suggested.protected_scenario_keys
+        assert {earlier_tested, carried_only[0]} <= locked_test_keys(run_2)
+        by_key = {one.key: one.split for one in options.scenarios}
+        assert by_key[earlier_tested] == "test"
+        assert by_key[carried_only[0]] is None
+
+        # Refused when the only failing targets are one earlier-lock test case plus one
+        # earlier-Epoch held-back case: nothing searchable remains.
+        settings.AGENT_FIX_MIN_FAILING_CASES = 1
+        mixed_only = [earlier_tested, carried_only[0]]
+        run_3 = _source_run(env_18, failing_keys=mixed_only, key="compose-run-3")
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch_unlocked(run_3, user, targets=mixed_only)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_targets_held_back",
+            422,
+        )
+        assert refused.value.details == {"cases": 2}
+
+    def test_variations_settle_ignores_lock_after_launch_but_keeps_earlier_epoch_split(
+        self, env_18, user
+    ):
+        failing_1 = CASE_KEYS[:12]
+        run_1 = _source_run(env_18, failing_keys=failing_1, key="late-lock-1")
+        epoch_1 = _launch_unlocked(run_1, user, targets=failing_1)
+        held_1 = list(epoch_1.request["held_back_scenario_keys"])
+        searched_1 = [key for key in failing_1 if key not in held_1]
+        close_fix_run(epoch_1.id, AgentFixRun.State.READY)
+
+        # Launch Epoch 2 off unlocked run_2 with 1 carried + 3 searched parents.
+        subset = [held_1[0], *searched_1[:3]]
+        run_2 = _source_run(env_18, failing_keys=subset, key="late-lock-2")
+        epoch_2 = _launch_unlocked(run_2, user, targets=subset)
+        AgentFixRun.no_workspace_objects.filter(id=epoch_2.id).update(
+            state=AgentFixRun.State.RUNNING
+        )
+        epoch_2.refresh_from_db()
+
+        # A lock created AFTER launch puts searched_1[0] into test: settle ignores it.
+        _locked_version(run_2, test=[searched_1[0]], train=[held_1[0], *searched_1[1:]])
+
+        var_map = {f"{parent}-fix-v{n}": parent for parent in subset for n in (1, 2, 3)}
+        var_results = [
+            LaunchScenario(
+                key=key, name=key, passed=False, failing_sub_goals=["refunded"]
+            )
+            for key in [*subset, *var_map]
+        ]
+        fake_var_run = _run(env_18, keys=subset, key="late-lock-check")
+        with patch(
+            "simulate.services.agent_fix_variations.scenario_results",
+            return_value=var_results,
+        ):
+            step = variations._settle(epoch_2, fake_var_run, var_map)
+
+        assert step == VariationsStep.DONE
+        epoch_2.refresh_from_db()
+        settled = FixRequest.model_validate(epoch_2.request)
+        expected_held = {held_1[0], *(f"{held_1[0]}-fix-v{n}" for n in (1, 2, 3))}
+        assert set(settled.held_back_scenario_keys) == expected_held
+        assert searched_1[0] not in settled.held_back_scenario_keys

@@ -52,6 +52,7 @@ from simulate.selectors.agent_fix import (
     default_max_minutes,
     environment_split_history,
     fix_step,
+    held_back_keys,
     launch_options,
     measured_automatically,
     models_called,
@@ -61,7 +62,6 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     split_held_back,
     split_seed,
-    unlocked_held_back,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -305,11 +305,16 @@ def _failing_cases(ran: list[LaunchScenario], seed: str) -> dict[str, list[str]]
 
 def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> set[str]:
     """Every case an Epoch on a run holds back, or might: of the run's failing cases
-    ``ran`` (its scenario_results), what a launch would hold back (off a locked version,
-    the environment-seeded split and any cases earlier Epochs on this environment held
-    back), and the held-back cases of each Epoch and outside attempt on it already,
+    ``ran`` (its scenario_results), split_held_back's sample (off any locked version,
+    what a launch holds back there, held_back_keys: an earlier lock's test cases, cases
+    earlier Epochs on this environment held back, and an environment-seeded sample of
+    the rest), and the held-back cases of each Epoch and outside attempt on it already,
     whoever started it. While the run is still going, every failing case: the split
-    changes as more cases fail."""
+    changes as more cases fail.
+
+    A run of a locked version reads as it did before earlier locks counted: only the
+    sample is left out, so its failing test-split cases stay listed for a caller to
+    name, and a launch holds back each one it names."""
     if source_run.state not in FINISHED_RUN_STATES:
         return {one.key for one in ran if one.failing_sub_goals}
     failing = _failing_cases(ran, str(source_run.id))
@@ -318,7 +323,7 @@ def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> se
         held = set(split_held_back(seed, failing))
     else:
         history = environment_split_history(source_run.environment_id)
-        held = set(unlocked_held_back(seed, failing, history.carried, history.searched))
+        held = set(held_back_keys(source_run, failing, None, history=history))
         held.update(history.carried)
     for request in AgentFixRun.no_workspace_objects.filter(
         source_run=source_run
