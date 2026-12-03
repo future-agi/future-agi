@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 
-from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import SimulateEvalResult
 from simulate.services import ask_engine
 from simulate.services.ask_engine import (
@@ -318,21 +317,50 @@ def test_a_launch_refuses_a_mapping_the_eval_can_no_longer_take(
     queued.assert_not_called()
 
 
+NOT_OFFERED = {
+    "not an agent evaluator": {"eval_type_id": "CustomPromptEvaluator"},
+    "a pass/fail answer": {"output": "Pass/Fail"},
+    "a decision model": {"model": "jev-latest"},
+    "criteria that read context": {
+        "criteria": "Judge {{agent_prompt}} on {{call.id}}. Answer Yes or No."
+    },
+    "no choices": {"choice_scores": {}},
+}
+
+
+@pytest.mark.parametrize("reason", NOT_OFFERED)
 @pytest.mark.django_db
-def test_the_other_reasons_an_eval_is_not_offered_still_refuse_with_a_mapping(
+def test_every_other_reason_an_eval_is_not_offered_still_refuses_with_a_mapping(
+    organization, workspace, user, reason
+):
+    # The criteria name the input, so the reason under test is the only one.
+    options = {
+        "criteria": "Judge {{agent_prompt}}. Answer Yes or No.",
+        **NOT_OFFERED[reason],
+    }
+    template = _agent_template(organization, workspace, user, **options)
+
+    with pytest.raises(LaunchRefused) as refused:
+        configured_eval(
+            "c1", template, modality="voice", mapping={"agent_prompt": "transcript"}
+        )
+
+    assert refused.value.code == "eval_not_offered"
+
+
+@pytest.mark.django_db
+def test_an_eval_that_names_every_input_in_its_criteria_is_offered_with_a_mapping(
     organization, workspace, user
 ):
-    mapping = {"agent_prompt": "transcript"}
-    cases = {
-        "not an agent evaluator": {"eval_type_id": "CustomPromptEvaluator"},
-        "a pass/fail answer": {"output": "Pass/Fail"},
-        "criteria that read context": {"criteria": "Judge {{call.id}}. Yes or No."},
-        "a decision model": {"model": "jev-latest"},
-        "no choices": {"choice_scores": {}},
-    }
-    for reason, options in cases.items():
-        template = _agent_template(organization, workspace, user, **options)
-        with pytest.raises(LaunchRefused) as refused:
-            configured_eval("c1", template, modality="voice", mapping=mapping)
-        assert refused.value.code == "eval_not_offered", reason
-        EvalTemplate.no_workspace_objects.filter(id=template.id).update(deleted=True)
+    template = _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria="Judge {{agent_prompt}}. Answer Yes or No.",
+    )
+
+    definition = configured_eval(
+        "c1", template, modality="voice", mapping={"agent_prompt": "transcript"}
+    )
+
+    assert definition.inputs == (("agent_prompt", Kind.TRANSCRIPT),)

@@ -291,34 +291,48 @@ def test_an_eval_the_run_does_not_offer_is_not_found_and_nothing_is_written(
     queued.assert_not_called()
 
 
+NOT_OFFERED = {
+    "not an agent evaluator": {"eval_type_id": "CustomPromptEvaluator"},
+    "a pass/fail answer": {"output": "Pass/Fail"},
+    "a decision model": {"model": "jev-latest"},
+    "criteria that read context": {
+        "criteria": "Judge {{agent_prompt}} on {{call.id}}. Answer Yes or No."
+    },
+}
+
+
+@pytest.mark.parametrize("reason", NOT_OFFERED)
 @pytest.mark.django_db
 def test_every_other_reason_an_eval_is_not_offered_refuses_at_the_check_and_the_launch(
-    auth_client, run, calls, organization, workspace, user, gate_passes, by_use, queued
+    auth_client,
+    run,
+    calls,
+    organization,
+    workspace,
+    user,
+    gate_passes,
+    by_use,
+    queued,
+    reason,
 ):
-    cases = {
-        "not an agent evaluator": {"eval_type_id": "CustomPromptEvaluator"},
-        "a pass/fail answer": {"output": "Pass/Fail"},
-        "a decision model": {"model": "jev-latest"},
-        "criteria that read context": {"criteria": "Judge {{call.id}}. Yes or No."},
+    # The criteria name the input, so the reason under test is the only one.
+    options = {
+        "criteria": "Judge {{agent_prompt}}. Answer Yes or No.",
+        **NOT_OFFERED[reason],
     }
-    for reason, options in cases.items():
-        broken = _agent_template(
-            organization, workspace, user, keys=("agent_prompt",), **options
-        )
-        questions = [_eval(broken, {"agent_prompt": "agent_instructions"})]
-        before = _nothing_written()
+    broken = _agent_template(
+        organization, workspace, user, keys=("agent_prompt",), **options
+    )
+    questions = [_eval(broken, {"agent_prompt": "agent_instructions"})]
+    before = _nothing_written()
 
-        checked = _check(auth_client, run, questions=questions)
-        launched = _launch(auth_client, run, requested=3, questions=questions)
+    checked = _check(auth_client, run, questions=questions)
+    launched = _launch(auth_client, run, requested=3, questions=questions)
 
-        for response in (checked, launched):
-            assert response.status_code == status.HTTP_409_CONFLICT, (
-                reason,
-                response.data,
-            )
-            assert response.data["code"] == "eval_not_offered", reason
-        assert _nothing_written() == before
-        EvalTemplate.no_workspace_objects.filter(id=broken.id).update(deleted=True)
+    for response in (checked, launched):
+        assert response.status_code == status.HTTP_409_CONFLICT, response.data
+        assert response.data["code"] == "eval_not_offered"
+    assert _nothing_written() == before
     queued.assert_not_called()
 
 
@@ -454,6 +468,8 @@ def test_a_launch_with_a_chosen_mapping_stores_it_and_the_summary_shows_it_by_ki
         ["agent_prompt", "scenario"],
         ["tool_calls", "agent_instructions"],
     ]
+    # Read for the run's modality, so the launch offers it again on the same terms.
+    assert stored["modality"] == "voice"
     listed = auth_client.get(view.ASKS.format(run.id))
     assert listed.status_code == status.HTTP_200_OK, listed.data
     typed_summary, summary = listed.data["results"][0]["questions"]
@@ -524,3 +540,17 @@ def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_ch
     assert again.data["id"] == first.data["id"]
     assert SimulateAsk.objects.count() == 1
     queued.assert_called_once()
+
+
+# --- which sources a run offers --------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_voice_run_and_a_text_run_are_offered_their_own_sources(run):
+    from simulate.models import AgentDefinition
+    from simulate.services.run_asks import run_modality
+
+    assert run_modality(run) == "voice"
+
+    run.agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    assert run_modality(run) == "text"
