@@ -44448,19 +44448,67 @@ export interface RunExportV3RequestApi {
   ordering?: RunExportV3RequestApiOrdering;
 }
 
-export interface RunTraceApi {
+export type InsightRunSummaryApiDistributionItem = { [key: string]: unknown };
+
+export type InsightRunSummaryApiScope = { [key: string]: unknown };
+
+export interface InsightRunSummaryApi {
+  id: string;
   /** @minLength 1 */
-  trace_id: string;
-  name: string;
-  start_time: string;
   status: string;
-  latency_ms: number;
-  call_execution_id: string;
+  /** @minLength 1 */
+  stage: string;
+  created_at: string;
+  finished_at: string;
+  population_size: number;
+  sample_size: number;
+  analysed_count: number;
+  excluded_count: number;
+  failed_count: number;
+  skipped_count: number;
+  /** @minLength 1 */
+  taxonomy_mode: string;
+  distribution: InsightRunSummaryApiDistributionItem[];
+  error: string;
+  error_code: string;
+  scope: InsightRunSummaryApiScope;
 }
 
-export interface RunTracesV3ResponseApi {
-  project_id: string;
-  traces: RunTraceApi[];
+export type InsightConfigItemApiAttributesItem = { [key: string]: unknown };
+
+export type InsightConfigItemApiScope = { [key: string]: unknown };
+
+export type InsightConfigItemApiTaxonomy = { [key: string]: unknown };
+
+export interface InsightConfigItemApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  unit: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  question: string;
+  agent_description: string;
+  instructions: string;
+  attributes: InsightConfigItemApiAttributesItem[];
+  sample_size: number;
+  scope: InsightConfigItemApiScope;
+  has_taxonomy: boolean;
+  taxonomy: InsightConfigItemApiTaxonomy;
+  created_at: string;
+  latest_run: InsightRunSummaryApi;
+  runs?: InsightRunSummaryApi[];
+}
+
+export interface InsightConfigListResultApi {
+  configs: InsightConfigItemApi[];
+}
+
+export interface InsightConfigListResponseApi {
+  status?: boolean;
+  result: InsightConfigListResultApi;
 }
 
 export type ApiErrorResponseApiType =
@@ -44494,6 +44542,261 @@ export interface ApiErrorResponseApi {
   error?: string;
   attr?: string;
   details?: ApiErrorResponseApiDetails;
+}
+
+export type RunInsightConfigApiLens =
+  (typeof RunInsightConfigApiLens)[keyof typeof RunInsightConfigApiLens];
+
+export const RunInsightConfigApiLens = {
+  usage: "usage",
+  failures: "failures",
+  experience: "experience",
+  personas: "personas",
+  custom: "custom",
+} as const;
+
+export type InsightAttributeApiType =
+  (typeof InsightAttributeApiType)[keyof typeof InsightAttributeApiType];
+
+export const InsightAttributeApiType = {
+  boolean: "boolean",
+  number: "number",
+  string: "string",
+} as const;
+
+export interface InsightAttributeApi {
+  /**
+   * @minLength 1
+   * @maxLength 60
+   */
+  key: string;
+  type: InsightAttributeApiType;
+  /** @maxLength 300 */
+  description?: string;
+  filter_by?: boolean;
+}
+
+export interface RunInsightConfigApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  lens: RunInsightConfigApiLens;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  /** @maxLength 500 */
+  agent_description?: string;
+  /** @maxLength 1000 */
+  instructions?: string;
+  attributes?: InsightAttributeApi[];
+}
+
+export interface InsightConfigResponseApi {
+  status?: boolean;
+  result: InsightConfigItemApi;
+}
+
+export interface RunInsightEstimateResultApi {
+  calls: number;
+  max_calls: number;
+  credits_estimate: number;
+  credit_limited: boolean;
+  credits_left: number;
+  /** @minLength 1 */
+  credit_message: string;
+}
+
+export interface RunInsightEstimateResponseApi {
+  status?: boolean;
+  result: RunInsightEstimateResultApi;
+}
+
+export interface RunInsightPreviewApi {
+  config: RunInsightConfigApi;
+  /**
+   * @minItems 1
+   * @maxItems 3
+   */
+  call_ids?: string[];
+}
+
+export type InsightPreviewResultApiUnitsItem = { [key: string]: unknown };
+
+export interface InsightPreviewResultApi {
+  units: InsightPreviewResultApiUnitsItem[];
+}
+
+export interface InsightPreviewResponseApi {
+  status?: boolean;
+  result: InsightPreviewResultApi;
+}
+
+export interface RunInsightLaunchApi {
+  config_id?: string;
+  config?: RunInsightConfigApi;
+  reset_taxonomy?: boolean;
+}
+
+export interface InsightRunCreatedResultApi {
+  run_id: string;
+  config_id: string;
+}
+
+export interface InsightRunCreatedResponseApi {
+  status?: boolean;
+  result: InsightRunCreatedResultApi;
+}
+
+export type RunInsightRunDetailApiProgress = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiScope = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiSettings = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiResult = { [key: string]: unknown };
+
+export type RunInsightRunDetailApiModelsUsed = { [key: string]: unknown };
+
+export interface RunInsightRunDetailApi {
+  id: string;
+  config_id: string;
+  project_id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  stage: string;
+  progress: RunInsightRunDetailApiProgress;
+  /** @minLength 1 */
+  unit: string;
+  scope: RunInsightRunDetailApiScope;
+  settings: RunInsightRunDetailApiSettings;
+  population_size: number;
+  sample_size: number;
+  analysed_count: number;
+  excluded_count: number;
+  failed_count: number;
+  skipped_count: number;
+  /** @minLength 1 */
+  taxonomy_mode: string;
+  result: RunInsightRunDetailApiResult;
+  models_used: RunInsightRunDetailApiModelsUsed;
+  cost_usd: number;
+  error: string;
+  error_code: string;
+  created_at: string;
+  started_at: string;
+  finished_at: string;
+  previous_run_id: string;
+  next_run_id: string;
+  unread_count: number;
+}
+
+export interface RunInsightRunResponseApi {
+  status?: boolean;
+  result: RunInsightRunDetailApi;
+}
+
+export type InsightAskMessageApiRole =
+  (typeof InsightAskMessageApiRole)[keyof typeof InsightAskMessageApiRole];
+
+export const InsightAskMessageApiRole = {
+  user: "user",
+  assistant: "assistant",
+} as const;
+
+export interface InsightAskMessageApi {
+  role: InsightAskMessageApiRole;
+  /** @maxLength 4000 */
+  content: string;
+}
+
+export interface InsightAskApi {
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  history?: InsightAskMessageApi[];
+}
+
+export interface InsightAskEvidenceApi {
+  /** @minLength 1 */
+  unit_id: string;
+  quote: string;
+  evidence_id?: string;
+}
+
+export interface InsightAskParagraphApi {
+  /** @minLength 1 */
+  text: string;
+  unit_ids: string[];
+  category_ids: string[];
+  evidence: InsightAskEvidenceApi[];
+}
+
+export type InsightAskResultApiVerification = { [key: string]: unknown };
+
+export interface InsightAskResultApi {
+  answer: InsightAskParagraphApi[];
+  follow_ups: string[];
+  dropped: number;
+  unverified_answer?: InsightAskParagraphApi[];
+  verification?: InsightAskResultApiVerification;
+}
+
+export interface InsightAskResponseApi {
+  status?: boolean;
+  result: InsightAskResultApi;
+}
+
+export type InsightUnitItemApiFacets = { [key: string]: unknown };
+
+export type InsightUnitItemApiMetrics = { [key: string]: unknown };
+
+export interface InsightUnitItemApi {
+  /** @minLength 1 */
+  unit_id: string;
+  label: string;
+  user_id: string;
+  session_id: string;
+  time: string;
+  excerpt: string;
+  summary: string;
+  lens_answer: string;
+  facets: InsightUnitItemApiFacets;
+  metrics: InsightUnitItemApiMetrics;
+  category_id: string;
+  sub_category_id: string;
+  content?: string;
+}
+
+export interface InsightUnitsResultApi {
+  units: InsightUnitItemApi[];
+  total: number;
+}
+
+export interface InsightUnitsResponseApi {
+  status?: boolean;
+  result: InsightUnitsResultApi;
+}
+
+export interface RunTraceApi {
+  /** @minLength 1 */
+  trace_id: string;
+  name: string;
+  start_time: string;
+  status: string;
+  latency_ms: number;
+  call_execution_id: string;
+}
+
+export interface RunTracesV3ResponseApi {
+  project_id: string;
+  traces: RunTraceApi[];
 }
 
 export type RouteTrialApiRoute =
@@ -50328,74 +50631,6 @@ export interface TriggerAnalysisApi {
   widgets: WidgetAnalysisApi[];
 }
 
-export type InsightRunSummaryApiDistributionItem = { [key: string]: unknown };
-
-export type InsightRunSummaryApiScope = { [key: string]: unknown };
-
-export interface InsightRunSummaryApi {
-  id: string;
-  /** @minLength 1 */
-  status: string;
-  /** @minLength 1 */
-  stage: string;
-  created_at: string;
-  finished_at: string;
-  population_size: number;
-  sample_size: number;
-  analysed_count: number;
-  excluded_count: number;
-  failed_count: number;
-  skipped_count: number;
-  /** @minLength 1 */
-  taxonomy_mode: string;
-  distribution: InsightRunSummaryApiDistributionItem[];
-  error: string;
-  error_code: string;
-  scope: InsightRunSummaryApiScope;
-}
-
-export type InsightConfigItemApiAttributesItem = { [key: string]: unknown };
-
-export type InsightConfigItemApiScope = { [key: string]: unknown };
-
-export type InsightConfigItemApiTaxonomy = { [key: string]: unknown };
-
-export interface InsightConfigItemApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  unit: string;
-  /** @minLength 1 */
-  lens: string;
-  /** @minLength 1 */
-  question: string;
-  agent_description: string;
-  instructions: string;
-  attributes: InsightConfigItemApiAttributesItem[];
-  sample_size: number;
-  scope: InsightConfigItemApiScope;
-  has_taxonomy: boolean;
-  taxonomy: InsightConfigItemApiTaxonomy;
-  created_at: string;
-  latest_run: InsightRunSummaryApi;
-  runs?: InsightRunSummaryApi[];
-}
-
-export interface InsightConfigListResultApi {
-  configs: InsightConfigItemApi[];
-}
-
-export interface InsightConfigListResponseApi {
-  status?: boolean;
-  result: InsightConfigListResultApi;
-}
-
-export interface InsightConfigResponseApi {
-  status?: boolean;
-  result: InsightConfigItemApi;
-}
-
 export type InsightConfigPatchApiLens =
   (typeof InsightConfigPatchApiLens)[keyof typeof InsightConfigPatchApiLens];
 
@@ -50406,27 +50641,6 @@ export const InsightConfigPatchApiLens = {
   personas: "personas",
   custom: "custom",
 } as const;
-
-export type InsightAttributeApiType =
-  (typeof InsightAttributeApiType)[keyof typeof InsightAttributeApiType];
-
-export const InsightAttributeApiType = {
-  boolean: "boolean",
-  number: "number",
-  string: "string",
-} as const;
-
-export interface InsightAttributeApi {
-  /**
-   * @minLength 1
-   * @maxLength 60
-   */
-  key: string;
-  type: InsightAttributeApiType;
-  /** @maxLength 300 */
-  description?: string;
-  filter_by?: boolean;
-}
 
 export type InsightScopeApiFiltersItem = { [key: string]: unknown };
 
@@ -50631,17 +50845,6 @@ export interface InsightPreviewApi {
   unit_ids: string[];
 }
 
-export type InsightPreviewResultApiUnitsItem = { [key: string]: unknown };
-
-export interface InsightPreviewResultApi {
-  units: InsightPreviewResultApiUnitsItem[];
-}
-
-export interface InsightPreviewResponseApi {
-  status?: boolean;
-  result: InsightPreviewResultApi;
-}
-
 export interface InsightPopulationItemApi {
   /**
    * @minLength 1
@@ -50666,16 +50869,6 @@ export interface InsightRunCreateApi {
    */
   sample_size?: number;
   reset_taxonomy?: boolean;
-}
-
-export interface InsightRunCreatedResultApi {
-  run_id: string;
-  config_id: string;
-}
-
-export interface InsightRunCreatedResponseApi {
-  status?: boolean;
-  result: InsightRunCreatedResultApi;
 }
 
 export type InsightRunDetailApiProgress = { [key: string]: unknown };
@@ -50726,59 +50919,6 @@ export interface InsightRunResponseApi {
   result: InsightRunDetailApi;
 }
 
-export type InsightAskMessageApiRole =
-  (typeof InsightAskMessageApiRole)[keyof typeof InsightAskMessageApiRole];
-
-export const InsightAskMessageApiRole = {
-  user: "user",
-  assistant: "assistant",
-} as const;
-
-export interface InsightAskMessageApi {
-  role: InsightAskMessageApiRole;
-  /** @maxLength 4000 */
-  content: string;
-}
-
-export interface InsightAskApi {
-  /**
-   * @minLength 1
-   * @maxLength 500
-   */
-  question: string;
-  history?: InsightAskMessageApi[];
-}
-
-export interface InsightAskEvidenceApi {
-  /** @minLength 1 */
-  unit_id: string;
-  quote: string;
-  evidence_id?: string;
-}
-
-export interface InsightAskParagraphApi {
-  /** @minLength 1 */
-  text: string;
-  unit_ids: string[];
-  category_ids: string[];
-  evidence: InsightAskEvidenceApi[];
-}
-
-export type InsightAskResultApiVerification = { [key: string]: unknown };
-
-export interface InsightAskResultApi {
-  answer: InsightAskParagraphApi[];
-  follow_ups: string[];
-  dropped: number;
-  unverified_answer?: InsightAskParagraphApi[];
-  verification?: InsightAskResultApiVerification;
-}
-
-export interface InsightAskResponseApi {
-  status?: boolean;
-  result: InsightAskResultApi;
-}
-
 export interface InsightRunStopResultApi {
   id: string;
   /** @minLength 1 */
@@ -50790,37 +50930,6 @@ export interface InsightRunStopResultApi {
 export interface InsightRunStopResponseApi {
   status?: boolean;
   result: InsightRunStopResultApi;
-}
-
-export type InsightUnitItemApiFacets = { [key: string]: unknown };
-
-export type InsightUnitItemApiMetrics = { [key: string]: unknown };
-
-export interface InsightUnitItemApi {
-  /** @minLength 1 */
-  unit_id: string;
-  label: string;
-  user_id: string;
-  session_id: string;
-  time: string;
-  excerpt: string;
-  summary: string;
-  lens_answer: string;
-  facets: InsightUnitItemApiFacets;
-  metrics: InsightUnitItemApiMetrics;
-  category_id: string;
-  sub_category_id: string;
-  content?: string;
-}
-
-export interface InsightUnitsResultApi {
-  units: InsightUnitItemApi[];
-  total: number;
-}
-
-export interface InsightUnitsResponseApi {
-  status?: boolean;
-  result: InsightUnitsResultApi;
 }
 
 export type InstantEvalControlRequestApiAction =
@@ -63089,6 +63198,32 @@ export const SimulateV3TestExecutionCallsGroupBy = {
   task: "task",
   status: "status",
 } as const;
+
+export type SimulateV3TestExecutionsInsightsRunsUnitsListParams = {
+  /**
+   * @maxLength 64
+   */
+  category_id?: string;
+  /**
+   * @maxLength 64
+   */
+  sub_category_id?: string;
+  /**
+   * @maxLength 4000
+   */
+  unit_ids?: string;
+  /**
+   * @minimum 0
+   * @maximum 1000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  include_content?: boolean;
+};
 
 export type SimulateV3TestExecutionTracesParams = {
   call_execution_id: string;

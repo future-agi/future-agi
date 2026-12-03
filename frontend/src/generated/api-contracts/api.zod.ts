@@ -104692,6 +104692,799 @@ export const SimulateV3TestExecutionExportBody = zod.object({
 });
 
 /**
+ * The run's saved reports, newest first, with their latest report.
+ */
+export const SimulateV3TestExecutionsInsightsConfigsListParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsConfigsListResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsConfigsListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(simulateV3TestExecutionsInsightsConfigsListResponseStatusDefault),
+  result: zod.object({
+    configs: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        unit: zod.string().min(1),
+        lens: zod.string().min(1),
+        question: zod.string().min(1),
+        agent_description: zod.string(),
+        instructions: zod.string(),
+        attributes: zod.array(zod.object({}).passthrough()),
+        sample_size: zod.number(),
+        scope: zod.object({}).passthrough(),
+        has_taxonomy: zod.boolean(),
+        taxonomy: zod.object({}).passthrough(),
+        created_at: zod.string().datetime({ offset: true }),
+        latest_run: zod.object({
+          id: zod.string().uuid(),
+          status: zod.string().min(1),
+          stage: zod.string().min(1),
+          created_at: zod.string().datetime({ offset: true }),
+          finished_at: zod.string().datetime({ offset: true }),
+          population_size: zod.number(),
+          sample_size: zod.number(),
+          analysed_count: zod.number(),
+          excluded_count: zod.number(),
+          failed_count: zod.number(),
+          skipped_count: zod.number(),
+          taxonomy_mode: zod.string().min(1),
+          distribution: zod.array(zod.object({}).passthrough()),
+          error: zod.string(),
+          error_code: zod.string(),
+          scope: zod.object({}).passthrough(),
+        }),
+        runs: zod
+          .array(
+            zod.object({
+              id: zod.string().uuid(),
+              status: zod.string().min(1),
+              stage: zod.string().min(1),
+              created_at: zod.string().datetime({ offset: true }),
+              finished_at: zod.string().datetime({ offset: true }),
+              population_size: zod.number(),
+              sample_size: zod.number(),
+              analysed_count: zod.number(),
+              excluded_count: zod.number(),
+              failed_count: zod.number(),
+              skipped_count: zod.number(),
+              taxonomy_mode: zod.string().min(1),
+              distribution: zod.array(zod.object({}).passthrough()),
+              error: zod.string(),
+              error_code: zod.string(),
+              scope: zod.object({}).passthrough(),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Save a report's setup over this run's calls, without running it.
+ */
+export const SimulateV3TestExecutionsInsightsConfigsCreateParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyNameMax = 255;
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyQuestionMax = 500;
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyAgentDescriptionMax = 500;
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyInstructionsMax = 1000;
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyAttributesItemKeyMax = 60;
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyAttributesItemDescriptionMax = 300;
+
+export const simulateV3TestExecutionsInsightsConfigsCreateBodyAttributesItemFilterByDefault =
+  false;
+
+export const SimulateV3TestExecutionsInsightsConfigsCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(simulateV3TestExecutionsInsightsConfigsCreateBodyNameMax),
+  lens: zod.enum(["usage", "failures", "experience", "personas", "custom"]),
+  question: zod
+    .string()
+    .min(1)
+    .max(simulateV3TestExecutionsInsightsConfigsCreateBodyQuestionMax),
+  agent_description: zod
+    .string()
+    .max(simulateV3TestExecutionsInsightsConfigsCreateBodyAgentDescriptionMax)
+    .optional(),
+  instructions: zod
+    .string()
+    .max(simulateV3TestExecutionsInsightsConfigsCreateBodyInstructionsMax)
+    .optional(),
+  attributes: zod
+    .array(
+      zod.object({
+        key: zod
+          .string()
+          .min(1)
+          .max(
+            simulateV3TestExecutionsInsightsConfigsCreateBodyAttributesItemKeyMax,
+          ),
+        type: zod.enum(["boolean", "number", "string"]),
+        description: zod
+          .string()
+          .max(
+            simulateV3TestExecutionsInsightsConfigsCreateBodyAttributesItemDescriptionMax,
+          )
+          .optional(),
+        filter_by: zod
+          .boolean()
+          .default(
+            simulateV3TestExecutionsInsightsConfigsCreateBodyAttributesItemFilterByDefault,
+          ),
+      }),
+    )
+    .optional(),
+});
+
+export const simulateV3TestExecutionsInsightsConfigsCreateResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
+  {
+    status: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsConfigsCreateResponseStatusDefault,
+      ),
+    result: zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+      unit: zod.string().min(1),
+      lens: zod.string().min(1),
+      question: zod.string().min(1),
+      agent_description: zod.string(),
+      instructions: zod.string(),
+      attributes: zod.array(zod.object({}).passthrough()),
+      sample_size: zod.number(),
+      scope: zod.object({}).passthrough(),
+      has_taxonomy: zod.boolean(),
+      taxonomy: zod.object({}).passthrough(),
+      created_at: zod.string().datetime({ offset: true }),
+      latest_run: zod.object({
+        id: zod.string().uuid(),
+        status: zod.string().min(1),
+        stage: zod.string().min(1),
+        created_at: zod.string().datetime({ offset: true }),
+        finished_at: zod.string().datetime({ offset: true }),
+        population_size: zod.number(),
+        sample_size: zod.number(),
+        analysed_count: zod.number(),
+        excluded_count: zod.number(),
+        failed_count: zod.number(),
+        skipped_count: zod.number(),
+        taxonomy_mode: zod.string().min(1),
+        distribution: zod.array(zod.object({}).passthrough()),
+        error: zod.string(),
+        error_code: zod.string(),
+        scope: zod.object({}).passthrough(),
+      }),
+      runs: zod
+        .array(
+          zod.object({
+            id: zod.string().uuid(),
+            status: zod.string().min(1),
+            stage: zod.string().min(1),
+            created_at: zod.string().datetime({ offset: true }),
+            finished_at: zod.string().datetime({ offset: true }),
+            population_size: zod.number(),
+            sample_size: zod.number(),
+            analysed_count: zod.number(),
+            excluded_count: zod.number(),
+            failed_count: zod.number(),
+            skipped_count: zod.number(),
+            taxonomy_mode: zod.string().min(1),
+            distribution: zod.array(zod.object({}).passthrough()),
+            error: zod.string(),
+            error_code: zod.string(),
+            scope: zod.object({}).passthrough(),
+          }),
+        )
+        .optional(),
+    }),
+  },
+);
+
+export const SimulateV3TestExecutionsInsightsConfigsReadParams = zod.object({
+  test_execution_id: zod.string(),
+  config_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+    unit: zod.string().min(1),
+    lens: zod.string().min(1),
+    question: zod.string().min(1),
+    agent_description: zod.string(),
+    instructions: zod.string(),
+    attributes: zod.array(zod.object({}).passthrough()),
+    sample_size: zod.number(),
+    scope: zod.object({}).passthrough(),
+    has_taxonomy: zod.boolean(),
+    taxonomy: zod.object({}).passthrough(),
+    created_at: zod.string().datetime({ offset: true }),
+    latest_run: zod.object({
+      id: zod.string().uuid(),
+      status: zod.string().min(1),
+      stage: zod.string().min(1),
+      created_at: zod.string().datetime({ offset: true }),
+      finished_at: zod.string().datetime({ offset: true }),
+      population_size: zod.number(),
+      sample_size: zod.number(),
+      analysed_count: zod.number(),
+      excluded_count: zod.number(),
+      failed_count: zod.number(),
+      skipped_count: zod.number(),
+      taxonomy_mode: zod.string().min(1),
+      distribution: zod.array(zod.object({}).passthrough()),
+      error: zod.string(),
+      error_code: zod.string(),
+      scope: zod.object({}).passthrough(),
+    }),
+    runs: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid(),
+          status: zod.string().min(1),
+          stage: zod.string().min(1),
+          created_at: zod.string().datetime({ offset: true }),
+          finished_at: zod.string().datetime({ offset: true }),
+          population_size: zod.number(),
+          sample_size: zod.number(),
+          analysed_count: zod.number(),
+          excluded_count: zod.number(),
+          failed_count: zod.number(),
+          skipped_count: zod.number(),
+          taxonomy_mode: zod.string().min(1),
+          distribution: zod.array(zod.object({}).passthrough()),
+          error: zod.string(),
+          error_code: zod.string(),
+          scope: zod.object({}).passthrough(),
+        }),
+      )
+      .optional(),
+  }),
+});
+
+/**
+ * Delete a saved report and hide its runs.
+ */
+export const SimulateV3TestExecutionsInsightsConfigsDeleteParams = zod.object({
+  test_execution_id: zod.string(),
+  config_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsConfigsDeleteResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
+  {
+    status: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsConfigsDeleteResponseStatusDefault,
+      ),
+    result: zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+      unit: zod.string().min(1),
+      lens: zod.string().min(1),
+      question: zod.string().min(1),
+      agent_description: zod.string(),
+      instructions: zod.string(),
+      attributes: zod.array(zod.object({}).passthrough()),
+      sample_size: zod.number(),
+      scope: zod.object({}).passthrough(),
+      has_taxonomy: zod.boolean(),
+      taxonomy: zod.object({}).passthrough(),
+      created_at: zod.string().datetime({ offset: true }),
+      latest_run: zod.object({
+        id: zod.string().uuid(),
+        status: zod.string().min(1),
+        stage: zod.string().min(1),
+        created_at: zod.string().datetime({ offset: true }),
+        finished_at: zod.string().datetime({ offset: true }),
+        population_size: zod.number(),
+        sample_size: zod.number(),
+        analysed_count: zod.number(),
+        excluded_count: zod.number(),
+        failed_count: zod.number(),
+        skipped_count: zod.number(),
+        taxonomy_mode: zod.string().min(1),
+        distribution: zod.array(zod.object({}).passthrough()),
+        error: zod.string(),
+        error_code: zod.string(),
+        scope: zod.object({}).passthrough(),
+      }),
+      runs: zod
+        .array(
+          zod.object({
+            id: zod.string().uuid(),
+            status: zod.string().min(1),
+            stage: zod.string().min(1),
+            created_at: zod.string().datetime({ offset: true }),
+            finished_at: zod.string().datetime({ offset: true }),
+            population_size: zod.number(),
+            sample_size: zod.number(),
+            analysed_count: zod.number(),
+            excluded_count: zod.number(),
+            failed_count: zod.number(),
+            skipped_count: zod.number(),
+            taxonomy_mode: zod.string().min(1),
+            distribution: zod.array(zod.object({}).passthrough()),
+            error: zod.string(),
+            error_code: zod.string(),
+            scope: zod.object({}).passthrough(),
+          }),
+        )
+        .optional(),
+    }),
+  },
+);
+
+/**
+ * How many calls a report reads (all of them) and what it costs, for
+the engine a launch would use.
+ */
+export const SimulateV3TestExecutionsInsightsEstimateCreateParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const SimulateV3TestExecutionsInsightsEstimateCreateBody = zod.object(
+  {},
+);
+
+export const simulateV3TestExecutionsInsightsEstimateCreateResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsEstimateCreateResponse =
+  zod.object({
+    status: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsEstimateCreateResponseStatusDefault,
+      ),
+    result: zod.object({
+      calls: zod.number(),
+      max_calls: zod.number(),
+      credits_estimate: zod.number(),
+      credit_limited: zod.boolean(),
+      credits_left: zod.number(),
+      credit_message: zod.string().min(1),
+    }),
+  });
+
+/**
+ * What a report reads from up to three of the run's calls, on the
+built-in engine whether or not an agent is configured.
+ */
+export const SimulateV3TestExecutionsInsightsPreviewCreateParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigNameMax = 255;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigQuestionMax = 500;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAgentDescriptionMax = 500;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigInstructionsMax = 1000;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAttributesItemKeyMax = 60;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAttributesItemDescriptionMax = 300;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAttributesItemFilterByDefault =
+  false;
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyCallIdsItemMax = 64;
+
+export const simulateV3TestExecutionsInsightsPreviewCreateBodyCallIdsMax = 3;
+
+export const SimulateV3TestExecutionsInsightsPreviewCreateBody = zod.object({
+  config: zod.object({
+    name: zod
+      .string()
+      .min(1)
+      .max(simulateV3TestExecutionsInsightsPreviewCreateBodyConfigNameMax),
+    lens: zod.enum(["usage", "failures", "experience", "personas", "custom"]),
+    question: zod
+      .string()
+      .min(1)
+      .max(simulateV3TestExecutionsInsightsPreviewCreateBodyConfigQuestionMax),
+    agent_description: zod
+      .string()
+      .max(
+        simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAgentDescriptionMax,
+      )
+      .optional(),
+    instructions: zod
+      .string()
+      .max(
+        simulateV3TestExecutionsInsightsPreviewCreateBodyConfigInstructionsMax,
+      )
+      .optional(),
+    attributes: zod
+      .array(
+        zod.object({
+          key: zod
+            .string()
+            .min(1)
+            .max(
+              simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAttributesItemKeyMax,
+            ),
+          type: zod.enum(["boolean", "number", "string"]),
+          description: zod
+            .string()
+            .max(
+              simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAttributesItemDescriptionMax,
+            )
+            .optional(),
+          filter_by: zod
+            .boolean()
+            .default(
+              simulateV3TestExecutionsInsightsPreviewCreateBodyConfigAttributesItemFilterByDefault,
+            ),
+        }),
+      )
+      .optional(),
+  }),
+  call_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionsInsightsPreviewCreateBodyCallIdsItemMax),
+    )
+    .min(1)
+    .max(simulateV3TestExecutionsInsightsPreviewCreateBodyCallIdsMax)
+    .optional(),
+});
+
+export const simulateV3TestExecutionsInsightsPreviewCreateResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsPreviewCreateResponse = zod.object(
+  {
+    status: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsPreviewCreateResponseStatusDefault,
+      ),
+    result: zod.object({
+      units: zod.array(zod.object({}).passthrough()),
+    }),
+  },
+);
+
+/**
+ * Start a report over every finished call of the run.
+ */
+export const SimulateV3TestExecutionsInsightsRunsCreateParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigNameMax = 255;
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigQuestionMax = 500;
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigAgentDescriptionMax = 500;
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigInstructionsMax = 1000;
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigAttributesItemKeyMax = 60;
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigAttributesItemDescriptionMax = 300;
+
+export const simulateV3TestExecutionsInsightsRunsCreateBodyConfigAttributesItemFilterByDefault =
+  false;
+export const simulateV3TestExecutionsInsightsRunsCreateBodyResetTaxonomyDefault =
+  false;
+
+export const SimulateV3TestExecutionsInsightsRunsCreateBody = zod.object({
+  config_id: zod.string().uuid().optional(),
+  config: zod
+    .object({
+      name: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionsInsightsRunsCreateBodyConfigNameMax),
+      lens: zod.enum(["usage", "failures", "experience", "personas", "custom"]),
+      question: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionsInsightsRunsCreateBodyConfigQuestionMax),
+      agent_description: zod
+        .string()
+        .max(
+          simulateV3TestExecutionsInsightsRunsCreateBodyConfigAgentDescriptionMax,
+        )
+        .optional(),
+      instructions: zod
+        .string()
+        .max(
+          simulateV3TestExecutionsInsightsRunsCreateBodyConfigInstructionsMax,
+        )
+        .optional(),
+      attributes: zod
+        .array(
+          zod.object({
+            key: zod
+              .string()
+              .min(1)
+              .max(
+                simulateV3TestExecutionsInsightsRunsCreateBodyConfigAttributesItemKeyMax,
+              ),
+            type: zod.enum(["boolean", "number", "string"]),
+            description: zod
+              .string()
+              .max(
+                simulateV3TestExecutionsInsightsRunsCreateBodyConfigAttributesItemDescriptionMax,
+              )
+              .optional(),
+            filter_by: zod
+              .boolean()
+              .default(
+                simulateV3TestExecutionsInsightsRunsCreateBodyConfigAttributesItemFilterByDefault,
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  reset_taxonomy: zod
+    .boolean()
+    .default(
+      simulateV3TestExecutionsInsightsRunsCreateBodyResetTaxonomyDefault,
+    ),
+});
+
+export const simulateV3TestExecutionsInsightsRunsCreateResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsRunsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(simulateV3TestExecutionsInsightsRunsCreateResponseStatusDefault),
+  result: zod.object({
+    run_id: zod.string().uuid(),
+    config_id: zod.string().uuid(),
+  }),
+});
+
+/**
+ * A report's progress while it works, and its findings once done.
+ */
+export const SimulateV3TestExecutionsInsightsRunsReadParams = zod.object({
+  test_execution_id: zod.string(),
+  run_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsRunsReadResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsRunsReadResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(simulateV3TestExecutionsInsightsRunsReadResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    config_id: zod.string().uuid(),
+    project_id: zod.string().uuid(),
+    status: zod.string().min(1),
+    stage: zod.string().min(1),
+    progress: zod.object({}).passthrough(),
+    unit: zod.string().min(1),
+    scope: zod.object({}).passthrough(),
+    settings: zod.object({}).passthrough(),
+    population_size: zod.number(),
+    sample_size: zod.number(),
+    analysed_count: zod.number(),
+    excluded_count: zod.number(),
+    failed_count: zod.number(),
+    skipped_count: zod.number(),
+    taxonomy_mode: zod.string().min(1),
+    result: zod.object({}).passthrough(),
+    models_used: zod.object({}).passthrough(),
+    cost_usd: zod.number(),
+    error: zod.string(),
+    error_code: zod.string(),
+    created_at: zod.string().datetime({ offset: true }),
+    started_at: zod.string().datetime({ offset: true }),
+    finished_at: zod.string().datetime({ offset: true }),
+    previous_run_id: zod.string().uuid(),
+    next_run_id: zod.string().uuid(),
+    unread_count: zod.number(),
+  }),
+});
+
+/**
+ * A question about a finished report: the same sequence as Observe's.
+ */
+export const SimulateV3TestExecutionsInsightsRunsAskCreateParams = zod.object({
+  test_execution_id: zod.string(),
+  run_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsRunsAskCreateBodyQuestionMax = 500;
+
+export const simulateV3TestExecutionsInsightsRunsAskCreateBodyHistoryItemContentMax = 4000;
+
+export const SimulateV3TestExecutionsInsightsRunsAskCreateBody = zod.object({
+  question: zod
+    .string()
+    .min(1)
+    .max(simulateV3TestExecutionsInsightsRunsAskCreateBodyQuestionMax),
+  history: zod
+    .array(
+      zod.object({
+        role: zod.enum(["user", "assistant"]),
+        content: zod
+          .string()
+          .max(
+            simulateV3TestExecutionsInsightsRunsAskCreateBodyHistoryItemContentMax,
+          ),
+      }),
+    )
+    .optional(),
+});
+
+export const simulateV3TestExecutionsInsightsRunsAskCreateResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsRunsAskCreateResponse = zod.object(
+  {
+    status: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsRunsAskCreateResponseStatusDefault,
+      ),
+    result: zod.object({
+      answer: zod.array(
+        zod.object({
+          text: zod.string().min(1),
+          unit_ids: zod.array(zod.string().min(1)),
+          category_ids: zod.array(zod.string().min(1)),
+          evidence: zod.array(
+            zod.object({
+              unit_id: zod.string().min(1),
+              quote: zod.string(),
+              evidence_id: zod.string().optional(),
+            }),
+          ),
+        }),
+      ),
+      follow_ups: zod.array(zod.string().min(1)),
+      dropped: zod.number(),
+      unverified_answer: zod
+        .array(
+          zod.object({
+            text: zod.string().min(1),
+            unit_ids: zod.array(zod.string().min(1)),
+            category_ids: zod.array(zod.string().min(1)),
+            evidence: zod.array(
+              zod.object({
+                unit_id: zod.string().min(1),
+                quote: zod.string(),
+                evidence_id: zod.string().optional(),
+              }),
+            ),
+          }),
+        )
+        .optional(),
+      verification: zod.object({}).passthrough().optional(),
+    }),
+  },
+);
+
+export const SimulateV3TestExecutionsInsightsRunsUnitsListParams = zod.object({
+  test_execution_id: zod.string(),
+  run_id: zod.string(),
+});
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryCategoryIdMax = 64;
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListQuerySubCategoryIdMax = 64;
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryUnitIdsMax = 4000;
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryOffsetDefault = 0;
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryOffsetMin = 0;
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryOffsetMax = 1000;
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryLimitDefault = 50;
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryLimitMax = 200;
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListQueryIncludeContentDefault =
+  false;
+
+export const SimulateV3TestExecutionsInsightsRunsUnitsListQueryParams =
+  zod.object({
+    category_id: zod
+      .string()
+      .max(simulateV3TestExecutionsInsightsRunsUnitsListQueryCategoryIdMax)
+      .optional(),
+    sub_category_id: zod
+      .string()
+      .max(simulateV3TestExecutionsInsightsRunsUnitsListQuerySubCategoryIdMax)
+      .optional(),
+    unit_ids: zod
+      .string()
+      .max(simulateV3TestExecutionsInsightsRunsUnitsListQueryUnitIdsMax)
+      .optional(),
+    offset: zod
+      .number()
+      .min(simulateV3TestExecutionsInsightsRunsUnitsListQueryOffsetMin)
+      .max(simulateV3TestExecutionsInsightsRunsUnitsListQueryOffsetMax)
+      .default(simulateV3TestExecutionsInsightsRunsUnitsListQueryOffsetDefault),
+    limit: zod
+      .number()
+      .min(1)
+      .max(simulateV3TestExecutionsInsightsRunsUnitsListQueryLimitMax)
+      .default(simulateV3TestExecutionsInsightsRunsUnitsListQueryLimitDefault),
+    include_content: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsRunsUnitsListQueryIncludeContentDefault,
+      ),
+  });
+
+export const simulateV3TestExecutionsInsightsRunsUnitsListResponseStatusDefault =
+  true;
+
+export const SimulateV3TestExecutionsInsightsRunsUnitsListResponse = zod.object(
+  {
+    status: zod
+      .boolean()
+      .default(
+        simulateV3TestExecutionsInsightsRunsUnitsListResponseStatusDefault,
+      ),
+    result: zod.object({
+      units: zod.array(
+        zod.object({
+          unit_id: zod.string().min(1),
+          label: zod.string(),
+          user_id: zod.string(),
+          session_id: zod.string(),
+          time: zod.string().datetime({ offset: true }),
+          excerpt: zod.string(),
+          summary: zod.string(),
+          lens_answer: zod.string(),
+          facets: zod.object({}).passthrough(),
+          metrics: zod.object({}).passthrough(),
+          category_id: zod.string(),
+          sub_category_id: zod.string(),
+          content: zod.string().optional(),
+        }),
+      ),
+      total: zod.number(),
+    }),
+  },
+);
+
+/**
  * The reliability block alone, for the run header.
  */
 export const SimulateV3TestExecutionReliabilityParams = zod.object({
