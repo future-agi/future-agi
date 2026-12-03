@@ -37950,6 +37950,7 @@ export interface HarnessSourceScenarioGenerationApi {
   suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
   /** @minLength 1 */
   error: string;
+  failed_before_generation?: boolean;
 }
 
 export interface HarnessSourceReviewReadApi {
@@ -44721,7 +44722,7 @@ export const FetchGraphResponseApiResultMetricStatistic = {
 
 export type FetchGraphResponseApiResultDataItem = {
   timestamp: string;
-  value: number;
+  value: number | null;
   primary_traffic?: number;
   [key: string]: unknown;
 };
