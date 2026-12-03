@@ -59,7 +59,12 @@ class SearchTool(BaseTool):
         for entity_type in types:
             handler = getattr(self, f"_search_{entity_type}", None)
             if handler:
-                items = handler(params.query, params.limit)
+                if entity_type == "experiments":
+                    items = self._search_experiments(
+                        params.query, params.limit, context
+                    )
+                else:
+                    items = handler(params.query, params.limit)
                 if items:
                     results[entity_type] = items
                     total_found += len(items)
@@ -173,12 +178,35 @@ class SearchTool(BaseTool):
             for a in qs
         ]
 
-    def _search_experiments(self, query: str, limit: int) -> list[dict]:
+    def _search_experiments(
+        self, query: str, limit: int, context: ToolContext
+    ) -> list[dict]:
+        from django.db.models import Q
+
         from model_hub.models.experiments import ExperimentsTable
 
-        qs = ExperimentsTable.objects.filter(name__icontains=query).order_by(
-            "-created_at"
-        )[:limit]
+        # Experiments have no organization or workspace of their own; they
+        # are scoped through their dataset. Without an organization there is
+        # nothing to search.
+        organization = getattr(context, "organization", None)
+        if organization is None:
+            return []
+        qs = ExperimentsTable.objects.filter(
+            name__icontains=query,
+            dataset__organization=organization,
+            dataset__deleted=False,
+        )
+        workspace = getattr(context, "workspace", None)
+        if workspace is not None:
+            workspace_scope = Q(dataset__workspace=workspace)
+            if getattr(workspace, "is_default", False):
+                workspace_scope |= Q(dataset__workspace__isnull=True)
+                workspace_scope |= Q(
+                    dataset__workspace__is_default=True,
+                    dataset__workspace__organization_id=workspace.organization_id,
+                )
+            qs = qs.filter(workspace_scope)
+        qs = qs.order_by("-created_at")[:limit]
         return [
             {
                 "id": str(e.id),

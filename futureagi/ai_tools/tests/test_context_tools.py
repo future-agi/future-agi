@@ -1,6 +1,101 @@
+import uuid
+
 import pytest
 
+from ai_tools.base import ToolContext
 from ai_tools.registry import registry
+
+
+def _second_organization_workspace():
+    """Create another organization with an owner, a membership and a default
+    workspace, and return the organization and the workspace."""
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    organization = Organization.objects.create(name="Second search organization")
+    owner = User.objects.create_user(
+        email=f"search-owner-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Second search owner",
+        organization=organization,
+    )
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=owner, organization=organization, level=Level.OWNER, is_active=True
+    )
+    workspace = Workspace.objects.create(
+        name="Second search workspace",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=owner,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=owner,
+        workspace=workspace,
+        level=Level.OWNER,
+        is_active=True,
+        organization_membership=membership,
+    )
+    return organization, workspace
+
+
+def _experiment(organization, workspace, name):
+    from model_hub.models.choices import DatasetSourceChoices
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.experiments import ExperimentsTable
+
+    dataset = Dataset.objects.create(
+        name=f"{name} dataset",
+        source=DatasetSourceChoices.BUILD.value,
+        organization=organization,
+        workspace=workspace,
+    )
+    return ExperimentsTable.objects.create(name=name, dataset=dataset)
+
+
+@pytest.mark.django_db
+class TestSearchExperimentsScope:
+    def test_search_returns_only_experiments_in_the_caller_scope(self, tool_context):
+        from accounts.models.workspace import Workspace
+
+        own = _experiment(
+            tool_context.organization, tool_context.workspace, "scoped-search own"
+        )
+        other_organization, other_workspace = _second_organization_workspace()
+        _experiment(other_organization, other_workspace, "scoped-search other org")
+        team_workspace = Workspace.objects.create(
+            name="Search team workspace",
+            organization=tool_context.organization,
+            is_default=False,
+            is_active=True,
+            created_by=tool_context.user,
+        )
+        _experiment(
+            tool_context.organization, team_workspace, "scoped-search other workspace"
+        )
+
+        result = registry.get("search").run(
+            {"query": "scoped-search", "entity_types": '["experiments"]'}, tool_context
+        )
+
+        assert not result.is_error, result.content
+        assert result.data["results"]["experiments"] == [
+            {"id": str(own.id), "name": "scoped-search own"}
+        ]
+
+    def test_search_without_organization_returns_no_experiments(self, tool_context):
+        _experiment(tool_context.organization, tool_context.workspace, "orphan-search")
+        context = ToolContext(user=None, organization=None, workspace=None)
+
+        result = registry.get("search").run(
+            {"query": "orphan-search", "entity_types": '["experiments"]'}, context
+        )
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
 
 
 @pytest.mark.django_db

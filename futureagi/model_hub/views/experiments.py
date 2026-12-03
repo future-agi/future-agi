@@ -3896,7 +3896,6 @@ class DownloadExperimentsView(APIView):
                 for col in columns:
                     value = cell_mapping.get((str(row.id), str(col.id)), "")
                     logger.info(f"IDX: {idx}")
-                    logger.info(f"COL NAME: {value}")
                     data[col.name][idx] = value if value is not None else ""
 
             df = pd.DataFrame(data)
