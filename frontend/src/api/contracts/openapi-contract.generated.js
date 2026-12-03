@@ -126849,7 +126849,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode", "host_update_status"],
+      required: ["mode", "host_update_status", "analytics"],
       type: "object",
       properties: {
         mode: {
@@ -126860,6 +126860,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         host_update_status: {
           title: "Host update status",
           type: "boolean",
+        },
+        analytics: {
+          $ref: "#/definitions/DeploymentInfoAnalytics",
         },
       },
     },
@@ -165592,6 +165595,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    DeploymentInfoAnalytics: {
+      required: ["enabled", "key", "host"],
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        key: {
+          title: "Key",
+          type: "string",
+        },
+        host: {
+          title: "Host",
+          type: "string",
         },
       },
     },
