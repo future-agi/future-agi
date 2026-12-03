@@ -20,7 +20,13 @@ import pytest
 from django.db.models import Sum
 from django.utils import timezone
 
-from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob, Scenarios
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    CallExecutionSnapshot,
+    HostedHarnessJob,
+    Scenarios,
+)
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
@@ -1769,6 +1775,82 @@ class TestMonitorChatTimeoutCallExecutions:
 
         waiting.refresh_from_db()
         assert waiting.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+    def test_an_unstarted_row_left_with_a_stale_start_claim_is_closed(
+        self, mock_monitor, test_execution, scenario
+    ):
+        # The SDK claimed the row to start it, then its process died.
+        claimed = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(claimed, created_minutes=130, started_minutes=125)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        claimed.refresh_from_db()
+        assert claimed.status == CallExecution.CallStatus.FAILED
+        assert "never started" in claimed.ended_reason
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_a_fresh_start_claim_keeps_the_batch_open(
+        self, mock_monitor, test_execution, scenario
+    ):
+        claimed = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(claimed, created_minutes=130, started_minutes=5)
+        waiting = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(waiting, created_minutes=130)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        claimed.refresh_from_db()
+        waiting.refresh_from_db()
+        assert claimed.status == CallExecution.CallStatus.PENDING
+        assert waiting.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+    def test_a_recent_rerun_reset_keeps_the_batch_open(
+        self, mock_monitor, test_execution, scenario
+    ):
+        reset = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(reset, created_minutes=130)
+        snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=reset,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        reset.refresh_from_db()
+        assert reset.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+        # Once the reset itself is two hours old, the row is closed.
+        CallExecutionSnapshot.objects.filter(id=snapshot.id).update(
+            created_at=timezone.now() - timedelta(minutes=125)
+        )
+        monitor_chat_timeout_call_executions._original_func()
+
+        reset.refresh_from_db()
+        assert reset.status == CallExecution.CallStatus.FAILED
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_a_run_whose_hosted_job_was_deleted_is_still_left_to_its_runner(
+        self, mock_monitor, run_test, agent_definition, scenario
+    ):
+        hosted = _hosted_run(run_test, agent_definition)
+        HostedHarnessJob._base_manager.filter(test_execution=hosted).update(
+            deleted=True
+        )
+        unstarted = _text_call(hosted, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(unstarted, created_minutes=130)
+        running = _text_call(hosted, scenario, CallExecution.CallStatus.ONGOING)
+        _backdate(running, created_minutes=40, started_minutes=40)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        unstarted.refresh_from_db()
+        running.refresh_from_db()
+        assert unstarted.status == CallExecution.CallStatus.PENDING
+        assert running.status == CallExecution.CallStatus.ONGOING
         mock_monitor.assert_not_called()
 
     def test_unstarted_rows_of_a_hosted_run_without_their_marker_are_left_alone(
