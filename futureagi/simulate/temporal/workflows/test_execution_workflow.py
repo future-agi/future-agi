@@ -64,6 +64,8 @@ with workflow.unsafe.imports_passed_through():
 
 # Patch id for skipping a call whose call-exec child already exists.
 SKIP_EXISTING_CALL_CHILD_PATCH = "test-execution-skip-existing-call-child"
+# Patch id for resuming from the checkpoint's pending call list.
+RESUME_FROM_PENDING_LIST_PATCH = "test-execution-resume-from-pending-list"
 
 
 @workflow.defn
@@ -181,7 +183,12 @@ class TestExecutionWorkflow:
             # unlaunched calls from DB. Newer checkpoints carry the exact list
             # (possibly empty): the DB keeps started children PENDING until
             # they get a slot, so asking it would start them a second time.
-            if input.state and input.state.pending_call_ids is None:
+            # A run that a worker from before this patch resumed asked the DB
+            # even with the list present, and replays that way.
+            if input.state and (
+                input.state.pending_call_ids is None
+                or not workflow.patched(RESUME_FROM_PENDING_LIST_PATCH)
+            ):
                 unlaunched = await workflow.execute_activity(
                     "get_unlaunched_call_ids",
                     GetUnlaunchedCallsInput(test_execution_id=input.test_execution_id),

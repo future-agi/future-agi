@@ -457,3 +457,45 @@ async def test_resume_from_old_checkpoint_does_not_start_a_finished_call_again(
     assert acts.unlaunched_lookups == 1
     starts = Counter(call_id for call_id, *_ in _child_starts)
     assert starts == Counter({unstarted: 1})
+
+
+@pytest.mark.asyncio
+async def test_a_new_checkpoint_resumed_by_an_older_worker_replays_its_lookup(
+    temporal_test_server_options, fake_call_workflow, monkeypatch
+):
+    """During a rollout an older worker can take a continued run's first task.
+    It ignores the pending list in the checkpoint and asks the DB; the history
+    it records must still replay once a newer worker picks the run up."""
+    acts = FakeActivities([])  # the DB reports no unlaunched call
+    new_checkpoint = te_types.TestExecutionState(
+        status="RUNNING",
+        total_calls=1,
+        completed_calls=1,
+        failed_calls=0,
+        launched_calls=1,
+        analyzing_calls=1,
+        workspace_id=WORKSPACE_ID,
+        pending_call_ids=[],
+    )
+
+    # Record as a worker that does not know the resume patch.
+    with monkeypatch.context() as m:
+        m.setattr(
+            tew.workflow,
+            "patched",
+            lambda patch_id: patch_id != tew.RESUME_FROM_PENDING_LIST_PATCH,
+        )
+        result, _first_run, history = await _run(
+            acts,
+            temporal_test_server_options,
+            _input(new_checkpoint),
+            fetch_histories=True,
+        )
+
+    assert result.status == tew.TestExecutionModel.ExecutionStatus.COMPLETED
+    assert acts.unlaunched_lookups == 1
+    assert (await _replay(history)).replay_failure is None
+    # Without the resume guard, the newer worker would skip the lookup.
+    with monkeypatch.context() as m:
+        m.setattr(tew.workflow, "patched", lambda _patch_id: True)
+        assert (await _replay(history)).replay_failure is not None
