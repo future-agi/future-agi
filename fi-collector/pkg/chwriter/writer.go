@@ -38,7 +38,7 @@
 //   - No silent drops. Dead-letter writes are flushed before the error
 //     surface back to the caller — at-least-once semantics are violated only
 //     if the disk write fails too, which itself is a hard error, counted in
-//     Stats.DeadLetterWriteFailures and Stats.RowsLost.
+//     Stats.DeadLetterWriteFailures and Stats.RowsLost, and logged.
 package chwriter
 
 import (
@@ -117,6 +117,10 @@ type Stats struct {
 	// write that failed part-way (or at its sync) may have left some lines in
 	// the file.
 	RowsLost uint64
+	// RowsAccepted counts span rows the collector acknowledged to a client
+	// and parked for this writer (CountAccepted). Rows not drained yet are
+	// in none of the other counters.
+	RowsAccepted uint64
 
 	// Best-effort curated-dimension path (end_users / trace_sessions).
 	CuratedBatchesInserted uint64
@@ -155,13 +159,15 @@ type Writer struct {
 	// inserts, when set, caps the span inserts in flight across every Insert
 	// call, and lets one batch's inserts run at once (SetMaxConcurrentInserts).
 	inserts *semaphore.Weighted
-	// log receives one line per row that cannot be encoded (SetLogger);
-	// nil means slog.Default().
+	// log receives one line per row that cannot be encoded, and one per
+	// failed dead-letter write (SetLogger); nil means slog.Default().
 	log *slog.Logger
 	// unencodableLog and deadLetterFailLog rate-limit those lines: the
 	// first unencodableLogBurst of each unencodableLogInterval are logged.
 	unencodableLog    logLimiter
 	deadLetterFailLog logLimiter
+	// lostLog rate-limits the line about a failed dead-letter write.
+	lostLog logLimiter
 	// now is the limiters' clock; nil means time.Now (tests set it).
 	now func() time.Time
 }
@@ -209,8 +215,8 @@ func (w *Writer) clock() time.Time {
 	return time.Now()
 }
 
-// SetLogger sets the logger for rows that cannot be JSON-encoded. Call it
-// before the writer is used.
+// SetLogger sets the logger for rows that cannot be JSON-encoded and failed
+// dead-letter writes. Call it before the writer is used.
 func (w *Writer) SetLogger(l *slog.Logger) { w.log = l }
 
 func (w *Writer) logger() *slog.Logger {
@@ -603,7 +609,8 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 	buf.Grow(size)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // CH treats &, <, > as plain text; escaping bloats
-	// firstErr is the first insert's failure; dropErr collects the rows left
+	// firstErr is the first insert's failure, and the first later one whose
+	// rows were lost (keepInsertError); dropErr collects the rows left
 	// out as unencodable (Encode writes nothing to buf on error), skip marks
 	// their positions in the batch (made on the first), nskip counts them in
 	// the current insert, and excluded holds the rows themselves until the
@@ -637,9 +644,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		if err == nil {
 			w.confirm(confirmed, start, i+1, skip)
 		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
+		firstErr = keepInsertError(firstErr, err)
 		if refused {
 			// The table refused this insert's columns: every later
 			// insert of the batch would be refused too. Hold the rest
@@ -690,9 +695,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 	fail := func(err error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if firstErr == nil {
-			firstErr = err
-		}
+		firstErr = keepInsertError(firstErr, err)
 	}
 	defer wg.Wait()
 	var buf bytes.Buffer
@@ -796,6 +799,22 @@ func joinDropped(err, dropped error) error {
 		return err
 	}
 	return errors.Join(err, dropped)
+}
+
+// keepInsertError adds err, the failure of one insert of a batch, to kept,
+// the batch's: it keeps the first failure, and the first later one whose
+// rows were lost (ErrDeadLetterWrite), so the batch's error still reports
+// the loss. At most two errors are kept.
+func keepInsertError(kept, err error) error {
+	switch {
+	case err == nil:
+		return kept
+	case kept == nil:
+		return err
+	case errors.Is(err, ErrDeadLetterWrite) && !errors.Is(kept, ErrDeadLetterWrite):
+		return errors.Join(kept, err)
+	}
+	return kept
 }
 
 // deadLetterUnsent dead-letters rows that were never sent.
@@ -1038,7 +1057,7 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 	// Exhausted retries — persist verbatim and surface error so the caller
 	// (and any /healthz reader) sees the failure.
 	if dlErr := w.appendDeadLetter(rows); dlErr != nil {
-		return unavailable, false, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %v (original: %w)", dlErr, lastErr)
+		return unavailable, false, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %w (original: %w)", dlErr, lastErr)
 	}
 	atomic.AddUint64(&w.stats.BatchesFailed, 1)
 	atomic.AddUint64(&w.stats.RowsDeadLettered, uint64(len(rows)))
@@ -1153,11 +1172,19 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // unencodable, an insert given up on, the unsent rest of a batch), so a
 // failed write is counted here: once in Stats.DeadLetterWriteFailures, and
 // all its rows in Stats.RowsLost.
+//
+// A failed write is logged (rate-limited, never the rows) and its error
+// matches ErrDeadLetterWrite.
 func (w *Writer) appendDeadLetter(rows []map[string]any) error {
 	converted, err := w.writeDeadLetter(rows)
 	if err != nil {
 		atomic.AddUint64(&w.stats.DeadLetterWriteFailures, 1)
 		atomic.AddUint64(&w.stats.RowsLost, uint64(len(rows)))
+		if ok, suppressed := w.lostLog.allow(w.clock()); ok {
+			w.logger().Warn("chwriter: dead-letter write failed; rows lost",
+				"event", "chwriter_dead_letter_write_failed", "table", w.cfg.Table, "rows", len(rows), "suppressed", suppressed, "err", err)
+		}
+		err = deadLetterWriteError{err}
 	}
 	for _, u := range converted {
 		if err != nil {
@@ -1168,6 +1195,19 @@ func (w *Writer) appendDeadLetter(rows []map[string]any) error {
 	}
 	return err
 }
+
+// ErrDeadLetterWrite matches (errors.Is) an error of rows that could not be
+// written to the dead-letter file: they were neither inserted nor
+// dead-lettered, and are counted in Stats.RowsLost.
+var ErrDeadLetterWrite = errors.New("chwriter: dead-letter write failed")
+
+// deadLetterWriteError marks a failed dead-letter write as ErrDeadLetterWrite
+// and keeps its text and cause.
+type deadLetterWriteError struct{ err error }
+
+func (e deadLetterWriteError) Error() string        { return e.err.Error() }
+func (e deadLetterWriteError) Unwrap() error        { return e.err }
+func (e deadLetterWriteError) Is(target error) bool { return target == ErrDeadLetterWrite }
 
 // writeDeadLetter is appendDeadLetter under dlMu, without the logging. It
 // returns the rows it wrote with values replaced by null.
@@ -1244,6 +1284,14 @@ func (w *Writer) Policy() Policy {
 		RequestTimeoutMS: w.cfg.RequestTimeout.Milliseconds(), DeadLetter: true}
 }
 
+// CountAccepted adds n span rows acknowledged to a client and parked for this
+// writer to Stats.RowsAccepted.
+func (w *Writer) CountAccepted(n int) {
+	if n > 0 {
+		atomic.AddUint64(&w.stats.RowsAccepted, uint64(n))
+	}
+}
+
 // Snapshot returns a copy of the lifetime stats. Cheap; safe to call often.
 func (w *Writer) Snapshot() Stats {
 	return Stats{
@@ -1255,6 +1303,7 @@ func (w *Writer) Snapshot() Stats {
 		RowsUnencodable:           atomic.LoadUint64(&w.stats.RowsUnencodable),
 		DeadLetterWriteFailures:   atomic.LoadUint64(&w.stats.DeadLetterWriteFailures),
 		RowsLost:                  atomic.LoadUint64(&w.stats.RowsLost),
+		RowsAccepted:              atomic.LoadUint64(&w.stats.RowsAccepted),
 		CuratedBatchesInserted:    atomic.LoadUint64(&w.stats.CuratedBatchesInserted),
 		CuratedBatchesFailed:      atomic.LoadUint64(&w.stats.CuratedBatchesFailed),
 		CuratedRowsUnencodable:    atomic.LoadUint64(&w.stats.CuratedRowsUnencodable),
