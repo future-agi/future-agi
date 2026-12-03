@@ -387,6 +387,10 @@ export default function RunDetail({
             {status && (
               <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
             )}
+            <ReliabilityHeadline
+              executionId={executionId}
+              enabled={!!identity && !live}
+            />
             {!fixRun && (
               <StopRunControl
                 executionId={executionId}
@@ -438,11 +442,6 @@ export default function RunDetail({
             </Alert>
           )}
         </Box>
-
-        <ReliabilityHeadline
-          executionId={executionId}
-          enabled={!!identity && !live}
-        />
 
         {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}

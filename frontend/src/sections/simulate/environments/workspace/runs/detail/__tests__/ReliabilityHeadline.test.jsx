@@ -32,8 +32,7 @@ describe("ReliabilityHeadline", () => {
     serve({});
     render(<ReliabilityHeadline executionId="execution-1" enabled />);
 
-    expect(screen.getByText("50%")).toBeInTheDocument();
-    await userEvent.hover(screen.getByText("Passed"));
+    await userEvent.hover(screen.getByText("50% passed"));
     expect(
       await screen.findByText("2 of 4 passed all 3 trials"),
     ).toBeInTheDocument();
@@ -50,11 +49,12 @@ describe("ReliabilityHeadline", () => {
   it("reads plain passed and failed when each scenario ran once", async () => {
     serve({
       k: 1,
+      scenario_pass_rate: 75,
       scenario_result_counts: { passed: 3, failed: 1, scored: 4 },
     });
     render(<ReliabilityHeadline executionId="execution-1" enabled />);
 
-    await userEvent.hover(screen.getByText("Passed"));
+    await userEvent.hover(screen.getByText("75% passed"));
     expect(
       await screen.findByText("3 passed · 1 failed of 4 scored"),
     ).toBeInTheDocument();

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Stack, Tooltip, Typography } from "@mui/material";
 
 import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 
@@ -54,35 +54,49 @@ function PassedHelp({ reliability }) {
 PassedHelp.propTypes = { reliability: PropTypes.object.isRequired };
 
 /**
- * The run's one pass number: a scenario passed only if every trial passed,
- * as the runs list and Compare read it.
+ * The run's one pass number, as a neutral chip beside its status: a scenario
+ * passed only if every trial passed, as the runs list and Compare read it.
  */
 export default function ReliabilityHeadline({ executionId, enabled }) {
   const { data: reliability } = useRunReliability(executionId, { enabled });
-  if (
-    !enabled ||
-    !reliability?.scenario_result_counts ||
-    reliability.scenario_pass_rate == null
-  )
-    return null;
+  const counts = reliability?.scenario_result_counts;
+  if (!enabled || !counts) return null;
+  const scored = counts.scored > 0 && reliability.scenario_pass_rate != null;
 
   return (
-    <Tooltip arrow title={<PassedHelp reliability={reliability} />}>
-      <Box tabIndex={0} sx={{ flexShrink: 0, minWidth: 0 }}>
-        <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
-          Passed
-        </Typography>
-        <Typography
-          noWrap
-          sx={{
-            typography: "s2",
-            fontWeight: 500,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {percent(reliability.scenario_pass_rate)}
-        </Typography>
-      </Box>
+    <Tooltip
+      arrow
+      title={scored ? <PassedHelp reliability={reliability} /> : ""}
+      disableHoverListener={!scored}
+      disableFocusListener={!scored}
+    >
+      <Typography
+        noWrap
+        tabIndex={scored ? 0 : undefined}
+        sx={{
+          px: 0.75,
+          height: 22,
+          display: "inline-flex",
+          alignItems: "center",
+          flexShrink: 0,
+          borderRadius: 0.5,
+          border: "1px solid",
+          borderColor: "divider",
+          typography: "s3",
+          fontWeight: "fontWeightSemiBold",
+          color: "text.primary",
+          fontVariantNumeric: "tabular-nums",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+            outlineOffset: 2,
+          },
+        }}
+      >
+        {scored
+          ? `${percent(reliability.scenario_pass_rate)} passed`
+          : "Nothing scored"}
+      </Typography>
     </Tooltip>
   );
 }
