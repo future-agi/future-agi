@@ -131,7 +131,10 @@ def scrub_pii_in_otel_spans(
     for span in span_dicts:
         name = _project_name(span)
         if name:
-            projects.add((name, span.get("project_type")))
+            # Conversion stores a span with a non-text type under "experiment",
+            # as the lookup does for None; a list or dict could not be hashed.
+            kind = span.get("project_type")
+            projects.add((name, kind if isinstance(kind, str) else None))
     if not projects:
         return
     pii_settings = get_pii_settings_for_projects(

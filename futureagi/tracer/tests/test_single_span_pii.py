@@ -179,6 +179,53 @@ def test_the_span_project_type_picks_the_project(
 
 
 @pytest.mark.django_db
+def test_a_project_type_that_is_not_text_is_left_for_conversion(
+    organization, workspace, engines
+):
+    """Conversion stores such a span in an experiment project, as it does for an
+    unknown type, so the scrub must not fail on it."""
+    project = _project(organization, workspace, redaction=False)
+    probe = _span(project)
+    probe["project_type"] = []
+    sent = json.dumps(probe)
+
+    scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
+
+    engines.assert_not_called()
+    assert json.dumps(probe) == sent
+
+
+@pytest.mark.django_db
+def test_adapter_attributes_are_scrubbed_only_for_the_redacting_project(
+    organization, workspace, engines
+):
+    key = "langfuse.observation.input"
+    enabled = _span(_project(organization, workspace, redaction=True))
+    disabled = _span(_project(organization, workspace, redaction=False))
+    for span in (enabled, disabled):
+        span["attributes"] = {"fi.span.kind": "CHAIN", key: f"Contact {EMAIL}"}
+
+    scrub_pii_in_otel_spans([disabled, enabled], str(organization.id), workspace.id)
+
+    assert disabled["attributes"][key] == f"Contact {EMAIL}"
+    assert enabled["attributes"][key] == f"Contact {TOKEN}"
+
+
+@pytest.mark.django_db
+def test_resource_attributes_that_are_not_an_object_pass_without_redaction(
+    organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=False)
+    probe = _span(project)
+    probe["resource"]["attributes"] = [f"Reach {EMAIL}"]
+
+    scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
+
+    engines.assert_not_called()
+    assert probe["resource"]["attributes"] == [f"Reach {EMAIL}"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("redacting", ["request", "default"])
 def test_the_request_workspace_decides_and_reaches_conversion(
     auth_client, organization, user, workspace, engines, redacting
@@ -218,6 +265,8 @@ def test_the_request_workspace_decides_and_reaches_conversion(
         "langfuse.observation.metadata",
         "langfuse.observation.metadata.contact",
         "langfuse.trace.input",
+        "langfuse.trace.output",
+        "langfuse.trace.metadata",
         "fi.llm.input",
         "fi.llm.output",
         "raw.input",
@@ -298,20 +347,22 @@ def test_resource_attributes_the_scrubber_cannot_read_are_rejected(
 def test_a_scrub_failure_stores_no_span_of_the_request(
     auth_client, organization, workspace
 ):
+    """The span that needs no redaction comes first, so storing span by span
+    would store it before the failing one."""
     enabled = _project(organization, workspace, redaction=True)
     disabled = _project(organization, workspace, redaction=False)
-    payload = [_span(enabled), _span(disabled)]
+    payload = [_span(disabled), _span(enabled)]
 
     with (
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=False) as init,
         mock.patch("tracer.views.observation_span.logger") as log,
+        mock.patch("tracer.views.observation_span.create_single_otel_span") as convert,
     ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     init.assert_called()
-    span_ids = [span["span_id"] for span in payload]
-    assert not ObservationSpan.objects.filter(id__in=span_ids).exists()
+    convert.assert_not_called()
     assert log.warning.call_args.args == ("pii_scrub_span_rejected",)
     log.exception.assert_not_called()
     assert EMAIL not in json.dumps(response.json())
