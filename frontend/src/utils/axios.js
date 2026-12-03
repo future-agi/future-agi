@@ -1980,8 +1980,7 @@ export const endpoints = {
         test_execution_id: id,
       }),
     // Questions asked about a run's calls: list and launch, check, one ask,
-    // and stop. Functions, so a path the generated contract doesn't hold yet
-    // throws inside the request that uses it, never on import.
+    // and stop.
     asks: (id) =>
       apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/", {
         test_execution_id: id,

@@ -17,7 +17,6 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import CapabilityGate from "src/components/capability-gate";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -763,27 +762,23 @@ export default function RunDetail({
             />
           )}
 
-          {/* Questions asked of this run's saved calls. Enterprise, as
-              Observe's Instant eval: without it the tab shows the upgrade
-              gate. Mounted only while open, so its reads wait for it. */}
+          {/* Questions asked of this run's saved calls. No licence check
+              here: the server's check says why an ask can't run, and the
+              tab shows its message. Mounted only while open, so its reads
+              wait for it. */}
           {tab === "evaluate" && backed && (
-            <CapabilityGate
-              feature={CAPABILITY.INSTANT_EVAL}
-              label="Instant eval"
-            >
-              <EvaluateTab
-                executionId={executionId}
-                runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
-                disabledReason={
-                  !access.canRun
-                    ? "You don't have permission to ask about this run."
-                    : live
-                      ? "Wait for this run to finish before asking about its trials."
-                      : null
-                }
-                onOpenCall={(callId) => openById(callId)}
-              />
-            </CapabilityGate>
+            <EvaluateTab
+              executionId={executionId}
+              runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
+              disabledReason={
+                !access.canRun
+                  ? "You don't have permission to ask about this run."
+                  : live
+                    ? "Wait for this run to finish before asking about its trials."
+                    : null
+              }
+              onOpenCall={(callId) => openById(callId)}
+            />
           )}
 
           {tab === "report" && env?.composition && (
