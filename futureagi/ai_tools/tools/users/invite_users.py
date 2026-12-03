@@ -48,9 +48,14 @@ class InviteUsersTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
-        from accounts.services.organization_access import is_organization_admin
+        from accounts.services.organization_access import (
+            is_organization_admin,
+            membership_level,
+        )
         from accounts.utils import generate_password
+        from tfc.constants.levels import Level
         from tfc.constants.roles import RoleMapping
+        from tfc.permissions.utils import can_invite_at_level
 
         org = context.organization
         inviter = context.user
@@ -105,6 +110,14 @@ class InviteUsersTool(BaseTool):
 
         role = params.role
         if role in [r.value for r in organization_level_roles]:
+            # An invite grants at most the inviter's own organization level.
+            if not can_invite_at_level(
+                membership_level(inviter, org), Level.STRING_TO_LEVEL[role]
+            ):
+                return ToolResult.error(
+                    "You can't invite someone with a role above your own.",
+                    error_code="PERMISSION_DENIED",
+                )
             workspace_role = RoleMapping.get_workspace_role(role)
         else:
             workspace_role = role
