@@ -102,8 +102,9 @@ test(
         'launch answers 201 with an id; the same body and launch_key again answers 200 with the same id and one simulate_ask row holds the key; the same key with another question is refused with 409 launch_key_reused',
         'the run\'s list of asks holds count 1 and the ask first',
         'the detail reaches pending 0 and status finished with counts requested 1, answered 1 and every other count 0, and its one row answers Yes',
-        'in Postgres the simulate_ask row is finished and holds one simulate_eval_result row for the call, answered Yes; the call\'s status and eval_outputs and the run\'s status equal the copy read before the launch',
+        'in Postgres the simulate_ask row is finished and holds one simulate_eval_result row for the call, answered Yes',
         'stopping the finished ask is refused with 409 ask_finished and its detail is unchanged',
+        'after the stop, the call\'s status and eval_outputs and the run\'s status still equal the copy read before the launch',
       ],
     }),
   },
@@ -247,8 +248,9 @@ test(
       call_execution_id: callId, test_execution_id: runId, question_key: 'q1', state: 'answered', answer: 'Yes',
     });
 
-    // Check 6: storage. The ask row finished and its one result row is the call's, answered Yes; the
-    // call's and the run's own rows equal the copy read before the launch.
+    // Check 6: storage. The ask row finished and its one result row is the call's, answered Yes. (The
+    // call's and the run's own rows are compared with the copy read before the launch at the end, after
+    // the stop is refused.)
     expect(await probe.pg<{ id: string; status: string }>(
       'SELECT id::text, status FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
       [actor.organizationId, launchKey])).toEqual([{ id: askId, status: 'finished' }]);
@@ -257,11 +259,13 @@ test(
         WHERE call_execution_id = $1`, [callId])).toEqual([{
       call_execution_id: callId, question_key: 'q1', state: 'answered', label: 'Yes', origin: 'ask',
     }]);
-    expect(await ownRows()).toEqual(before);
 
     // Check 7: a finished ask cannot be stopped (views/run_asks.py RunAskStopView: 409 ask_finished).
     const stopped = await send<Refused>('post', stopRoute(runId, askId), {});
     expect([stopped.status, stopped.body.code]).toEqual([409, 'ask_finished']);
     expect((await send<Detail>('get', askRoute(runId, askId))).body).toEqual(finished);
+    // Check 8: the run's own rows, read again after the stop, equal the copy read before the launch:
+    // neither the ask nor the refused stop changed them.
+    expect(await ownRows()).toEqual(before);
   },
 );
