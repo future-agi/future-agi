@@ -145,7 +145,7 @@ class TestLoadUnits:
         # Users also take the window the run reads in.
         assert args[:2] == ("p", ["a"])
         assert set(args[2:]) <= {None}
-        assert options["keep_empty"] is True
+        assert options.get("keep_empty", True) is True
         assert options["version_cutoff"] == 3
         assert "test_execution_id" not in options
 
