@@ -24,6 +24,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from simulate.models import HarnessImageWorldInspection
+from simulate.models.harness_image_world import (
+    PERSONAL_DATA_ACTIONS,
+    RELEASE_NAME_MAX_LENGTH,
+    RELEASE_NAME_REGEX,
+    REVIEW_SECTIONS,
+)
 from simulate.selectors.agent_environments import in_scope
 from simulate.services.harness_releases import (
     register_environment_release,
@@ -37,18 +43,6 @@ SUPPORTED_RUNTIMES: tuple[str, ...] = (
     HarnessImageWorldInspection.Runtime.POSTGRES_REST,
     HarnessImageWorldInspection.Runtime.MYSQL_REST,
     HarnessImageWorldInspection.Runtime.SQLITE_MCP,
-)
-
-REVIEW_SECTIONS: tuple[str, ...] = (
-    "tables",
-    "tools",
-    "personal_data",
-    "relationships",
-)
-
-PERSONAL_DATA_ACTIONS: tuple[str, ...] = (
-    "replace_with_generated_data",
-    "drop_column",
 )
 
 CHECK_NAMES: tuple[str, ...] = (
@@ -114,8 +108,6 @@ LIST_INSPECTIONS_LIMIT = 50
 DEFAULT_REVIEWS: dict[str, bool] = dict.fromkeys(REVIEW_SECTIONS, False)
 DEFAULT_CHECKS: dict[str, str] = dict.fromkeys(CHECK_NAMES, "not_run")
 
-RELEASE_NAME_REGEX = r"^[a-z][a-z0-9_]*$"
-RELEASE_NAME_MAX_LENGTH = 128
 _RELEASE_NAME_RE = re.compile(RELEASE_NAME_REGEX)
 
 # Strict OCI image repository (+ optional registry[:port] and optional :tag) before @sha256:...
@@ -275,9 +267,7 @@ def _build_stages(
             {"id": stage_id, "label": label, "status": "done", "detail": ""}
             for stage_id, label in INSPECTION_STAGES
         ]
-    target = (
-        failed_stage if failed_stage in INSPECTION_STAGE_IDS else "inspect_schema"
-    )
+    target = failed_stage if failed_stage in INSPECTION_STAGE_IDS else "inspect_schema"
     stages: list[dict[str, str]] = []
     seen_failure = False
     for stage_id, label in INSPECTION_STAGES:
@@ -423,9 +413,7 @@ def _scrub_error(
         _scrub_secrets(exc.message, secret_values),
         status_code=exc.status_code,
         retryable=exc.retryable,
-        details=(
-            _scrub_structure(exc.details, secret_values) if exc.details else None
-        ),
+        details=(_scrub_structure(exc.details, secret_values) if exc.details else None),
     )
 
 
@@ -832,9 +820,7 @@ def _alk_inspect(
             secret_values=secret_values,
         ) from exc
     except ValidationError as exc:
-        raise _map_validation_error(
-            exc, image_ref=image_ref, runtime=runtime
-        ) from exc
+        raise _map_validation_error(exc, image_ref=image_ref, runtime=runtime) from exc
 
 
 def _alk_prove(snapshot: _InspectionSnapshot) -> Any:
@@ -1292,9 +1278,7 @@ def prove_image_world(
         else:
             locked.status = HarnessImageWorldInspection.Status.INSPECTED
 
-        locked.save(
-            update_fields=["checks", "check_details", "status", "updated_at"]
-        )
+        locked.save(update_fields=["checks", "check_details", "status", "updated_at"])
         return locked
 
 

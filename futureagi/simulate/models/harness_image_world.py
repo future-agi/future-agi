@@ -11,6 +11,21 @@ from accounts.models.workspace import Workspace
 from simulate.models.harness_release import HarnessEnvironmentRelease
 from tfc.utils.base_model import BaseModel
 
+REVIEW_SECTIONS: tuple[str, ...] = (
+    "tables",
+    "tools",
+    "personal_data",
+    "relationships",
+)
+
+PERSONAL_DATA_ACTIONS: tuple[str, ...] = (
+    "replace_with_generated_data",
+    "drop_column",
+)
+
+RELEASE_NAME_REGEX = r"^[a-z][a-z0-9_]*$"
+RELEASE_NAME_MAX_LENGTH = 128
+
 
 class HarnessImageWorldInspection(BaseModel):
     """Inspection, human review and verification state for a world built from a container image."""

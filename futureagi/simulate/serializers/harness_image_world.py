@@ -4,7 +4,7 @@ import re
 
 from rest_framework import serializers
 
-from simulate.services.harness_image_worlds import (
+from simulate.models.harness_image_world import (
     PERSONAL_DATA_ACTIONS,
     RELEASE_NAME_MAX_LENGTH,
     RELEASE_NAME_REGEX,
