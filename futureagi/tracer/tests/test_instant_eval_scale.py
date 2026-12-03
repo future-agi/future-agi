@@ -4,6 +4,7 @@ limits, and the summary, rows and export endpoints aggregating in SQL."""
 import csv
 import hashlib
 import io
+import json
 import sys
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -2996,6 +2997,17 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
         ),
         ('[{"role": "user", "parts": [{"type": "tool_call", "name": "f"}]}]', ""),
         ('[{"role": "user", "content": null}]', ""),
+        # So does one user message object that is the whole input: its content,
+        # or its parts' text, never its JSON or "null".
+        ('{"role": "user", "content": "where is it?"}', "where is it?"),
+        ('{"role": "user", "parts": [{"type": "text", "content": "x"}]}', "x"),
+        ('{"role": "user", "parts": [{"text": "x"}]}', "x"),
+        ('{"role": "user", "content": null}', ""),
+        ('{"role": "user"}', ""),
+        (
+            '{"role": "user", "content": [{"type": "text", "text": "x"}]}',
+            '[{"type": "text", "text": "x"}]',
+        ),
     ):
         assert rows_service.message_text(value) == text, value
     # Cut-off JSON comes back as the very string it was, which is how the
@@ -3040,6 +3052,30 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
             None,
         ),
         ('{"messages": ["doc"], "role": "user"}', None),
+        ('{"input": "Q", "output": [{"input": "Q", "output": "A"}]}', "A"),
+        ('[{"input": "Q", "output": "A"}]', "A"),
+        ('[{"input": "Q", "output": "A"}, {"input": "Q", "score": 1}]', "A"),
+        ('[{"input": "Q", "output": {"role": "user", "content": "Q"}}]', ""),
+        (
+            '{"input": "Q", "result": {"score": 1, "request": {"query": "Q"}}}',
+            '{"score": 1, "request": {}}',
+        ),
+        ('[{"input": "Q", "score": 1}]', '[{"score": 1}]'),
+        ('{"input": "Q", "result": {"note": "café"}}', '{"note": "café"}'),
+        (
+            '{"text": {"format": {"type": "text"}},'
+            ' "output": [{"role": "assistant", "content": "Hi"}]}',
+            "Hi",
+        ),
+        ('{"content": "", "output": {"answer": "A"}}', "A"),
+        ('{"role": "assistant", "text": "A"}', "A"),
+        ('{"role": "assistant", "output": "A"}', "A"),
+        ('{"role": "assistant", "content": "", "text": "A"}', "A"),
+        ('{"role": "assistant", "content": null}', ""),
+        ('{"role": "user", "text": "Q"}', ""),
+        ('{"input": "Q"}', ""),
+        ('{"input": "Q", "output": null}', ""),
+        ('{"input": "Q", "output": {"query": "Q"}, "score": null}', ""),
     ],
     ids=[
         "none",
@@ -3059,6 +3095,23 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
         "single-constructor-human",
         "non-message-constructor",
         "messages-key-is-not-a-single-message",
+        "nested-array-item-reply",
+        "top-level-array-item-reply",
+        "array-last-item-that-reads",
+        "array-item-user-message",
+        "query-dropped-at-every-depth",
+        "array-raw-question-dropped",
+        "raw-keeps-non-ascii",
+        "responses-api-shape",
+        "empty-content-then-nested-field",
+        "agent-message-text-field",
+        "agent-message-output-field",
+        "agent-message-empty-content-then-text",
+        "agent-message-null-content",
+        "user-message-text-field",
+        "question-only",
+        "question-and-null-output",
+        "question-and-nulls-only",
     ],
 )
 def test_agent_text_never_reads_the_users_side(value, reply):
@@ -3074,6 +3127,31 @@ def test_agent_text_never_reads_the_users_side(value, reply):
 def test_agent_text_reads_a_deeply_nested_output_as_its_raw_text():
     deep = "[" * 5000 + "]" * 5000
     assert rows_service.agent_text(deep) is deep
+
+
+def test_agent_text_follows_nested_fields_in_one_pass(monkeypatch):
+    """Following agent fields down a deep output works out which parts hold a
+    value once, not with a walk of the remaining output at every level."""
+    node = [1] + [None] * 200
+    for _ in range(60):
+        node = {"result": node, "score": None}
+    output = json.dumps({"input": "Q", "result": node})
+    walks = []
+    holds_value = rows_service._holds_value
+
+    def counted(value):
+        walks.append(1)
+        return holds_value(value)
+
+    monkeypatch.setattr(rows_service, "_holds_value", counted)
+
+    reply = rows_service.agent_text(output)
+
+    # The innermost array holds only a number and nulls: no reply, so its JSON.
+    assert "Q" not in reply
+    assert reply.startswith("[1, null")
+    # One check of the top-level fields at most; none per level of the chain.
+    assert len(walks) <= 2
 
 
 @pytest.mark.django_db

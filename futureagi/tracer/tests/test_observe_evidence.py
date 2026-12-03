@@ -663,6 +663,11 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         (_lc("HumanMessage", "human", "What is our refund policy?"), None),
         (_lc("AIMessage", "ai", "hello"), "hello"),
         ({"output": {"role": "user", "content": "What is our refund policy?"}}, None),
+        ({"role": "assistant", "text": "A"}, "A"),
+        ({"role": "assistant", "output": "A"}, "A"),
+        ({"role": "user", "text": "Q"}, None),
+        ({"input": "Q"}, None),
+        ({"input": "Q", "output": None}, None),
     ],
     ids=[
         "messages-object",
@@ -692,6 +697,11 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         "single-constructor-human",
         "single-constructor-ai",
         "nested-user-message",
+        "agent-message-text-field",
+        "agent-message-output-field",
+        "user-message-text-field",
+        "question-only",
+        "question-and-null-output",
     ],
 )
 def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
@@ -741,6 +751,19 @@ def test_a_deeply_nested_output_reads_as_its_raw_text(project):
         ([{"type": "function", "name": "lookup"}], None),
         ({"input": "Q", "output": {"answer": "A"}}, "A"),
         ({"input": "Q", "foo": 1}, '{"foo": 1}'),
+        ({"input": "Q", "output": [{"input": "Q", "output": "A"}]}, "A"),
+        ([{"input": "Q", "output": "A"}], "A"),
+        (
+            {"input": "Q", "result": {"score": 1, "request": {"query": "Q"}}},
+            '{"score": 1, "request": {}}',
+        ),
+        (
+            {
+                "text": {"format": {"type": "text"}},
+                "output": [{"role": "assistant", "content": "Hi"}],
+            },
+            "Hi",
+        ),
     ],
     ids=[
         "input-answer",
@@ -755,6 +778,10 @@ def test_a_deeply_nested_output_reads_as_its_raw_text(project):
         "typed-items-without-content",
         "nested-agent-field",
         "question-dropped-from-raw",
+        "nested-array-item-reply",
+        "top-level-array-item-reply",
+        "query-dropped-at-every-depth",
+        "responses-api-shape",
     ],
 )
 def test_an_output_gives_an_agent_field_or_its_raw_text(project, output, reply):
@@ -770,6 +797,7 @@ def test_an_output_gives_an_agent_field_or_its_raw_text(project, output, reply):
 
     agent = [t.text for t in found[session].turns if t.role == "agent"]
     assert agent == [raw if reply is None else reply]
+    assert all("Q" not in text for text in agent)
 
 
 @pytest.mark.django_db

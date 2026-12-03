@@ -809,6 +809,23 @@ class TestUnitText:
             ({"role": "assistant", "content": "14 days."}, "14 days."),
             ({"role": "user", "content": "Refund policy?"}, ""),
             ({"type": "human", "content": "Refund policy?"}, ""),
+            ({"input": "Q", "output": [{"input": "Q", "output": "A"}]}, "A"),
+            ([{"input": "Q", "output": "A"}], "A"),
+            (
+                {"input": "Q", "result": {"score": 1, "request": {"query": "Q"}}},
+                '{"score": 1, "request": {}}',
+            ),
+            (
+                {
+                    "text": {"format": {"type": "text"}},
+                    "output": [{"role": "assistant", "content": "Hi"}],
+                },
+                "Hi",
+            ),
+            ({"role": "assistant", "text": "A"}, "A"),
+            ({"role": "assistant", "output": "A"}, "A"),
+            ({"input": "Q"}, ""),
+            ({"input": "Q", "output": None}, ""),
         ],
         ids=[
             "otel-parts",
@@ -825,6 +842,14 @@ class TestUnitText:
             "single-agent-message",
             "single-user-message",
             "single-langchain-human",
+            "nested-array-item-reply",
+            "top-level-array-item-reply",
+            "query-dropped-at-every-depth",
+            "responses-api-shape",
+            "agent-message-text-field",
+            "agent-message-output-field",
+            "question-only",
+            "question-and-null-output",
         ],
     )
     def test_a_reply_held_in_message_parts_or_beside_the_messages(self, output, reply):
@@ -841,6 +866,7 @@ class TestUnitText:
         )
 
         assert units._io(root) == ("Refund policy?", reply)
+        assert "Q" not in units._io(root)[1]
 
     def test_a_deeply_nested_output_reads_as_its_raw_text(self):
         from types import SimpleNamespace
