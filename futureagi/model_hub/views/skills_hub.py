@@ -838,7 +838,8 @@ class SkillImportView(SkillsView):
                     files=item["files"],
                     note="",
                     labels=data["labels"],
-                    tags=existing.tags if existing else [],
+                    # Tags omitted: an existing skill keeps its tags under the
+                    # row lock, and a new skill starts untagged.
                     acknowledge_warnings=data["acknowledge_warnings"],
                     expected_release_revision=data["expected_release_revisions"].get(
                         key, MISSING

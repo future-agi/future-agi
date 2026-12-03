@@ -311,8 +311,14 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             "resource_id": str(resource_id),
             "context_identities": tuple(identities),
         }
+        # B7: a stamped skill.load with a denied via leaves the cohort, as in
+        # skill_live_rows_sql, which judges skill.load rows only. Other rows
+        # are judged on '' (never denied). "" when the denylist denies nothing.
+        denied_via = self.compiler._skill_load_via_predicate(
+            "if(state.1 = 'skill.load', state.4['fi.skill.load.via'], '')"
+        )
         return (
-            """
+            f"""
             SELECT project_id, trace_id, id AS span_id, state.2 AS start_time,
                    state.5 AS service_name,
                    if(state.4['gen_ai.agent.name'] != '', state.4['gen_ai.agent.name'], state.4['fi.context.name']) AS agent_name,
@@ -339,7 +345,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
               AND state.4['fi.context.id'] = %(resource_id)s
               AND (state.4['fi.context.id'], state.4['fi.context.version_id'], state.4['fi.context.digest']) IN %(context_identities)s
               AND state.2 >= fromUnixTimestamp64Micro(%(skill_window_start_us)s)
-              AND state.2 < fromUnixTimestamp64Micro(%(skill_window_end_us)s)
+              AND state.2 < fromUnixTimestamp64Micro(%(skill_window_end_us)s){denied_via}
             LIMIT 20001
         """,
             params,

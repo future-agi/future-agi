@@ -31,6 +31,7 @@ from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 
 logger = structlog.get_logger(__name__)
 
@@ -90,6 +91,13 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .select_for_update(of=("self",))
             .values_list("pk", flat=True)
         )
+        # Read now: once marked deleted, the rows can drop out of *projects*.
+        pii_identities = [
+            (str(org_id), name, workspace_id)
+            for org_id, name, workspace_id in projects.values_list(
+                "organization_id", "name", "workspace_id"
+            )
+        ]
         now = timezone.now()
         if project_type == "experiment":
             ProjectVersion.objects.filter(project__in=projects).update(
@@ -118,6 +126,9 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         projects.update(deleted=True, deleted_at=now)
 
     transaction.on_commit(lambda: publish_project_invalidation(project_ids))
+    # A setting cached for a deleted project's name must not apply to the next
+    # project given that name.
+    invalidate_pii_cache_on_commit(pii_identities)
     if pause_task_ids:
         transaction.on_commit(lambda: _pause_eval_task_workflows(pause_task_ids))
     return project_ids

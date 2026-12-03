@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import secrets
 import uuid
 from datetime import UTC, datetime
 
@@ -214,8 +215,9 @@ class InternalAPIView(AsyncAPIView):
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
+        # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
         token = auth_header[7:]
-        if token != secret:
+        if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
             raise _forbidden("Invalid token")
 
 
