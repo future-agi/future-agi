@@ -36,6 +36,7 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
+import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
 import { useInView } from "src/hooks/use-in-view";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -208,17 +209,23 @@ function VersionField({ agent }) {
           Couldn&apos;t load this agent&apos;s versions.
         </Typography>
       ) : (
-        <Controller
-          name="versionId"
-          control={control}
-          render={({ field }) => (
-            <AgentVersionSelect
-              agentId={agent.id}
-              value={field.value}
-              onChange={field.onChange}
-            />
-          )}
-        />
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Controller
+            name="versionId"
+            control={control}
+            render={({ field }) => (
+              <AgentVersionSelect
+                agentId={agent.id}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            )}
+          />
+          <SyncVersionButton
+            agent={agent}
+            onSynced={(id) => setValue("versionId", id)}
+          />
+        </Stack>
       )}
     </Stack>
   );
