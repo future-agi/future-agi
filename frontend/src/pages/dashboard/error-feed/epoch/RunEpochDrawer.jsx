@@ -36,17 +36,16 @@ import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import EvidenceCaseCard from "src/sections/simulate/environments/evidence/EvidenceCaseCard";
 import { observeHref } from "src/sections/simulate/environments/evidence/evidence.constants";
-import LaunchLimits, {
-  Row,
-  SurfacesRow,
-} from "src/sections/simulate/environments/workspace/improvements/LaunchLimits";
+import { Row } from "src/sections/simulate/environments/workspace/improvements/LaunchLimits";
+import EpochLaunchFields from "src/sections/simulate/environments/workspace/improvements/EpochLaunchFields";
+import { sheetSx } from "src/sections/simulate/environments/workspace/improvements/launchFormView";
+import { useLaunchForm } from "src/sections/simulate/environments/workspace/improvements/useLaunchForm";
 import {
   blockerAction,
   blockerHint,
   shipHeadline,
 } from "src/sections/simulate/environments/workspace/improvements/epochBlockers";
 import { fixName } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
-import { costLimitOf } from "src/sections/simulate/environments/workspace/improvements/launchFormView";
 
 import {
   PRE_LAUNCH,
@@ -66,9 +65,6 @@ const PICK_REASON = {
   recent: "Recent",
 };
 const UNIT_NOUN = { call: "call", session: "session", trace: "trace" };
-// Without traces from a run yet, the epoch locks to the models its baseline calls.
-const MODELS_NOTE =
-  "Locked to the models the current version calls, read from its run before the epoch starts.";
 // No job on the issue yet: a new plan is for "none".
 const NO_JOB = "none";
 
@@ -116,15 +112,6 @@ function GroupLabel({ children }) {
 }
 GroupLabel.propTypes = { children: PropTypes.node };
 
-// A bordered key-value sheet: the plan's rows read as one block.
-const sheetSx = {
-  border: 1,
-  borderColor: "divider",
-  borderRadius: 1,
-  px: 1.5,
-  py: 0.5,
-  "& > *:first-of-type": { pt: 1 },
-};
 const scenariosHref = (envId) =>
   paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios");
 // A refusal's body: its code, message and any fields it names, at the top level
@@ -776,54 +763,6 @@ NewPlan.propTypes = {
   projectId: PropTypes.string.isRequired,
 };
 
-// What the epoch is held to, set at the one review stop: what it may change, its
-// reply-time and cost limits, and its budget. Sent with Run Epoch.
-function useLaunchForm(defaults) {
-  const [surfaces, setSurfaces] = useState(() =>
-    defaults.surfaces.filter((s) => s.allowed).map((s) => s.id),
-  );
-  const [latencyMargin, setLatencyMargin] = useState(
-    defaults.reply_latency_margin_pct,
-  );
-  const [costMargin, setCostMargin] = useState(defaults.cost_margin_pct);
-  const [costLimit, setCostLimit] = useState("");
-  const [budget, setBudget] = useState(defaults.budget_credits);
-  const [minutes, setMinutes] = useState(null);
-  const limit = costLimitOf(costLimit);
-  const error = !surfaces.length
-    ? "Pick at least one part it may change."
-    : Number.isNaN(limit)
-      ? "The cost limit must be a number of dollars above 0."
-      : null;
-  return {
-    error,
-    // Left out, the time limit is sized from the suite and the cost has no limit.
-    body: {
-      surfaces,
-      locked_paths: [],
-      budget_credits: budget,
-      ...(minutes == null ? {} : { max_minutes: minutes }),
-      reply_latency_margin_pct: latencyMargin,
-      cost_margin_pct: costMargin,
-      ...(limit == null ? {} : { cost_limit_usd: limit }),
-    },
-    fields: {
-      surfaces,
-      setSurfaces,
-      latencyMargin,
-      setLatencyMargin,
-      costMargin,
-      setCostMargin,
-      costLimit,
-      setCostLimit,
-      budget,
-      setBudget,
-      minutes,
-      setMinutes,
-    },
-  };
-}
-
 function CaseList({ evidence, cases, dropped, onToggle }) {
   return (
     <Stack spacing={1.25}>
@@ -918,7 +857,6 @@ function ReviewStep({ status }) {
   const [dropped, setDropped] = useState([]);
   const kept = keepable.filter((one) => !dropped.includes(one.id));
   const launch = useLaunchForm(status.defaults);
-  const f = launch.fields;
   const run = useRunIssueEpoch(status.jobId);
   const stop = useStopIssueEpoch(status.jobId);
   const toggle = (id) =>
@@ -939,30 +877,7 @@ function ReviewStep({ status }) {
           onToggle={toggle}
         />
         <GroupLabel>What the epoch is held to</GroupLabel>
-        <Box sx={sheetSx} data-testid="epoch-launch-form">
-          <SurfacesRow
-            surfaces={status.defaults.surfaces}
-            value={f.surfaces}
-            onChange={f.setSurfaces}
-          />
-          <LaunchLimits
-            limits={status.defaults}
-            modelsNote={MODELS_NOTE}
-            models={[]}
-            onModels={() => {}}
-            latencyMargin={f.latencyMargin}
-            onLatencyMargin={f.setLatencyMargin}
-            costMargin={f.costMargin}
-            onCostMargin={f.setCostMargin}
-            costLimit={f.costLimit}
-            onCostLimit={f.setCostLimit}
-            budget={f.budget}
-            onBudget={f.setBudget}
-            minutes={f.minutes}
-            onMinutes={f.setMinutes}
-            minutesFromSuite
-          />
-        </Box>
+        <EpochLaunchFields defaults={status.defaults} form={launch} />
         <Box sx={{ mt: 1.5 }}>
           {runFailure(run.error, status.environmentId)}
           {stop.error ? (
