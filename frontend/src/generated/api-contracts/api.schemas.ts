@@ -24584,6 +24584,14 @@ export type AgentDefinitionCreateRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionCreateRequestApi {
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -24798,6 +24806,51 @@ export interface AgentDefinitionCreateResponseApi {
   readonly exists?: boolean;
 }
 
+export type ProductionProjectConflictResponseApiType =
+  (typeof ProductionProjectConflictResponseApiType)[keyof typeof ProductionProjectConflictResponseApiType];
+
+export const ProductionProjectConflictResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type ProductionProjectConflictResponseApiDetails = {
+  [key: string]: string[];
+};
+
+export interface ProductionProjectLinkedAgentApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+}
+
+export interface ProductionProjectConflictResponseApi {
+  status?: boolean;
+  type?: ProductionProjectConflictResponseApiType;
+  code?: string;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: ProductionProjectConflictResponseApiDetails;
+  linked_agent?: ProductionProjectLinkedAgentApi;
+  readonly active_poller?: boolean;
+}
+
 export type AgentDefinitionDetailResponseApiAgentType =
   (typeof AgentDefinitionDetailResponseApiAgentType)[keyof typeof AgentDefinitionDetailResponseApiAgentType];
 
@@ -24907,6 +24960,13 @@ export type AgentDefinitionDetailResponseApiActiveVersion = {
   [key: string]: string;
 };
 
+export interface ObserveProjectDetailRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  readonly has_traces?: boolean;
+}
+
 export interface AgentFoundCheckApi {
   required: boolean;
   done_at: string;
@@ -24985,7 +25045,7 @@ export interface AgentDefinitionDetailResponseApi {
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
   readonly observability_enabled?: boolean;
-  observe_project?: ObserveProjectRefApi;
+  observe_project?: ObserveProjectDetailRefApi;
   readonly connected?: boolean;
   managed_by?: RunEnvironmentRefApi;
   readonly managed_by_environment?: boolean;
@@ -25051,9 +25111,16 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionEditRequestApi {
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
   source_version_id?: string;
   observability_enabled?: boolean;
-  production_project_id?: string;
   /**
    * @minLength 1
    * @maxLength 255
@@ -26274,6 +26341,14 @@ export const AgentConnectRequestApiVisibility = {
 export type AgentConnectRequestApiEnvValues = { [key: string]: string };
 
 export interface AgentConnectRequestApi {
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
   kind: AgentConnectRequestApiKind;
   /**
    * @minLength 1

@@ -15,7 +15,7 @@ from accounts.models.organization import Organization
 from tfc.temporal import temporal_activity
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import ProjectSourceChoices
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
@@ -1867,6 +1867,7 @@ def create_observability_provider(
     workspace: str,
     project_name: str,
     provider: str,
+    project: Project | None = None,
 ):
     try:
         if not enabled:
@@ -1886,14 +1887,15 @@ def create_observability_provider(
             workspace_instance = None
             workspace_id = None
 
-        project = get_or_create_project(
-            project_name=project_name,
-            organization_id=organization.id,
-            project_type="observe",
-            user_id=user_id,
-            workspace_id=workspace_id,
-            source=ProjectSourceChoices.SIMULATOR.value,
-        )
+        if project is None:
+            project = get_or_create_project(
+                project_name=project_name,
+                organization_id=organization.id,
+                project_type="observe",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                source=ProjectSourceChoices.SIMULATOR.value,
+            )
 
         serializer = ObservabilityProviderSerializer(
             data={

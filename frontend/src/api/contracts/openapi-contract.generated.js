@@ -37368,6 +37368,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
+          409: {
+            $ref: "#/definitions/ProductionProjectConflictResponse",
+          },
           422: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
@@ -37490,6 +37493,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          409: {
+            $ref: "#/definitions/ProductionProjectConflictResponse",
           },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
@@ -38221,6 +38227,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          409: {
+            $ref: "#/definitions/ProductionProjectConflictResponse",
           },
           422: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
@@ -63192,6 +63201,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["kind", "name"],
       type: "object",
       properties: {
+        production_project_id: {
+          title: "Production project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        production_project_name: {
+          title: "Production project name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reserve_project: {
+          title: "Reserve project",
+          type: "boolean",
+          default: false,
+        },
+        confirm_move: {
+          title: "Confirm move",
+          type: "boolean",
+          default: false,
+        },
         kind: {
           title: "Kind",
           type: "string",
@@ -63589,6 +63621,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["agent_name", "agent_type", "commit_message"],
       type: "object",
       properties: {
+        production_project_id: {
+          title: "Production project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        production_project_name: {
+          title: "Production project name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reserve_project: {
+          title: "Reserve project",
+          type: "boolean",
+          default: false,
+        },
+        confirm_move: {
+          title: "Confirm move",
+          type: "boolean",
+          default: false,
+        },
         agent_name: {
           title: "Agent name",
           type: "string",
@@ -64072,7 +64127,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
         observe_project: {
-          $ref: "#/definitions/ObserveProjectRef",
+          $ref: "#/definitions/ObserveProjectDetailRef",
         },
         connected: {
           title: "Connected",
@@ -64108,6 +64163,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
     AgentDefinitionEditRequest: {
       type: "object",
       properties: {
+        production_project_id: {
+          title: "Production project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        production_project_name: {
+          title: "Production project name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reserve_project: {
+          title: "Reserve project",
+          type: "boolean",
+          default: false,
+        },
+        confirm_move: {
+          title: "Confirm move",
+          type: "boolean",
+          default: false,
+        },
         source_version_id: {
           title: "Source version id",
           type: "string",
@@ -64116,12 +64194,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         observability_enabled: {
           title: "Observability enabled",
           type: "boolean",
-        },
-        production_project_id: {
-          title: "Production project id",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
         },
         agent_name: {
           title: "Agent name",
@@ -99954,6 +100026,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProductionProjectConflictResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        linked_agent: {
+          $ref: "#/definitions/ProductionProjectLinkedAgent",
+        },
+        active_poller: {
+          title: "Active poller",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+    },
     Project: {
       required: ["model_type", "name", "trace_type"],
       type: "object",
@@ -119598,7 +119751,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ObserveProjectRef: {
+    ObserveProjectDetailRef: {
       required: ["id", "name"],
       type: "object",
       properties: {
@@ -119611,6 +119764,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+        has_traces: {
+          title: "Has traces",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
       "x-nullable": true,
@@ -145944,6 +146103,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProductionProjectLinkedAgent: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
     ProjectDetailResult: {
       required: ["model_type", "name", "trace_type", "sampling_rate"],
       type: "object",
@@ -163317,6 +163494,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
       },
+    },
+    ObserveProjectRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     AgentFixVerdict: {
       required: ["accepted", "reason", "must_pass_regressions"],
