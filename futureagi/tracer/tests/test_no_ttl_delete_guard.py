@@ -166,8 +166,9 @@ EE_MUTATION_CEILINGS = {
     ),
     "futureagi/ee/cloud/tasks/retention.py": (
         {_DELETE_FROM: 1},
-        "PostgreSQL: batched delete in hard_delete_expired_data, which "
-        "future-agi/ee#287 turns into a no-op (soft delete only)",
+        "TEMPORARY (conflicts with the soft-delete ruling): PostgreSQL batched "
+        "delete in hard_delete_expired_data. future-agi/ee#287 turns it into a "
+        "no-op; once it lands this ceiling drops to 0 in a follow-up",
     ),
 }
 
