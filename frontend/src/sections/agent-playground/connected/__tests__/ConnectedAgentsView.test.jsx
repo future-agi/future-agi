@@ -338,7 +338,7 @@ describe("ConnectedAgentsView", () => {
     expect(deleteButton()).toBeDisabled();
     expect(
       screen.getByLabelText(
-        "Customer support line is still used in environments. Delete those environments first.",
+        "Delete: Customer support line is still used in environments. Delete those environments first.",
       ),
     ).toBeInTheDocument();
   });
@@ -360,7 +360,7 @@ describe("ConnectedAgentsView", () => {
     expect(deleteButton()).toBeDisabled();
     expect(
       screen.getByLabelText(
-        "Customer support line is still used in an environment, so it can't be deleted.",
+        "Delete: Customer support line is still used in an environment, so it can't be deleted.",
       ),
     ).toBeInTheDocument();
   });
@@ -475,7 +475,9 @@ describe("ConnectedAgentsView", () => {
 
     expect(deleteButton()).toBeDisabled();
     expect(
-      screen.getByLabelText("You don't have permission to delete agents."),
+      screen.getByLabelText(
+        "Delete: You don't have permission to delete agents.",
+      ),
     ).toBeInTheDocument();
     expect(axios.delete).not.toHaveBeenCalled();
   });
