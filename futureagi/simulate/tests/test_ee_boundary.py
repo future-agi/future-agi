@@ -72,9 +72,34 @@ def test_without_the_decision_models_code_nothing_is_too_large():
         assert ee_boundary.decision_input_too_large("jev-latest", template, {}) is False
 
 
-def test_without_the_describers_a_failure_is_not_described():
+def test_a_failure_is_described_by_the_one_shared_describer_not_a_copy():
+    from simulate.services import ask_engine
+    from tfc import ee_gates
+
+    assert not hasattr(ee_boundary, "describe_evaluator_failure")
+    assert ask_engine.describe_jev_error is ee_gates.describe_jev_error
     with _absent("ee.decisions.errors", "ee.jev.errors"):
-        assert ee_boundary.describe_evaluator_failure(RuntimeError("x")) is None
+        assert ee_gates.describe_jev_error(RuntimeError("x")) is None
+
+
+def test_a_module_that_is_present_but_cannot_find_its_own_dependency_is_raised(
+    tmp_path, monkeypatch
+):
+    package = tmp_path / "boundary_probe_pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "inner.py").write_text("import a_dependency_this_build_lacks\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(ModuleNotFoundError) as raised:
+        ee_boundary._ee("boundary_probe_pkg.inner")
+
+    assert raised.value.name == "a_dependency_this_build_lacks"
+
+
+def test_a_module_or_a_parent_package_that_is_not_there_is_absent():
+    assert ee_boundary._ee("no_such_package_here.inner") is None
+    assert ee_boundary._ee("no_such_package_here") is None
 
 
 def test_with_billing_a_usage_limit_is_recognised():

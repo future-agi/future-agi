@@ -54,7 +54,6 @@ from simulate.ee_boundary import (
     agent_criteria_read_context,
     agent_message_too_large,
     decision_input_too_large,
-    describe_evaluator_failure,
     is_usage_limit,
 )
 from simulate.models import CallExecution, SimulateAsk, SimulateEvalResult
@@ -77,6 +76,7 @@ from simulate.services.call_evidence import (
     storable_note,
 )
 from tfc.temporal.drop_in import temporal_activity
+from tfc.ee_gates import describe_jev_error
 from tfc.utils.evaluation_denials import EvaluationDenied
 
 logger = structlog.get_logger(__name__)
@@ -1319,7 +1319,7 @@ _GRADING_FAILED = "The evaluator couldn't finish this grading."
 
 
 def _failure(failed: Exception) -> dict[str, Any]:
-    described = describe_evaluator_failure(failed)
+    described = describe_jev_error(failed)
     if not described:
         logger.warning("simulate_ask_grading_failed", error_type=type(failed).__name__)
         return {

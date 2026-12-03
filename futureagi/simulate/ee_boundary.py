@@ -21,10 +21,16 @@ from typing import Any
 
 
 def _ee(module: str) -> ModuleType | None:
-    """``module`` imported, or None where the ``ee`` code is absent."""
+    """``module`` imported, or None where the ``ee`` code is absent. Only the module
+    itself (or one of its parents) being missing counts as absent: a dependency that
+    a present module imports and cannot find is a packaging fault and is raised."""
     try:
         return importlib.import_module(module)
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            module == exc.name or module.startswith(f"{exc.name}.")
+        ):
+            raise
         return None
 
 
@@ -144,16 +150,3 @@ def decision_input_too_large(
         )
         return len(state_text.encode("utf-8")) > spec.max_state_bytes
     return False
-
-
-def describe_evaluator_failure(failed: Exception) -> dict[str, Any] | None:
-    """The decision model's own code and user-facing words for a failure, or None
-    when neither describer knows it (or neither is present)."""
-    for module in ("ee.decisions.errors", "ee.jev.errors"):
-        errors = _ee(module)
-        if errors is None:
-            continue
-        described = errors.describe(failed)
-        if described:
-            return described
-    return None
