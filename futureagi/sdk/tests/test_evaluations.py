@@ -669,7 +669,8 @@ STUB_EVAL_RESULT = {"value": 1.0, "reason": "Evaluation completed", "output": "s
 
 @pytest.fixture
 def held_mixpanel(monkeypatch):
-    """Mixpanel on, and every send held until the test releases it.
+    """Product analytics (PostHog) on, and every send held until the test
+    releases it.
 
     Records each event as the worker sends it, and spies on the properties the
     view builds, so tests can compare what was sent with what the view meant.
@@ -680,6 +681,7 @@ def held_mixpanel(monkeypatch):
 
     import analytics.utils as analytics_utils
     from analytics.mixpanel_util import mixpanel_tracker
+    from analytics.posthog_util import posthog_tracker
     from sdk.views import evaluations as views
 
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-mixpanel")
@@ -714,7 +716,7 @@ def held_mixpanel(monkeypatch):
         return state.sent
 
     state.drain = drain
-    monkeypatch.setattr(mixpanel_tracker, "mp", Mock())
+    monkeypatch.setattr(posthog_tracker, "client", Mock())
     monkeypatch.setattr(mixpanel_tracker, "track_event", track_event)
     monkeypatch.setattr(views, "get_mixpanel_properties", spy_properties)
     yield state
@@ -807,9 +809,9 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
     def test_failing_mixpanel_leaves_the_response_unchanged(
         self, sdk_client, eval_template, held_mixpanel
     ):
-        from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.posthog_util import posthog_tracker
 
-        with patch.object(mixpanel_tracker, "mp", None):
+        with patch.object(posthog_tracker, "client", None):
             baseline = self._post_new_eval(sdk_client, eval_template)
 
         held_mixpanel.error = RuntimeError("mixpanel down")

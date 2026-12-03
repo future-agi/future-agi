@@ -592,7 +592,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["HARNESS_PUBLIC_BASE_URL"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Public URL sandboxes use to call back into the platform."
+    text = "Public `https://` URL sandboxes use to call back into the platform. Hosted harness starts, environment runs, retries, reruns, preflight checks and design starts are refused while it is empty or not HTTPS; the address a request arrives on is never used instead. For local development, set it to an HTTPS tunnel that forwards to the backend."
 
     [[part.section.row]]
     keys = ["ALK_HARNESS"]
@@ -1114,12 +1114,6 @@ matters in an image built with a PostHog key.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Slack incoming webhook for selected error reports. Never used with `ENV_TYPE=local`."
-
-    [[part.section.row]]
-    keys = ["MIX_PANEL_TOKEN"]
-    default = "empty: off"
-    setups = ["S", "D", "H"]
-    text = "Server-side Mixpanel product analytics."
 
     [[part.section.row]]
     keys = ["POSTHOG_API_KEY"]

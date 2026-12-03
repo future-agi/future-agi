@@ -560,9 +560,9 @@ def _resealed(
 
 
 def _default_authoring(head: HostedHarnessJob) -> archives.SplitArchive | None:
-    key = str(
-        ((head.payload or {}).get("metadata") or {}).get("authoring_object_key") or ""
-    )
+    key = archives.own_authoring_key(head)
+    if not key:
+        return None
     try:
         return archives.split_authoring(
             archives.read_archive(archives.get_archive(key))
@@ -1133,7 +1133,9 @@ def compose_workspace(
             if sealed is not None:
                 break
     if sealed is None and metadata.get("default_pair_sealed") is not False:
-        key = str(metadata.get("authoring_object_key") or "")
+        key = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         if key:
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
@@ -1261,7 +1263,9 @@ def _save_pair(
             )
             if pair:
                 return pair
-        current = str(metadata.get("authoring_object_key") or "")
+        current = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         default_suite = locked.suite_version
         default = _default_authoring(locked)
         target_environment = piece_files(locked, "environment", environment_version)
@@ -1294,6 +1298,7 @@ def _save_pair(
         ):
             try:
                 sealed = _sealed(
+                    locked,
                     archives.split_authoring(
                         archives.read_archive(archives.get_archive(current))
                     ),

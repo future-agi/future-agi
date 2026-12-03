@@ -41,6 +41,10 @@ from simulate.services.hosted_harness import (
     hash_secret,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
+from simulate.services.run_outcome import (
+    graded_receipt_outcome,
+    receipt_outcome_expressions,
+)
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -595,7 +599,9 @@ def environment_authoring_revision(job: HostedHarnessJob) -> str:
     if isinstance(composition, dict):
         # A composition's accepted files are its suite (contract §7.8).
         return str(composition["suite"]["digest"])
-    object_key = str(metadata.get("authoring_object_key") or "")
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
+    object_key = own_authoring_key(environment)
     if not object_key:
         return ""
     try:
@@ -2402,9 +2408,13 @@ def conversation_runs(
     )
     # Detail must show the same current attempt and live calls as the list;
     # replacement receipts and soft-deleted calls are historical, not results.
+    # Each row also carries the graded outcome the run tallies count it as; the
+    # raw receipt status stays for clients that already read it.
+    call_outcome, outcome = receipt_outcome_expressions()
     receipts = (
         HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
         .exclude(receipt_of_deleted_call)
+        .annotate(call_outcome=call_outcome, outcome=outcome)
         .select_related("scenario", "execution")
     )
     calls = []
@@ -2416,6 +2426,9 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": receipt.status,
+                "outcome": graded_receipt_outcome(
+                    receipt.outcome, receipt.call_outcome
+                ),
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
@@ -3011,12 +3024,9 @@ def _rebase_conversation_workspace(
         else None
     )
     if body is None:
-        object_key = str(
-            ((environment.payload or {}).get("metadata") or {}).get(
-                "authoring_object_key"
-            )
-            or ""
-        )
+        from simulate.services.harness_versioning.archives import own_authoring_key
+
+        object_key = own_authoring_key(environment)
         body = _read_object(object_key) if object_key else None
         if body is None:
             return

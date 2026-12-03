@@ -2020,6 +2020,7 @@ class HostedHarnessProvider:
             find_replayed_job,
             idempotency_lock_name,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         organization = request_organization(request)
         if organization is None:
@@ -2034,6 +2035,8 @@ class HostedHarnessProvider:
         idempotency_key = data["idempotency_key"]
         request_digest = canonical_digest(json.loads(json.dumps(data, default=str)))
         try:
+            # Refused before a job exists: its sandbox could not call back.
+            _public_base_url(request)
             replayed = find_replayed_job(
                 organization,
                 {},
@@ -2098,6 +2101,7 @@ class HostedHarnessProvider:
         )
         from simulate.services.harness_usage import require_harness_authoring
         from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         job = self._job(request, job_id)
         if job is None or job.deleted or customization_of(job) is None:
@@ -2107,6 +2111,11 @@ class HostedHarnessProvider:
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
+        try:
+            # Refused before the copy is queued again: its sandbox could not call back.
+            _public_base_url(request)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         if job.state == HostedHarnessJob.State.PARKED:
             try:
                 require_harness_authoring(str(job.organization_id))
@@ -2274,12 +2283,14 @@ class HostedHarnessProvider:
             HostedHarnessError,
             create_hosted_job,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
+        # Refused before a job exists: its sandbox could not call back.
+        try:
+            base_url = _public_base_url(request)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         metadata = payload["metadata"]
         if metadata.get("design_source_selection") and not metadata.get(
             "design_source_pin"
@@ -2381,6 +2392,7 @@ class HostedHarnessProvider:
             find_replayed_job,
             idempotency_lock_name,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         # Taken out first: values never reach the checks, the digest or the job.
         secret_values = payload.pop("credential_values", None) or {}
@@ -2404,10 +2416,11 @@ class HostedHarnessProvider:
                 json.dumps(selection, default=str)
             )
         client_digest = request_digest or canonical_digest(payload)
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
+        # Refused before a job exists: its sandbox could not call back.
+        try:
+            base_url = _public_base_url(request)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         # This uses only references/configuration and deployment env presence.
         # Definitive launch validation runs again after vault resolution.
         workspace = request_workspace(request)
@@ -2675,15 +2688,13 @@ class HostedHarnessProvider:
         """Start a job's gateway workflow, or join the one running, and answer the job."""
         from simulate.services.harness_design_review import design_unapproved
         from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
         if job.state == HostedHarnessJob.State.RECEIVED or design_unapproved(job):
             return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
         try:
+            base_url = _public_base_url(request)
             retry_cfg = job.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(job.id),
@@ -2773,14 +2784,12 @@ class HostedHarnessProvider:
             HOSTED_ENGINE_CATALOG,
             HOSTED_RUNTIME_CATALOG,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.services.hosted_sandbox import sandbox_runtime_reference
 
         payload = request.validated_data
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
         try:
+            base_url = _public_base_url(request)
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_github_installation(
@@ -2946,6 +2955,7 @@ class HostedHarnessProvider:
             create_selected_harness_run,
             fail_unscheduled_run,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
         environment = self._job(request, pk)
@@ -2972,6 +2982,8 @@ class HostedHarnessProvider:
         coder = coding_agent_key(request)
         split = request.validated_data.get("split")
         try:
+            # Refused before a Run exists: its sandbox could not call back.
+            base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
             if coder is not None:
                 # The cases a coding agent may not run are chosen before its first run,
@@ -3064,10 +3076,6 @@ class HostedHarnessProvider:
                         retry_dispatch = True
 
             if created or retry_dispatch:
-                base_url = (
-                    getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                    or request.build_absolute_uri("/")
-                ).rstrip("/")
                 retry_cfg = child.payload["retry"]
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
@@ -3419,6 +3427,12 @@ class HostedHarnessProvider:
             raise HostedHarnessError(
                 "public_base_url_missing",
                 "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
+                status_code=503,
+            )
+        if not base_url.startswith("https://"):
+            raise HostedHarnessError(
+                "public_base_url_invalid",
+                "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
                 status_code=503,
             )
         job = (
@@ -4121,6 +4135,21 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
+                    if not on_draft and _same_field_value(
+                        target, field, change.get("value")
+                    ):
+                        # Nothing to save: the archive, and the Runs keyed to it, stay.
+                        # Drafts never rewrite the archive; _amend_draft answers there.
+                        receipts.append(
+                            {
+                                "scenario": name,
+                                "outcome": "applied",
+                                "why": f"{field} unchanged: it already has that value",
+                                "code": "applied",
+                                "field": field,
+                            }
+                        )
+                        continue
                     target[field] = change.get("value")
                     touched = True
                     changed.add(name)
@@ -5227,6 +5256,14 @@ def _store_edited_sources(
     HostedHarnessScenario.no_workspace_objects.filter(job=job, scenario_key=key).update(
         sources=[dict(one) for one in sources if one.get("kind") != "file"] + results
     )
+
+
+def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
+    """Whether a scenario already holds this value for the field, compared as JSON."""
+    if field not in document:
+        return False
+    held = json.dumps(document[field], sort_keys=True, default=str)
+    return held == json.dumps(value, sort_keys=True, default=str)
 
 
 def uncovered_levels(job: HostedHarnessJob) -> UncoveredLevels:
