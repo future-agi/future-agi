@@ -36,7 +36,11 @@ services:
     # schema (013): `metadata` / `resource_attrs` / `attributes_extra` as
     # JSON columns + the `is_deleted` UInt8 column. Django migration
     # 0078_ch25_apply_schema applies the schema on first boot.
-    image: clickhouse/clickhouse-server:25.3-alpine
+    # Pinned by digest (the same image fi-collector's CI compose files pin)
+    # so tests that assert server behaviour run on a fixed build. When this
+    # was pinned, 25.3-alpine resolved to this digest. Bump tag and digest
+    # together.
+    image: clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62
     environment:
       # CH 25.3 entrypoint refuses to start the default user without a
       # password unless this is set; tests use CH_PASSWORD="" so we mirror
