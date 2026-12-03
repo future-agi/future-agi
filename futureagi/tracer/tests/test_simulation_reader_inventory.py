@@ -1745,6 +1745,32 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.why_events": {
+        "model_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "model ramp of a change explanation reads the LLM spans of the one "
+                "project the view took from project_queryset_for_request, which "
+                "uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_linked_query": filed(
+            PROJECT_SET,
+            why=(
+                "linked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_unlinked_query": filed(
+            PROJECT_SET,
+            why=(
+                "unlinked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.session_analytics": {
         "SessionAnalyticsQueryBuilderV2.build_session_metrics_query": filed(
             ROW_DRIVEN,
