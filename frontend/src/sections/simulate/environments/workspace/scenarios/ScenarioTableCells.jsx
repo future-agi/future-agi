@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
 
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import Iconify from "src/components/iconify";
@@ -142,8 +142,50 @@ UnsavedMark.propTypes = {
   row: PropTypes.shape({ id: PropTypes.string, draftChange: PropTypes.string }),
 };
 
-export function SourceChip({ label }) {
+export function SourceChip({ label, href = null, evidence = false }) {
   if (!label) return null;
+  if (evidence) {
+    const chipSx = {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 0.375,
+      px: 0.75,
+      py: 0.125,
+      borderRadius: "4px",
+      border: "1px solid",
+      borderColor: "divider",
+      bgcolor: "action.hover",
+      typography: "s3",
+      color: "text.secondary",
+      flexShrink: 0,
+      whiteSpace: "nowrap",
+    };
+    if (href) {
+      return (
+        <Link
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="none"
+          onClick={(event) => event.stopPropagation()}
+          sx={{
+            ...chipSx,
+            "&:hover": {
+              borderColor: "text.secondary",
+              color: "text.primary",
+            },
+          }}
+        >
+          {`${label} ↗`}
+        </Link>
+      );
+    }
+    return (
+      <Typography component="span" noWrap sx={chipSx}>
+        {label}
+      </Typography>
+    );
+  }
   return (
     <Typography
       component="span"
@@ -154,7 +196,11 @@ export function SourceChip({ label }) {
     </Typography>
   );
 }
-SourceChip.propTypes = { label: PropTypes.string };
+SourceChip.propTypes = {
+  label: PropTypes.string,
+  href: PropTypes.string,
+  evidence: PropTypes.bool,
+};
 
 // Attach a tooltip to a truncated line so hovering reveals the full value. Kept
 // thin — the tooltip lives at the row level, not per-Typography, so the same
@@ -166,7 +212,14 @@ export function TruncTooltip({ title, children }) {
       arrow
       enterDelay={300}
       title={
-        <Box sx={{ typography: "s3", whiteSpace: "pre-wrap", wordBreak: "break-word", maxWidth: 460 }}>
+        <Box
+          sx={{
+            typography: "s3",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            maxWidth: 460,
+          }}
+        >
           {title}
         </Box>
       }
@@ -209,14 +262,23 @@ ClampCell.propTypes = { text: PropTypes.string, lines: PropTypes.number };
 export function SubTasksCell({ subTasks, limit = 3 }) {
   const list = normaliseSubTasks(subTasks);
   if (!list.length) {
-    return <Typography sx={{ typography: "s1", color: "text.subtitle" }}>-</Typography>;
+    return (
+      <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
+        -
+      </Typography>
+    );
   }
   const fullList = list.map((st, i) => `${i + 1}. ${st.label}`).join("\n");
   return (
     <TruncTooltip title={fullList}>
       <Stack spacing={0.375}>
         {list.slice(0, limit).map((st, i) => (
-          <Stack key={st.id} direction="row" spacing={0.75} alignItems="flex-start">
+          <Stack
+            key={st.id}
+            direction="row"
+            spacing={0.75}
+            alignItems="flex-start"
+          >
             <Typography
               sx={{
                 typography: "s1",
@@ -227,13 +289,18 @@ export function SubTasksCell({ subTasks, limit = 3 }) {
             >
               {i + 1}.
             </Typography>
-            <Typography noWrap sx={{ typography: "s1", color: "text.secondary", minWidth: 0 }}>
+            <Typography
+              noWrap
+              sx={{ typography: "s1", color: "text.secondary", minWidth: 0 }}
+            >
               {st.label}
             </Typography>
           </Stack>
         ))}
         {list.length > limit && (
-          <Typography sx={{ typography: "s3", color: "text.subtitle", pl: 1.75 }}>
+          <Typography
+            sx={{ typography: "s3", color: "text.subtitle", pl: 1.75 }}
+          >
             + {list.length - limit} more
           </Typography>
         )}
@@ -241,4 +308,7 @@ export function SubTasksCell({ subTasks, limit = 3 }) {
     </TruncTooltip>
   );
 }
-SubTasksCell.propTypes = { subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE), limit: PropTypes.number };
+SubTasksCell.propTypes = {
+  subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE),
+  limit: PropTypes.number,
+};

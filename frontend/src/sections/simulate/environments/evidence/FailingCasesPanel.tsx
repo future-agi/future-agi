@@ -311,7 +311,9 @@ export default function FailingCasesPanel({
                       >
                         <Checkbox
                           size="small"
-                          checked={picked.has(row.scenario_key) || blocked}
+                          checked={
+                            blocked ? false : picked.has(row.scenario_key)
+                          }
                           disabled={blocked}
                           onChange={() => toggle(row.scenario_key)}
                           inputProps={{
@@ -361,7 +363,7 @@ export default function FailingCasesPanel({
                           label={
                             row.verdict === "failed"
                               ? "Failed"
-                              : `Flaky · ${row.passed}/${row.evaluated}`
+                              : `Flaky · ${row.passed}/${row.evaluated} passed`
                           }
                           size="sm"
                         />
@@ -451,7 +453,7 @@ export default function FailingCasesPanel({
                                     href={runHref}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    underline="hover"
+                                    underline="always"
                                     sx={{ typography: "s3" }}
                                   >
                                     {FAILING_CASES_COPY.openRun(

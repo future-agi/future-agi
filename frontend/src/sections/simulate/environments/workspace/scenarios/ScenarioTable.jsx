@@ -38,6 +38,7 @@ import {
 import {
   ROW_HEIGHTS,
   SCENARIOS_COPY,
+  evidenceOriginHref,
   isArchived,
   isUnsavedAddition,
   removeTitle,
@@ -575,7 +576,11 @@ export default function ScenarioTable({
                           {row.name || row.title}
                         </Typography>
                       </TruncTooltip>
-                      <SourceChip label={rowSourceLabel(row, batch)} />
+                      <SourceChip
+                        label={rowSourceLabel(row, batch)}
+                        evidence={Boolean(row?.evidenceOrigin)}
+                        href={evidenceOriginHref(row?.evidenceOrigin, envId)}
+                      />
                       {row.critical && (
                         <Tooltip arrow title={SCENARIOS_COPY.critical}>
                           <Box sx={{ display: "flex" }}>
@@ -671,7 +676,9 @@ export default function ScenarioTable({
                   >
                     <Tooltip
                       arrow
-                      title={editLocked ? lockTooltip : SCENARIOS_COPY.editLabel}
+                      title={
+                        editLocked ? lockTooltip : SCENARIOS_COPY.editLabel
+                      }
                     >
                       <Box component="span" sx={{ display: "inline-flex" }}>
                         <IconButton

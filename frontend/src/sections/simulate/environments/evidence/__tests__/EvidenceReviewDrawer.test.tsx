@@ -120,13 +120,7 @@ describe("EvidenceReviewDrawer", () => {
     expect(within(list).getAllByText("Session 7a21be04")).toHaveLength(5);
     expect(await screen.findByTestId("draft-detail-c1")).toBeInTheDocument();
     expect(footer()).toHaveTextContent("5 of 5 drafted scenarios selected");
-    expect(snackbar.enqueue).toHaveBeenCalledWith(
-      "5 drafted scenarios waiting for your review — they join the suite once you add them.",
-      {
-        variant: "info",
-        anchorOrigin: { vertical: "top", horizontal: "center" },
-      },
-    );
+    expect(snackbar.enqueue).not.toHaveBeenCalled();
   });
 
   it("adds only the ticked drafts", async () => {
@@ -529,10 +523,12 @@ describe("EvidenceReviewDrawer", () => {
     expect(await tooltipOf(run)).toBe("Your plan doesn't include Epoch.");
   });
 
-  it("names a draft's actor by its id and a redaction by its replacement", async () => {
+  it("names a draft's actor clearly and a redaction by its replacement", async () => {
     open();
     const detail = await screen.findByTestId("draft-detail-c1");
-    expect(await within(detail).findByText("→ caller")).toBeInTheDocument();
+    expect(
+      await within(detail).findByText("Caller · simulated person"),
+    ).toBeInTheDocument();
     expect(
       within(detail).getByText("Fake value · e.g. Person B"),
     ).toBeInTheDocument();
@@ -629,7 +625,7 @@ describe("EvidenceReviewDrawer", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Run Epoch" }));
 
-    await waitFor(() => expect(snackbar.enqueue).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(snackbar.enqueue).toHaveBeenCalledTimes(1));
     const [, options] = snackbar.enqueue.mock.calls.at(-1) as [
       string,
       { action?: ReactElement },

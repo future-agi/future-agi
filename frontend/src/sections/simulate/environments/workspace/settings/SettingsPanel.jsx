@@ -195,8 +195,9 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                   <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
                     When turned off, teams cannot create scenarios from Observe
                     traffic, Error Feed issues, or production-flagged uploads in
-                    this workspace. Failing cases, datasets, and synthetic
-                    transcripts stay available.
+                    this workspace. Scenarios already added stay in the suite.
+                    Failing cases, datasets, and synthetic transcripts stay
+                    available.
                   </Typography>
                 </Box>
                 <Tooltip

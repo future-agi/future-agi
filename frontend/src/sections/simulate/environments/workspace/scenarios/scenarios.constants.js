@@ -7,7 +7,9 @@
 // (Sub-goal) — not by the derivation kind they fell out of.
 
 import { ROW_HEIGHT } from "src/theme/sizes";
+import { paths } from "src/routes/paths";
 import { subTasksFor } from "src/api/simulate-environments/_fixtures/contract";
+import { observeHref } from "../../evidence/evidence.constants";
 
 // Table row height, as the Display menu names it: the least a row takes (as
 // the trace tables do, so short texts change too), how many lines a text cell
@@ -288,6 +290,25 @@ const evidenceOriginLabel = (origin) => {
   if (kind === "transcript") return "Transcript";
   if (kind === "session" || kind === "trace" || kind === "call")
     return "Observe";
+  return null;
+};
+
+export const evidenceOriginHref = (origin, envId = null) => {
+  const kind = origin?.source_kind;
+  if (!kind) return null;
+  if (kind === "error_feed" && origin.issue_cluster_id)
+    return paths.dashboard.errorFeed.detail(origin.issue_cluster_id);
+  if (kind === "failing_case" && envId)
+    return paths.dashboard.simulate.environments.workspaceTab(envId, "runs");
+  if (
+    (kind === "session" || kind === "trace" || kind === "call") &&
+    origin.issue_project_id &&
+    origin.source_ids?.[0]
+  ) {
+    return observeHref(origin.issue_project_id, kind, {
+      source_id: origin.source_ids[0],
+    });
+  }
   return null;
 };
 

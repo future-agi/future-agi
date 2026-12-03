@@ -11,6 +11,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableHead,
   TableRow,
   ToggleButton,
   ToggleButtonGroup,
@@ -181,7 +182,7 @@ function Peek({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          underline="hover"
+          underline="always"
           sx={{ typography: "s3", alignSelf: "flex-start" }}
         >
           {OBSERVE_COPY.openInObserve}
@@ -371,8 +372,18 @@ export default function ObservePicker({
 
   const selectAll = async () => {
     const all = await countAll();
-    if (all != null)
-      setSelection({ mode: "all", count: all, excluded: new Set() });
+    if (all != null) {
+      const blockedIds = new Set(
+        rows
+          .filter(
+            (row) =>
+              importedStatuses[row.id] === "added" ||
+              importedStatuses[row.id] === "drafted",
+          )
+          .map((row) => row.id),
+      );
+      setSelection({ mode: "all", count: all, excluded: blockedIds });
+    }
   };
 
   const changeKind = (next: ObserveKind | null) => {
@@ -438,16 +449,31 @@ export default function ObservePicker({
   } else {
     body = (
       <Table size="small" data-testid="observe-rows">
+        <TableHead>
+          <TableRow>
+            <TableCell padding="checkbox" />
+            <TableCell>ID</TableCell>
+            <TableCell>Name</TableCell>
+            <TableCell>When</TableCell>
+            <TableCell>Duration</TableCell>
+            <TableCell>Result</TableCell>
+            <TableCell padding="checkbox" />
+          </TableRow>
+        </TableHead>
         <TableBody>
           {rows.map((row) => {
             const opened = open === row.id;
+            const importedState = importedStatuses[row.id];
+            const blocked =
+              importedState === "added" || importedState === "drafted";
             return (
               <Fragment key={row.id}>
                 <TableRow hover>
                   <TableCell padding="checkbox">
                     <Checkbox
                       size="small"
-                      checked={isPicked(selection, row.id)}
+                      checked={blocked ? false : isPicked(selection, row.id)}
+                      disabled={blocked}
                       onChange={() => toggle(row.id)}
                       inputProps={{
                         "aria-label": `Pick ${noun} ${row.id.slice(0, 8)}`,
@@ -458,7 +484,13 @@ export default function ObservePicker({
                     {row.id.slice(0, 8)}
                   </TableCell>
                   <TableCell sx={{ maxWidth: 320 }}>
-                    <Typography noWrap sx={{ typography: "s1" }}>
+                    <Typography
+                      noWrap
+                      sx={{
+                        typography: "s1",
+                        color: blocked ? "text.disabled" : "text.primary",
+                      }}
+                    >
                       {row.title}
                     </Typography>
                   </TableCell>
@@ -487,14 +519,20 @@ export default function ObservePicker({
                           label={OBSERVE_COPY.failed}
                           size="sm"
                         />
-                      ) : null}
-                      {importedStatuses[row.id] === "added" ? (
+                      ) : (
+                        <Typography
+                          sx={{ typography: "s3", color: "text.tertiary" }}
+                        >
+                          Passed
+                        </Typography>
+                      )}
+                      {importedState === "added" ? (
                         <StatusBadge
                           role="success"
                           label={OBSERVE_COPY.alreadyAdded}
                           size="sm"
                         />
-                      ) : importedStatuses[row.id] === "drafted" ? (
+                      ) : importedState === "drafted" ? (
                         <StatusBadge
                           role="info"
                           label={OBSERVE_COPY.alreadyDrafted}

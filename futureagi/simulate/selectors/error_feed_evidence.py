@@ -99,23 +99,48 @@ def _issue_import_counts(
         .values(
             "source_issue_id",
             "evidence_import__source_issue_id",
+            "source_id",
             "status",
             "reproduction",
         )
     )
+    # Deduplicate per (issue_id, source_id) with ADDED winning over open-review
+    # DRAFTED (matching _imported_source_states), so one situation is never
+    # counted as both added and drafted.
+    per_source: dict[UUID, dict[str, tuple[str, bool]]] = defaultdict(dict)
+    for row in cases:
+        issue_id = row["source_issue_id"] or row["evidence_import__source_issue_id"]
+        source_id = str(row["source_id"] or "")
+        repro = row.get("reproduction")
+        reproduced = isinstance(repro, dict) and repro.get("status") == "reproduced"
+        if row["status"] == EvidenceImportCase.Status.ADDED:
+            state = "added"
+        elif row["status"] in _OPEN_REVIEW_STATUSES:
+            state = "drafted"
+        else:
+            continue
+        prev = per_source[issue_id].get(source_id)
+        if prev is None:
+            per_source[issue_id][source_id] = (state, reproduced)
+        else:
+            prev_state, prev_repro = prev
+            next_state = (
+                "added" if (prev_state == "added" or state == "added") else "drafted"
+            )
+            per_source[issue_id][source_id] = (next_state, prev_repro or reproduced)
+
     counts: dict[UUID, dict[str, int]] = defaultdict(
         lambda: {"added_count": 0, "drafted_count": 0, "reproduced_count": 0}
     )
-    for row in cases:
-        issue_id = row["source_issue_id"] or row["evidence_import__source_issue_id"]
+    for issue_id, source_map in per_source.items():
         bucket = counts[issue_id]
-        if row["status"] == EvidenceImportCase.Status.ADDED:
-            bucket["added_count"] += 1
-        elif row["status"] in _OPEN_REVIEW_STATUSES:
-            bucket["drafted_count"] += 1
-        repro = row.get("reproduction")
-        if isinstance(repro, dict) and repro.get("status") == "reproduced":
-            bucket["reproduced_count"] += 1
+        for state, reproduced in source_map.values():
+            if state == "added":
+                bucket["added_count"] += 1
+            elif state == "drafted":
+                bucket["drafted_count"] += 1
+            if reproduced:
+                bucket["reproduced_count"] += 1
     return counts
 
 

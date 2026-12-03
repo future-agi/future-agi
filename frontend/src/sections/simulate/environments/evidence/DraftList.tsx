@@ -147,7 +147,9 @@ export default function DraftList({
               sx={{
                 flex: 1,
                 minWidth: 0,
+                alignItems: "flex-start",
                 justifyContent: "flex-start",
+                gap: 1,
                 textAlign: "left",
                 py: 1,
                 pr: 1.5,
@@ -155,8 +157,14 @@ export default function DraftList({
             >
               <Box sx={{ minWidth: 0, flex: 1 }}>
                 <Typography
-                  noWrap
-                  sx={{ typography: "s1", color: "text.primary" }}
+                  sx={{
+                    typography: "s1",
+                    color: "text.primary",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
                 >
                   {title}
                 </Typography>
@@ -166,6 +174,7 @@ export default function DraftList({
                     typography: "s3",
                     color: "text.tertiary",
                     fontFamily: "monospace",
+                    mt: 0.25,
                   }}
                 >
                   {subline}
@@ -177,17 +186,21 @@ export default function DraftList({
                 </Typography>
               </Box>
               {badge ? (
-                <StatusBadge
-                  role={BADGE_ROLE[one.status]}
-                  label={badge}
-                  size="sm"
-                />
+                <Box sx={{ flexShrink: 0, pt: 0.125 }}>
+                  <StatusBadge
+                    role={BADGE_ROLE[one.status]}
+                    label={badge}
+                    size="sm"
+                  />
+                </Box>
               ) : reproBadge ? (
-                <StatusBadge
-                  role={reproBadge.role}
-                  label={reproBadge.label}
-                  size="sm"
-                />
+                <Box sx={{ flexShrink: 0, pt: 0.125 }}>
+                  <StatusBadge
+                    role={reproBadge.role}
+                    label={reproBadge.label}
+                    size="sm"
+                  />
+                </Box>
               ) : null}
             </ButtonBase>
           </Stack>

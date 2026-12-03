@@ -298,8 +298,11 @@ export const REVIEW_COPY = {
   person: "Person",
   tool: "Tool",
   seeded: (what: string) => `${what} → seeded`,
-  actor: (name: string) => `→ ${name}`,
-  inWorld: (tool: string) => `→ ${tool} · the world answers it`,
+  actor: (name: string) =>
+    name === "caller"
+      ? "Caller · simulated person"
+      : `${name} · simulated person`,
+  inWorld: (tool: string) => `${tool} · answered by the world`,
   notInWorld: "Only exists in production — no world tool",
   personal: "Personal data — what replaces it",
   entities: {
@@ -311,6 +314,7 @@ export const REVIEW_COPY = {
     other: "Other",
   } as Record<string, string>,
   fakeValue: "Fake value",
+  redacted: "Redacted",
   example: (value: string) => `e.g. ${value}`,
   noPersonal: "No personal data found.",
   happened: "What happened — from the trace",
@@ -373,7 +377,7 @@ export const ERROR_FEED_COPY = {
   loadError: "Couldn't load Error Feed issues.",
   situationsError: "Couldn't load this issue's situations.",
   reproduceNote:
-    "Picked situations are drafted as regression scenarios and can be checked 3 times on today's agent before you add them. Names, numbers, emails and addresses are replaced with fake values.",
+    "Picked situations are drafted as regression scenarios and can be checked 3 times on today's agent before you add them. Names, numbers, emails and addresses are redacted before anything is saved.",
   continueWith: (n: number) =>
     n ? `Continue with ${plural(n, "situation")}` : "Pick situations",
   openInFeed: (clusterId: string) => `Open ${clusterId} in Error Feed ↗`,

@@ -294,11 +294,27 @@ def failing_case_runs(
     )
     executions = [job.test_execution for job in jobs if job.test_execution is not None]
     summaries = run_summaries(executions)
+    # Count distinct scenarios with >=1 failed trial across these runs in one
+    # query so flaky runs and runs without receipt backfills match the picker.
+    failed_scenarios_by_exec: dict[UUID, set[str]] = defaultdict(set)
+    if executions:
+        for exec_id, scenario_id, meta in CallExecution.no_workspace_objects.filter(
+            test_execution_id__in=[e.id for e in executions],
+            call_metadata__harness_outcome_status="failed",
+        ).values_list("test_execution_id", "scenario_id", "call_metadata"):
+            meta_dict = meta if isinstance(meta, dict) else {}
+            key = str(meta_dict.get("harness_scenario_key") or scenario_id or "")
+            if key:
+                failed_scenarios_by_exec[exec_id].add(key)
     items = []
     for execution in executions:
         summary = summaries.get(execution.id)
         if not summary:
             continue
+        outcome_failed = max(
+            int(summary.get("outcome_failed") or 0),
+            len(failed_scenarios_by_exec.get(execution.id, set())),
+        )
         items.append(
             {
                 "test_execution_id": str(execution.id),
@@ -309,7 +325,7 @@ def failing_case_runs(
                 "trials": execution.trials or 1,
                 "total_scenarios": execution.total_scenarios or 0,
                 "outcome_passed": summary.get("outcome_passed") or 0,
-                "outcome_failed": summary.get("outcome_failed") or 0,
+                "outcome_failed": outcome_failed,
                 "pass_rate": summary.get("pass_rate"),
                 "started_at": summary.get("started_at"),
                 "completed_at": summary.get("completed_at"),
@@ -357,10 +373,15 @@ def failing_cases_picker(
         include_failure_context=True,
         environment=environment,
     )
+    failing_rows = enriched["rows"]
+    for run_item in runs:
+        if run_item["test_execution_id"] == selected_id:
+            run_item["outcome_failed"] = len(failing_rows)
+            break
     return {
         "runs": runs,
         "selected_run_id": selected_id,
-        "cases": enriched["rows"],
+        "cases": failing_rows,
     }
 
 

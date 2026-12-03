@@ -26,6 +26,7 @@ const SOURCES = [
     label: "From production",
     blurb: "Traces, sessions or calls",
     icon: "solar:server-linear",
+    productionSource: true,
     Panel: ObservePanel,
   },
   {
@@ -33,12 +34,13 @@ const SOURCES = [
     label: "From an Error Feed issue",
     blurb: "Grouped production failures",
     icon: "solar:bug-linear",
+    productionSource: true,
     Panel: ErrorFeedPanel,
   },
   {
     id: "failing",
     label: "From failing cases",
-    blurb: "Variations of failed runs",
+    blurb: "Variations of failed or flaky runs",
     icon: "solar:danger-circle-linear",
     Panel: FailingCasesPanel,
   },
@@ -174,6 +176,9 @@ export default function AddScenariosDrawer({
                   key={source.id}
                   source={source}
                   selected={source.id === panel?.source}
+                  off={Boolean(
+                    source.productionSource && !allowProductionScenarios,
+                  )}
                   onClick={() => selectSource(source.id)}
                 />
               ))}
@@ -249,7 +254,7 @@ AddScenariosDrawer.propTypes = {
 };
 
 // One source: icon, name and one line. The open source's tile is outlined.
-function SourceTile({ source, selected, onClick }) {
+function SourceTile({ source, selected, off = false, onClick }) {
   return (
     <ButtonBase
       onClick={onClick}
@@ -267,7 +272,11 @@ function SourceTile({ source, selected, onClick }) {
         borderRadius: "8px",
         border: "1px solid",
         borderColor: selected ? "text.primary" : "divider",
-        bgcolor: selected ? "action.selected" : "background.paper",
+        bgcolor: selected
+          ? "action.selected"
+          : off
+            ? "action.hover"
+            : "background.paper",
         transition: "border-color .16s ease",
         "&:hover": { borderColor: "text.tertiary" },
         "&.Mui-focusVisible": focusRing,
@@ -276,14 +285,18 @@ function SourceTile({ source, selected, onClick }) {
       <Iconify
         icon={source.icon}
         width={16}
-        sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
+        sx={{
+          color: off ? "text.disabled" : "text.secondary",
+          mt: "2px",
+          flexShrink: 0,
+        }}
       />
       <Box minWidth={0}>
         <Typography
           sx={{
             typography: "s2",
             fontWeight: "fontWeightSemiBold",
-            color: "text.primary",
+            color: off ? "text.secondary" : "text.primary",
           }}
         >
           {source.label}
@@ -291,14 +304,14 @@ function SourceTile({ source, selected, onClick }) {
         <Typography
           sx={{
             typography: "s3",
-            color: "text.tertiary",
+            color: off ? "text.disabled" : "text.tertiary",
             display: "-webkit-box",
             WebkitLineClamp: 2,
             WebkitBoxOrient: "vertical",
             overflow: "hidden",
           }}
         >
-          {source.blurb}
+          {off ? "Off in Settings" : source.blurb}
         </Typography>
       </Box>
     </ButtonBase>
@@ -312,5 +325,6 @@ SourceTile.propTypes = {
     icon: PropTypes.string.isRequired,
   }).isRequired,
   selected: PropTypes.bool,
+  off: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
 };

@@ -189,7 +189,7 @@ describe("ScenariosStep — Add scenarios panel", () => {
       "Grouped production failures",
     );
     expect(card("From failing cases")).toHaveTextContent(
-      "Variations of failed runs",
+      "Variations of failed or flaky runs",
     );
     expect(card("From a dataset")).toHaveTextContent(
       "Each row becomes a draft",

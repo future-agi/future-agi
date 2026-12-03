@@ -118,7 +118,11 @@ function IssueSituationsBody({
       sx={{ py: 1.5, pl: 4, pr: 2 }}
       data-testid={`error-feed-situations-${issue.cluster_id}`}
     >
-      {issue.description ? (
+      {issue.description &&
+      !(
+        situations.length === 1 &&
+        situations[0].summary?.trim() === issue.description.trim()
+      ) ? (
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>
           {issue.description}
         </Typography>
@@ -153,7 +157,7 @@ function IssueSituationsBody({
               >
                 <Checkbox
                   size="small"
-                  checked={checked || blocked}
+                  checked={blocked ? false : checked}
                   disabled={blocked}
                   onChange={() => onToggle(sit)}
                   inputProps={{
@@ -203,7 +207,7 @@ function IssueSituationsBody({
           href={paths.dashboard.errorFeed.detail(issue.cluster_id)}
           target="_blank"
           rel="noopener noreferrer"
-          underline="hover"
+          underline="always"
           sx={{ typography: "s3" }}
         >
           {ERROR_FEED_COPY.openInFeed(issue.cluster_id)}

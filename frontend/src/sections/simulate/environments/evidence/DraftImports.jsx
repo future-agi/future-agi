@@ -95,6 +95,7 @@ export default function DraftImports({ envId, onResume }) {
           </Typography>
           <Link
             component="button"
+            underline="always"
             sx={{ typography: "s1", fontWeight: 500 }}
             onClick={() =>
               onResume(primary.id, { drafting: isDraftingOnly(primary) })

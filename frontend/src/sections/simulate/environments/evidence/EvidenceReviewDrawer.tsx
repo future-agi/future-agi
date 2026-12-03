@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
@@ -92,7 +92,6 @@ export default function EvidenceReviewDrawer({
   const [confirming, setConfirming] = useState(false);
   // The merge waiting for its confirm: it can't be undone.
   const [mergeAsk, setMergeAsk] = useState<ReviewCase[][] | null>(null);
-  const toasted = useRef<string | null>(null);
 
   const data = review.data;
   const cases = useMemo(() => data?.cases ?? [], [data]);
@@ -154,16 +153,7 @@ export default function EvidenceReviewDrawer({
     if (!data) return;
     if (!openId || !cases.some((one) => one.id === openId))
       setOpenId(firstOpen(cases));
-    if (toasted.current !== data.id && data.progress.drafted > 0) {
-      toasted.current = data.id;
-      // Top, not the provider's bottom-right: there it covers this drawer's
-      // Add button, and hovering it to click pauses its auto-hide.
-      enqueueSnackbar(REVIEW_COPY.waiting(data.progress.drafted), {
-        variant: "info",
-        anchorOrigin: { vertical: "top", horizontal: "center" },
-      });
-    }
-  }, [data, cases, openId, enqueueSnackbar]);
+  }, [data, cases, openId]);
 
   const refresh = () =>
     queryClient.invalidateQueries({
@@ -463,6 +453,13 @@ export default function EvidenceReviewDrawer({
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
                   {REVIEW_COPY.selected(k, drafted.length)}
+                  {!showEpochButton &&
+                  !data.epoch &&
+                  missingForEpoch > 0 &&
+                  k > 0 &&
+                  selectedFailingCount !== k
+                    ? ` (${selectedFailingCount} failing)`
+                    : ""}
                 </Typography>
                 {!showEpochButton && !data.epoch && missingForEpoch > 0 ? (
                   <Typography

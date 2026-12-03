@@ -297,7 +297,7 @@ describe("FailingCasesPanel", () => {
     expect(
       await screen.findByText("Refund cancelled order"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Flaky · 1/3")).toBeInTheDocument();
+    expect(screen.getByText("Flaky · 1/3 passed")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("failing-case-row-refund-cancelled"));
 
     const detail = await screen.findByTestId(
@@ -488,6 +488,11 @@ describe("ObservePanel standalone trace auto-switch & imported badges", () => {
 
     expect(await screen.findByText("handle_refund")).toBeInTheDocument();
     expect(await screen.findByText("Already added")).toBeInTheDocument();
+    const traceCheckbox = screen.getByRole("checkbox", {
+      name: /^Pick trace /,
+    }) as HTMLInputElement;
+    expect(traceCheckbox).toBeDisabled();
+    expect(traceCheckbox.checked).toBe(false);
   });
 });
 

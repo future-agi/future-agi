@@ -112,7 +112,7 @@ function Origin({
               href={paths.dashboard.errorFeed.detail(issueId)}
               target="_blank"
               rel="noopener noreferrer"
-              underline="hover"
+              underline="always"
             >
               {REVIEW_COPY.openInErrorFeed}
             </Link>
@@ -127,7 +127,7 @@ function Origin({
               href={obsHref}
               target="_blank"
               rel="noopener noreferrer"
-              underline="hover"
+              underline="always"
             >
               {REVIEW_COPY.openInObserve}
             </Link>
@@ -153,7 +153,7 @@ function Origin({
           )}
           target="_blank"
           rel="noopener noreferrer"
-          underline="hover"
+          underline="always"
         >
           {REVIEW_COPY.openInRun}
         </Link>
@@ -174,7 +174,7 @@ function Origin({
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              underline="hover"
+              underline="always"
             >
               {REVIEW_COPY.openInObserve}
             </Link>
@@ -350,7 +350,9 @@ function Sections({
           <Rows
             rows={detail.redaction_counts.map((one): [ReactNode, ReactNode] => [
               `${REVIEW_COPY.entities[one.entity] ?? REVIEW_COPY.entities.other} · ${one.count}`,
-              `${REVIEW_COPY.fakeValue} · ${REVIEW_COPY.example(one.replacement)}`,
+              /^<[A-Z0-9_]+>$/.test(one.replacement)
+                ? `${REVIEW_COPY.redacted} · ${one.replacement}`
+                : `${REVIEW_COPY.fakeValue} · ${REVIEW_COPY.example(one.replacement)}`,
             ])}
           />
         ) : (

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
 
@@ -189,6 +190,49 @@ describe("ScenarioTable source chip", () => {
       batch: { version: built, latest: true, only: true },
     });
     expect(screen.getAllByText("Derived")).toHaveLength(1);
+  });
+
+  it("renders clickable provenance links for evidence-imported scenarios", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ScenarioTable
+          envId="env-42"
+          rows={[
+            {
+              ...rows[0],
+              evidenceOrigin: {
+                source_kind: "error_feed",
+                issue_cluster_id: "ISS-4563",
+                source_ids: ["tr-1"],
+              },
+            },
+            {
+              ...rows[1],
+              evidenceOrigin: {
+                source_kind: "failing_case",
+                run_number: 1,
+                source_ids: ["run-1:s1"],
+              },
+            },
+          ]}
+          batch={{ version: built, latest: true, only: true }}
+          onEdit={() => {}}
+          onRemove={() => {}}
+          onOpen={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const issueLink = screen.getByRole("link", { name: "From ISS-4563 ↗" });
+    expect(issueLink).toHaveAttribute("href", "/dashboard/error-feed/ISS-4563");
+    expect(issueLink).toHaveAttribute("target", "_blank");
+    const runLink = screen.getByRole("link", { name: "From Run #1 ↗" });
+    expect(runLink).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-42?tab=runs",
+    );
   });
 });
 
