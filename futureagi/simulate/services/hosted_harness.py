@@ -3500,8 +3500,7 @@ def provision_job_scenarios(
             if owner == "environment":
                 bound_id, modality = _environment_definition_for(job, modality)
             else:
-                definition = _bound_definition(job)
-                bound_id = str(definition.id) if definition is not None else None
+                bound_id = _connected_definition_for(job, modality)
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -3701,6 +3700,23 @@ def _environment_definition_for(
             to_modality=runs,
         )
     return str(definition.id), runs
+
+
+def _connected_definition_for(job: HostedHarnessJob, modality: str) -> str | None:
+    from simulate.models import AgentDefinition
+
+    definition = _bound_definition(job)
+    if definition is None:
+        return None
+    voice = definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    if modality != ("voice" if voice else "text"):
+        raise HostedHarnessError(
+            "agent_modality_mismatch",
+            f"This build tested the agent as a {'chat' if voice else 'voice'} agent, "
+            f"but its reading found a {'voice' if voice else 'chat'} agent, so the run "
+            "cannot be recorded against it. Build the environment again from the agent.",
+        )
+    return str(definition.id)
 
 
 def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:

@@ -634,3 +634,54 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
         assert built.status_code == status.HTTP_409_CONFLICT, built.content
         assert built.json()["error"] == "version_not_buildable"
         assert built.json()["reason"] == "unowned"
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "said"),
+    [
+        (AgentDefinition.AgentTypeChoices.VOICE, "text"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "voice"),
+    ],
+)
+def test_a_run_of_another_type_than_the_connected_agent_is_refused(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    said,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality=said)
+
+    assert refused.value.code == "agent_modality_mismatch"
+    assert "its reading found" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+def test_a_run_of_the_connected_agents_type_binds_to_it(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE
+    )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    before = _agent_state(agent.id)
+
+    _provision(environment, modality="voice")
+
+    environment.refresh_from_db()
+    run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
+    assert run_test.agent_definition_id == agent.id
+    assert _agent_state(agent.id) == before
