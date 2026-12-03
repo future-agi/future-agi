@@ -268,8 +268,10 @@ describe("AskTrialsComposer", () => {
       "Was the caller upset?",
     );
     await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
-    await user.click(evaluateButton());
-    await user.click(evaluateButton());
+    // The same button both times: after the first press it reads "Starting…".
+    const button = evaluateButton();
+    await user.click(button);
+    await user.click(button);
     finish({ id: "ask-new", status: "running" });
 
     await waitFor(
