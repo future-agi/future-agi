@@ -573,10 +573,10 @@ def create_selected_harness_run(
             # Refused before any validation starts, as a failed or validating
             # pairing is.
             values_gate(early.runtime, generated=generated)
+            # Once, here, before the lock: it reads the agent's contract from storage.
+            refuse_unpaired_pins(environment, early)
+            paired = early
             if planned is not None:
-                # Once, here, before the lock: it reads the agent's contract from storage.
-                refuse_unpaired_pins(environment, early)
-                paired = early
                 require_pair_runnable(environment, early)
         if planned is not None:
             released = _validate_unproved_pair(

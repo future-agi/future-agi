@@ -1356,6 +1356,7 @@ def test_a_browser_environment_is_created_with_its_sites_apart_from_egress(
 
     class _Job:
         id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
         payload = {
             "retry": {
                 "max_infrastructure_attempts": 2,

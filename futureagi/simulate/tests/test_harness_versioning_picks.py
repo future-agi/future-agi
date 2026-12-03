@@ -1981,47 +1981,55 @@ class TestABrowserAgentRunsOnlyWithSites:
 
         assert refusal.code == "browser_environment_required"
 
-    def test_a_run_reads_the_agent_s_contract_once(self, user, workspace, storage):
-        # The read goes to storage, so a run makes it once, before the environment's lock,
-        # however often its pins are resolved.
+    def test_a_run_reads_the_agent_s_contract_before_the_lock_only(
+        self, user, workspace, storage
+    ):
+        # The read goes to storage, so a run makes it before the environment's lock,
+        # however often its pins are resolved: once for the values the test environment
+        # makes, once for the browser check.
         environment = _environment(user, workspace, "pk-browser-read-once", storage)
 
         with _reads_as_browser() as reads:
             _create(environment)
 
-        assert reads.call_count == 1
+        assert reads.call_count == 2
 
     def test_pins_that_move_before_the_lock_are_checked_again(
         self, user, workspace, storage, monkeypatch
     ):
+        from simulate.models.harness_versioning import HarnessEnvironmentVersion
         from simulate.services import hosted_harness
 
         environment = _environment(user, workspace, "pk-browser-moved", storage)
-        a2 = _second_agent(environment)
-        _ready(
-            environment,
-            a2.id,
-            environment.environment_version,
-            environment.suite_version,
+        # E1, built with the default agent, names no sites; the default E2 names one.
+        e1 = _older_environment(environment, environment.agent_version_id)
+        HarnessEnvironmentVersion.no_workspace_objects.filter(id=e1.id).update(
+            browser_allowed_sites=[]
         )
+        HarnessEnvironmentVersion.no_workspace_objects.filter(
+            id=environment.environment_version_id
+        ).update(browser_allowed_sites=["shop.example.com"])
+        environment.refresh_from_db()
         resolve = hosted_harness.resolve_run_pins
         calls = []
 
         def moving(environment, **kwargs):
             calls.append(kwargs)
-            # The plan and the early check see the default agent; under the lock the
-            # browser agent is pinned, as if the default changed in between.
+            # The plan and the early check see E2; under the lock E1 is pinned, as if
+            # the default changed in between. The agent stays the same.
             if len(calls) == 3:
-                kwargs["picks"] = VersionPicks(agent_version_id=a2.id)
+                kwargs["picks"] = VersionPicks(environment_version_id=e1.id)
             return resolve(environment, **kwargs)
 
         monkeypatch.setattr(hosted_harness, "resolve_run_pins", moving)
 
-        with _reads_as_browser(a2.id) as reads:
+        with _reads_as_browser(environment.agent_version_id) as reads:
             refusal = _refusal(environment, None)
 
         assert len(calls) == 3
         assert refusal.code == "browser_environment_required"
+        # The values' names, then the check under the lock: E2 names a site, so the
+        # early check needs no reading.
         assert reads.call_count == 2
 
     def test_the_run_preview_is_refused_as_the_run_would_be(
