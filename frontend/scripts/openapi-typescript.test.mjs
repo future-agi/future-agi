@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import ts from "typescript";
 
+import { withNullableFields } from "./generate-openapi-client.mjs";
 import {
   deduplicateTypeAliases,
   makeObjectPropertiesNullable,
@@ -118,4 +119,91 @@ test("nullability is scoped to named fields of the selected object", () => {
     () => makeObjectPropertiesNullable(source, ["Body"], "config", ["missing"]),
     /Missing generated property/,
   );
+});
+
+test("a nullable field's null union keeps its readOnly and writeOnly", () => {
+  const person = { $ref: "#/components/schemas/HarnessVersionPerson" };
+  const nullType = { type: "null" };
+  // HarnessLockedVersion names locked_by and unlocked_by as nullable refs.
+  const schema = {
+    type: "object",
+    "x-nullable": true,
+    properties: {
+      id: { type: "string", format: "uuid", readOnly: true },
+      environment_label: { type: "string", minLength: 1, "x-nullable": true },
+      unlocked_at: {
+        type: "string",
+        format: "date-time",
+        readOnly: true,
+        "x-nullable": true,
+      },
+      note: { type: "string", writeOnly: true, "x-nullable": true },
+      tags: {
+        type: "array",
+        items: { type: "string" },
+        readOnly: true,
+        "x-nullable": true,
+      },
+      details: {
+        type: "object",
+        properties: { reason: { type: "string" } },
+        readOnly: true,
+        "x-nullable": true,
+      },
+      locked_by: { ...person, readOnly: true },
+      unlocked_by: person,
+    },
+  };
+  const before = structuredClone(schema);
+  const result = withNullableFields("HarnessLockedVersion", schema);
+  assert.deepEqual(result, {
+    type: "object",
+    properties: {
+      id: { type: "string", format: "uuid", readOnly: true },
+      environment_label: {
+        anyOf: [{ type: "string", minLength: 1 }, nullType],
+      },
+      unlocked_at: {
+        readOnly: true,
+        anyOf: [{ type: "string", format: "date-time" }, nullType],
+      },
+      note: { writeOnly: true, anyOf: [{ type: "string" }, nullType] },
+      // An array or inline object keeps readOnly on the branch as well, so its
+      // elements or properties stay readonly.
+      tags: {
+        readOnly: true,
+        anyOf: [
+          { type: "array", items: { type: "string" }, readOnly: true },
+          nullType,
+        ],
+      },
+      details: {
+        readOnly: true,
+        anyOf: [
+          {
+            type: "object",
+            properties: { reason: { type: "string" } },
+            readOnly: true,
+          },
+          nullType,
+        ],
+      },
+      locked_by: { readOnly: true, anyOf: [person, nullType] },
+      unlocked_by: { anyOf: [person, nullType] },
+    },
+  });
+  for (const field of ["environment_label", "unlocked_by"]) {
+    assert.equal(Object.hasOwn(result.properties[field], "readOnly"), false);
+    assert.equal(Object.hasOwn(result.properties[field], "writeOnly"), false);
+  }
+  assert.deepEqual(schema, before);
+
+  // A definition the nullable lists do not handle is returned as it was.
+  const unlisted = {
+    type: "object",
+    properties: {
+      created_by: { type: "string", readOnly: true, "x-nullable": true },
+    },
+  };
+  assert.equal(withNullableFields("PromptFolder", unlisted), unlisted);
 });
