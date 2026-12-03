@@ -1,0 +1,170 @@
+name: Workflow lint
+
+# Pinned actionlint and shellcheck over the workflow and action scripts a pull
+# request changes, at its exact head, compared with the same files at the base
+# so a reviewer sees which findings the change adds. Report-only: actionlint
+# 1.7.7 predates YAML aliases, which some workflows here use, so existing
+# findings would otherwise fail every workflow PR. The summary is the output
+# gilfoyle's review asks for on every workflow diff.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    # Only files the job lints: workflows, and shell scripts under actions
+    # and scripts (actionlint does not lint action.yml).
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**.sh"
+      - ".github/scripts/**.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Reruns use their own slot so a rerun of an old head cannot cancel newer work.
+  group: >-
+    workflow-lint-${{
+    github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned actionlint and shellcheck
+        env:
+          ACTIONLINT_VERSION: "1.7.7"
+          ACTIONLINT_SHA256: "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+          SHELLCHECK_VERSION: "0.10.0"
+          SHELLCHECK_SHA256: "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/lint-bin"
+          mkdir -p "$bin"
+          base="https://github.com/rhysd/actionlint/releases/download"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/actionlint.tgz" \
+            "$base/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tgz" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$bin" actionlint
+          base="https://github.com/koalaman/shellcheck/releases/download"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/shellcheck.txz" \
+            "$base/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  $RUNNER_TEMP/shellcheck.txz" | sha256sum --check --strict -
+          tar -xJf "$RUNNER_TEMP/shellcheck.txz" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$bin/shellcheck"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Lint the changed files at the head and at the base
+        # Report-only: no -e, so one tool's findings or exit status never ends
+        # the step; each finding count goes to the summary instead.
+        shell: bash --noprofile --norc -uo pipefail {0}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          out="$RUNNER_TEMP/lint"
+          mkdir -p "$out"
+          merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")" || merge_base=""
+          base_tree="$RUNNER_TEMP/base-tree"
+          base_ok=false
+          if [[ -n "$merge_base" ]] && git worktree add --detach "$base_tree" "$merge_base" >"$out/worktree.log" 2>&1; then
+            base_ok=true
+          else
+            echo "::warning::Could not check out the merge base; every finding is listed as new."
+            cat "$out/worktree.log" 2>/dev/null || true
+          fi
+
+          # One finding per line, without its file name or positions (the
+          # file's own position, and the script position actionlint adds to
+          # shellcheck findings in run: blocks), so a finding that only moved
+          # or whose file was renamed does not count as new. Plain sort keeps
+          # duplicates, so comm counts a second identical finding as new.
+          normalize() {
+            sed -E -e 's/^[^:]+:[0-9]+:[0-9]+: //' \
+                   -e 's/(SC[0-9]+:[a-z]+:)[0-9]+:[0-9]+:/\1/g' | sort
+          }
+
+          # NUL-separated so unusual file names stay exact; renames keep
+          # their old path so the base lints the same file.
+          workflows_new=0
+          scripts_new=0
+          workflows_seen=0
+          scripts_seen=0
+          : > "$out/new.actionlint"
+          : > "$out/new.shellcheck"
+          : > "$out/head.actionlint"
+          : > "$out/head.shellcheck"
+          while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+            old="$path"
+            if [[ "$status" == R* ]]; then
+              old="$path"
+              IFS= read -r -d '' path || break
+            fi
+            case "$path" in
+              .github/workflows/*.yml|.github/workflows/*.yaml) tool=actionlint ;;
+              .github/actions/*.sh|.github/scripts/*.sh) tool=shellcheck ;;
+              *) continue ;;
+            esac
+            [[ -f "$path" ]] || continue
+            run_tool() {
+              # $1: directory; $2: file path inside it.
+              if [[ "$tool" == actionlint ]]; then
+                (cd "$1" && actionlint -no-color -oneline "$2") 2>&1 || true
+              else
+                (cd "$1" && shellcheck -f gcc "$2") 2>&1 || true
+              fi
+            }
+            run_tool "$PWD" "$path" > "$out/file.head"
+            cat "$out/file.head" >> "$out/head.$tool"
+            : > "$out/file.base"
+            if [[ "$base_ok" == true && -f "$base_tree/$old" ]]; then
+              run_tool "$base_tree" "$old" > "$out/file.base"
+            fi
+            # printf, not sed: the path comes from the PR and must never become
+            # part of a sed script.
+            comm -13 <(normalize < "$out/file.base") <(normalize < "$out/file.head") \
+              | while IFS= read -r line; do printf '%s: %s\n' "$path" "$line"; done \
+              >> "$out/new.$tool"
+            if [[ "$tool" == actionlint ]]; then
+              workflows_seen=$((workflows_seen + 1))
+            else
+              scripts_seen=$((scripts_seen + 1))
+            fi
+          done < <(git diff -z --name-status -M --diff-filter=AMR "${merge_base:-$BASE_SHA}" "$HEAD_SHA")
+          workflows_new=$(grep -c . "$out/new.actionlint" || true)
+          scripts_new=$(grep -c . "$out/new.shellcheck" || true)
+
+          {
+            echo "## Workflow lint at ${HEAD_SHA}"
+            echo
+            echo "actionlint $(actionlint -version | head -1), shellcheck $(shellcheck --version | sed -n 2p | sed 's/^version: //')"
+            echo
+            echo "Linted: ${workflows_seen} changed workflow file(s), ${scripts_seen} changed shell script(s)."
+            for tool in actionlint shellcheck; do
+              if [[ "$tool" == actionlint ]]; then count="$workflows_new"; else count="$scripts_new"; fi
+              echo
+              echo "### $tool: $count new finding(s) at the head"
+              if [[ "$count" != 0 ]]; then
+                echo '```'
+                cat "$out/new.$tool"
+                echo '```'
+              fi
+              echo
+              echo "<details><summary>All $tool output for the changed files at the head</summary>"
+              echo
+              echo '```'
+              cat "$out/head.$tool"
+              echo '```'
+              echo "</details>"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$out/head.actionlint" "$out/head.shellcheck"
