@@ -215,6 +215,13 @@ class Playable:
         """What a session plays: its lock's, or the ready releases it opened on."""
         if session.locked_version_id is not None:
             return cls.of(session.locked_version)
+        if session.suite_release_id is None or session.environment_release_id is None:
+            # The catalogue release this session opened on was removed since.
+            raise _refuse(
+                "release_removed",
+                "The environment this session trained on is no longer offered; open a new session.",
+                410,
+            )
         return cls.of_release(session.suite_release)
 
     @property
@@ -323,14 +330,31 @@ def list_environments(request) -> list[str]:
 
 def resolve_playable(request, env_name: str | None) -> Playable:
     """The environment a trainer names: the organization's own locked one first, otherwise a
-    ready one from the catalogue, which needs no copy or lock of its own."""
+    ready one from the catalogue, which needs no copy or lock of its own.
+
+    The catalogue is used only when the organization has no environment release of that name:
+    an organization's own environment always wins, so one that is not locked or published says
+    so instead of quietly training on the catalogue original. Any other refusal surfaces."""
     try:
         return _own_playable(request, env_name)
-    except HostedHarnessError:
-        suite = _ready_suite(request, env_name) if env_name else None
+    except HostedHarnessError as exc:
+        if (
+            exc.code != "environment_not_found"
+            or not env_name
+            or _owns_environment_named(request, env_name)
+        ):
+            raise
+        suite = _ready_suite(request, env_name)
         if suite is None:
             raise
         return Playable.of_release(suite)
+
+
+def _owns_environment_named(request, env_name: str) -> bool:
+    """Whether the caller's organization has an environment release of its own with this name."""
+    return HarnessEnvironmentRelease.no_workspace_objects.filter(
+        organization=request_organization(request), name=env_name, deleted=False
+    ).exists()
 
 
 def _own_playable(request, env_name: str | None) -> Playable:

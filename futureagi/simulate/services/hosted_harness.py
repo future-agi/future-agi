@@ -2994,6 +2994,8 @@ _TERMINAL_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+# The states a job never leaves, for other modules to read.
+TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
 DELETE_CANCEL_REASON = "environment_deleted"

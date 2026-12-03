@@ -30,14 +30,19 @@ from django.conf import settings
 from django.db.models import Prefetch, Q
 
 from agentcc.services.url_safety import ensure_public_http_url
-from simulate.models import CallTranscript, HostedHarnessJob, HostedHarnessSecret
+from simulate.models import (
+    CallTranscript,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+)
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_usage import require_rl_credits
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import authored_modality
 
 logger = structlog.get_logger(__name__)
@@ -263,13 +268,12 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
 def forget_ended_policy_keys() -> int:
     """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
     never launches again. Returns how many were deleted."""
-    from simulate.services.hosted_harness import _TERMINAL_STATES
 
     stored = HostedHarnessSecret.no_workspace_objects.filter(
         name__startswith=_POLICY_SECRET_PREFIX
     )
     ended = HostedHarnessJob.no_workspace_objects.filter(
-        state__in=_TERMINAL_STATES,
+        state__in=TERMINAL_JOB_STATES,
         payload__metadata__policy_endpoint__secret__in=list(
             stored.values_list("name", flat=True)
         ),
@@ -448,14 +452,13 @@ def stop_runs() -> dict[str, int]:
     sessions' own sweep. Returns how many runs each reason stopped."""
     from accounts.models.user import OrgApiKey
     from simulate.services.hosted_harness import (
-        _TERMINAL_STATES,
         RL_KEY_REVOKED_CANCEL_REASON,
         RL_UNLOCKED_CANCEL_REASON,
         request_cancellation,
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _path_b_runs().exclude(state__in=_TERMINAL_STATES)
+    live = _path_b_runs().exclude(state__in=TERMINAL_JOB_STATES)
     unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
     unlocked_ids = {run.id for run in unlocked}
     key_ids = {
@@ -484,7 +487,7 @@ def stop_runs() -> dict[str, int]:
         for run in runs:
             run = request_cancellation(run, reason)
             stopped[reason] += 1
-            if run.state in _TERMINAL_STATES:
+            if run.state in TERMINAL_JOB_STATES:
                 continue
             try:
                 cancel_hosted_harness_gateway_workflow(str(run.id))
@@ -499,7 +502,6 @@ def _attempt_status(
     run: HostedHarnessJob, execution
 ) -> tuple[str, float | None, str | None]:
     """An episode's status as the attempts list shows it, its reward, and why it stopped."""
-    from simulate.services.hosted_harness import _TERMINAL_STATES
 
     receipt = getattr(execution, "receipt", None)
     if receipt is not None:
@@ -508,7 +510,7 @@ def _attempt_status(
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
         )
         return ("complete" if value is not None else "grading_error"), value, None
-    if run.state in _TERMINAL_STATES or run.cancel_requested_at is not None:
+    if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
 
@@ -522,6 +524,15 @@ def attempt_rows(
         _path_b_runs()
         .filter(locked_version__environment=environment)
         .select_related("locked_version", "locked_version__environment_version")
+        .prefetch_related(
+            # Every run's episodes in one query, not one per run.
+            Prefetch(
+                "scenario_executions",
+                queryset=HostedHarnessExecution.no_workspace_objects.select_related(
+                    "source_scenario", "receipt"
+                ).order_by("source_scenario__scenario_key", "trial_index"),
+            )
+        )
         .order_by("-created_at")[:limit]
     )
     rows: list[dict[str, Any]] = []
@@ -535,10 +546,7 @@ def attempt_rows(
             "lock": lock.label,
             "reward_version": REWARD_DEFINITION,
         }
-        executions = run.scenario_executions.select_related(
-            "source_scenario", "receipt"
-        ).order_by("source_scenario__scenario_key", "trial_index")
-        for execution in executions:
+        for execution in run.scenario_executions.all():
             status, value, reason = _attempt_status(run, execution)
             receipt = getattr(execution, "receipt", None)
             rows.append(

@@ -5,25 +5,42 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('simulate', '0139_harness_task_split_choice'),
+        ("simulate", "0139_harness_task_split_choice"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='rlsession',
-            name='environment_release',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to='simulate.harnessenvironmentrelease'),
+            model_name="rlsession",
+            name="environment_release",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="+",
+                to="simulate.harnessenvironmentrelease",
+            ),
         ),
         migrations.AddField(
-            model_name='rlsession',
-            name='suite_release',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to='simulate.harnesssuiterelease'),
+            model_name="rlsession",
+            name="suite_release",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.SET_NULL,
+                related_name="+",
+                to="simulate.harnesssuiterelease",
+            ),
         ),
         migrations.AlterField(
-            model_name='rlsession',
-            name='locked_version',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='+', to='simulate.harnesslockedversion'),
+            model_name="rlsession",
+            name="locked_version",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.CASCADE,
+                related_name="+",
+                to="simulate.harnesslockedversion",
+            ),
         ),
     ]

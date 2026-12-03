@@ -118,6 +118,23 @@ class TestAttemptsList:
         )
 
 
+def test_the_attempts_list_reads_every_runs_episodes_in_a_fixed_number_of_queries(
+    trainer, chat_agent, started
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    _run(trainer, chat_agent)
+    with CaptureQueriesContext(connection) as one:
+        rl_runs.attempt_rows(chat_agent.environment)
+    _run(trainer, chat_agent)
+    _run(trainer, chat_agent)
+    with CaptureQueriesContext(connection) as three:
+        rows = rl_runs.attempt_rows(chat_agent.environment)
+    assert len({row["run_id"] for row in rows}) == 3
+    assert len(three.captured_queries) == len(one.captured_queries)
+
+
 class TestStoppingRuns:
     def test_disabling_the_key_stops_its_live_run_as_cancelled(
         self, trainer, chat_agent, started, cancelled_workflows, user

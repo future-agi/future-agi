@@ -207,3 +207,103 @@ class TestReadyAccessScreen:
         )
 
         assert response.status_code == 404
+
+
+class TestReadySessionsSafety:
+    def test_a_ready_session_opens_and_its_episode_is_charged(
+        self, trainer, ready, provider, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        from simulate.services import harness_usage
+
+        emitted = []
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(
+            harness_usage,
+            "check_harness_action",
+            lambda organization_id, action: {"allowed": True},
+        )
+        monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        provider.server.usage = 90
+        with django_capture_on_commit_callbacks(execute=True):
+            _content(
+                _call(
+                    trainer,
+                    "post",
+                    "/call",
+                    sid,
+                    {"name": "end_conversation", "input": {}},
+                )
+            )
+
+        assert [(event.event_type, event.amount) for event in emitted] == [
+            ("text_call", 90)
+        ]
+
+    def test_an_organization_s_own_environment_of_the_same_name_wins(
+        self, trainer, ready, workspace
+    ):
+        own = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=workspace.organization,
+            digest="sha256:" + "3" * 64,
+            name=ENV,
+            object_key="own/env",
+            manifest={},
+        )
+        assert own.organization_id == workspace.organization_id
+
+        response = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_ACCEPT="text/event-stream",
+        )
+
+        assert response.status_code == 404
+        assert not RlSession.no_workspace_objects.exists()
+
+    def test_a_session_whose_release_was_removed_is_told_so(
+        self, trainer, ready, provider
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        RlSession.no_workspace_objects.filter(id=sid).update(suite_release=None)
+
+        response = _call(trainer, "get", "/prompt", sid)
+
+        assert response.status_code == 410
+        assert response.json()["error"] == "release_removed"
+
+    def test_another_organization_s_sessions_on_the_same_release_stay_hidden(
+        self, trainer, ready, provider, user, workspace
+    ):
+        from simulate.tests.test_rl_front_door import _tenant
+
+        other = _tenant()
+        mine, theirs = _open(trainer), _open(other)
+        assert _create(trainer, mine, {"split": "train", "index": 0}).status_code == 200
+        assert _create(other, theirs, {"split": "train", "index": 0}).status_code == 200
+        assert (
+            RlSession.no_workspace_objects.get(id=theirs).organization_id
+            != workspace.organization_id
+        )
+        client = _Client()
+        client.force_authenticate(user=user)
+
+        body = client.get(
+            f"/simulate/api/rl-access/ready/{ready.id}/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        ).json()
+        body = body.get("result", body)
+
+        shown = [row["session_id"] for row in body["sessions"]]
+        assert mine in shown
+        assert theirs not in shown
+        assert (
+            trainer.get(f"{BASE}/sessions").json()["sessions"][0]["session_id"] == mine
+        )
+        assert theirs not in [
+            row["session_id"]
+            for row in trainer.get(f"{BASE}/sessions").json()["sessions"]
+        ]
