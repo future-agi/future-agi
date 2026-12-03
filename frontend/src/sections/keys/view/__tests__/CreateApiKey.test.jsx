@@ -100,6 +100,8 @@ describe("CreateApiKey", () => {
       /only copy them here/i,
     );
     expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+    // Session replay never records the new keys.
+    expect(screen.getByText(notice).closest(".ph-no-capture")).not.toBeNull();
   });
 
   it("marks only a rejected duplicate name and clears it on edit", async () => {

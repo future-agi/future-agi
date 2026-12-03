@@ -6,16 +6,42 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  resolveSelfHostedPostHog,
+  selfHostedPostHogOptions,
+} from "./selfHosted";
 
 let initialized = false;
 
+const runtimeConfig = () =>
+  (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+
+// A self-hosted image is built without VITE_POSTHOG_KEY and takes its
+// settings from config.js at runtime (see ./selfHosted.js).
+const initSelfHostedPostHog = () => {
+  const { key, host } = resolveSelfHostedPostHog(runtimeConfig());
+  if (!key) {
+    logger.debug("PostHog: off on this install");
+    return;
+  }
+  try {
+    posthog.init(
+      key,
+      selfHostedPostHogOptions({
+        host,
+        urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
+      }),
+    );
+    initialized = true;
+  } catch (error) {
+    logger.error("Failed to initialize PostHog:", error);
+  }
+};
+
 export const initPostHog = () => {
-  if (initialized || !POSTHOG_KEY) {
-    if (!POSTHOG_KEY) {
-      logger.debug(
-        "PostHog: VITE_POSTHOG_KEY not set, skipping initialization",
-      );
-    }
+  if (initialized) return;
+  if (!POSTHOG_KEY) {
+    initSelfHostedPostHog();
     return;
   }
 
@@ -69,7 +95,7 @@ export const initPostHog = () => {
  * Identify user + set org & workspace as groups
  */
 export const identifyPostHogUser = (userData = {}) => {
-  if (!initialized || !POSTHOG_KEY) return;
+  if (!initialized) return;
 
   const {
     id,

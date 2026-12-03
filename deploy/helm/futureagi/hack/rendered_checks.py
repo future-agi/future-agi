@@ -1164,6 +1164,11 @@ def check_airgap(docs: list[dict]) -> list[str]:
                 ):
                     if values.get(var) != value:
                         failed.append(f"{where}: {var} is {values.get(var)!r}")
+            if component(doc) == "frontend":
+                # Browser product analytics read the same switch (config.js).
+                value = values.get("FUTURE_AGI_TELEMETRY_DISABLED")
+                if value != "true":
+                    failed.append(f"{where}: FUTURE_AGI_TELEMETRY_DISABLED is {value!r}")
             if component(doc) == "serving":
                 for var in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
                     if values.get(var) != "1":

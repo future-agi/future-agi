@@ -63,6 +63,8 @@ VITE_SIMULATION_PREVIEW_PAGE_SIZE
 VITE_SIMULATION_PREVIEW_MAX_PAGE_SIZE
 VITE_GROUND_TRUTH_DATASET_PAGE_SIZE
 VITE_DATASET_ROW_ADJACENCY_MAX_ROWS
+FUTURE_AGI_TELEMETRY_DISABLED
+POSTHOG_HOST
 "
 
 write_config_entry() {
@@ -70,6 +72,18 @@ write_config_entry() {
   config_value=$(printenv "$config_name" 2>/dev/null || :)
   config_value=$(escape_js_string "$config_value")
   printf '  %s: "%s",\n' "$config_name" "$config_value"
+}
+
+# Product analytics on a self-hosted install (frontend/src/utils/PostHog/
+# selfHosted.js). config.js is public, so only a PostHog project key (phc_,
+# public by design) is passed on; any other value is left out.
+write_posthog_key_entry() {
+  posthog_key=$(printenv POSTHOG_API_KEY 2>/dev/null || :)
+  case "$posthog_key" in
+    phc_*) ;;
+    *) posthog_key="" ;;
+  esac
+  printf '  POSTHOG_API_KEY: "%s",\n' "$(escape_js_string "$posthog_key")"
 }
 
 # A read-only root filesystem needs CONFIG_PATH on a writable mount
@@ -81,6 +95,7 @@ if (: > "$CONFIG_PATH") 2>/dev/null; then
     for config_name in $CONFIG_NAMES; do
       write_config_entry "$config_name"
     done
+    write_posthog_key_entry
     printf '%s\n' '};'
   } > "$CONFIG_PATH"
   echo "[entrypoint] wrote ${CONFIG_PATH}"
