@@ -526,6 +526,16 @@ E2B SDKs and git. Standalone's app image is built on the slim backend, which
 has neither: there, hosted runs answer `501 sandbox_sdk_missing`, and runs
 from a GitHub source `501 git_unavailable`, until you build the app image on
 the default backend ([Backend variants](/docs/self-hosting/images#backend-variants)).
+
+With Compose, set the parallel scenario keys (`HARNESS_PARALLELISM_ENABLED`,
+`HARNESS_MAX_WORLD_SLOTS`, `HARNESS_PARALLEL_SNAPSHOT_DIGESTS` and
+`HARNESS_RESOURCE_PROFILES`) in the `.env` file next to the Compose file.
+Compose loads that file into Standalone's `app` and into Distributed's
+`backend` and `worker-simulation-runner`, so the API and the runner read the
+same values. A shell `export`, or a file passed to `docker compose --env-file`,
+does not reach them. After a change, run `docker compose up -d` to recreate
+the containers; `docker compose restart` keeps the old values. A key left out
+keeps its default below, so parallelism stays off until you turn it on.
 '''
 
     [[part.section.row]]
