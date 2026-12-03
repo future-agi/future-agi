@@ -182,7 +182,7 @@ def _default_branch(
     key = default_branch_key(workspace_id, repository)
     cached = cache.get(key)
     if cached is not None:
-        return cached
+        return str(cached)
     if private:
         branch = _private_default_branch(installation_id, repository)
     else:
