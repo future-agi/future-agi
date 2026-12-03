@@ -30,6 +30,11 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
 
+# Fixed public messages. Upstream detail, such as the gateway address, stays
+# in the server log.
+ANALYSIS_FAILED_MESSAGE = "Analysis could not be completed. Please retry."
+ANALYSIS_RATE_LIMITED_MESSAGE = "Too many analysis requests. Please retry shortly."
+
 
 class QuickAnalysisSerializer(serializers.Serializer):
     prompt = serializers.CharField(max_length=8000)
@@ -111,13 +116,20 @@ class QuickAnalysisView(APIView):
             )
         except Exception as e:
             error_msg = str(e)
-            logger.error("quick_analysis_error", error=error_msg)
-            is_rate_limit = "Too many" in error_msg or "ServiceUnavailable" in error_msg
+            upstream = getattr(e, "response", None)
+            logger.error(
+                "quick_analysis_error",
+                error=error_msg[:500],
+                error_type=type(e).__name__,
+                error_code=getattr(e, "code", None),
+                upstream_status=getattr(upstream, "status_code", None),
+            )
+            if "Too many" in error_msg or "ServiceUnavailable" in error_msg:
+                return _gm.custom_error_response(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    ANALYSIS_RATE_LIMITED_MESSAGE,
+                )
             return _gm.custom_error_response(
-                (
-                    status.HTTP_429_TOO_MANY_REQUESTS
-                    if is_rate_limit
-                    else status.HTTP_502_BAD_GATEWAY
-                ),
-                error_msg,
+                status.HTTP_502_BAD_GATEWAY,
+                ANALYSIS_FAILED_MESSAGE,
             )

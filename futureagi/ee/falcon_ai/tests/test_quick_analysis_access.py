@@ -1,8 +1,10 @@
 """Quick analysis runs the managed model only for organizations whose cloud
 plan includes Falcon AI and that have credit left."""
 
+import asyncio
 import uuid
 
+import httpx
 import pytest
 from rest_framework import status
 
@@ -12,6 +14,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from conftest import WorkspaceAwareAPIClient
 from ee.falcon_ai import views_quick_analysis
+from ee.licensing import activation_client, managed_ai
 from ee.usage.deployment import DeploymentMode
 from ee.usage.schemas.events import CheckResult
 from tfc.capabilities import service as capability_service
@@ -29,6 +32,9 @@ pytestmark = pytest.mark.django_db
 URL = "/falcon-ai/quick-analysis/"
 PROMPT = "Summarize this sample trace"
 SUMMARY = "The sample trace has one span."
+GATEWAY_HOST = "gateway-internal.example.test"
+GATEWAY_URL = f"http://{GATEWAY_HOST}:8080"
+COMPLETION_PATH = "/v1/chat/completions"
 
 
 @pytest.fixture
@@ -76,6 +82,41 @@ def gateway(monkeypatch):
 
     monkeypatch.setattr(views_quick_analysis, "FalconLLMClient", StubClient)
     return calls
+
+
+@pytest.fixture
+def gateway_without_completion_route(monkeypatch):
+    """Managed gateway at a sample internal address that answers 404 for the
+    completion route. Records every request the transport sends to it."""
+    requests = []
+    real_client = httpx.AsyncClient
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(404, json={"error": "route not found"})
+
+    def make_client(**kwargs):
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
+    monkeypatch.setattr(
+        managed_ai,
+        "_cloud_gateway_credentials",
+        lambda: (GATEWAY_URL, "sample-internal-key"),
+    )
+    monkeypatch.setattr(
+        activation_client,
+        "get_service_token",
+        lambda: activation_client.ServiceToken(
+            "sample-token",
+            GATEWAY_URL,
+            9999999999,
+            ["falcon"],
+            ["falcon_ai"],
+            "enterprise",
+        ),
+    )
+    return requests
 
 
 def _writer_client(label):
@@ -173,3 +214,43 @@ def test_quick_analysis_stops_when_credit_is_used_up(
 
     assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
     assert gateway == []
+
+
+def test_quick_analysis_hides_gateway_address_when_route_is_missing(
+    auth_client, organization, falcon_grants, gateway_without_completion_route
+):
+    falcon_grants.add(str(organization.id))
+
+    response = auth_client.post(URL, {"prompt": "Summarize this trace."}, format="json")
+
+    assert len(gateway_without_completion_route) == 1
+    sent = gateway_without_completion_route[0]
+    assert sent.url.host == GATEWAY_HOST
+    assert sent.url.path == COMPLETION_PATH
+    assert response.status_code == status.HTTP_502_BAD_GATEWAY
+    assert response.data["result"] == views_quick_analysis.ANALYSIS_FAILED_MESSAGE
+    body = response.content.decode()
+    assert GATEWAY_HOST not in body
+    assert GATEWAY_URL not in body
+    assert COMPLETION_PATH not in body
+
+
+@pytest.mark.parametrize("cloud", [True, False], ids=["cloud", "licensed"])
+def test_missing_gateway_route_error_omits_gateway_address(
+    monkeypatch, gateway_without_completion_route, cloud
+):
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: cloud))
+    payload = {"model": "falcon_ai", "messages": [], "stream": True}
+
+    async def run():
+        async for _ in managed_ai.stream_chat_completion(payload):
+            pass
+
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        asyncio.run(run())
+
+    assert len(gateway_without_completion_route) == 1
+    assert gateway_without_completion_route[0].url.host == GATEWAY_HOST
+    assert exc.value.response.status_code == 404
+    assert GATEWAY_HOST not in str(exc.value)
+    assert COMPLETION_PATH not in str(exc.value)
