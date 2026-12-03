@@ -1385,6 +1385,52 @@ def _preflight_checks(
     return checks
 
 
+def _check_connected_agent_keys(runtime, payload, checks, credentials):
+    from simulate.services.harness_agent_versions import (
+        stored_value_probes,
+        version_definition_id,
+    )
+
+    if runtime is None:
+        return None
+    report = credentials["report"]
+    probed = [
+        alias
+        for item in report.get("probe") or []
+        for alias in item.get("aliases") or []
+    ]
+    extra = [
+        result.as_dict()
+        for result in stored_value_probes(
+            runtime, payload.get("credential_values"), skip=probed
+        )
+    ]
+    if extra:
+        report["probe"] = [*(report.get("probe") or []), *extra]
+    rejected = sorted(
+        {
+            alias
+            for item in extra
+            if not item.get("ok") and not item.get("retryable")
+            for alias in item.get("aliases") or []
+        }
+    )
+    if rejected:
+        checks.append(
+            _check(
+                "connected_agent_keys",
+                "Connected agent's keys",
+                "failed",
+                "the provider rejected "
+                + ", ".join(rejected)
+                + " stored on the connected agent",
+                missing=rejected,
+                fix="Paste new values; they are saved to the agent as a new version",
+            )
+        )
+    return version_definition_id(runtime)
+
+
 def run_preflight_checks(
     organization, secret_payload, analysis=None, workspace_id=None
 ):
@@ -2509,10 +2555,14 @@ class HostedHarnessProvider:
                 request_digest=client_digest,
             )
             if replayed is None and connected_build:
-                from simulate.services.harness_agent_versions import values_gate
+                from simulate.services.harness_agent_versions import (
+                    refuse_rejected_values,
+                    values_gate,
+                )
 
                 # Before anything is spent; a replay answers with its job.
                 values_gate(connected_runtime)
+                refuse_rejected_values(connected_runtime, secret_values)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -2791,8 +2841,14 @@ class HostedHarnessProvider:
             _validate_known_hosted_egress(payload, base_url)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
+        from simulate.services.harness_agent_versions import reused_agent_runtime
         from simulate.services.hosted_harness import clamp_parallelism
 
+        connected_runtime = reused_agent_runtime(
+            getattr(request_organization(request), "id", None),
+            getattr(request_workspace(request), "id", None),
+            payload,
+        )
         payload = _with_reused_agent_names(
             getattr(request_organization(request), "id", None),
             getattr(request_workspace(request), "id", None),
@@ -2803,6 +2859,9 @@ class HostedHarnessProvider:
             request_organization(request),
             payload,
             workspace_id=getattr(request_workspace(request), "id", None),
+        )
+        connected_agent_id = _check_connected_agent_keys(
+            connected_runtime, payload, checks, credentials
         )
         failed = any(check["status"] == "failed" for check in checks)
         runtime_name, runtime_digest = sandbox_runtime_reference()
@@ -2843,6 +2902,11 @@ class HostedHarnessProvider:
         _, denied_at_2 = clamp_parallelism(2, parallel_digest)
         body = {
             "ready_to_submit": not failed,
+            **(
+                {"agent_definition_id": connected_agent_id}
+                if connected_agent_id
+                else {}
+            ),
             "state": "failed" if failed else "connected",
             "checks": checks,
             "credentials": credentials["report"],

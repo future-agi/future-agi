@@ -7,6 +7,7 @@ from simulate.models.agent_definition import (
 )
 from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
+    SecretReferenceSerializer,
     check_credential_values,
 )
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
@@ -135,6 +136,12 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         required=False,
         max_length=MAX_REMOVED_NAMES,
     )
+    files = serializers.ListField(
+        child=SecretReferenceSerializer(),
+        required=False,
+        max_length=10,
+        help_text="Credential files staged through secret-files/, by their refs.",
+    )
 
     def validate_secret_values(self, value):
         problems = check_credential_values(value)
@@ -147,7 +154,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         needed = {
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
-            "credentials": ("secret_values", "remove_names"),
+            "credentials": ("secret_values", "remove_names", "files"),
         }.get(kind, ())
         if needed and not any(name in attrs for name in needed):
             raise serializers.ValidationError({needed[0]: f"required for kind {kind}"})
@@ -159,6 +166,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                 "settings",
                 "secret_values",
                 "remove_names",
+                "files",
             )
             if name in attrs and name not in needed
         ]
@@ -167,7 +175,9 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                 {extra[0]: f"not part of a {kind} change"}
             )
         if kind == "credentials":
-            if not attrs.get("secret_values") and not attrs.get("remove_names"):
+            if not any(
+                attrs.get(name) for name in ("secret_values", "remove_names", "files")
+            ):
                 raise serializers.ValidationError(
                     {"secret_values": "nothing to change"}
                 )

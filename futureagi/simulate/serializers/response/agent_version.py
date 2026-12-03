@@ -31,6 +31,7 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     message = serializers.CharField(allow_blank=True)
     retryable = serializers.BooleanField()
     missing = serializers.ListField(child=serializers.CharField(), required=False)
+    invalid = serializers.ListField(child=serializers.CharField(), required=False)
 
 
 class VersionCheckFields(serializers.Serializer):
@@ -444,6 +445,9 @@ class AgentBuildPreflightResponseSerializer(serializers.Serializer):
     ok = serializers.BooleanField(read_only=True)
     version_id = serializers.CharField(read_only=True, allow_null=True)
     checks = AgentBuildPreflightCheckSerializer(many=True, read_only=True)
+    invalid = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
 
 
 class AgentCodeEntrySerializer(serializers.Serializer):

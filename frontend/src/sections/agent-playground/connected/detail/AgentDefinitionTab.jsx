@@ -31,6 +31,7 @@ import ParticipantsCard from "./ParticipantsCard";
 import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
+import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
 
@@ -538,6 +539,15 @@ export default function AgentDefinitionTab() {
             </Box>
           )}
         </>
+      )}
+      {agent && (
+        <AgentEnvValues
+          key={agentId}
+          agentId={agentId}
+          agent={agent}
+          versionId={versionId}
+          canEdit={canEdit}
+        />
       )}
       {version?.participants ? (
         <ParticipantsCard participants={version.participants} />

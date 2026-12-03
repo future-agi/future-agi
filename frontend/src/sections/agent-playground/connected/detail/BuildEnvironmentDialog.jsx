@@ -1,11 +1,12 @@
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import {
   Alert,
   Box,
   Button,
   Collapse,
+  Link,
   MenuItem,
   Stack,
   TextField,
@@ -18,6 +19,7 @@ import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   toVersion,
+  useAgentDetail,
   useAgentVersion,
   useBuildPreflight,
 } from "src/api/agents/agentDetail";
@@ -37,11 +39,20 @@ import usePrefersReducedMotion from "src/sections/simulate/environments/componen
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
+import AgentKeysForm from "./AgentKeysForm";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const SPENT_KEY_TEXT =
   "This build was already sent with different settings. Press Build environment again to send it as a new build.";
 const QUICK_COUNTS = [10, 25, 50, 100].filter((n) => n <= MAX_SCENARIO_COUNT);
+
+const refusedKeysOf = (e) => {
+  const body = e?.response?.data || e;
+  const invalid = body?.preflight_report?.invalid;
+  return body?.error === "agent_preflight_failed" && Array.isArray(invalid)
+    ? invalid.map(String)
+    : [];
+};
 
 const scenarioCountOf = (text) => {
   const count = Number(text);
@@ -109,6 +120,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // The text outlives `errorOpen` so the alert keeps it while it collapses.
   const [error, setError] = useState("");
   const [errorOpen, setErrorOpen] = useState(false);
+  const [refusedAtBuild, setRefusedAtBuild] = useState([]);
   const chosen =
     versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
   // The chosen version may be past the first page of the list: its own read
@@ -126,8 +138,30 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         }
       : null);
   const options = listed || !version ? versions : [version, ...versions];
-  const preflight = useBuildPreflight(agent.id, chosen, { enabled: !!chosen });
+  const preflight = useBuildPreflight(agent.id, chosen || null, {
+    enabled: !!chosen || !list.isLoading,
+  });
   const blocked = !preflight.data?.ok;
+  const found = refusedAtBuild.length
+    ? refusedAtBuild
+    : preflight.data?.invalid ?? [];
+  const [heldKeys, setHeldKeys] = useState([]);
+  const foundKey = found.join(",");
+  useEffect(() => {
+    if (foundKey) setHeldKeys(foundKey.split(","));
+  }, [foundKey]);
+  const rejectedKeys = heldKeys.length ? heldKeys : found;
+  const details = useAgentDetail(agent.id).data;
+  const managed = details?.managedByEnvironment
+    ? details.managedBy ?? { id: null, name: "the environment that made it" }
+    : null;
+  const keysSaved = (saved) => {
+    setHeldKeys([]);
+    setRefusedAtBuild([]);
+    setErrorOpen(false);
+    setVersionId(saved.id);
+    preflight.refetch();
+  };
   // Nothing stops the build, so the person chooses: the button says so.
   const warned =
     !blocked &&
@@ -171,6 +205,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const spent = e?.error === "idempotency_conflict";
       if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
+      const refused = refusedKeysOf(e);
+      if (refused.length) {
+        buildKey.current = harnessIdempotencyKey();
+        setRefusedAtBuild(refused);
+        return;
+      }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
       setErrorOpen(true);
     } finally {
@@ -191,6 +231,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         !!name.trim() &&
         !!scenarioCount &&
         !blocked &&
+        !rejectedKeys.length &&
         !sources.blocked
       }
       onSubmit={build}
@@ -308,6 +349,31 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               ))}
             </Stack>
           </Box>
+        )}
+        {rejectedKeys.length > 0 && managed && (
+          <Alert severity="error" data-testid="build-env-managed-keys">
+            {`The provider rejected ${rejectedKeys.join(", ")}. ${
+              managed.name
+            } manages this agent, so its keys are changed there. `}
+            {managed.id && (
+              <Link
+                component={RouterLink}
+                to={paths.dashboard.simulate.environments.detail(managed.id)}
+                onClick={onClose}
+              >
+                Open {managed.name}
+              </Link>
+            )}
+          </Alert>
+        )}
+        {rejectedKeys.length > 0 && !managed && (
+          <AgentKeysForm
+            key={rejectedKeys.join(",")}
+            agentId={agent.id}
+            names={rejectedKeys}
+            onReady={keysSaved}
+            disabled={building}
+          />
         )}
         {reason && (
           <Stack direction="row" alignItems="center" spacing={1}>

@@ -49,10 +49,21 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   }),
 }));
 
+const agentDetail = { current: { managedByEnvironment: false } };
+const savedVersions = {};
+const mockChangeVersion = vi.fn();
+const mockPreflightArgs = vi.fn();
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   ...(await importOriginal()),
-  useAgentVersion: () => ({ data: undefined }),
-  useBuildPreflight: () => preflight.current,
+  useAgentVersion: (agentId, versionId) => ({
+    data: savedVersions[versionId],
+  }),
+  useAgentDetail: () => ({ data: agentDetail.current }),
+  useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
+  useBuildPreflight: (...args) => {
+    mockPreflightArgs(...args);
+    return preflight.current;
+  },
 }));
 
 const mintKey = vi.fn(() => "key-1");
@@ -77,7 +88,11 @@ beforeEach(() => {
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
   mockCreateJob.mockReset();
+  mockChangeVersion.mockReset();
+  mockPreflightArgs.mockReset();
   mintKey.mockClear();
+  agentDetail.current = { managedByEnvironment: false };
+  for (const id of Object.keys(savedVersions)) delete savedVersions[id];
 });
 
 describe("BuildEnvironmentDialog", () => {
@@ -298,5 +313,115 @@ describe("BuildEnvironmentDialog", () => {
 
     expect(versionsPage.fetchNextPage).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("build-env-version")).toHaveValue("v1");
+  });
+
+  const KEY = "ANTHROPIC_API_KEY";
+  const rejected = (refetch = vi.fn()) => ({
+    data: {
+      ok: false,
+      invalid: [KEY],
+      checks: [
+        {
+          name: "keys",
+          status: "failed",
+          message: `The provider rejected ${KEY}`,
+        },
+      ],
+    },
+    refetch,
+  });
+
+  it("asks for new keys when the provider rejects the stored ones", () => {
+    preflight.current = rejected();
+    renderDialog();
+
+    const form = screen.getByTestId("agent-keys-form");
+    expect(within(form).getByLabelText(KEY)).toBeInTheDocument();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  it("checks the version it builds from", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog();
+
+    expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v1", {
+      enabled: true,
+    });
+  });
+
+  it("points a managed agent to the environment that holds its keys", () => {
+    preflight.current = rejected();
+    agentDetail.current = {
+      managedByEnvironment: true,
+      managedBy: { id: "env-7", name: "Refunds env" },
+    };
+    renderDialog();
+
+    const note = screen.getByTestId("build-env-managed-keys");
+    expect(note).toHaveTextContent(`The provider rejected ${KEY}`);
+    expect(
+      within(note).getByRole("link", { name: "Open Refunds env" }),
+    ).toHaveAttribute("href", expect.stringContaining("env-7"));
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  it("keeps the form while the new version is checked, then builds from it", () => {
+    const refetch = vi.fn();
+    preflight.current = rejected(refetch);
+    const { rerender } = render(
+      <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />,
+    );
+
+    fireEvent.change(screen.getByLabelText(KEY), {
+      target: { value: "sk-new" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save to the agent and continue" }),
+    );
+    expect(mockChangeVersion).toHaveBeenCalledWith(
+      { kind: "credentials", secret_values: { [KEY]: "sk-new" } },
+      expect.any(Object),
+    );
+
+    preflight.current = { data: { ok: true, checks: [] }, refetch };
+    act(() =>
+      mockChangeVersion.mock.calls[0][1].onSuccess({ version: { id: "v2" } }),
+    );
+    rerender(<BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />);
+    expect(
+      screen.getByText("Saved as a new version. Checking it…"),
+    ).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+
+    savedVersions.v2 = { id: "v2", label: "v2", check: "passed" };
+    rerender(<BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />);
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(refetch).toHaveBeenCalled();
+    expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v2", {
+      enabled: true,
+    });
+  });
+
+  it("asks for new keys when the build itself finds them rejected", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mintKey.mockReturnValueOnce("key-open").mockReturnValueOnce("key-fresh");
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], invalid: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("dialog")).queryByText(/agent_preflight/),
+    ).toBeNull();
+    expect(buildButton()).toBeDisabled();
+    expect(mintKey).toHaveBeenCalledTimes(2);
   });
 });

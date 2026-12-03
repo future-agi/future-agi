@@ -26,6 +26,7 @@ import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import { PARALLELISM_COPY } from "../../parallelism.constants";
 import { useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
+import RefusedValuesForm from "./RefusedValuesForm";
 import {
   BTN_SX,
   INPUT_SX,
@@ -536,14 +537,24 @@ function checksOf(result) {
       },
     ];
   }
+  const probes = credentials.probe || [];
+  const aliasesOf = (keep) =>
+    new Set(probes.filter(keep).flatMap((p) => p.aliases || []));
+  const accepted = aliasesOf((p) => p.ok);
+  const rejected = aliasesOf((p) => !p.ok && !p.retryable);
+  const presentWord = (name) => {
+    if (rejected.has(name)) return "Rejected";
+    return accepted.has(name) ? "Verified" : "Provided";
+  };
   const requirements = (credentials.requirements || [])
     .filter((r) => r.required || r.status === "configured")
     .map((r) => ({
       key: `req:${r.environment_name}:${r.purpose}`,
       label: r.environment_name,
       detail: `${r.purpose}${r.kind === "file" ? " · Credential file" : ""}`,
-      ok: r.status !== "missing",
-      word: r.status === "missing" ? "Missing" : "Verified",
+      ok: r.status !== "missing" && !rejected.has(r.environment_name),
+      word:
+        r.status === "missing" ? "Missing" : presentWord(r.environment_name),
     }));
   const choices = (credentials.credential_choices || [])
     .filter((c) => !c.satisfied)
@@ -554,13 +565,13 @@ function checksOf(result) {
       ok: false,
       word: "Missing",
     }));
-  const probes = (credentials.probe || []).map((p) => ({
+  const probeRows = probes.map((p) => ({
     key: `probe:${p.provider}:${(p.aliases || []).join(",")}`,
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
   }));
-  return [...requirements, ...choices, ...probes];
+  return [...requirements, ...choices, ...probeRows];
 }
 
 /** The preflight row: a prompt to run it, then what it found. */
@@ -858,9 +869,11 @@ export function FormCard({
       (!countOk
         ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
         : !build.readyToSubmit
-          ? build.status === "done" || build.status === "error"
-            ? "Fix what preflight found, then run it again"
-            : "Run preflight first"
+          ? build.valuesToFix?.length
+            ? "Update the values above to continue"
+            : build.status === "done" || build.status === "error"
+              ? "Fix what preflight found, then run it again"
+              : "Run preflight first"
           : null);
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
 
@@ -903,6 +916,7 @@ export function FormCard({
                 blockedReason={blockedReason}
                 onRun={onRun}
               />
+              <RefusedValuesForm build={build} canEdit={canEdit} />
               <CreditExhaustionBanner
                 error={build.creditExhaustion.error}
                 onUpgrade={build.creditExhaustion.onUpgrade}

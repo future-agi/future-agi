@@ -1808,6 +1808,97 @@ def _parent_scan(runtime: HarnessAgentVersionRuntime) -> Mapping[str, Any] | Non
     return scan if isinstance(scan, Mapping) else None
 
 
+def stored_version_values(version_id: Any) -> dict[str, str]:
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=version_id
+    ).first()
+    if runtime is None:
+        return {}
+    try:
+        return {
+            **credential_set(runtime).env,
+            **_row_values(_own_provider_row(version_id)),
+        }
+    except Exception:  # noqa: BLE001 - nothing of a value may reach a log
+        logger.warning("harness_stored_values_unreadable version=%s", version_id)
+        return {}
+
+
+def _probe_values(values: Mapping[str, str]) -> list[Any]:
+    from simulate.services.harness_credential_probes import probe_all
+
+    return probe_all(values)
+
+
+def rejected_value_names(
+    values: Mapping[str, str], *, among: Iterable[str] | None = None
+) -> list[str]:
+    tried = {str(name).upper(): str(value) for name, value in values.items() if value}
+    wanted = None if among is None else {str(name).upper() for name in among}
+    rejected: set[str] = set()
+    for result in _probe_values(tried):
+        if result.ok or result.retryable:
+            continue
+        if wanted is not None and not wanted.intersection(result.aliases):
+            continue
+        rejected.update(result.aliases)
+    return sorted(rejected)
+
+
+def stored_value_probes(
+    runtime: HarnessAgentVersionRuntime | None,
+    submitted: Mapping[str, str] | None = None,
+    *,
+    skip: Iterable[str] = (),
+) -> list[Any]:
+    if runtime is None:
+        return []
+    values = {
+        str(name).upper(): str(value)
+        for name, value in {
+            **stored_version_values(runtime.agent_version_id),
+            **(submitted or {}),
+        }.items()
+        if value
+    }
+    skipped = {str(name).upper() for name in skip}
+    return [
+        result
+        for result in _probe_values(values)
+        if not skipped.intersection(result.aliases)
+    ]
+
+
+def version_definition_id(runtime: HarnessAgentVersionRuntime) -> str | None:
+    definition_id = (
+        AgentVersion.no_workspace_objects.filter(id=runtime.agent_version_id)
+        .values_list("agent_definition_id", flat=True)
+        .first()
+    )
+    return str(definition_id) if definition_id else None
+
+
+def refuse_rejected_values(
+    runtime: HarnessAgentVersionRuntime | None,
+    submitted: Mapping[str, str] | None = None,
+) -> None:
+    if runtime is None:
+        return
+    values = {**stored_version_values(runtime.agent_version_id), **(submitted or {})}
+    rejected = rejected_value_names(values)
+    if not rejected:
+        return
+    raise HostedHarnessError(
+        "agent_preflight_failed",
+        "The provider rejected the agent's keys: " + ", ".join(rejected),
+        status_code=422,
+        details={
+            "preflight_report": {"missing": [], "invalid": rejected, "checks": []},
+            "agent_definition_id": version_definition_id(runtime),
+        },
+    )
+
+
 def preflight_agent_version(
     version: AgentVersion, *, activate: bool = True
 ) -> PreflightResult:
@@ -3857,8 +3948,11 @@ def reused_agent_runtime(
     from simulate.services.agent_version_steps import reading_enabled
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not versioning_enabled() or (payload.get("metadata") or {}).get(
-        "agent_definition_id"
+    metadata = payload.get("metadata") or {}
+    if (
+        not versioning_enabled()
+        or metadata.get("agent_definition_id")
+        or metadata.get("adaptation")
     ):
         return None
     definition = None

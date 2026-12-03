@@ -24,6 +24,7 @@ from simulate.services.agent_versions import (
     set_production,
 )
 from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
+from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_agent_creation import (
     _body,
@@ -628,3 +629,68 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
         assert built.status_code == status.HTTP_409_CONFLICT, built.content
         assert built.json()["error"] == "version_not_buildable"
         assert built.json()["reason"] == "unowned"
+
+
+PROBES = "simulate.services.harness_agent_versions._probe_values"
+DEAD_KEY = {"ANTHROPIC_API_KEY": "sk-dead"}
+
+
+def _dead_key(values):
+    if values.get("ANTHROPIC_API_KEY") != "sk-dead":
+        return []
+    return [
+        ProbeResult(
+            provider="anthropic",
+            label="Anthropic",
+            aliases=("ANTHROPIC_API_KEY",),
+            ok=False,
+            message="invalid x-api-key",
+        )
+    ]
+
+
+def test_build_preflight_blocks_on_a_stored_key_the_provider_rejects(
+    auth_client, agent, production
+):
+    with (
+        patch(
+            "simulate.services.agent_versions.stored_version_values",
+            return_value=DEAD_KEY,
+        ),
+        patch(PROBES, side_effect=_dead_key),
+    ):
+        body = auth_client.get(
+            f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+        ).json()
+
+    assert body["ok"] is False
+    assert body["invalid"] == ["ANTHROPIC_API_KEY"]
+    keys = next(one for one in body["checks"] if one["name"] == "keys")
+    assert keys["status"] == "blocked"
+    assert keys["message"].startswith("The provider rejected ANTHROPIC_API_KEY")
+    assert "Paste new values" in keys["message"]
+
+
+def test_a_build_from_an_agent_with_a_rejected_key_is_refused_before_any_job(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,
+    production,  # noqa: F811
+):
+    with (
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value=DEAD_KEY,
+        ),
+        patch(PROBES, side_effect=_dead_key),
+    ):
+        response = _post(client, workspace, _creation(agent))
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["error"] == "agent_preflight_failed"
+    assert body["preflight_report"]["invalid"] == ["ANTHROPIC_API_KEY"]
+    assert body["agent_definition_id"] == str(agent.id)
+    assert "sk-dead" not in response.content.decode()
+    assert not HostedHarnessJob.no_workspace_objects.exists()

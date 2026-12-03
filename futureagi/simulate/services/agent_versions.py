@@ -39,8 +39,10 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     promote_to_production,
     record_hand_move,
+    rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    stored_version_values,
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
@@ -644,11 +646,36 @@ def _upload_digests(
         return None
 
 
+def _refuse_rejected_values(
+    parent: AgentVersion,
+    secret_values: Mapping[str, str],
+    remove_names: Iterable[str],
+) -> None:
+    if not secret_values:
+        return
+    removed = {str(name).upper() for name in remove_names}
+    values = {
+        name: value
+        for name, value in stored_version_values(parent.id).items()
+        if name.upper() not in removed
+    }
+    values.update(secret_values)
+    rejected = rejected_value_names(values, among=secret_values.keys())
+    if rejected:
+        raise HostedHarnessError(
+            "credentials_rejected",
+            "The provider rejected " + ", ".join(rejected),
+            status_code=422,
+            details={"invalid": rejected},
+        )
+
+
 def credentials_version(
     definition: AgentDefinition,
     *,
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
+    secret_files: Iterable[Any] = (),
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -662,11 +689,13 @@ def credentials_version(
         )
     parent = _parent(definition)
     values_made_by_environment(secret_values, generated_value_names(parent.id))
+    _refuse_rejected_values(parent, secret_values, remove_names)
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
         secret_values=dict(secret_values),
+        secret_files=list(secret_files),
         remove_names=list(remove_names),
         trigger=Trigger.CREDENTIALS,
         user=user,
@@ -784,6 +813,7 @@ def change_version(
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
+    secret_files: Iterable[Any] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
 ) -> VersionChange:
@@ -806,6 +836,7 @@ def change_version(
             definition,
             secret_values=secret_values or {},
             remove_names=remove_names,
+            secret_files=secret_files,
             user=user,
         )
     elif kind == KIND_MANUAL:
@@ -1108,6 +1139,23 @@ def build_preflight(
             else f"{len(names)} credential names come from the version"
         ),
     )
+    rejected = (
+        rejected_value_names(stored_version_values(version.id))
+        if runtime is not None
+        else []
+    )
+    if rejected:
+        check(
+            "keys",
+            False,
+            "The provider rejected "
+            + ", ".join(rejected)
+            + (
+                ". Change it in the environment that manages this agent"
+                if environment_owned(definition.id)
+                else ". Paste new values to save a new version, then build from it"
+            ),
+        )
     missing = values_to_warn_of(runtime)
     if missing:
         checks.append(
@@ -1133,4 +1181,5 @@ def build_preflight(
         "ok": not any(one["status"] == "blocked" for one in checks),
         "version_id": str(version.id),
         "checks": checks,
+        "invalid": rejected,
     }

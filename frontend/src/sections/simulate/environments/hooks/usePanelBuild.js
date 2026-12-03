@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
@@ -12,6 +12,11 @@ import { clampParallelism } from "../parallelism.constants";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
 import { clearBuildDrafts } from "../buildDrawer/buildDraft";
+import {
+  agentOfCreateError,
+  valuesFromCreateError,
+  valuesFromPreflight,
+} from "../buildDrawer/forms/refusedValues";
 
 /**
  * The inline build machine shared by every Build environment drawer form. A
@@ -52,6 +57,12 @@ export default function usePanelBuild() {
   // retry replays the job the failed attempt may already have made.
   const buildKey = useRef(null);
   const submittedSourceSelection = useRef(null);
+  const lastSource = useRef(null);
+  const typedValues = useRef({});
+  const typedFiles = useRef([]);
+  const buildAfterCheck = useRef(false);
+  const [createRefusal, setCreateRefusal] = useState([]);
+  const [refusedAgentId, setRefusedAgentId] = useState(null);
   // prepareSourceForBuild is async, so there is a window between the click and
   // the mutation. `preparing` disables the trigger through it; `runSeq`
   // supersedes a run still in flight when the user edits or re-runs — without it
@@ -65,12 +76,31 @@ export default function usePanelBuild() {
   const runPreflight = useCallback(
     async (source) => {
       const seq = (runSeq.current += 1);
+      lastSource.current = source;
+      setCreateRefusal([]);
+      setRefusedAgentId(null);
       setPreparing(true);
       let result;
+      const fileNames = new Set(
+        typedFiles.current.map((file) => file.environment_name),
+      );
+      const secretFiles = typedFiles.current.length
+        ? [
+            ...(source?.secretFiles ?? []).filter(
+              (file) => !fileNames.has(file?.environment_name),
+            ),
+            ...typedFiles.current,
+          ]
+        : source?.secretFiles;
       try {
-        result = await prepareSourceForBuild({ ...source, parallelism });
+        result = await prepareSourceForBuild({
+          ...source,
+          ...(secretFiles ? { secretFiles } : {}),
+          parallelism,
+        });
       } catch (e) {
         if (seq === runSeq.current) {
+          buildAfterCheck.current = false;
           setPreparing(false);
           enqueueSnackbar(errorMessage(e), { variant: "error" });
         }
@@ -82,13 +112,21 @@ export default function usePanelBuild() {
       // Only the redacted draft is staged for build; the raw credentialValues
       // ride the preflight and create requests (write-only) and are never persisted.
       setPrepared(result.draft);
-      heldValues.current =
+      const credentialValues = {
+        ...result.credentialValues,
+        ...typedValues.current,
+      };
+      const buildValues =
         result.buildCredentialValues ?? result.credentialValues;
+      heldValues.current =
+        buildValues === result.credentialValues
+          ? credentialValues
+          : buildValues;
       buildKey.current = harnessIdempotencyKey();
       submittedSourceSelection.current = null;
       preflight.mutate({
         draft: result.draft,
-        credentialValues: result.credentialValues,
+        credentialValues,
       });
     },
     [preflight, parallelism],
@@ -99,6 +137,9 @@ export default function usePanelBuild() {
     // that has since changed.
     runSeq.current += 1;
     setPreparing(false);
+    setCreateRefusal([]);
+    setRefusedAgentId(null);
+    buildAfterCheck.current = false;
     if (preflight.data || preflight.error || preflight.isPending)
       preflight.reset();
     setPrepared(null);
@@ -172,6 +213,12 @@ export default function usePanelBuild() {
         // silently strand the user on the form.
         onError: (error) => {
           setCommitting(false);
+          const refused = valuesFromCreateError(error);
+          if (refused.length) {
+            setCreateRefusal(refused);
+            setRefusedAgentId(agentOfCreateError(error));
+            return;
+          }
           if (!handleCreditError(error)) {
             enqueueSnackbar(errorMessage(error), { variant: "error" });
           }
@@ -194,6 +241,52 @@ export default function usePanelBuild() {
     sources.selection,
   ]);
 
+  const updateValues = useCallback(
+    ({ values = {}, files = [] }) => {
+      if (!lastSource.current) return;
+      typedValues.current = { ...typedValues.current, ...values };
+      const replaced = new Set(files.map((file) => file.environment_name));
+      typedFiles.current = [
+        ...typedFiles.current.filter(
+          (file) => !replaced.has(file.environment_name),
+        ),
+        ...files,
+      ];
+      buildAfterCheck.current = createRefusal.length > 0;
+      runPreflight(lastSource.current);
+    },
+    [createRefusal.length, runPreflight],
+  );
+
+  useEffect(() => {
+    if (!buildAfterCheck.current || preflight.isPending || preparing) return;
+    if (preflight.data?.ready_to_submit && preflight.data?.credentials) {
+      buildAfterCheck.current = false;
+      commitBuild();
+    } else if (preflight.data || preflight.error) {
+      buildAfterCheck.current = false;
+    }
+  }, [
+    preflight.data,
+    preflight.error,
+    preflight.isPending,
+    preparing,
+    commitBuild,
+  ]);
+
+  const agentKeysSaved = useCallback(() => {
+    if (!lastSource.current) return;
+    buildAfterCheck.current = createRefusal.length > 0;
+    runPreflight(lastSource.current);
+  }, [createRefusal.length, runPreflight]);
+
+  const valuesToFix = createRefusal.length
+    ? createRefusal
+    : valuesFromPreflight(preflight.data);
+  const keysAgentId = createRefusal.length
+    ? refusedAgentId
+    : preflight.data?.agent_definition_id ?? null;
+
   const status =
     preparing || preflight.isPending
       ? "running"
@@ -208,7 +301,9 @@ export default function usePanelBuild() {
     sources,
     result: preflight.data,
     readyToSubmit:
-      preflight.data?.ready_to_submit === true && !!preflight.data?.credentials,
+      !createRefusal.length &&
+      preflight.data?.ready_to_submit === true &&
+      !!preflight.data?.credentials,
     committing,
     parallelism,
     parallelismInput,
@@ -219,6 +314,11 @@ export default function usePanelBuild() {
     runPreflight,
     resetPreflight,
     commitBuild,
+    valuesToFix,
+    valuesRefusedAtBuild: createRefusal.length > 0,
+    updateValues,
+    keysAgentId: valuesToFix.length ? keysAgentId : null,
+    agentKeysSaved,
     creditExhaustion: {
       error: exhaustionError,
       onUpgrade: handleUpgradeClick,
