@@ -1394,12 +1394,6 @@ class EmbeddingManager:
 
         return content
 
-    def delete_table(self, table_name, num_tables):
-        for i in range(num_tables):
-            db_client = self.db_client
-
-            db_client.drop_table(f"{table_name}_{i}")
-
     def soft_delete_vectors(
         self,
         table_name: str,

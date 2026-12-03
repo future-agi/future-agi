@@ -463,19 +463,6 @@ class ClickHouseVectorDB:
     def _is_clustered(self) -> bool:
         return self.is_clustered(self.client)
 
-    def drop_table(self, table_name: str) -> None:
-        """
-        DROPS a table after use is over. DO NOT USE if not required.
-        """
-        drop_table_query = f"""
-        DROP TABLE IF EXISTS {table_name}
-        """
-        start_time = datetime.now()
-        self.client.execute(drop_table_query)
-        end_time = datetime.now()
-        elapsed_time = (end_time - start_time).total_seconds()
-        logger.info(f"create query took {elapsed_time:.2f} seconds to execute")
-
     def create_table(
         self,
         table_name: str,
