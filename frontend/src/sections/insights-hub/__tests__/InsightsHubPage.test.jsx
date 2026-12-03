@@ -229,6 +229,26 @@ describe("InsightsHubPage", () => {
   });
 
   it.each([
+    [
+      "observe",
+      "/dashboard/insights/p1?report=r1",
+      "/dashboard/insights/p1/reports?report=r1",
+    ],
+    [
+      "simulator",
+      "/dashboard/insights/p1/reports?report=r1",
+      "/dashboard/insights/p1/ask?report=r1",
+    ],
+  ])(
+    "keeps the query string when a %s project's link opens its default tab",
+    (source, url, expected) => {
+      state.details.p1 = loaded(source);
+      renderHub(url);
+      expect(location()).toBe(expected);
+    },
+  );
+
+  it.each([
     ["loading", "loading"],
     ["error", "Could not load this project"],
   ])("previews the %s state with ?state=", (preview, text) => {

@@ -27,7 +27,8 @@ import {
 // the project check that ObservePage does for the Observe pages, so a bad or
 // deleted project in a link never mounts Ask or Reports.
 //
-// ?state=loading|error previews those states.
+// ?state=loading|error previews those states. There is no "empty" preview
+// here: one project's hub has no empty state (the pick pages have one).
 
 const Loader = () => (
   <LoadingScreen
@@ -38,7 +39,7 @@ const Loader = () => (
 
 export default function InsightsHubPage() {
   const { observeId } = useParams();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [searchParams] = useSearchParams();
   const preview = searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
@@ -105,9 +106,14 @@ export default function InsightsHubPage() {
   if (!project) return frame(shownTab, <Loader />);
 
   // A link with no tab, or to a tab this project does not have (Reports on
-  // a voice project), opens the project's default tab.
+  // a voice project), opens the project's default tab with its query string.
   if (!requestedTab || !tabs.includes(requestedTab)) {
-    return <Navigate to={hubPath(observeId, defaultHubTab(source))} replace />;
+    return (
+      <Navigate
+        to={{ pathname: hubPath(observeId, defaultHubTab(source)), search }}
+        replace
+      />
+    );
   }
 
   return frame(
