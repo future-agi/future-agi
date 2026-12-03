@@ -1343,6 +1343,36 @@ def _repo(values=None, entry=None, **source):
     )
 
 
+def _authored_as(job, modality):
+    # The contract stage the authoring writes: the modality the code was authored as.
+    contract = {"kind": "contract", "data": {"modality": modality}}
+    outputs = [*(job.stage_outputs or []), contract]
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        stage_outputs=outputs
+    )
+    job.refresh_from_db()
+
+
+def _voice_provision():
+    return {
+        "operation": "provision",
+        "name": "Suite",
+        "agent_prompt": "P1",
+        "modality": "voice",
+        "personas": [
+            {
+                "scenario_key": _key(name),
+                "name": name,
+                "role": "customer",
+                "situation": "s",
+                "outcome": "o",
+                "persona": {"name": name},
+            }
+            for name in NAMES[:2]
+        ],
+    }
+
+
 @pytest.mark.usefixtures("reading_on")
 class TestOneAgentPerRepository:
     def test_two_environments_on_one_repository_share_its_connected_agent(
@@ -1448,6 +1478,7 @@ class TestOneAgentPerRepository:
         assert job.payload["metadata"]["agent_definition_owner"] == "connected"
         made = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert made.agent_type == "text"
+        _authored_as(job, "voice")
         if frozen_connector:
             # Freezing the authored archive writes the connector the code turned out
             # to use into the job before scenarios are provisioned.
@@ -1502,7 +1533,7 @@ class TestOneAgentPerRepository:
             job.id, endpoint_base_url="https://harness.example.test"
         ).attempt
 
-        with pytest.raises(HostedHarnessError):
+        with pytest.raises(HostedHarnessError) as refused:
             provision_scenarios(
                 attempt,
                 {
@@ -1524,8 +1555,30 @@ class TestOneAgentPerRepository:
                 },
             )
 
+        assert refused.value.code == "scenario_provision_failed"
+        assert "authored as voice" in refused.value.message
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "voice"
+
+    def test_a_guest_saying_voice_never_retypes_a_text_repository_agent(
+        self, client, user, workspace, gates
+    ):
+        # Only the authored contract decides: a build's own request naming voice
+        # must not turn the repository's shared text agent into a voice one.
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(attempt, _voice_provision())
+
+        assert refused.value.code == "scenario_provision_failed"
+        assert "modality does not match" in refused.value.message
+
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "text"
 
     def test_a_repository_connected_on_the_agents_page_is_reused(
         self, client, user, workspace, gates
