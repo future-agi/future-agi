@@ -78,6 +78,15 @@ def agent_message_too_large(
     return len(rendered) > budget.PER_MESSAGE_CHARS_CAP
 
 
+def agent_run_deadline_seconds() -> float | None:
+    """The agent evaluator's own wall-clock deadline for one run, read from it, or
+    None where the evaluator is absent (nothing configured runs there)."""
+    evaluator = _ee("ee.evals.llm.agent_evaluator.evaluator")
+    if evaluator is None:
+        return None
+    return float(evaluator.AGENT_RUN_TIMEOUT_SECONDS)
+
+
 def agent_criteria_read_context(criteria: str, data_injection: Any) -> bool:
     """Whether the agent evaluator would fill part of these criteria from context its
     caller passes: a {{call.x}}, {{row}}, {{span.x}}, {{trace.x}} or {{session.x}}

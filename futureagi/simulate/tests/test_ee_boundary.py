@@ -102,9 +102,34 @@ def test_a_module_or_a_parent_package_that_is_not_there_is_absent():
     assert ee_boundary._ee("no_such_package_here") is None
 
 
+def test_the_agent_evaluators_deadline_is_read_from_it():
+    evaluator = pytest.importorskip("ee.evals.llm.agent_evaluator.evaluator")
+
+    assert ee_boundary.agent_run_deadline_seconds() == float(
+        evaluator.AGENT_RUN_TIMEOUT_SECONDS
+    )
+    with _absent("ee.evals.llm.agent_evaluator.evaluator"):
+        assert ee_boundary.agent_run_deadline_seconds() is None
+
+
 def test_with_billing_a_usage_limit_is_recognised():
     exceptions = pytest.importorskip("ee.usage.exceptions")
     refusal = exceptions.UsageLimitExceeded.__new__(exceptions.UsageLimitExceeded)
 
     assert ee_boundary.is_usage_limit(refusal) is True
     assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
+
+
+def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margin():
+    from datetime import timedelta
+
+    from simulate.services import ask_engine, ask_selection
+
+    longest = max(
+        ask_selection.TYPED_GRADING_DEADLINE_SECONDS,
+        ee_boundary.agent_run_deadline_seconds() or 0,
+    )
+
+    assert ask_engine.GRADING_GIVE_UP > (
+        timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
+    )

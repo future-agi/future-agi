@@ -48,6 +48,17 @@ MAX_QUESTIONS = 5
 # it (``ask_engine.RUN_TIME_LIMIT_SECONDS``). Raising it needs measured grading
 # times from real asks.
 MAX_GRADINGS = 1000
+# One grading of a typed question, at its longest: the decision model's client caps
+# its total time, retries included, at min(JEV_TOTAL_DEADLINE, 90) seconds
+# (ee/jev/client.py). Reading the call's evidence comes on top, so this is an
+# estimate, not a measurement.
+TYPED_GRADING_DEADLINE_SECONDS = 90
+# The grading time an ask has, summed over its gradings: MAX_GRADINGS gradings of a
+# typed question, each at its deadline. The job's time limit
+# (``ask_engine.RUN_TIME_LIMIT_SECONDS``) is this over the organisation's places at
+# once, plus the time kept back to close. An ask whose questions would need more is
+# refused (``_refuse_too_long``), so the job's time does not grow with the questions.
+MAX_GRADING_SECONDS = MAX_GRADINGS * TYPED_GRADING_DEADLINE_SECONDS
 
 
 def _limits() -> str:
@@ -225,6 +236,35 @@ def _refuse_too_many_gradings(calls: int, questions: int) -> None:
         )
 
 
+def grading_deadline_seconds(question: Question) -> float:
+    """The longest one grading of ``question`` can take: the one place its deadline
+    is read from. A typed question runs on the decision model. A configured one runs
+    on the agent evaluator, whose own deadline is read from it through the boundary,
+    not copied."""
+    if question.priced_by_use:
+        from simulate.ee_boundary import agent_run_deadline_seconds
+
+        return agent_run_deadline_seconds() or TYPED_GRADING_DEADLINE_SECONDS
+    return TYPED_GRADING_DEADLINE_SECONDS
+
+
+def _refuse_too_long(calls: int, questions: Sequence[Question]) -> None:
+    """Refused before anything is read: with every grading at its own question's
+    deadline, the ask must fit the grading time a job has."""
+    per_call = sum(grading_deadline_seconds(question) for question in questions)
+    if calls * per_call > MAX_GRADING_SECONDS:
+        fits = int(MAX_GRADING_SECONDS // per_call) if per_call else 0
+        raise LaunchRefused(
+            "too_long",
+            f"These questions can take up to {per_call:,.0f} seconds a call to grade, "
+            f"and an ask has {MAX_GRADING_SECONDS:,} seconds of grading in all; at "
+            f"most {fits:,} calls fit them, and this selection has {calls:,}.",
+            calls=calls,
+            questions=len(questions),
+            fits=fits,
+        )
+
+
 def _runs(run_ids: Sequence[Any], organization_id: Any, workspace_id: Any) -> list:
     ids = _uuids(run_ids)
     # Read by id alone and checked against the asker's tenant below, so the
@@ -369,6 +409,7 @@ def check_before_launch(
         # that does not exist.
         raise LaunchRefused("not_found", NOT_FOUND)
     _refuse_too_many_gradings(len(selection.call_ids), len(questions))
+    _refuse_too_long(len(selection.call_ids), questions)
     kinds = list(
         dict.fromkeys(kind for question in questions for kind in question.kinds)
     )

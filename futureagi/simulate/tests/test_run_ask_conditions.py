@@ -17,6 +17,7 @@ import math
 import re
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from django.apps import apps
@@ -25,7 +26,11 @@ from simulate.models import SimulateAsk, SimulateEvalResult
 from simulate.selectors import run_asks as selectors
 from simulate.services import ask_engine as engine
 from simulate.services import ask_selection
-from simulate.services.ask_selection import LaunchRefused, SelectionRefused
+from simulate.services.ask_selection import (
+    LaunchRefused,
+    Question,
+    SelectionRefused,
+)
 from simulate.services.call_evidence import Kind
 
 SIMULATE = Path(engine.__file__).resolve().parents[1]
@@ -158,6 +163,62 @@ def test_gradings_over_1000_are_refused_with_their_own_code(calls_, questions, r
         ask_selection._refuse_too_many_gradings(calls_, questions)
     assert raised.value.code == "too_many_gradings"
     assert "1,000" in raised.value.message
+
+
+TYPED = Question("Typed", (Kind.TRANSCRIPT,), "jev-latest")
+CONFIGURED = Question(
+    "Configured", (Kind.TRANSCRIPT,), "turing_large", priced_by_use=True
+)
+
+
+def _agent_deadline(seconds):
+    return patch(
+        "simulate.ee_boundary.agent_run_deadline_seconds", return_value=seconds
+    )
+
+
+def test_each_question_has_its_own_deadline_read_in_one_place():
+    with _agent_deadline(600.0):
+        assert ask_selection.grading_deadline_seconds(TYPED) == (
+            ask_selection.TYPED_GRADING_DEADLINE_SECONDS
+        )
+        assert ask_selection.grading_deadline_seconds(CONFIGURED) == 600.0
+    with _agent_deadline(None):
+        # Where the agent evaluator is absent nothing configured runs.
+        assert ask_selection.grading_deadline_seconds(CONFIGURED) == (
+            ask_selection.TYPED_GRADING_DEADLINE_SECONDS
+        )
+
+
+@pytest.mark.parametrize(
+    ("calls_", "questions", "refused"),
+    [
+        (150, [CONFIGURED], False),
+        (151, [CONFIGURED], True),
+        # A mix is summed: 600 + the typed question's own deadline, for each call.
+        (130, [TYPED, CONFIGURED], False),
+        (131, [TYPED, CONFIGURED], True),
+        # Typed questions alone fit exactly as many gradings as before.
+        (200, [TYPED] * 5, False),
+    ],
+)
+def test_gradings_that_cannot_fit_the_jobs_time_at_their_own_deadlines_are_refused(
+    calls_, questions, refused
+):
+    with _agent_deadline(600.0):
+        if not refused:
+            ask_selection._refuse_too_long(calls_, questions)
+            return
+        with pytest.raises(LaunchRefused) as raised:
+            ask_selection._refuse_too_long(calls_, questions)
+    assert raised.value.code == "too_long"
+    assert "most" in raised.value.message
+
+
+def test_the_selection_allows_the_grading_time_the_job_is_given():
+    places = engine.MAX_GRADING_AT_ONCE_PER_ORG
+    job_grading_time = engine.RUN_TIME_LIMIT_SECONDS - engine.JOB_CLOSE_SECONDS
+    assert job_grading_time * places == ask_selection.MAX_GRADING_SECONDS
 
 
 def test_calls_over_500_are_refused_with_their_own_code():

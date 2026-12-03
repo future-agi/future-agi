@@ -59,6 +59,7 @@ from simulate.ee_boundary import (
 from simulate.models import CallExecution, SimulateAsk, SimulateEvalResult
 from simulate.services.ask_selection import (
     MAX_GRADINGS,
+    TYPED_GRADING_DEADLINE_SECONDS,
     FrozenSelection,
     LaunchRefused,
     Question,
@@ -98,10 +99,10 @@ TEMPLATE_MARKS = ("{{", "}}", "{%", "%}", "{#", "#}")
 MAX_GRADING_AT_ONCE_PER_ORG = 4
 # Threads one ask's job grades with. It never exceeds the limit above.
 GRADING_THREADS = MAX_GRADING_AT_ONCE_PER_ORG
-# One grading's deadline: the decision model's client caps its total time, retries
-# included, at min(JEV_TOTAL_DEADLINE, 90) seconds (ee/jev/client.py). Reading the
-# call's evidence comes on top, so this is an estimate, not a measurement.
-GRADING_DEADLINE_SECONDS = 90
+# The job's time is worked out from a typed question's grading deadline. A question
+# with a longer deadline (a configured eval) does not stretch it: ``ask_selection``
+# refuses an ask whose gradings, each at its own question's deadline, would not fit.
+GRADING_DEADLINE_SECONDS = TYPED_GRADING_DEADLINE_SECONDS
 # Kept back at the end of the job to close what it leaves and settle the ask.
 JOB_CLOSE_SECONDS = 300
 # The job's time limit, worked out from the limits: one ask alone, in one delivery,

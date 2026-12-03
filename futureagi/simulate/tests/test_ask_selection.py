@@ -1317,6 +1317,30 @@ def test_more_chosen_ids_than_an_ask_takes_are_refused_before_they_are_read(
 
 
 @pytest.mark.django_db
+def test_gradings_that_cannot_finish_inside_the_jobs_time_are_refused_before_any_is_read(
+    organization, workspace, run, scenario
+):
+    _calls(run, scenario, 3)
+    frozen = _freeze(organization, workspace, SelectionKind.RUNS, [run])
+    slow = Question("Slow", (Kind.TRANSCRIPT,), "turing_large", priced_by_use=True)
+
+    with (
+        patch(
+            "simulate.ee_boundary.agent_run_deadline_seconds",
+            return_value=float(selection.MAX_GRADING_SECONDS // 2),
+        ),
+        patch.object(selection, "_check_key", side_effect=AssertionError("key")),
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        check_before_launch(
+            frozen, [slow], organization=organization, workspace_id=workspace.id
+        )
+
+    assert refused.value.code == "too_long"
+    assert refused.value.details["fits"] == 2
+
+
+@pytest.mark.django_db
 def test_a_gate_with_no_question_is_refused_before_any_key_is_read(
     organization, workspace, entitled, billing
 ):
