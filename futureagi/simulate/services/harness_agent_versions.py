@@ -3667,7 +3667,7 @@ def _shared_key(payload: Mapping[str, Any]) -> AgentKey | None:
     environment has its own agent."""
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "")
-    if str((payload.get("source") or {}).get("kind") or "") in {"remote", "github"}:
+    if str((payload.get("source") or {}).get("kind") or "") == "remote":
         return None
     if connector == "livekit":
         config = agent.get("config") or {}
@@ -4016,17 +4016,6 @@ def _bind_connected_agent(
     return version
 
 
-def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
-    """Whether a build shares its repository's connected agent: any GitHub build,
-    whatever its connector, and any other build on connector ``auto``. A GitHub
-    agent is its repository, folder, branch and entry, never a LiveKit agent name.
-    Reuse and binding both decide with this."""
-    if str((payload.get("source") or {}).get("kind") or "") == "github":
-        return True
-    agent = payload.get("agent") or {}
-    return str(agent.get("connector") or "auto").strip().lower() == "auto"
-
-
 def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
     """Give a repository agent the type its code was authored as, while nothing has
     fixed it yet: no reading of another type is stored and no call has run on it.
@@ -4126,7 +4115,7 @@ def reused_agent_runtime(
         found = provider_agent(organization_id, workspace_id, key, lock=False)
         if found is not None and not environment_owned(found.id):
             definition = found
-    elif reading_enabled() and uses_repository_agent(payload):
+    elif reading_enabled():
         source = build_connect_source(payload)
         found_pair = (
             existing_connected_agent(organization_id, workspace_id, source)
@@ -4200,8 +4189,6 @@ def _bind_source_agent(
     payload = job.payload
     source = build_connect_source(payload, repository_id)
     if source is None or not reading_enabled():
-        return None
-    if not uses_repository_agent(payload):
         return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")

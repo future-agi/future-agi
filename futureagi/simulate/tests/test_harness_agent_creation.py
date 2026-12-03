@@ -19,10 +19,13 @@ from accounts.models.workspace import Workspace
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessSecret,
+    Scenarios,
+    TestExecution,
 )
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.agent_setup import AgentVersionSetup
@@ -1433,8 +1436,8 @@ class TestOneAgentPerRepository:
     def test_a_livekit_build_from_a_repository_makes_its_agent_voice(
         self, client, user, workspace, gates
     ):
-        # A GitHub build's agent is its repository's, whatever the connector; one made
-        # by a LiveKit build is a voice agent.
+        # With no agent of that LiveKit name yet, a LiveKit build from a repository
+        # makes the repository's agent, as a voice agent.
         body = _livekit()
         body["source"] = _repo()["source"]
         body["metadata"] = {"name": "Harbor"}
@@ -1450,8 +1453,8 @@ class TestOneAgentPerRepository:
     def test_a_connector_build_of_a_connected_repository_reuses_its_agent(
         self, client, user, workspace, gates
     ):
-        # A GitHub build is keyed by its repository, never by a LiveKit agent: one
-        # through a connector reuses the repository's connected agent, with its type.
+        # A connector build with no provider agent to share reuses the repository's
+        # connected agent, with its type.
         connected = _connected_from_agents_page(user, workspace)
         body = _repo(values=VALUES)
         # No agent name, so no LiveKit agent key: only the repository could be reused.
@@ -1477,6 +1480,70 @@ class TestOneAgentPerRepository:
         assert definition.id == connected.definition.id
         assert definition.agent_type == "text"
         assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+
+    def test_a_livekit_build_from_a_repository_binds_the_livekit_agent(
+        self, client, user, workspace, gates
+    ):
+        named = _job(_post(client, workspace, _livekit())).agent_version
+        body = _livekit()
+        body["source"] = _repo()["source"]
+        body["metadata"] = {"name": "Harbor"}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version.agent_definition_id == named.agent_definition_id
+        assert AgentDefinition.no_workspace_objects.count() == 1
+
+    def test_a_vapi_build_from_a_repository_binds_the_assistants_agent(
+        self, client, user, workspace, gates
+    ):
+        assistant = _job(_post(client, workspace, _vapi())).agent_version
+        body = _vapi()
+        body["source"] = _repo()["source"]
+        body["metadata"] = {"name": "Harbor"}
+
+        job = _job(_post(client, workspace, body))
+
+        definition = job.agent_version.agent_definition
+        assert definition.id == assistant.agent_definition_id
+        assert (definition.provider, definition.assistant_id) == ("vapi", "asst-1")
+        assert AgentDefinition.no_workspace_objects.count() == 1
+
+    def test_a_repository_agent_that_has_run_calls_keeps_its_type(
+        self, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        run_test = RunTest.no_workspace_objects.create(
+            name="Earlier run", organization=user.organization, workspace=workspace
+        )
+        scenario = Scenarios.no_workspace_objects.create(
+            name="Earlier",
+            source="test",
+            organization=user.organization,
+            workspace=workspace,
+        )
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test, status="completed", agent_definition_id=definition_id
+        )
+        CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        )
+        _authored_as(job, "voice")
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(attempt, _voice_provision())
+
+        assert refused.value.code == "scenario_provision_failed"
+        assert "is a chat agent" in refused.value.message
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "text"
 
     @pytest.mark.parametrize("frozen_connector", [None, "livekit"])
     def test_a_repository_agent_authored_as_voice_provisions_as_voice(

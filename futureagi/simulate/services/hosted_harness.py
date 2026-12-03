@@ -3702,9 +3702,10 @@ def _connected_agent_type(
     )
     raise HostedHarnessError(
         "scenario_provision_failed",
-        f"This agent is a {current} agent, so a"
-        f" {'voice' if modality == 'voice' else 'chat'} run can't use it. A"
-        " repository agent's type follows its code only until it has run calls",
+        f"This environment's agent is a {current} agent, so it can't run"
+        f" {'voice' if modality == 'voice' else 'chat'} calls. An agent's type is"
+        " fixed once it has been read or has run calls. Connect the code as a new"
+        " agent and build from it.",
     )
 
 
