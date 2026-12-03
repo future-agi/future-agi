@@ -278,7 +278,9 @@ def compare(version: AgentVersion, against: AgentVersion | None) -> dict[str, An
     assert against is not None
     code, base, before, after = _sides(version, against)
     pair = f"{base.identity}:{code.identity}:{code.subfolder}"
-    key = f"agent-code:compare:{hashlib.sha256(pair.encode()).hexdigest()}"
+    # v2: summaries cached before undecodable files were reported as binary
+    # can show such a file as wholly added or deleted, so they are not read.
+    key = f"agent-code:compare:v2:{hashlib.sha256(pair.encode()).hexdigest()}"
     flags = {
         "same_code": base.identity == code.identity,
         "env_changed": _env_changed(version, against),
