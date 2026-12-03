@@ -102943,6 +102943,11 @@ export const SimulateV3TestExecutionAsksResponse = zod.object({
           answer_type: zod.string().min(1),
           labels: zod.array(zod.string().min(1)),
           kinds: zod.array(zod.string().min(1)),
+          configured_eval: zod.object({
+            name: zod.string().min(1),
+            eval_config_id: zod.string().uuid(),
+            mapping: zod.record(zod.string(), zod.string().min(1)),
+          }),
           counts: zod.object({
             requested: zod.number(),
             answered: zod.number(),
@@ -102986,7 +102991,13 @@ export const simulateV3TestExecutionAskLaunchBodyQuestionsItemDescriptionsMaxOne
 
 export const simulateV3TestExecutionAskLaunchBodyQuestionsItemDescriptionsDefault =
   {};
+export const simulateV3TestExecutionAskLaunchBodyQuestionsItemConfiguredEvalNameMax = 255;
+
+export const simulateV3TestExecutionAskLaunchBodyQuestionsItemMappingMaxOne = 255;
+
 export const simulateV3TestExecutionAskLaunchBodyQuestionsMax = 5;
+
+export const simulateV3TestExecutionAskLaunchBodyAcceptedAnswersMin = 0;
 
 export const SimulateV3TestExecutionAskLaunchBody = zod.object({
   selection: zod.object({
@@ -103006,7 +103017,8 @@ export const SimulateV3TestExecutionAskLaunchBody = zod.object({
         question: zod
           .string()
           .min(1)
-          .max(simulateV3TestExecutionAskLaunchBodyQuestionsItemQuestionMax),
+          .max(simulateV3TestExecutionAskLaunchBodyQuestionsItemQuestionMax)
+          .optional(),
         answer_type: zod
           .enum(["yes_no", "category"])
           .default(
@@ -103052,7 +103064,29 @@ export const SimulateV3TestExecutionAskLaunchBody = zod.object({
               "agent_traces",
             ]),
           )
-          .min(1),
+          .min(1)
+          .optional(),
+        configured_eval: zod
+          .object({
+            name: zod
+              .string()
+              .min(1)
+              .max(
+                simulateV3TestExecutionAskLaunchBodyQuestionsItemConfiguredEvalNameMax,
+              ),
+            eval_config_id: zod.string().uuid().optional(),
+          })
+          .optional(),
+        mapping: zod
+          .record(
+            zod.string(),
+            zod
+              .string()
+              .max(
+                simulateV3TestExecutionAskLaunchBodyQuestionsItemMappingMaxOne,
+              ),
+          )
+          .optional(),
       }),
     )
     .min(1)
@@ -103060,6 +103094,10 @@ export const SimulateV3TestExecutionAskLaunchBody = zod.object({
   accepted: zod.object({
     requested: zod.number().min(1),
     credits_estimate: zod.number(),
+    answers: zod
+      .number()
+      .min(simulateV3TestExecutionAskLaunchBodyAcceptedAnswersMin)
+      .optional(),
   }),
   launch_key: zod.string().uuid(),
 });
@@ -103090,6 +103128,10 @@ export const simulateV3TestExecutionAskCheckBodyQuestionsItemDescriptionsMaxOne 
 
 export const simulateV3TestExecutionAskCheckBodyQuestionsItemDescriptionsDefault =
   {};
+export const simulateV3TestExecutionAskCheckBodyQuestionsItemConfiguredEvalNameMax = 255;
+
+export const simulateV3TestExecutionAskCheckBodyQuestionsItemMappingMaxOne = 255;
+
 export const simulateV3TestExecutionAskCheckBodyQuestionsMax = 5;
 
 export const SimulateV3TestExecutionAskCheckBody = zod.object({
@@ -103110,7 +103152,8 @@ export const SimulateV3TestExecutionAskCheckBody = zod.object({
         question: zod
           .string()
           .min(1)
-          .max(simulateV3TestExecutionAskCheckBodyQuestionsItemQuestionMax),
+          .max(simulateV3TestExecutionAskCheckBodyQuestionsItemQuestionMax)
+          .optional(),
         answer_type: zod
           .enum(["yes_no", "category"])
           .default(
@@ -103156,7 +103199,29 @@ export const SimulateV3TestExecutionAskCheckBody = zod.object({
               "agent_traces",
             ]),
           )
-          .min(1),
+          .min(1)
+          .optional(),
+        configured_eval: zod
+          .object({
+            name: zod
+              .string()
+              .min(1)
+              .max(
+                simulateV3TestExecutionAskCheckBodyQuestionsItemConfiguredEvalNameMax,
+              ),
+            eval_config_id: zod.string().uuid().optional(),
+          })
+          .optional(),
+        mapping: zod
+          .record(
+            zod.string(),
+            zod
+              .string()
+              .max(
+                simulateV3TestExecutionAskCheckBodyQuestionsItemMappingMaxOne,
+              ),
+          )
+          .optional(),
       }),
     )
     .min(1)
@@ -103218,6 +103283,11 @@ export const SimulateV3TestExecutionAskDetailResponse = zod.object({
       answer_type: zod.string().min(1),
       labels: zod.array(zod.string().min(1)),
       kinds: zod.array(zod.string().min(1)),
+      configured_eval: zod.object({
+        name: zod.string().min(1),
+        eval_config_id: zod.string().uuid(),
+        mapping: zod.record(zod.string(), zod.string().min(1)),
+      }),
       counts: zod.object({
         requested: zod.number(),
         answered: zod.number(),
@@ -103277,6 +103347,11 @@ export const SimulateV3TestExecutionAskStopResponse = zod.object({
       answer_type: zod.string().min(1),
       labels: zod.array(zod.string().min(1)),
       kinds: zod.array(zod.string().min(1)),
+      configured_eval: zod.object({
+        name: zod.string().min(1),
+        eval_config_id: zod.string().uuid(),
+        mapping: zod.record(zod.string(), zod.string().min(1)),
+      }),
       counts: zod.object({
         requested: zod.number(),
         answered: zod.number(),

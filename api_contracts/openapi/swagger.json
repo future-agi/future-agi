@@ -227713,6 +227713,7 @@
                 "answer_type",
                 "labels",
                 "kinds",
+                "configured_eval",
                 "counts"
             ],
             "type": "object",
@@ -227745,6 +227746,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "configured_eval": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskConfiguredEvalSummary"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "counts": {
                     "$ref": "#/definitions/AskCounts"
@@ -227896,10 +227905,6 @@
             }
         },
         "AskQuestion": {
-            "required": [
-                "question",
-                "kinds"
-            ],
             "type": "object",
             "properties": {
                 "question": {
@@ -227954,6 +227959,17 @@
                         ]
                     },
                     "minItems": 1
+                },
+                "configured_eval": {
+                    "$ref": "#/definitions/AskConfiguredEvalRef"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
                 }
             }
         },
@@ -227973,6 +227989,11 @@
                     "title": "Credits estimate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "answers": {
+                    "title": "Answers",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -260831,6 +260852,54 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "AskConfiguredEvalSummary": {
+            "required": [
+                "name",
+                "eval_config_id",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "AskConfiguredEvalRef": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         }

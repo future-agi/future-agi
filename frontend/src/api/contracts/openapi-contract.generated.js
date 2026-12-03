@@ -122593,7 +122593,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestion: {
-      required: ["question", "kinds"],
       type: "object",
       properties: {
         question: {
@@ -122645,6 +122644,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             ],
           },
           minItems: 1,
+        },
+        configured_eval: {
+          $ref: "#/definitions/AskConfiguredEvalRef",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
         },
       },
     },
@@ -122734,7 +122744,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestionSummary: {
-      required: ["key", "name", "answer_type", "labels", "kinds", "counts"],
+      required: [
+        "key",
+        "name",
+        "answer_type",
+        "labels",
+        "kinds",
+        "configured_eval",
+        "counts",
+      ],
       type: "object",
       properties: {
         key: {
@@ -122765,6 +122783,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        configured_eval: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskConfiguredEvalSummary",
+            },
+          ],
+          "x-nullable": true,
         },
         counts: {
           $ref: "#/definitions/AskCounts",
@@ -122857,6 +122883,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Credits estimate",
           type: "number",
           "x-nullable": true,
+        },
+        answers: {
+          title: "Answers",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -163766,6 +163797,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskConfiguredEvalRef: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     AskKindCounts: {
       required: ["present", "not_applicable", "not_captured"],
       type: "object",
@@ -163783,6 +163831,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+      },
+    },
+    AskConfiguredEvalSummary: {
+      required: ["name", "eval_config_id", "mapping"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
           },
         },
       },
