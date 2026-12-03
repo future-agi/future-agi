@@ -8,6 +8,8 @@ import {
   Tooltip,
   Popover,
   TextField,
+  Collapse,
+  useMediaQuery,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useCapabilities } from "src/hooks/useCapabilities";
@@ -35,6 +37,8 @@ export default function TrialsPicker({
   const [anchor, setAnchor] = useState(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customValue, setCustomValue] = useState(String(trials || 1));
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const motion = reduceMotion ? 0 : "auto";
 
   const k = Math.max(MIN_TRIALS, Math.min(MAX_TRIALS, Number(trials) || 1));
   const totalRuns = scenarioCount * k;
@@ -188,7 +192,7 @@ export default function TrialsPicker({
             pt: 0.5,
           }}
         >
-          {!customOpen ? (
+          <Collapse in={!customOpen} timeout={motion} unmountOnExit>
             <Box
               role="menuitemradio"
               aria-checked={isCustom}
@@ -242,7 +246,8 @@ export default function TrialsPicker({
                 />
               )}
             </Box>
-          ) : (
+          </Collapse>
+          <Collapse in={customOpen} timeout={motion} unmountOnExit>
             <Stack
               direction="row"
               spacing={1}
@@ -291,7 +296,7 @@ export default function TrialsPicker({
                 Set
               </Button>
             </Stack>
-          )}
+          </Collapse>
         </Box>
       </Popover>
     </>

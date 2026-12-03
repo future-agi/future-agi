@@ -181,8 +181,10 @@ export default function RunDialog({
     ? undefined
     : scenarioIds.filter((key) => !missing.includes(key));
 
+  // No keys reads as the whole suite on the server, so an empty selection asks for no plan.
+  const planWanted = runAll || runIds.length > 0;
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && versionsReady,
+    enabled: open && versionsReady && planWanted,
     scenarioKeys: runIds ?? null,
     split: runSplit,
     trials,
@@ -253,7 +255,7 @@ export default function RunDialog({
       setSplit(null);
       setAgentFellBack(false);
       setRerun("fellBack");
-    } else if (plan.data || plan.isError) {
+    } else if (plan.data || plan.isError || !planWanted) {
       // A plan that failed on the server keeps the re-run's versions.
       setRerun(agentFellBack ? "fellBack" : "done");
     }
@@ -267,6 +269,7 @@ export default function RunDialog({
     refusedPlan,
     plan.data,
     plan.isError,
+    planWanted,
   ]);
 
   let blocked = null;

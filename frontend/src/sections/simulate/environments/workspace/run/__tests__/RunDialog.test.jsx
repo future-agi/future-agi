@@ -1006,6 +1006,7 @@ describe("RunDialog", () => {
       "None of the selected scenarios are in v2.",
     );
     expect(runButton()).toBeDisabled();
+    expect(planCalls.at(-1)).toMatchObject({ enabled: false });
   });
 
   it("waits for the picked suite's scenarios before running a selection", () => {

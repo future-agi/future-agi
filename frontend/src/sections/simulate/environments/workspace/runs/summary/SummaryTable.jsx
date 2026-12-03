@@ -372,7 +372,8 @@ function SummaryRow({
               <>
                 {row.scenarioCounts.flaky ?? 0}
                 <Change
-                  delta={row.deltaFlaky}
+                  // A run that scored nothing has no flaky count to compare.
+                  delta={row.scenarioPassRate != null ? row.deltaFlaky : null}
                   higherIsBetter={false}
                   vs={previousLabel}
                 />

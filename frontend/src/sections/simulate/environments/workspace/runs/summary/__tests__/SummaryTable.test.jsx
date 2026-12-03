@@ -77,6 +77,35 @@ describe("SummaryTable change from the previous run", () => {
     expect(screen.getByLabelText("−1 vs Run 1")).toBeInTheDocument();
     expect(screen.getAllByLabelText(/ vs /)).toHaveLength(2);
   });
+
+  it("marks no change on a run that scored nothing", () => {
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "b",
+            executionId: "ex-2",
+            label: "Run 2",
+            scenarioPassRate: null,
+            scenarioCounts: { passed: 0, flaky: 0, failed: 0, scored: 0 },
+            previousRunId: "ex-1",
+            deltaScenarioPassRate: null,
+            deltaFlaky: -13,
+          },
+          {
+            id: "a",
+            executionId: "ex-1",
+            label: "Run 1",
+            scenarioPassRate: 40,
+            scenarioCounts: { passed: 2, flaky: 13, failed: 0, scored: 15 },
+            previousRunId: null,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByLabelText(/ vs /)).toBeNull();
+  });
 });
 
 describe("SummaryTable split runs", () => {
