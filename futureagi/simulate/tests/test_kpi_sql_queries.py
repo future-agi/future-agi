@@ -13,6 +13,7 @@ import pytest
 from django.db import connection
 from rest_framework import status
 
+from accounts.models import OrgApiKey
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
@@ -726,6 +727,18 @@ class TestGetKpiEvalMetricsQuery:
         for judgement in judgements:
             assert avg_value == pytest.approx(judgement.score * 100)
 
+    def test_reversed_score_eval_summary_matches_kpi(self, reversed_eval_config):
+        """The eval summary reverses a stored score by the same rule, so its
+        average and percentiles read 10.0 where the KPI average does."""
+        from simulate.utils.eval_summary import _calculate_score_stats
+
+        outputs = [{"output": 0.9, "output_type": "score"}] * 2
+        stats = _calculate_score_stats(reversed_eval_config, outputs)
+
+        assert stats["avg_score"] == 10.0
+        assert stats["output"]["p50"] == 10.0
+        assert stats["output"]["p100"] == 10.0
+
     def test_reversed_eval_keeps_stored_pass_fail_verdict(
         self, reversed_eval_config, test_execution, scenario
     ):
@@ -1142,6 +1155,52 @@ class TestRunTestKPIsViewAPI:
         # Both views agree every call failed and on the eval's average score.
         assert (evaluation["passed"], evaluation["failed"]) == (0, 2)
         assert kpi_avg == pytest.approx(evaluation["average_score"] * 100)
+
+    def test_sdk_analytics_reversed_score_eval(
+        self,
+        api_client,
+        organization,
+        user,
+        reversed_eval_config,
+        test_execution,
+        scenario,
+    ):
+        """SDK analytics reports one average for a reversed score eval: the
+        eval summary and the SQL eval averages both use 1 - raw."""
+        api_key = OrgApiKey.objects.create(
+            organization=organization,
+            user=user,
+            api_key="kpi_reversed_score_api_key",
+            secret_key="kpi_reversed_score_secret_key",
+            name="KPI reversed score key",
+            enabled=True,
+            type="user",
+        )
+        api_client.credentials(
+            HTTP_X_API_KEY=api_key.api_key, HTTP_X_SECRET_KEY=api_key.secret_key
+        )
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), (0.9, "score")],
+        )
+
+        response = api_client.get(
+            "/sdk/api/v1/simulation/analytics/",
+            {"execution_id": str(test_execution.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (config_stats,) = [
+            config
+            for template in result["eval_results"]
+            for config in template["result"]
+            if config["id"] == str(reversed_eval_config.id)
+        ]
+        assert config_stats["avg_score"] == 10.0
+        assert result["eval_averages"]["avg_reversed_accuracy"] == 10.0
 
     def test_kpi_choice_metric_uses_template_labels_when_config_omits_choices(
         self, auth_client, organization, run_test, scenario, test_execution
