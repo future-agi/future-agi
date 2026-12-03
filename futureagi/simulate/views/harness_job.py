@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -20,9 +19,11 @@ from simulate.selectors.held_back import (
 )
 from simulate.serializers.harness_environment import (
     HarnessAgentCredentialsResponseSerializer,
+    HarnessScenarioListQuerySerializer,
     HarnessScenarioListResponseSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
@@ -46,9 +47,9 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessJobReadQuerySerializer,
 )
 from simulate.services.harness_credentials import (
-    HOSTED_FILE_KEY_PREFIX,
     credential_file_ref,
     request_scope,
+    staged_file_key,
     store_credential_file,
 )
 from simulate.services.harness_provider import get_harness_provider
@@ -69,6 +70,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @viewer_denied("create an environment")
     @validated_request(
         request_serializer=HarnessJobCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessJobReadSerializer},
         reject_unknown_fields=True,
     )
@@ -89,17 +91,24 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @swagger_auto_schema(
         manual_parameters=[
             openapi.Parameter(
+                "archive",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=False,
+                description="One source ZIP, instead of files and paths.",
+            ),
+            openapi.Parameter(
                 "files",
                 openapi.IN_FORM,
                 type=openapi.TYPE_FILE,
-                required=True,
+                required=False,
                 description="Repeat this field once for every source file.",
             ),
             openapi.Parameter(
                 "paths",
                 openapi.IN_FORM,
                 type=openapi.TYPE_STRING,
-                required=True,
+                required=False,
                 description="Repeat in file order with each repository-relative path.",
             ),
             openapi.Parameter(
@@ -200,7 +209,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
             from simulate.models import HostedHarnessSecret
 
-            key = f"{HOSTED_FILE_KEY_PREFIX}{uuid.uuid4().hex}"
+            key = staged_file_key(workspace)
             HostedHarnessSecret.objects.create(
                 organization=organization,
                 name=key,
@@ -248,16 +257,16 @@ class HarnessJobViewSet(viewsets.ViewSet):
         The values (and staged ``files``) are stored encrypted on the new version, which
         is checked next and returned with 202.
         """
-        organization, _workspace = request_scope(request)
+        organization, workspace = request_scope(request)
         if organization is None:
             return Response(
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return self._agent_credentials(request, organization)
+        return self._agent_credentials(request, organization, workspace)
 
     @staticmethod
-    def _agent_credentials(request, organization):
+    def _agent_credentials(request, organization, workspace):
         from simulate.models import HostedHarnessJob
         from simulate.services.harness_agent_versions import (
             change_credentials,
@@ -284,7 +293,9 @@ class HarnessJobViewSet(viewsets.ViewSet):
             )
         try:
             secret_files = staged_credential_files(
-                organization, request.validated_data.get("files") or []
+                organization,
+                request.validated_data.get("files") or [],
+                workspace=workspace,
             )
             version = change_credentials(
                 environment,
@@ -322,8 +333,11 @@ class HarnessJobViewSet(viewsets.ViewSet):
         message), `receipts`, `consumption`, `platform`, and `job` with its ids and
         five metadata keys. It never gets `events`, `stage_outputs`, `scenarios` or
         `job.source`, which name every case of the suite."""
+        # A verify run reads as its counts only, as the environment's verify read gives
+        # them, and a coding agent key does not find it.
         response = get_harness_provider().retrieve(request, pk)
-        if response.status_code != 200:
+        if response.status_code != 200 or getattr(response, "counts_only", False):
+            # Not found, or a verify run's counts-only result.
             return response
         if coding_agent_key(request) is not None:
             return Response(coding_agent_run(response.data))
@@ -367,7 +381,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def extend(self, request, pk=None):
         return get_harness_provider().extend(request, pk)
 
-    @validated_request(responses={200: HarnessScenarioListResponseSerializer})
+    @validated_request(
+        query_serializer=HarnessScenarioListQuerySerializer,
+        responses={200: HarnessScenarioListResponseSerializer},
+    )
     @action(detail=True, methods=["get"], url_path="scenarios")
     def scenarios(self, request, pk=None):
         return get_harness_provider().list_scenarios(request, pk)

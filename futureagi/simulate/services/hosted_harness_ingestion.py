@@ -11,6 +11,7 @@ from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -34,6 +35,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.services.call_provider import record_harness_target
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -88,6 +90,7 @@ _EVENT_TYPES = {
     "world_unhealthy",
     "scenario_started",
     "scenario_retried",
+    "call_connected",
     "log",
     "terminal",
 }
@@ -635,7 +638,7 @@ def _validate_event(
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
-    if event["type"] == "scenario_started":
+    if event["type"] in ("scenario_started", "call_connected"):
         scenario_key = event["payload"]["scenario_key"]
         if not (
             HostedHarnessExecution.no_workspace_objects.filter(
@@ -844,6 +847,12 @@ def _event_payload_error(event_type: str, stage: str, payload: object) -> str | 
         key = payload.get("scenario_key")
         if not isinstance(key, str) or not key.strip() or len(key) > 255:
             return "scenario_started requires a nonempty scenario key"
+    elif event_type == "call_connected":
+        if set(payload) != {"scenario_key", "provider_call_id"} or not all(
+            isinstance(value, str) and value.strip() and len(value) <= 255
+            for value in payload.values()
+        ):
+            return "call_connected requires a scenario key and a provider call id"
     elif event_type == "parallelism_degraded":
         if set(payload) != {"requested", "effective", "reason"}:
             return "parallelism_degraded requires requested/effective/reason"
@@ -963,11 +972,14 @@ def _apply_receipt_to_call(
     if call_data:
         call.started_at, call.ended_at = receipt_call_times(call_data)
         call.completed_at = call.ended_at
-        call.duration_seconds = round(call_data["duration_ms"] / 1000)
+        call.duration_seconds = (
+            0 if _call_never_connected(body) else round(call_data["duration_ms"] / 1000)
+        )
     elif body["status"] == "skipped" or call.completed_at is None:
         # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
     metadata = dict(call.call_metadata or {})
+    record_harness_target(metadata, call)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
         metadata.pop("hosted_harness_recovered_artifact_ids", None)
@@ -1011,6 +1023,7 @@ def _apply_receipt_to_call(
             )
             + f"). {ending}"
         )
+    chat_stored = False
     update_fields = [
         "status",
         "simulation_call_type",
@@ -1095,6 +1108,9 @@ def _apply_receipt_to_call(
         base_time = None
         if transcript is not None:
             base_time = _ingest_hosted_transcript(call, transcript, metadata)
+            chat_stored = (
+                call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+            )
             call.transcript_available = True
             update_fields.append("transcript_available")
         if tool_trace is not None:
@@ -1160,6 +1176,7 @@ def _apply_receipt_to_call(
     _apply_target_metrics(call, (call_data or {}).get("target_metrics"))
     if call.simulation_call_type == CallExecution.SimulationCallType.TEXT:
         _apply_receipt_turn_count(call, call_data)
+        _apply_chat_metrics(call, chat_stored=chat_stored)
     update_fields.extend(
         [
             "customer_call_id",
@@ -1284,6 +1301,8 @@ def _call_lifecycle_status(body: dict[str, Any]) -> str:
     if isinstance(failure, dict) and failure.get("code") == "user_canceled":
         # Stopped by the user during the call: cancelled, whatever part of the call ran.
         return CallExecution.CallStatus.CANCELLED
+    if _call_never_connected(body):
+        return CallExecution.CallStatus.FAILED
     call = body.get("call")
     if isinstance(call, dict) and call.get("started_at") and call.get("ended_at"):
         return CallExecution.CallStatus.COMPLETED
@@ -1292,14 +1311,27 @@ def _call_lifecycle_status(body: dict[str, Any]) -> str:
     return CallExecution.CallStatus.FAILED
 
 
+def _call_never_connected(body: dict[str, Any]) -> bool:
+    call = body.get("call")
+    if body["status"] != "errored" or not isinstance(call, dict):
+        return False
+    turns = call.get("turns")
+    return isinstance(turns, int) and not isinstance(turns, bool) and turns == 0
+
+
 def receipt_outcome_status(body: dict[str, Any]) -> str:
     """The receipt's status, or no_score when no sub-goal or evaluation passed or failed; an error stays an error."""
     # A worker's own check is reported beside the task's, never in the call's outcome.
+    goals = [one for one in body.get("sub_goals") or [] if isinstance(one, dict)]
     results = {
         sub_goal_result(one)
-        for one in body.get("sub_goals") or []
-        if isinstance(one, dict) and not is_worker_subject(one.get("subject"))
+        for one in goals
+        if not is_worker_subject(one.get("subject"))
     }
+    # Only worker checks: nothing measured the task itself.
+    workers_only = not results and any(
+        is_worker_subject(one.get("subject")) for one in goals
+    )
     decided = any(
         isinstance(one, dict)
         and isinstance(one.get("passed"), bool)
@@ -1308,7 +1340,7 @@ def receipt_outcome_status(body: dict[str, Any]) -> str:
     )
     if (
         body["status"] == "passed"
-        and results & {"not_applicable", "inconclusive"}
+        and (results & {"not_applicable", "inconclusive"} or workers_only)
         and not results & {"pass", "fail"}
         and not decided
     ):
@@ -1644,6 +1676,41 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
     call.conversation_metrics_data = metrics
 
 
+_CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
+
+
+def _apply_chat_metrics(call: CallExecution, *, chat_stored: bool) -> None:
+    """Store a text call's tokens and agent response time from its stored chat.
+
+    Native chat calls sum these from their chat messages when the conversation ends; a hosted
+    text call never did, so its tokens and latency read as missing. Tokens the target reported
+    in its receipt win over the messages' estimate. Only a chat this receipt stored is counted:
+    a receipt without a transcript clears the last attempt's latency, and turns without timing
+    leave it missing rather than zero.
+    """
+    metrics = dict(call.conversation_metrics_data or {})
+    metrics.pop("avg_latency_ms", None)
+    if chat_stored:
+        stored = ChatMessageModel.objects.filter(call_execution=call).aggregate(
+            count=Count("id"),
+            total=Sum("tokens"),
+            simulator=Sum("tokens", filter=Q(role=ChatMessageModel.RoleChoices.USER)),
+            agent=Sum("tokens", filter=Q(role=ChatMessageModel.RoleChoices.ASSISTANT)),
+            latency=Avg("latency_ms"),
+        )
+        reported = any(
+            metrics.get(field) is not None for field in _TARGET_TOKEN_FIELDS.values()
+        )
+        if stored["count"] and not reported:
+            # The native convention: input is the simulator's side, output the agent's.
+            metrics["total_tokens"] = stored["total"] or 0
+            metrics["input_tokens"] = stored["simulator"] or 0
+            metrics["output_tokens"] = stored["agent"] or 0
+        if stored["latency"] is not None:
+            metrics["avg_latency_ms"] = int(round(stored["latency"]))
+    call.conversation_metrics_data = metrics
+
+
 def _apply_receipt_turn_count(
     call: CallExecution, call_data: dict[str, Any] | None
 ) -> None:
@@ -1949,8 +2016,9 @@ def _ingest_hosted_transcript(
                     else min(sent)
                 )
             segments = []
+            asked_at = None
             for message in messages:
-                segment = {
+                segment: dict[str, Any] = {
                     "speaker_role": str(message.get("role") or "unknown"),
                     "content": str(message.get("content") or ""),
                 }
@@ -1962,6 +2030,19 @@ def _ingest_hosted_transcript(
                 at = sent_at(message)
                 if base_time is not None and at is not None:
                     segment["start_time_ms"] = int(round((at - base_time) * 1000))
+                # The agent's response time: from a turn on the person's side to the agent's
+                # first reply to it, both on the transcript's clock. Untimed turns leave it unset.
+                role = segment["speaker_role"].lower()
+                if role in _CHAT_ASKING_ROLES and segment["content"].strip():
+                    asked_at = at
+                elif (
+                    role == "assistant"
+                    and segment["content"].strip()
+                    and asked_at is not None
+                    and at is not None
+                ):
+                    segment["latency_ms"] = int(round((at - asked_at) * 1000))
+                    asked_at = None
                 segments.append(segment)
             # Reject before replacing the stored chat, so the receipt rolls back to
             # a stable 400 rather than a database error the runner would retry.

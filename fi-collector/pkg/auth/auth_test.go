@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	miniredisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"google.golang.org/grpc"
@@ -1033,6 +1034,95 @@ func TestNewUsageEmitterNilRedis(t *testing.T) {
 func TestUsageEmitterEmitIngestionNil(t *testing.T) {
 	var u *UsageEmitter
 	u.EmitIngestion("org-1", 10, 50, 1024, "")
+}
+
+func TestBufferedUsageDoesNotWaitForRedis(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := NewRedisClient(mr.Addr(), "")
+	defer rdb.Close()
+	if !rdb.Options().ContextTimeoutEnabled {
+		t.Fatal("Redis client must enable context timeouts")
+	}
+	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
+	defer u.Close()
+	setTracingMode(t, rdb, "org", "storage")
+	blocked, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	mr.Server().SetPreHook(func(_ *miniredisserver.Peer, cmd string, _ ...string) bool {
+		if strings.EqualFold(cmd, "xadd") {
+			select {
+			case <-blocked:
+			default:
+				close(blocked)
+			}
+			<-release
+		}
+		return false
+	})
+	u.EmitIngestion("org", 1, 1, 100, "")
+	select {
+	case <-blocked:
+	case <-time.After(time.Second):
+		t.Fatal("worker never attempted XADD")
+	}
+	for i := 0; i < usageQueueSize+1; i++ {
+		u.EmitIngestionDedup("org", 1, 1, 100, 90, 1, 10, 1, 0, true, "")
+	}
+	if n := u.worker.dropped.Load(); n != 1 {
+		t.Fatalf("dropped %d events, want just the overflowing event", n)
+	}
+	// A dimension change before dequeue must not rewrite accepted usage.
+	setTracingMode(t, rdb, "org", "events")
+	for i := range u.modes {
+		u.modes[i].at = time.Time{}
+	}
+	once.Do(func() { close(release) })
+	u.Close()
+	if n := rdb.XLen(context.Background(), usageStreamKey).Val(); n != usageQueueSize+1 {
+		t.Fatalf("wrote %d events", n)
+	}
+	for _, e := range usageStreamEvents(t, rdb) {
+		if e["event_type"] != "observe_add" {
+			t.Fatalf("queued event changed dimension: %v", e)
+		}
+	}
+}
+
+func TestBillingModeServesFreshAndStale(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	u := NewUsageEmitter(rdb, nil, slog.Default(), 0)
+	ctx := context.Background()
+	setTracingMode(t, rdb, "org", "events")
+	if got := u.tracingBillingMode(ctx, "org"); got != "events" {
+		t.Fatal(got)
+	}
+	n := mr.CommandCount()
+	if got := u.tracingBillingMode(ctx, "org"); got != "events" || mr.CommandCount() != n {
+		t.Fatal("fresh mode made a network request")
+	}
+	for i := range u.modes {
+		u.modes[i].at = time.Time{}
+	}
+	mr.SetError("ERR unavailable")
+	if got := u.tracingBillingMode(ctx, "org"); got != "events" {
+		t.Fatalf("lost stale mode: %s", got)
+	}
+	mr.SetError("")
+	setTracingMode(t, rdb, "org", "storage")
+	n = mr.CommandCount()
+	if got := u.tracingBillingMode(ctx, "org"); got != "events" || mr.CommandCount() != n {
+		t.Fatal("stale mode should serve locally during retry backoff")
+	}
+	// Advance the age by just the retry interval, not the full fresh TTL.
+	for i := range u.modes {
+		u.modes[i].at = u.modes[i].at.Add(-staleBillingModeRetry)
+	}
+	if got := u.tracingBillingMode(ctx, "org"); got != "storage" {
+		t.Fatal("failed to refresh after recovery")
+	}
 }
 
 func TestBillingEventIDDeterministic(t *testing.T) {

@@ -48,6 +48,7 @@ import Iconify from "src/components/iconify";
 import { buildPropertyRegistryId } from "src/hooks/useDashboards";
 import { useAIFilter } from "src/hooks/use-ai-filter";
 import QueryInput from "./QueryInput";
+import { filterKeyOf, operatorOfKey } from "./filterKeys";
 
 // ---------------------------------------------------------------------------
 // Operators
@@ -605,15 +606,14 @@ FilterRow.propTypes = {
 
 // Collapse rows into the `{field: [values]}` shape callers receive. Rows with
 // no value drop out; an all-empty set applies as null rather than `{}`.
-const buildFilterResult = (rows) => {
+const buildFilterResult = (rows, fieldMap = {}, operatorKeys = false) => {
   const result = {};
   for (const row of rows) {
     const val = row.value;
     const isEmpty = !val || (Array.isArray(val) && val.length === 0);
     if (isEmpty) continue;
     const values = Array.isArray(val) ? val : [val];
-    const isNeg = row.operator === "is_not" || row.operator === "not_equals";
-    const key = isNeg ? `${row.field}_not` : row.field;
+    const key = filterKeyOf(row, fieldMap[row.field]?.type, operatorKeys);
     if (!result[key]) result[key] = [];
     // Rows sharing a key merge, so a value picked in two of them would
     // otherwise go out twice.
@@ -656,6 +656,7 @@ const FilterPanel = ({
   // Render the filter rows alone — no tabs, no AI box, no caption. The Query
   // tab and AI parsing are power-user surfaces that not every list needs.
   basicOnly = false,
+  preserveTextOperators = false,
   // Hide just the AI filter box (keep Basic + Query) where the grounded AI
   // backend isn't wired for this source — e.g. scenarios, until model-hub's
   // ai-filter accepts a `scenarios` source.
@@ -663,8 +664,10 @@ const FilterPanel = ({
   // "bottom-start" grows the popover rightwards from the trigger; use
   // "bottom-end" when the trigger sits near the right edge of the viewport.
   placement = "bottom-start",
+  operatorKeys = false,
 }) => {
   const popoverEdge = placement === "bottom-end" ? "right" : "left";
+  const keyedOperators = operatorKeys || preserveTextOperators;
   const fieldMap = useMemo(
     () => Object.fromEntries(filterFields.map((f) => [f.value, f])),
     [filterFields],
@@ -731,15 +734,14 @@ const FilterPanel = ({
       // Convert object-style filters to rows
       const initial = [];
       for (const [key, val] of Object.entries(currentFilters)) {
-        const isNeg = key.endsWith("_not");
-        const field = isNeg ? key.slice(0, -4) : key;
+        const { field, operator: op } = operatorOfKey(
+          key,
+          fieldMap,
+          keyedOperators,
+        );
+        const isNeg = op === "is_not" || op === "not_equals";
         const fieldDef = fieldMap[field];
         if (Array.isArray(val)) {
-          const op = isNeg
-            ? "is_not"
-            : fieldDef?.type === "enum"
-              ? "is"
-              : "contains";
           if (fieldDef?.type === "enum") {
             // An enum row holds the whole set and shows it as chips, so keep
             // the values together — one row per value would come back as a
@@ -754,7 +756,7 @@ const FilterPanel = ({
         } else if (val) {
           initial.push({
             field,
-            operator: isNeg ? "not_equals" : "contains",
+            operator: isNeg ? "not_equals" : op,
             value: val,
           });
         }
@@ -768,7 +770,9 @@ const FilterPanel = ({
     setRows(initialRows);
     // Seed the guard with what these rows would apply to, so merely opening
     // the panel doesn't re-emit filters the caller already holds.
-    lastAppliedRef.current = serializeFilters(buildFilterResult(initialRows));
+    lastAppliedRef.current = serializeFilters(
+      buildFilterResult(initialRows, fieldMap, keyedOperators),
+    );
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-apply on row changes (debounced)
@@ -776,7 +780,7 @@ const FilterPanel = ({
     if (!open) return;
     if (applyTimerRef.current) clearTimeout(applyTimerRef.current);
     applyTimerRef.current = setTimeout(() => {
-      const result = buildFilterResult(rows);
+      const result = buildFilterResult(rows, fieldMap, keyedOperators);
       // `result` is rebuilt on every run, so callers keying off its identity
       // (an AG Grid datasource, a memo) would refetch even when nothing
       // changed. Compare by value and stay quiet when it hasn't.
@@ -1105,7 +1109,9 @@ FilterPanel.propTypes = {
   projectId: PropTypes.string,
   source: PropTypes.string,
   basicOnly: PropTypes.bool,
+  preserveTextOperators: PropTypes.bool,
   placement: PropTypes.oneOf(["bottom-start", "bottom-end"]),
+  operatorKeys: PropTypes.bool,
 };
 
 export { QueryInput };

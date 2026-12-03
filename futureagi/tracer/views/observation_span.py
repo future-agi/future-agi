@@ -5,7 +5,7 @@ import math
 import uuid
 from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -233,6 +233,10 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
+# A cursor carries the widened scan slice to its next response. Lanes without
+# a seed width policy cap that carried width at the unmeasured ceiling the
+# row-budgeted lanes use (FilterSeedWidthPolicy.unsignalled_cap).
+SPAN_LIST_CARRIED_SLICE_WIDTH_CAP = timedelta(hours=4)
 # The bounded selector sizes workers per statement kind: one for a narrow seed,
 # a classifier and every probe; FILTER_SELECTOR_WIDE_SEED_MAX_THREADS for a
 # seed over a slice wider than one day; FILTER_SELECTOR_POPULATION_MAX_THREADS
@@ -2056,6 +2060,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(observation_span.id),
                     str(custom_eval_config.id),
                     feedback_id=feedback_id,
+                    project_id=str(observation_span.project_id),
                 )
             else:
                 status = evaluate_observation_span_observe(
@@ -2063,6 +2068,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(custom_eval_config.id),
                     task_id,
                     feedback_id,
+                    project_id=str(observation_span.project_id),
                 )
         except Exception as exc:
             # Keeps a result the eval wrote before it raised, or puts the
@@ -2262,6 +2268,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 org_project_ids=org_project_ids,
                 org=org,
                 read_deadline=kwargs.get("read_deadline"),
+                bounded_export=bool(kwargs.get("bounded_export")),
             )
 
         except ListCursorError as exc:
@@ -2307,6 +2314,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         org_project_ids=None,
         org=None,
         read_deadline=None,
+        bounded_export=False,
     ):
         """List spans from the direct-write ClickHouse 25 schema."""
         from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
@@ -2578,6 +2586,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     cursor_state.scan_before_id if cursor_state is not None else None
                 ),
                 bounded_continuation=cursor_enabled,
+                # Keep the widened scan slice across cursor responses, as the
+                # trace list does. Without it every continuation restarts at the
+                # initial five-minute slice, so a sparse filter re-reads the same
+                # hours in many small seeds before it reaches older matches.
+                carry_continuation_slice_width=cursor_enabled,
+                # Span lanes without a seed width policy replay a carried slice
+                # as their first statement; keep it within the width a policy
+                # lane may read unmeasured.
+                carried_slice_width_cap=(
+                    SPAN_LIST_CARRIED_SLICE_WIDTH_CAP if cursor_enabled else None
+                ),
             )
             if not bounded_page.complete:
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
@@ -2747,9 +2766,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _fetch_content():
             if not span_identities:
                 return _stats([], [], False)
-            content_query, content_params = builder.build_content_query(
-                span_ids, span_identities=span_identities
-            )
+            is_bounded_export = bool(bounded_export)
+            if is_bounded_export:
+                content_query, content_params = builder.build_content_query(
+                    span_ids,
+                    span_identities=span_identities,
+                    include_trajectory=True,
+                )
+            else:
+                content_query, content_params = builder.build_content_query(
+                    span_ids, span_identities=span_identities
+                )
             if not content_query:
                 return _stats([], [], False)
             content_result = analytics.execute_ch_query(
@@ -2758,6 +2785,29 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
+            if is_bounded_export and content_result.data:
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    hydrate_span_dicts,
+                    is_trajectory_store_read_enabled,
+                )
+
+                if is_trajectory_store_read_enabled():
+                    hydrate_span_dicts(
+                        content_result.data,
+                        lambda traj_sql, traj_params: list(
+                            analytics.execute_ch_query(
+                                traj_sql,
+                                traj_params,
+                                timeout_ms=read_deadline.remaining_ms(
+                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                                ),
+                                settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
+                            ).data
+                            or []
+                        ),
+                        project_id_fallback=None if org_scope else str(project_id),
+                        attr_key="attributes_extra",
+                    )
             return _stats(content_result.data, content_result.data, True)
 
         def _fetch_count():
@@ -3733,6 +3783,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     )
                 return finish(self._gm.success_response(graph))
             except Exception as exc:
+                if (
+                    isinstance(exc, BoundedGraphReadError)
+                    and exc.error_code == "runtime_read_too_large"
+                ):
+                    return finish(
+                        self._gm.custom_error_response(
+                            status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Too many skill matches. Narrow the graph's time range or filters.",
+                            code=exc.error_code,
+                        )
+                    )
                 if not (
                     isinstance(exc, BoundedGraphReadError)
                     or is_clickhouse_api_read_unavailable_error(exc)

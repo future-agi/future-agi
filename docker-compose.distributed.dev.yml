@@ -75,8 +75,8 @@ services:
     # The DEV API proxy owns the public HTTP port so OTLP/HTTP can be routed
     # directly to fi-collector without exposing the collector itself.
     ports: !override
-      - "${BACKEND_GRPC_PORT:-50051}:50051"
-      - "${FLOWER_PORT:-5555}:5555"
+      - "127.0.0.1:${BACKEND_GRPC_PORT:-50051}:50051"
+      - "127.0.0.1:${FLOWER_PORT:-5555}:5555"
     volumes:
       - ./futureagi:/app/backend
     environment:
@@ -257,25 +257,25 @@ services:
 
   postgres:
     ports: !override
-      - "${PG_PORT:-5432}:5432"
+      - "127.0.0.1:${PG_PORT:-5432}:5432"
 
   clickhouse:
     ports: !override
-      - "${CH_HTTP_PORT:-8123}:8123"
-      - "${CH_PORT:-9000}:9000"
+      - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CH_PORT:-9000}:9000"
 
   redis:
     ports: !override
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
 
   minio:
     ports: !override
-      - "${MINIO_API_PORT:-9005}:9000"
-      - "${MINIO_CONSOLE_PORT:-9006}:9001"
+      - "127.0.0.1:${MINIO_API_PORT:-9005}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9006}:9001"
 
   temporal:
     ports: !override
-      - "${TEMPORAL_PORT:-7233}:7233"
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
 
   temporal-ui:
     profiles: !reset []
@@ -302,7 +302,7 @@ services:
   pgbouncer:
     image: edoburu/pgbouncer:1.18.0
     ports:
-      - "${PGBOUNCER_PORT:-6432}:6432"
+      - "127.0.0.1:${PGBOUNCER_PORT:-6432}:6432"
     depends_on:
       postgres:
         condition: service_healthy

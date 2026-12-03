@@ -1,4 +1,4 @@
-import axios from "axios";
+import axios, { AxiosHeaders } from "axios";
 import { enqueueSnackbar } from "notistack";
 import {
   addToQueue,
@@ -11,14 +11,15 @@ import {
   setIsRefreshing,
   setSession,
 } from "src/auth/context/jwt/utils";
+import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
 import { apiPath } from "src/api/contracts/api-surface";
 import {
-  assertContractedRequestConfig,
-  assertContractedResponse,
-  findOpenApiEndpoint,
-} from "src/api/contracts/openapi-contract";
-import { resetUser } from "./Mixpanel";
+  checkRequestContract,
+  checkResponseContract,
+} from "src/api/contracts/openapi-contract-lazy";
+import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
+import { resetPostHogUser } from "./PostHog/posthog";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
@@ -31,8 +32,8 @@ const MAX_PICKER_GET_URL_LENGTH = 8192;
 
 // Only source-declared read aliases use POST; unrelated reads remain GET.
 export const readQuery = (url, { params = {}, ...config } = {}) => {
-  const endpoint = findOpenApiEndpoint(url, "post");
-  if (!endpoint?.contract.readQueryPost) {
+  const template = findReadQueryPostTemplate(url);
+  if (!template) {
     return axiosInstance.get(url, { params, ...config });
   }
   if (config.data !== undefined)
@@ -53,11 +54,26 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       ![
         "/tracer/dashboard/metrics/",
         "/tracer/dashboard/filter_values/",
-      ].includes(endpoint.template)
+      ].includes(template)
     ) {
       throw error;
     }
-    const getConfig = { ...config, params: data };
+    // Keep the legacy picker's wire URL and its length check in sync. Axios
+    // 1.5 left brackets literal (including the [] on repeated parameters).
+    const getConfig = {
+      paramsSerializer: {
+        encode: (value) =>
+          encodeURIComponent(value)
+            .replace(/%3A/gi, ":")
+            .replace(/%24/gi, "$")
+            .replace(/%2C/gi, ",")
+            .replace(/%20/g, "+")
+            .replace(/%5B/gi, "[")
+            .replace(/%5D/gi, "]"),
+      },
+      ...config,
+      params: data,
+    };
     if (
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
@@ -83,22 +99,35 @@ const avoidRedirect = [
   "/shared/",
 ];
 
-axiosInstance.interceptors.request.use((config) =>
-  assertContractedRequestConfig(config),
-);
+const usesContextCredential = (config) =>
+  /^Context(?:\s|$)/i.test(String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""));
+
+axiosInstance.interceptors.request.use((config) => {
+  if (usesContextCredential(config)) {
+    const headers = AxiosHeaders.from(config.headers);
+    if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
+      throw new Error("Context credentials cannot be combined with API/secret headers.");
+    }
+  }
+  return checkRequestContract(config);
+});
 
 axiosInstance.interceptors.response.use(
   (res) => {
-    return assertContractedResponse(res);
+    return checkResponseContract(res);
   },
   async (error) => {
     if (error?.response) {
       try {
-        error.response = assertContractedResponse(error.response);
+        error.response = await checkResponseContract(error.response);
       } catch (contractError) {
         return Promise.reject(contractError);
       }
     }
+
+    // An expired/revoked isolated credential must never retry as the browser's
+    // human JWT, refresh that session, or log the human out as a side effect.
+    if (usesContextCredential(error?.config)) return Promise.reject(error);
 
     const currentPath = window.location.href;
     const avoid = avoidRedirect.some((item) => currentPath.includes(item));
@@ -165,6 +194,7 @@ axiosInstance.interceptors.response.use(
     // Handle 401 and try refresh
     if (
       status === RESPONSE_CODES.UNAUTHORIZED &&
+      url !== endpoints.auth.refreshToken &&
       !originalRequest?._retry &&
       !signedOutOnSharedLink
     ) {
@@ -174,7 +204,7 @@ axiosInstance.interceptors.response.use(
       // 🚫 No refresh token or remember me: force logout
       if (!rememberMe || !refreshToken) {
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
       }
@@ -235,9 +265,11 @@ axiosInstance.interceptors.response.use(
         if (err?.message === "session replaced") {
           return Promise.reject(err);
         }
-        processQueue(err, null); // ❌ Fail queued requests too
+        processQueue(err, null);
+        // A failed refresh request is not necessarily a refused credential.
+        if (isTransientRefreshError(err)) return Promise.reject(err);
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
 
         // Check if the user was deactivated and pass message to login page
@@ -284,7 +316,7 @@ axiosInstance.interceptors.response.use(
     if (isAuthError && !avoid) {
       logger.warn("Authentication error detected, logging out user");
       setSession(null);
-      resetUser();
+      resetPostHogUser();
       clearTokens();
       window.location.href = "/auth/jwt/login";
     }
@@ -1628,6 +1660,11 @@ export const endpoints = {
       apiPath("/simulate/agent-definitions/{agent_id}/versions/change/", {
         agent_id: id,
       }),
+    versionValues: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/",
+        { agent_id: id, version_id: version },
+      ),
     productionVersion: (id, version) =>
       apiPath(
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/",
@@ -1655,6 +1692,7 @@ export const endpoints = {
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
+    connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
     codeTree: (id, version) =>
       apiPath(
@@ -2523,6 +2561,11 @@ export const endpoints = {
     poll: apiPath("/tracer/imagine-analysis/"),
   },
 };
+
+// One shared, contracted projection for page, detail and cohort evidence.
+export function traceSkillsEndpoint() {
+  return apiPath("/tracer/trace/skill-projection/");
+}
 
 export function createQueryString(params) {
   return Object.keys(params)

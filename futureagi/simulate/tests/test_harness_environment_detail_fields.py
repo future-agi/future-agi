@@ -117,7 +117,19 @@ def test_the_world_lists_only_its_own_tables(organization, workspace):
     ]
     assert world["total_rows"] == 5
     # The stores themselves are kept whole.
-    assert world["stores"] == STORES
+    assert world["stores"] == [
+        {
+            **STORES[0],
+            "tables": [
+                {
+                    **table,
+                    "internal": table["name"] == "harness_seed_sentinel",
+                    "columns": None,
+                }
+                for table in STORES[0]["tables"]
+            ],
+        }
+    ]
 
 
 def test_a_scenario_that_cannot_work_says_why_and_its_actors_are_resolved(
@@ -248,6 +260,7 @@ def test_the_scenario_list_answers_the_shape_it_documents(
     # Grouped by default, and no unsaved changes: every documented row key but `draft_change`, and nothing else.
     expected = set(HarnessScenarioRowSerializer().fields) - {"draft_change"}
     assert [set(row) for row in body["results"]] == [expected, expected]
+    assert all(row["source_citations"] == [] for row in body["results"])
     held = next(row for row in body["results"] if row["scenario_key"] == "held")
     assert held["door_problem"]["code"] == "fault_unreachable"
 

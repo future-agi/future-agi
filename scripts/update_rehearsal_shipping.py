@@ -27,6 +27,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from scripts.rehearse_update_compatibility import RehearsalError
 from scripts.update_rehearsal_trace_reference import TRACE_REFERENCE_MODELS, seed_trace_reference_family
 from scripts.update_rehearsal_eval_task_reference import (
     EVAL_TASK_REFERENCE_MODELS, seed_eval_task_reference, verify_eval_task_reference,
@@ -37,6 +38,9 @@ from scripts.update_rehearsal_usage_reference import (
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
+from scripts.update_rehearsal_call_snapshot_reference import (
+    CALL_SNAPSHOT_REFERENCE_MODELS, seed_call_snapshot_reference,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -44,6 +48,20 @@ REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # executable assertion sets must replace the incomplete methods below first.
 SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
+
+
+# Opt-out still sends a minimal registration. Never send it off the test stack.
+REHEARSAL_TELEMETRY = {
+    'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
+    'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
+}
+
+
+def require_rehearsal_telemetry(model):
+    # A retained Compose definition may ignore or override the generated .env.
+    environment = model['services']['app'].get('environment') or {}
+    if any(environment.get(key) != value for key, value in REHEARSAL_TELEMETRY.items()):
+        raise ValueError('retained app must disable telemetry and use the loopback URL')
 
 
 def producer():
@@ -629,6 +647,29 @@ def decode_product_output(raw):
     return p.decode_document(b'{"value":' + lines[-1] + b'}', p.MAX_EVIDENCE_BYTES)['value']
 
 
+class ProductShutdownCrash(RehearsalError):
+    """Complete output before an interpreter exit crash is still a failure."""
+
+    refusal_code = 'shutdown_crash_after_complete_output'
+
+
+def _complete_output_before_shutdown_crash(result):
+    from deploy.update.compatibility import CompatibilityError
+
+    if result.returncode != 134:
+        return False
+    stderr = result.stderr
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr or b'Fatal Python error: ' not in stderr or b'Python runtime state: finalizing' not in stderr:
+        return False
+    try:
+        decode_product_output(result.stdout)
+    except (RehearsalError, CompatibilityError, UnicodeEncodeError):
+        return False
+    return True
+
+
 class ProductWitnesses:
     """Own exact API/S3/collector/workflow identities, not a whole-database dump."""
     def __init__(self, driver):
@@ -1042,7 +1083,7 @@ class ShippingRehearsal:
         finally:
             for sock in sockets: sock.close()
         values.update(self.ports,COMPOSE_PROJECT_NAME=self.project,COMPOSE_PROFILES='',GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
-            FUTURE_AGI_TELEMETRY_DISABLED='true',FUTURE_AGI_VERSION=self.row.release.manifest['version'])
+            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY)
         values['INTEGRATION_ENCRYPTION_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
             values[key]=secrets.token_hex(32)
@@ -1067,6 +1108,7 @@ class ShippingRehearsal:
         p.equal(daemon_info['OSType']+'/'+arch,self.row.platform,'native product rehearsal required')
         model=self.installation.config(refresh=True)
         p.need(set(model['services'])=={'app','postgres','clickhouse'} and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
+        require_rehearsal_telemetry(model)
         for service in model['services'].values():
             p.need(not service.get('build') and service.get('restart','no') in ('no','unless-stopped') and not service.get('privileged'),'unsupported rehearsal model')
             for mount in service.get('volumes',[]):
@@ -1163,6 +1205,8 @@ class ShippingRehearsal:
                 stderr=self._redact(result.stderr, 4096)))
             self._diagnostic_data['product_operations'] = self._diagnostic_data['product_operations'][-8:]
             self._collect_diagnostics()
+            if _complete_output_before_shutdown_crash(result):
+                raise ProductShutdownCrash('product witness operation crashed at interpreter exit after complete output')
         p.need(result.returncode==0,'product witness operation failed')
         return decode_product_output(result.stdout)
 
@@ -1228,6 +1272,11 @@ class ShippingRehearsal:
                     and entry.get('table')==INVESTIGATION_REFERENCE_MODELS[key]):
                 return self.seed_investigation_reference_family(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_SNAPSHOT_REFERENCE_MODELS or entry.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_SNAPSHOT_REFERENCE_MODELS
+                    and entry.get('table')==CALL_SNAPSHOT_REFERENCE_MODELS[key]):
+                return self.seed_call_snapshot_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1245,6 +1294,9 @@ class ShippingRehearsal:
 
     def seed_investigation_reference_family(self, rows):
         return seed_investigation_reference_family(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_snapshot_reference(self, rows):
+        return seed_call_snapshot_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.

@@ -1,6 +1,9 @@
 from rest_framework import serializers
 
-from simulate.serializers.harness_job import SUBFOLDER_PATTERN, check_credential_values
+from simulate.serializers.harness_job import (
+    BLANK_OR_SUBFOLDER_PATTERN,
+    check_credential_values,
+)
 from tfc.utils.api_serializers import StrictInputSerializer
 
 GITHUB_ONLY_FIELDS = (
@@ -10,6 +13,25 @@ GITHUB_ONLY_FIELDS = (
     "installation_id",
     "repository_id",
 )
+
+
+class ConnectedAgentQuerySerializer(StrictInputSerializer):
+    """A Vapi or Retell assistant, or a LiveKit agent name and URL, an environment
+    build names."""
+
+    connector = serializers.ChoiceField(
+        choices=("vapi", "retell", "retell_chat", "livekit")
+    )
+    assistant_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True
+    )
+    agent_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    livekit_url = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
+    phone_number = serializers.CharField(
+        max_length=32, required=False, allow_blank=True
+    )
 
 
 class AgentSourceRequestSerializer(StrictInputSerializer):
@@ -66,10 +88,10 @@ class AgentConnectRequestSerializer(AgentSourceRequestSerializer):
     name = serializers.CharField(max_length=255)
     commit_sha = serializers.RegexField(r"^[0-9a-fA-F]{40}$", required=False)
     subfolder = serializers.RegexField(
-        SUBFOLDER_PATTERN, max_length=512, required=False, allow_blank=True
+        BLANK_OR_SUBFOLDER_PATTERN, max_length=512, required=False, allow_blank=True
     )
     entry = serializers.RegexField(
-        SUBFOLDER_PATTERN, max_length=512, required=False, allow_blank=True
+        BLANK_OR_SUBFOLDER_PATTERN, max_length=512, required=False, allow_blank=True
     )
     env_values = serializers.DictField(
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),

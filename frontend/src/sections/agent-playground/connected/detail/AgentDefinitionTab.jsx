@@ -10,10 +10,11 @@ import {
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import CustomTooltip from "src/components/tooltip";
+import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
-import { Card, LineSkeleton } from "./bits";
+import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
+import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
   factsOf,
@@ -31,27 +32,43 @@ import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
 import useAgentRoute from "./useAgentRoute";
+import useClampOverflow from "./useClampOverflow";
+
+const TRACED = new Set(["traceai", "opentelemetry"]);
+
+const PLATFORM_SDK = "platform";
+
+const storedNote = ({ origin, storedAt, sdkVersion }, source) => {
+  const on = format(new Date(storedAt), "dd-MM-yyyy");
+  if (
+    isPlatformSource(source) &&
+    (origin === "reading" || sdkVersion === PLATFORM_SDK)
+  )
+    return source === "phone"
+      ? `Entered by you on ${on}`
+      : `Read from ${sourceLabel(source)} on ${on}`;
+  if (origin !== "reading") return `Stored by SDK ${sdkVersion} on ${on}`;
+  return `Read from the code on ${on} · SDK ${sdkVersion}`;
+};
 
 function DefinitionRow({ row }) {
   const [expanded, setExpanded] = useState(false);
+  const [valueRef, overflows] = useClampOverflow(
+    row.multiline ? row.value : null,
+    expanded,
+  );
   return (
     <Stack
       direction="row"
       alignItems="flex-start"
       spacing={2}
-      sx={{
-        px: 1.5,
-        py: 0.75,
-        borderTop: "1px solid",
-        borderColor: "divider",
-        "&:first-of-type": { borderTop: "none" },
-      }}
+      sx={{ px: 1.5, py: 0.25 }}
     >
       <Typography
         sx={{
-          typography: "s1",
+          typography: "s2",
           color: "text.subtitle",
-          width: 150,
+          width: 128,
           flexShrink: 0,
           lineHeight: "24px",
         }}
@@ -91,6 +108,7 @@ function DefinitionRow({ row }) {
         ) : (
           <>
             <Typography
+              ref={row.multiline ? valueRef : undefined}
               noWrap={!row.multiline}
               title={row.multiline ? undefined : String(row.value)}
               sx={{
@@ -99,18 +117,15 @@ function DefinitionRow({ row }) {
                 fontFamily: row.mono ? MONO : undefined,
                 ...(row.multiline && {
                   whiteSpace: "pre-wrap",
-                  ...(!expanded && {
-                    display: "-webkit-box",
-                    WebkitLineClamp: 6,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                  }),
+                  // Four lines until opened, by height so it holds for any text.
+                  ...(!expanded && { maxHeight: 96, overflow: "hidden" }),
                 }),
               }}
             >
               {row.value}
             </Typography>
-            {row.multiline && String(row.value).split("\n").length > 6 && (
+            {/* Shown when the four-line clamp actually hides text. */}
+            {row.multiline && (expanded || overflows) && (
               <Button
                 size="small"
                 color="inherit"
@@ -128,6 +143,66 @@ function DefinitionRow({ row }) {
 }
 
 DefinitionRow.propTypes = { row: PropTypes.object.isRequired };
+
+// The prompt, read like a document: its own panel, six lines until opened.
+function PromptPanel({ row }) {
+  const [open, setOpen] = useState(false);
+  const text = String(row.value || "");
+  const [textRef, overflows] = useClampOverflow(text, open);
+  if (!text.trim()) return null;
+  return (
+    <Box
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+        px: 2,
+        py: 1.5,
+      }}
+    >
+      <Typography sx={{ typography: "s2", color: "text.subtitle", mb: 0.5 }}>
+        {row.label}
+      </Typography>
+      <Typography
+        ref={textRef}
+        data-testid="prompt-text"
+        sx={{
+          typography: "s1",
+          lineHeight: "24px",
+          whiteSpace: "pre-wrap",
+          ...(!open && { maxHeight: 144, overflow: "hidden" }),
+        }}
+      >
+        {text}
+      </Typography>
+      {/* Shown when the six-line clamp actually hides text. */}
+      {(open || overflows) && (
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => setOpen((v) => !v)}
+          endIcon={
+            <Iconify
+              icon={
+                open
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={16}
+            />
+          }
+          sx={{ mt: 1 }}
+        >
+          {open ? "Show less" : "Show the whole prompt"}
+        </Button>
+      )}
+    </Box>
+  );
+}
+
+PromptPanel.propTypes = { row: PropTypes.object.isRequired };
 
 // A loading row in the shape of DefinitionRow: label column, then the value.
 const SKELETON_VALUES = [72, 96, 180, "70%"];
@@ -179,27 +254,12 @@ const Note = ({ children, tone }) => (
 
 Note.propTypes = { children: PropTypes.node, tone: PropTypes.string };
 
-const Section = ({ title, rows, note, loading, children }) => (
-  <Card title={title}>
-    {loading
-      ? SKELETON_VALUES.slice(0, 2).map((value) => (
-          <DefinitionRowSkeleton key={value} value={value} />
-        ))
-      : rows?.map((row) => <DefinitionRow key={row.label} row={row} />)}
-    {!loading && !rows?.length && !children && (
-      <Note>{note ?? "Nothing recorded for this version"}</Note>
-    )}
-    {!loading && children}
-  </Card>
-);
-
-Section.propTypes = {
-  title: PropTypes.node.isRequired,
-  rows: PropTypes.array,
-  note: PropTypes.string,
-  loading: PropTypes.bool,
-  children: PropTypes.node,
-};
+// A row with nothing in it: listed once as "Not set: …", not as its own row.
+const EMPTY_VALUES = new Set(["", "—", "-", "None", "None yet"]);
+const isEmptyRow = (row) =>
+  !row.items?.length &&
+  !row.node &&
+  (row.value == null || EMPTY_VALUES.has(String(row.value).trim()));
 
 /**
  * Definition: what we hold for the selected version, read-only. Identity,
@@ -227,16 +287,29 @@ export default function AgentDefinitionTab() {
   const loading = !agent || isLoading || stored.isLoading;
   const isCode = kind === "source";
   const details = stored.data;
+  const traced = TRACED.has(details?.agent?.instrumentation);
+  const tracingUnknown = isCode && stored.isError;
+  const traceMode = traced ? "link" : tracingUnknown ? "both" : "setup";
   const facts = factsOf(agent ?? {}, version ?? {}, details?.agent);
   const source = agent?.source ?? version?.config?.provider;
   const readFrom = source ? sourceLabel(source) : null;
+  const provenance =
+    source === "phone"
+      ? "Read-only · entered by you"
+      : readFrom
+        ? `Read-only · read from ${readFrom}`
+        : "Read-only";
   // Facts wait for the selected version, so another version's never show
   // under its label.
   const factsNote =
     isError && !version ? "Couldn't load this version" : undefined;
   const factRows = (rows) => (version ? rows : []);
 
-  let configuration;
+  // What the configuration holds: its rows, a provenance note, or (when
+  // there's nothing to show) one message in their place.
+  let configRows = [];
+  let configNote = null;
+  let configuration = null;
   if (!versionId) {
     configuration = <Note>No definition stored for this version</Note>;
   } else if (isError && !version) {
@@ -246,16 +319,10 @@ export default function AgentDefinitionTab() {
       <Note>{stored.error?.message || "Couldn't load the stored Agent"}</Note>
     );
   } else if (details) {
-    configuration = (
+    configRows = storedAgentRows(details);
+    configNote = (
       <>
-        {storedAgentRows(details).map((row) => (
-          <DefinitionRow key={row.label} row={row} />
-        ))}
-        <Note>
-          {details.origin === "reading"
-            ? `Read from the code on ${format(new Date(details.storedAt), "dd-MM-yyyy")} · SDK ${details.sdkVersion}`
-            : `Stored by SDK ${details.sdkVersion} on ${format(new Date(details.storedAt), "dd-MM-yyyy")}`}
-        </Note>
+        <Note>{storedNote(details, source)}</Note>
         {details.setupStale && (
           <Note tone="warning">
             This setup may be out of date. The agent changed after it was
@@ -267,12 +334,9 @@ export default function AgentDefinitionTab() {
   } else if (isCode) {
     configuration = <Note>No definition stored for this version</Note>;
   } else {
-    const rows = hostedConfigurationRows(facts);
-    configuration = rows.length ? (
-      rows.map((row) => <DefinitionRow key={row.label} row={row} />)
-    ) : (
-      <Note>No definition stored for this version</Note>
-    );
+    configRows = hostedConfigurationRows(facts);
+    if (!configRows.length)
+      configuration = <Note>No definition stored for this version</Note>;
   }
 
   const envs = environments.data ?? [];
@@ -312,9 +376,11 @@ export default function AgentDefinitionTab() {
             color: "text.secondary",
           }}
         >
-          {isCode
-            ? "Not linked"
-            : "Not linked · turn observability on to pull its calls in"}
+          {!isCode
+            ? "Not linked · turn observability on to pull its calls in"
+            : traced || tracingUnknown
+              ? "Not linked"
+              : "Not traced · its code has no traceAI or OpenTelemetry"}
         </Typography>
         {isCode && (
           <CustomTooltip
@@ -331,7 +397,11 @@ export default function AgentDefinitionTab() {
                 disabled={!canEdit}
                 onClick={() => setConnecting(true)}
               >
-                Link a project
+                {traced
+                  ? "Link a project"
+                  : tracingUnknown
+                    ? "Connect traces"
+                    : "Set up tracing"}
               </Button>
             </span>
           </CustomTooltip>
@@ -382,8 +452,31 @@ export default function AgentDefinitionTab() {
     },
   ];
 
+  // Prompt first, tools under it, everything else in one two-column table.
+  const isPrompt = (row) => !!row.multiline;
+  const isTools = (row) => String(row.label).startsWith("Tools");
+  const promptRow = configRows.find(isPrompt);
+  const toolsRow = configRows.find(isTools);
+  const seen = new Set();
+  const detailRows = [
+    ...configRows.filter((row) => !isPrompt(row) && !isTools(row)),
+    ...factRows(sourceRows(facts, { isCode })),
+    // The name is the page title, so it isn't repeated here.
+    ...factRows(identityRows(facts)).filter((row) => row.label !== "Name"),
+    ...factRows(reachRows(facts)),
+    ...(agent ? links : []),
+  ].filter((row) => {
+    // Type is in both the configuration and the identity: show it once.
+    const key = `${row.label}|${row.node ? "" : String(row.value ?? row.items)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shownDetails = detailRows.filter((row) => !isEmptyRow(row));
+  const unsetDetails = detailRows.filter(isEmptyRow).map((row) => row.label);
+
   return (
-    <Stack spacing={3}>
+    <Stack spacing={2}>
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
           Definition of
@@ -400,43 +493,62 @@ export default function AgentDefinitionTab() {
           )
         )}
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {readFrom ? `Read-only · read from ${readFrom}` : "Read-only"}
+          {provenance}
         </Typography>
       </Stack>
-      <Section
-        title="Identity"
-        loading={loading}
-        note={factsNote}
-        rows={factRows(identityRows(facts))}
-      />
-      <Section
-        title="Source"
-        loading={loading}
-        note={factsNote}
-        rows={factRows(sourceRows(facts, { isCode }))}
-      />
-      <Section
-        title="Reach"
-        loading={loading}
-        note={factsNote}
-        rows={factRows(reachRows(facts))}
-      />
-      <Card title="Configuration">
-        {loading
-          ? SKELETON_VALUES.map((value) => (
-              <DefinitionRowSkeleton key={value} value={value} />
-            ))
-          : configuration}
-      </Card>
+      {loading ? (
+        SKELETON_VALUES.map((value) => (
+          <DefinitionRowSkeleton key={value} value={value} />
+        ))
+      ) : (
+        <>
+          {configuration}
+          {factsNote && <Note>{factsNote}</Note>}
+          {promptRow && <PromptPanel row={promptRow} />}
+          {toolsRow && !isEmptyRow(toolsRow) && (
+            <Box sx={{ mx: -1.5 }}>
+              <DefinitionRow row={toolsRow} />
+            </Box>
+          )}
+          {/* Every other field, as one dense two-column table. */}
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "1fr",
+                md: "repeat(2, minmax(0, 1fr))",
+              },
+              columnGap: 4,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              pt: 1,
+              mx: -1.5,
+            }}
+          >
+            {shownDetails.map((row) => (
+              <DefinitionRow key={row.label} row={row} />
+            ))}
+          </Box>
+          {(unsetDetails.length > 0 || configNote) && (
+            <Box sx={{ mx: -1.5, mt: -1 }}>
+              {unsetDetails.length > 0 && (
+                <Note>{`Not set: ${unsetDetails.join(", ")}`}</Note>
+              )}
+              {configNote}
+            </Box>
+          )}
+        </>
+      )}
       {version?.participants ? (
         <ParticipantsCard participants={version.participants} />
       ) : null}
-      {agent ? (
-        <ObservabilityToggle agent={agent} />
-      ) : (
+      {!agent || (isCode && stored.isLoading) ? (
         <ObservabilityToggleSkeleton />
+      ) : (
+        (!isCode || traced || agent.observabilityEnabled) && (
+          <ObservabilityToggle agent={agent} isCode={isCode} />
+        )
       )}
-      <Section title="Links" loading={!agent} rows={links} />
       {isCode && versionId && (
         <CodeCard
           agentId={agentId}
@@ -447,6 +559,7 @@ export default function AgentDefinitionTab() {
       {agent && isCode && (
         <ConnectTracesDrawer
           agent={agent}
+          mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
           canEdit={canEdit}

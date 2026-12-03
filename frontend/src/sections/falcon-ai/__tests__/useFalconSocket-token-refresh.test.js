@@ -49,8 +49,9 @@ class FakeWebSocket {
   static CLOSED = 3;
   static instances = [];
 
-  constructor(url) {
+  constructor(url, protocols) {
     this.url = url;
+    this.protocols = protocols;
     this.readyState = FakeWebSocket.CONNECTING;
     this.onopen = null;
     this.onmessage = null;
@@ -83,10 +84,6 @@ class FakeWebSocket {
   acceptThenReject() {
     this.open();
     this.closeWith(4003);
-  }
-
-  get token() {
-    return new URL(this.url).searchParams.get("token");
   }
 }
 
@@ -136,8 +133,13 @@ describe("useFalconSocket token handling", () => {
     renderHook(() => useFalconSocket());
 
     expect(sockets()).toHaveLength(1);
-    expect(lastSocket().url).toContain("/ws/falcon-ai/");
-    expect(lastSocket().token).toBe("refreshed-token");
+    expect(lastSocket().url).toBe(
+      "wss://api.example.test/ws/falcon-ai/?workspace_id=ws-1",
+    );
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.refreshed-token",
+    ]);
   });
 
   it("refreshes the token before reconnecting after a 4003 rejection", async () => {
@@ -146,7 +148,7 @@ describe("useFalconSocket token handling", () => {
     refreshStoresNewTokens();
 
     renderHook(() => useFalconSocket());
-    expect(lastSocket().token).toBe("token-1");
+    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-1"]);
 
     await act(async () => {
       lastSocket().acceptThenReject();
@@ -158,7 +160,58 @@ describe("useFalconSocket token handling", () => {
     });
 
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().token).toBe("token-2");
+    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+  });
+
+  it("backs off on transient refresh failures without reopening the rejected socket", async () => {
+    signIn("token-1");
+    mocks.get
+      .mockRejectedValueOnce(new Error("network unavailable"))
+      .mockRejectedValueOnce({ statusCode: 503 })
+      .mockRejectedValueOnce({ response: { status: 502 } })
+      .mockImplementationOnce(async () =>
+        localStorage.setItem("accessToken", "token-2"),
+      );
+    renderHook(() => useFalconSocket());
+    await act(async () => lastSocket().acceptThenReject());
+    for (const [attempt, delay] of [1000, 2000, 4000].entries()) {
+      await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(mocks.get).toHaveBeenCalledTimes(attempt + 1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(mocks.get).toHaveBeenCalledTimes(attempt + 2);
+      expect(sockets()).toHaveLength(1);
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(sockets()).toHaveLength(2);
+    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+  });
+
+  it("stops when refresh definitively refuses the credential", async () => {
+    signIn("token-1");
+    mocks.get.mockRejectedValue({ statusCode: 401 });
+    renderHook(() => useFalconSocket());
+    await act(async () => lastSocket().acceptThenReject());
+    await act(async () => vi.advanceTimersByTimeAsync(120000));
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(sockets()).toHaveLength(1);
+  });
+
+  it("backs off across immediate post-open server closes until a server frame arrives", async () => {
+    signIn("token-1");
+    renderHook(() => useFalconSocket());
+    for (const [i, delay] of [1000, 2000, 4000].entries()) {
+      lastSocket().open();
+      lastSocket().closeWith(1011);
+      await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(sockets()).toHaveLength(i + 1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(sockets()).toHaveLength(i + 2);
+    }
+    lastSocket().open();
+    lastSocket().onmessage({ data: JSON.stringify({ type: "pong" }) });
+    lastSocket().closeWith(1011);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(sockets()).toHaveLength(5);
   });
 
   it("backs off between repeated 4003 rejections and then stops reconnecting", async () => {
@@ -257,7 +310,7 @@ describe("useFalconSocket token handling", () => {
 
     expect(mocks.get).not.toHaveBeenCalled();
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().token).toBe("token-2");
+    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
   });
 
   it("still does not retry on the other auth close codes", async () => {

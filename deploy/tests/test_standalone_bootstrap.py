@@ -63,6 +63,7 @@ FIRST_BOOT = [
     "post_migrate hook",
     "command migrate",
     "command seed_system_evals",
+    "command seed_ready_environments",
     "phase clickhouse",
     "clickhouse native schema",
     "metrics schema",
@@ -260,6 +261,8 @@ class FakeStack:
         return Client()
 
     def native_main(self, argv):
+        if argv != ["--phase", "native", "--apply", "--timeout", "600"]:
+            raise AssertionError(f"unexpected native installer invocation: {argv}")
         self.log.append("clickhouse native schema")
         if isinstance(self.native_exit, BaseException):
             raise self.native_exit
@@ -536,6 +539,7 @@ class MainTest(StackTest):
                 ("createcachetable", {"database": "default"}),
                 ("migrate", {"interactive": False, "verbosity": 1}),
                 ("seed_system_evals", {}),
+                ("seed_ready_environments", {}),
                 ("register_temporal_schedules", {}),
                 ("collectstatic", {"interactive": False, "verbosity": 0}),
             ],
@@ -548,6 +552,7 @@ class MainTest(StackTest):
                 "createcachetable",
                 "migrate",
                 "seed_system_evals",
+                "seed_ready_environments",
                 "register_temporal_schedules",
             ],
         )
@@ -576,6 +581,7 @@ class MainTest(StackTest):
                 "post_migrate hook",
                 "command migrate",
                 "command seed_system_evals",
+                "command seed_ready_environments",
                 "command collectstatic",
                 "placeholder shutdown",
             )

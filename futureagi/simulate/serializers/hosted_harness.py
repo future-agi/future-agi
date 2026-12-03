@@ -21,15 +21,6 @@ class HarnessIngressResponseSerializer(serializers.Serializer):
     expires_in_seconds = serializers.IntegerField(min_value=60, max_value=86400)
 
 
-class HarnessIngressProxyRequestSerializer(serializers.Serializer):
-    """Accept arbitrary callback payloads while keeping the relay in the API contract."""
-
-    payload = serializers.JSONField(required=False)
-
-    def to_internal_value(self, data):
-        return {"payload": data}
-
-
 class HarnessGitHubPushRepositorySerializer(serializers.Serializer):
     id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     full_name = serializers.CharField(max_length=256)

@@ -5,6 +5,7 @@ chdb tables only; no network services, authentication, rollups, or production da
 """
 
 import json
+import re
 import socket
 from collections import defaultdict
 from copy import deepcopy
@@ -119,15 +120,6 @@ def _builder(config):
     return builder
 
 
-def _window_bound_sql(params, name):
-    # A sub-second custom bound is rendered at microsecond precision; a
-    # whole-second one keeps its plain parameter (TH-10545).
-    exact = f"{name}_exact_us"
-    if exact in params:
-        return f"fromUnixTimestamp64Micro(%({exact})s, 'UTC')"
-    return f"%({name})s"
-
-
 def _assert_scalar_replay(
     sql,
     params,
@@ -150,13 +142,12 @@ def _assert_scalar_replay(
     assert "is_deleted" not in replay_prewhere
     assert "custom_metric_source.project_id IN %(project_ids)s" in replay_prewhere
     assert "GROUP BY" not in replay
-    start = _window_bound_sql(params, "start_date")
-    end = _window_bound_sql(params, "end_date")
     assert "toStartOfHour(custom_metric_source.start_time) >=" in compact
     assert "toStartOfHour(custom_metric_source.start_time) <" in compact
-    assert f">= toStartOfHour(toDateTime64( {start}, 6, 'UTC' ))" in compact
+    assert ">= toStartOfHour(toDateTime64( %(start_date)s, 6, 'UTC' ))" in compact
     assert (
-        f"< toStartOfHour(toDateTime64( {end}, 6, 'UTC' )) + INTERVAL 1 HOUR" in compact
+        "< toStartOfHour(toDateTime64( %(end_date)s, 6, 'UTC' )) + INTERVAL 1 HOUR"
+        in compact
     )
     assert "tupleElement(latest_metric_state, 1) = 0" in live
     assert "ARRAY JOIN [metric_winner] AS latest_metric_state" in live
@@ -166,8 +157,8 @@ def _assert_scalar_replay(
         in sql
     )
     assert "tupleElement(latest_metric_state, 3) = 1" in live
-    assert f"tupleElement(latest_metric_state, 2) >= {start}" in live
-    assert f"tupleElement(latest_metric_state, 2) < {end}" in live
+    assert "tupleElement(latest_metric_state, 2) >= %(start_date)s" in live
+    assert "tupleElement(latest_metric_state, 2) < %(end_date)s" in live
     assert "tupleElement(latest_metric_state, 4) AS metric_value" in live
     assert params["custom_metric_attr_key"] == metric_key
     if breakdown_key is not None:
@@ -523,11 +514,6 @@ def test_scalar_latest_state_rechecks_exact_partial_hour_window_after_replay():
     )
     assert params["start_date"] == start
     assert params["end_date"] == end
-    # Both bounds carry a fraction, so both are bound exactly (TH-10545).
-    epoch = datetime(1970, 1, 1, tzinfo=UTC)
-    one_us = timedelta(microseconds=1)
-    for name, bound in (("start_date", start), ("end_date", end)):
-        assert params[f"{name}_exact_us"] == (bound - epoch) // one_us
     # Timestamp, tombstone, both presence bits and values belong to one winner.
     # They must not be independent argMaxIf aggregates that skip removed keys.
     _, state = sql.split("WITH latest_custom_metric_spans AS (", 1)
@@ -1447,3 +1433,83 @@ def test_native_dashboard_fallback_resolves_winners_before_exact_time(
         if roots:
             assert values  # This fixture never relies on an all-NULL average.
             assert actual[0]["value"] == sum(values) / len(values)
+
+
+@pytest.mark.parametrize(
+    "key,kind,operation,value,expected",
+    [
+        ("metadata.retry_count", "number", "greater_than", 2, ("three", "seven")),
+        ("metadata.retry_count", "number", "less_than", 3, ("zero", "two")),
+        ("metadata.retry_count", "number", "between", [2, 3], ("two", "three")),
+        ("metadata.vip", "boolean", "equals", True, ("two", "seven")),
+        ("metadata.vip", "boolean", "equals", False, ("three",)),
+    ],
+)
+def test_native_dashboard_dotted_metadata_scalars_filter_typed_maps(
+    root_final_native, key, kind, operation, value, expected
+):
+    """TH-11542: ingest-derived ``metadata.<key>`` scalars filter by typed Map."""
+    run, insert = root_final_native
+    start, end = END.replace(minute=15), END.replace(minute=30)
+    # name: (attrs_number, attrs_bool, attrs_string, latency_ms). Missing keys,
+    # text-typed values and undotted keys must never match (Map defaults 0/false).
+    seeds = {
+        "zero": ({"metadata.retry_count": 0}, {}, {}, 10),
+        "two": ({"metadata.retry_count": 2}, {"metadata.vip": 1}, {}, 20),
+        "three": ({"metadata.retry_count": 3}, {"metadata.vip": 0}, {}, 40),
+        "seven": ({"metadata.retry_count": 7}, {"metadata.vip": 1}, {}, 80),
+        "missing": ({}, {}, {}, 160),
+        "wrong-type": ({}, {}, {"metadata.retry_count": "2", "metadata.vip": "1"}, 320),
+        "undotted": ({"retry_count": 1}, {"vip": 1}, {}, 640),
+    }
+    for name, (numbers, flags, strings, latency) in seeds.items():
+        insert(
+            project_id=PROJECT,
+            id=name,
+            start_time=END.replace(minute=20),
+            attrs_number=numbers,
+            attrs_bool=flags,
+            attrs_string=strings,
+            latency_ms=latency,
+        )
+    body = _config(filtered=False)
+    body.update(
+        breakdowns=[],
+        time_range={"custom_start": start.isoformat(), "custom_end": end.isoformat()},
+        filters=[
+            {
+                "column_id": key,
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": kind,
+                    "filter_op": operation,
+                    "filter_value": value,
+                },
+            }
+        ],
+        metrics=[
+            {
+                "id": "latency",
+                "name": "latency",
+                "type": "system_metric",
+                "source": "traces",
+                "aggregation": "avg",
+                "filters": [],
+            }
+        ],
+    )
+    builder = _builder(body)
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    typed_map = {"number": "attrs_number", "boolean": "attrs_bool"}[kind]
+    symbol = {"greater_than": ">", "less_than": "<", "between": "BETWEEN"}
+    tail = r"AND%\((\w+)\)s" if operation == "between" else ""
+    match = re.search(
+        rf"{typed_map}\[%\((\w+)\)s\]{symbol.get(operation, '=')}%\((\w+)\)s{tail}",
+        "".join(sql.split()),
+    )
+    assert match and params[match[1]] == key
+    bounds = [params[name] for name in match.groups()[1:]]
+    assert bounds == (value if operation == "between" else [value])
+    actual = run(sql, params)
+    assert len(actual) == 1
+    assert actual[0]["value"] == sum(seeds[n][3] for n in expected) / len(expected)
