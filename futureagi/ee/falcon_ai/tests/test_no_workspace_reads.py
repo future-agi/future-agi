@@ -20,7 +20,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.falcon_ai.consumers import FalconAIConsumer
-from ee.falcon_ai.models import FalconMemory, Skill
+from ee.falcon_ai.models import FalconMemory, MCPConnector, Skill
 from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -28,6 +28,7 @@ from tfc.middleware.workspace_context import clear_workspace_context
 
 MEMORY_URL = "/falcon-ai/memory/"
 SKILLS_URL = "/falcon-ai/skills/"
+CONNECTORS_URL = "/falcon-ai/mcp-connectors/"
 
 
 def _member(organization):
@@ -122,6 +123,13 @@ def falcon_members(user, workspace):
         instructions=f"builtin-instructions-{marker}",
         is_builtin=True,
     )
+    connector = MCPConnector.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        name=f"Workspace Connector {marker}",
+        server_url=f"https://example.com/mcp-{marker}",
+        created_by=user,
+    )
     return SimpleNamespace(
         owner=user,
         organization=organization,
@@ -134,6 +142,7 @@ def falcon_members(user, workspace):
         memory=memory,
         skill=skill,
         builtin=builtin,
+        connector=connector,
     )
 
 
@@ -217,6 +226,35 @@ class TestFalconReadsWithoutWorkspace:
 
         assert resp.status_code == 200, resp.content
         assert resp.data["result"]["instructions"] == builtin.instructions
+
+    def test_connector_list_shows_connectors_only_to_the_workspace_member(
+        self, falcon_members
+    ):
+        connector = falcon_members.connector
+
+        a_resp = _get(falcon_members.a_client, CONNECTORS_URL)
+        unassigned_resp = _get(falcon_members.unassigned_client, CONNECTORS_URL)
+
+        assert a_resp.status_code == 200, a_resp.content
+        assert unassigned_resp.status_code == 200, unassigned_resp.content
+        a_ids = {str(row["id"]) for row in a_resp.data["results"]}
+        assert str(connector.id) in a_ids
+        assert unassigned_resp.data["results"] == []
+        assert connector.server_url not in unassigned_resp.content.decode()
+
+    def test_connector_detail_returns_only_to_the_workspace_member(
+        self, falcon_members
+    ):
+        connector = falcon_members.connector
+        url = f"{CONNECTORS_URL}{connector.id}/"
+
+        a_resp = _get(falcon_members.a_client, url)
+        unassigned_resp = _get(falcon_members.unassigned_client, url)
+
+        assert a_resp.status_code == 200, a_resp.content
+        assert a_resp.data["result"]["server_url"] == connector.server_url
+        assert unassigned_resp.status_code in (403, 404)
+        assert connector.server_url not in unassigned_resp.content.decode()
 
 
 # The socket helpers run their queries through database_sync_to_async, which

@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,8 @@ from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 _URL_FETCH_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="falcon-url")
+# Same characters as Django's SlugField.
+_SKILL_COMMAND = re.compile(r"[-a-zA-Z0-9_]+")
 
 
 class FalconAIConsumer(AsyncJsonWebsocketConsumer):
@@ -170,34 +173,27 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         skill_id = content.get("skill_id")
         file_ids = content.get("file_ids", [])
 
+        # A requested skill must be usable in this workspace; otherwise the
+        # turn is refused with the same "not found" the skill API returns.
+        skill_requested = bool(skill_id)
+        skill = None
+        if skill_id:
+            skill = await self._find_skill(skill_id=skill_id)
         # Parse inline slash command: "/skill-slug rest of message"
-        if not skill_id and message_content.startswith("/"):
+        elif message_content.startswith("/"):
             parts = message_content.split(" ", 1)
             slug = parts[0][1:]  # strip leading "/"
-            if slug:
-                from django.db.models import Q
-
-                from ee.falcon_ai.models import Skill
-                from ee.falcon_ai.views_skills import models_workspace_filter
-
-                slash_skill = await database_sync_to_async(
-                    lambda: Skill.no_workspace_objects.filter(
-                        Q(organization=self.organization)
-                        | Q(organization__isnull=True, is_builtin=True),
-                        models_workspace_filter(self.workspace),
-                        slug=slug,
-                        is_active=True,
-                    ).first()
-                )()
-                if slash_skill:
-                    skill_id = str(slash_skill.id)
+            # Only a slug-shaped first word is a command, so a message that
+            # starts with a path such as "/api/v1/users" stays a plain chat.
+            if _SKILL_COMMAND.fullmatch(slug):
+                skill_requested = True
+                skill = await self._find_skill(slug=slug)
+                if skill:
+                    skill_id = str(skill.id)
                     # Strip the slash command from the message, keep the rest
                     rest = parts[1].strip() if len(parts) > 1 else ""
-                    message_content = rest or f"Help me with: {slash_skill.name}"
+                    message_content = rest or f"Help me with: {skill.name}"
                 else:
-                    # An unresolved slug silently downgrades the turn to a plain
-                    # chat, so a skill that failed to seed looks like a feature
-                    # that quietly does nothing. Debug hides that in prod.
                     logger.warning("unknown_slash_command", slug=slug)
 
         # Every error below carries conversation_id: clients route inbound frames
@@ -222,6 +218,18 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             return
 
+        if skill_requested and skill is None:
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": "Skill not found",
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
+
         # Load attached file contents — kept separate from visible message
         file_context = ""
         file_images = []
@@ -236,28 +244,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             files_metadata = await self._get_files_metadata(file_ids)
 
-        # Fetch URLs from message
-        url_context = ""
-        if message_content:
-            try:
-                from ee.falcon_ai.url_fetcher import (
-                    extract_urls,
-                    fetch_urls_from_message,
-                )
-
-                # This path does DNS/HTTP and in-memory text parsing only, not
-                # ORM work. Keep it off both the database and model-stream pools.
-                if extract_urls(message_content):
-                    url_context = await sync_to_async(
-                        fetch_urls_from_message,
-                        thread_sensitive=False,
-                        executor=_URL_FETCH_EXECUTOR,
-                    )(message_content)
-            except Exception as e:
-                logger.warning("url_fetch_error", error=str(e))
-
-        # Combine file context and URL context
-        combined_context = "\n\n".join(filter(None, [file_context, url_context]))
+        # Links in the message are fetched by the run, after it has checked the
+        # conversation and the usage limit, so a refused chat requests nothing.
 
         # Save user message to DB (clean message + file metadata, no file content dump)
         user_message = await self._save_user_message(
@@ -281,12 +269,35 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 conversation_id,
                 message_content,
                 context_page,
-                combined_context,
+                file_context,
                 context_info,
                 file_images,
                 skill_id=skill_id,
             )
         )
+
+    async def _fetch_url_context(self, message_content):
+        """Fetch the links in a message and return their text, or ""."""
+        if not message_content:
+            return ""
+        try:
+            from ee.falcon_ai.url_fetcher import (
+                extract_urls,
+                fetch_urls_from_message,
+            )
+
+            # This path does DNS/HTTP and in-memory text parsing only, not
+            # ORM work. Keep it off both the database and model-stream pools.
+            if not extract_urls(message_content):
+                return ""
+            return await sync_to_async(
+                fetch_urls_from_message,
+                thread_sensitive=False,
+                executor=_URL_FETCH_EXECUTOR,
+            )(message_content)
+        except Exception as e:
+            logger.warning("url_fetch_error", error=str(e))
+            return ""
 
     def _start_agent_run(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -503,25 +514,19 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             # Resolve skill from DB if skill_id provided
             skill = None
             if skill_id:
-                from django.db.models import Q
-
-                from ee.falcon_ai.models import Skill
-                from ee.falcon_ai.views_skills import models_workspace_filter
-
-                skill = await database_sync_to_async(
-                    lambda: Skill.no_workspace_objects.filter(
-                        Q(organization=self.organization)
-                        | Q(organization__isnull=True, is_builtin=True),
-                        models_workspace_filter(self.workspace),
-                        id=skill_id,
-                    ).first()
-                )()
-
-            # If files attached, combine user message + file content for the agent
-            # (file content goes to LLM but is NOT saved in the message DB)
-            agent_message = user_message_content
-            if file_context:
-                agent_message = f"{user_message_content}\n\n{file_context}"
+                skill = await self._find_skill(skill_id=skill_id)
+                if skill is None:
+                    await self.send_json(
+                        {
+                            "type": "error",
+                            "data": {
+                                "error": "Skill not found",
+                                "conversation_id": conversation_id,
+                            },
+                        }
+                    )
+                    await database_sync_to_async(stream_buffer.set_status)("error")
+                    return
 
             # Get conversation and history
             conversation, history = await self._get_conversation_and_history(
@@ -562,6 +567,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 )
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
+
+            # Only a chat that passed every check above fetches its links.
+            url_context = await self._fetch_url_context(user_message_content)
+
+            # Combine user message + file and link content for the agent
+            # (this content goes to the LLM but is NOT saved in the message DB)
+            extra_context = "\n\n".join(filter(None, [file_context, url_context]))
+            agent_message = user_message_content
+            if extra_context:
+                agent_message = f"{user_message_content}\n\n{extra_context}"
 
             # Run agent with buffered_send so events go to both WS and Redis
             result = await agent.run(
@@ -731,6 +746,33 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return None
 
     @database_sync_to_async
+    def _find_skill(self, *, skill_id=None, slug=None):
+        """Return the skill chat may use in this workspace, or None.
+
+        Visibility matches the skill API: this organization's skills in the
+        current workspace or in none, plus the global builtins. With no
+        workspace, only skills that belong to no workspace match.
+        """
+        from ee.falcon_ai.models import Skill
+        from ee.falcon_ai.views_skills import (
+            models_workspace_filter,
+            visible_skills_q,
+        )
+
+        try:
+            skills = Skill.no_workspace_objects.filter(
+                visible_skills_q(self.organization),
+                models_workspace_filter(self.workspace),
+            )
+            if slug is not None:
+                skills = skills.filter(slug=slug, is_active=True)
+            else:
+                skills = skills.filter(id=skill_id)
+            return skills.first()
+        except (ValidationError, ValueError, TypeError):
+            return None
+
+    @database_sync_to_async
     def _get_workspace(self):
         from accounts.models import Workspace
         from accounts.models.workspace import WorkspaceMembership
@@ -784,15 +826,14 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return membership.workspace
 
         # Fallback to default workspace, only when the user may use it
-        try:
-            workspace = Workspace.objects.get(
-                organization_id=self.organization_id,
-                is_default=True,
-                is_active=True,
-            )
-        except Workspace.DoesNotExist:
-            return None
-        return workspace if self.user.can_access_workspace(workspace) else None
+        workspace = Workspace.objects.filter(
+            organization_id=self.organization_id,
+            is_default=True,
+            is_active=True,
+        ).first()
+        if workspace and self.user.can_access_workspace(workspace):
+            return workspace
+        return None
 
     @database_sync_to_async
     def _save_user_message(self, conversation_id, content, files_metadata=None):

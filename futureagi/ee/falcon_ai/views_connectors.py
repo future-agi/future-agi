@@ -40,12 +40,13 @@ def _get_connector_for_request(request, connector_id):
     if not organization:
         return None, _gm.forbidden_response("No organization context")
 
+    # Every connector belongs to a workspace. When the request resolved no
+    # workspace, nothing matches rather than every workspace in the org.
     filters = {
         "id": connector_id,
         "organization": organization,
+        "workspace": workspace,
     }
-    if workspace:
-        filters["workspace"] = workspace
 
     try:
         return MCPConnector.objects.get(**filters), None
@@ -71,12 +72,12 @@ class MCPConnectorListView(APIView):
         if not organization:
             return _gm.forbidden_response("No organization context")
 
+        # Every connector belongs to a workspace. When the request resolved no
+        # workspace, nothing matches rather than every workspace in the org.
         connectors = MCPConnector.objects.filter(
             organization=organization,
+            workspace=workspace,
         )
-
-        if workspace:
-            connectors = connectors.filter(workspace=workspace)
 
         serializer = MCPConnectorListSerializer(connectors, many=True)
         return Response({"status": True, "results": serializer.data})
