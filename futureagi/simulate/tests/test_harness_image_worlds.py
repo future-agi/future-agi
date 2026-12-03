@@ -2059,6 +2059,7 @@ class TestHarnessImageWorldAPI:
         assert len(merged) == len(DEFAULT_NOT_READ) + 1
 
 
+@pytest.mark.e2e
 @pytest.mark.django_db
 class TestRealALKContainerImageIntegration:
     """End-to-end Platform -> ALK contract test using the real `fi.alk.harness.container_image`
