@@ -324,6 +324,8 @@ def create_run(
             project=config.project,
             organization=config.organization,
             workspace=config.workspace,
+            # The one writer of the column: a report is of its config's run.
+            test_execution_id=config.test_execution_id,
             created_by=user,
             unit=config.unit,
             scope=scope or {},
@@ -413,6 +415,8 @@ def prepare(run_id: str) -> list[int]:
             "read_steps": False,
             "version_cutoff": version_of(run.created_at),
         }
+    if run.test_execution_id:
+        read_options["test_execution_id"] = str(run.test_execution_id)
     loaded = {}
     ids = [u.unit_id for u in units]
     for start in range(0, len(ids), 200):
@@ -428,9 +432,16 @@ def prepare(run_id: str) -> list[int]:
         )
     ready = []
     source_times = []
+    unread = 0
     for unit in units:
         text = loaded.get(unit.unit_id)
-        if text is None or not (v2 or text.content.strip()):
+        if text is not None and (text.metrics or {}).get("unreadable"):
+            # A call that could not be read is not one with no transcript:
+            # it is kept apart and counted on its own.
+            unit.status = "unread"
+            unit.error = "This call could not be read."
+            unread += 1
+        elif text is None or not (v2 or text.content.strip()):
             unit.status = "skipped"
             unit.error = "No readable input or output."
         else:
@@ -496,7 +507,9 @@ def prepare(run_id: str) -> list[int]:
     except AnalysisSourceExpired as exc:
         retire_insight_runs([run_id], organization_id=run.organization_id)
         raise InsightRunNotRunning() from exc
-    set_progress(run, "summarising", 0, len(ready))
+    set_progress(
+        run, "summarising", 0, len(ready), **({"unread": unread} if unread else {})
+    )
     return ready
 
 

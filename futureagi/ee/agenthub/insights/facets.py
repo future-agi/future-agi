@@ -36,6 +36,7 @@ UNIT_NOUNS = {
     "traces": "a single request handled by the agent",
     "sessions": "a whole conversation (session) between a user and the agent",
     "users": "one user's recent activity across their sessions with the agent",
+    "calls": "one recorded call between a customer and the agent",
 }
 
 
