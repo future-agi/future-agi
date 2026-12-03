@@ -727,6 +727,12 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     text = "`true` records agent, environment and scenario versions for new and edited environments and pins each run to them. `false` is a kill switch: new environments are created unversioned, and environments that already have versions keep them. Turn it on only after `harness_versions_backfill` has run (see INSTALLATION.md, Upgrading, for how to run it)."
 
     [[part.section.row]]
+    keys = ["HARNESS_RECORD_VERSION_AT_BUILD"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "`true` lets a build name an agent version made by the older agent forms, which has no version record yet: the build checks the version's stored settings and keys once and records it. Takes effect only while `HARNESS_VERSIONING_ENABLED` is `true`. `false` refuses those builds as before, including versions recorded meanwhile, until it is `true` again."
+
+    [[part.section.row]]
     keys = ["HARNESS_VERSIONING_NUDGES_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]

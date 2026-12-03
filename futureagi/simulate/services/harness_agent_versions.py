@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -81,6 +82,9 @@ PRODUCTION_REQUESTS_KEY = "requested_by_production"
 # The environments whose latest request for the version is a production move that
 # changes only their values, by when they asked: no rebuild card comes of it.
 QUIET_REQUESTS_KEY = "requested_quietly"
+# A version made before versions were recorded, recorded by the first build that named
+# it once its check passed; it marks no owner, so the agent stays as it was.
+RECORDED_AT_BUILD = "recorded_at_build"
 _OWN_PAYLOAD_KEYS = (
     "legacy_secret_refs",
     "secret_refs",
@@ -95,6 +99,7 @@ _OWN_PAYLOAD_KEYS = (
     OFFERED_KEY,
     PRODUCTION_REQUESTS_KEY,
     QUIET_REQUESTS_KEY,
+    RECORDED_AT_BUILD,
 )
 _PROVIDER_ALIASES = {
     ProviderType.VAPI: CONNECTOR_ALIASES["vapi"],
@@ -1111,6 +1116,9 @@ def _match(
     production = production_of(runtime.agent_definition_id)
     own = live.exclude(preflight_status=Status.LEGACY)
     today = own.filter(agent_version=production or parent).first()
+    if today is not None and recorded_at_build(today):
+        # Recorded by a build only: the agent's changes see no record there.
+        today = None
     if today is not None and _runtime_hash(today) == runtime.hash:
         return today
     every = (
@@ -1215,6 +1223,14 @@ def create_agent_version(
                 status_code=422,
             )
         parent_runtime = _side_row(parent.id, blob=True) if parent else None
+        if (
+            parent_runtime is not None
+            and env is None
+            and recorded_at_build(parent_runtime)
+        ):
+            # Recorded by a build only: a change of the agent starts from it as from a
+            # version with no record, as it did before the build.
+            parent_runtime = None
         if parent is not None and parent_runtime is None and env is not None:
             # Not an empty agent: the environment it is pinned to runs its own.
             if env.agent_version_id != parent.id:
@@ -2886,6 +2902,24 @@ def connected_agent(definition_id: Any) -> bool:
     ).exists()
 
 
+def recording_at_build_enabled() -> bool:
+    """Whether a build naming a version with no record checks and records it."""
+    from django.conf import settings
+
+    from simulate.services.harness_versioning.versions import versioning_enabled
+
+    return versioning_enabled() and bool(
+        getattr(settings, "HARNESS_RECORD_VERSION_AT_BUILD", True)
+    )
+
+
+def recorded_at_build(runtime: HarnessAgentVersionRuntime | None) -> bool:
+    """Whether a side row was recorded by the build that first named its version."""
+    if runtime is None:
+        return False
+    return bool((runtime.agent_payload or {}).get(RECORDED_AT_BUILD))
+
+
 VERSION_UNCHECKED = "unchecked"
 VERSION_UNOWNED = "unowned"
 
@@ -2898,7 +2932,7 @@ def version_build_refusal(
     The build preflight and the creation's ``version_not_buildable`` refusal both ask
     this. A version needs a checked runtime. A GitHub or upload version carries its
     own source; any other builds only for an agent connected on the Agents page or
-    made by environments.
+    made by environments, or when a build recorded it (while recording is on).
     """
     if runtime is None:
         return VERSION_UNCHECKED
@@ -2906,6 +2940,8 @@ def version_build_refusal(
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
     ):
+        return None
+    if recorded_at_build(runtime) and recording_at_build_enabled():
         return None
     if connected_agent(definition_id) or environment_owned(definition_id):
         return None
@@ -2930,6 +2966,302 @@ def named_version_refusal(
         agent_definition__deleted=False,
     ).first()
     return version_build_refusal(definition_id, runtime) or VERSION_UNOWNED
+
+
+# --- versions recorded at build ----------------------------------------------------
+
+# The provider row a Vapi or Retell version's key must be in to be recorded.
+_RECORDED_KEY_FAMILIES = {
+    "vapi": ProviderType.VAPI,
+    "retell": ProviderType.RETELL,
+    "retell_chat": ProviderType.RETELL,
+}
+
+
+@dataclass(frozen=True)
+class _Recording:
+    """An unsaved side row of a version made before versions were recorded, and the
+    provider keys its check reads, by alias."""
+
+    runtime: HarnessAgentVersionRuntime
+    provider_secrets: dict[str, str] = field(repr=False)
+
+
+def _recording_target(
+    connector: str, snapshot: Mapping[str, Any], own: ProviderCredentials | None
+) -> tuple[str, str] | None:
+    """The target and LiveKit URL a version's own settings and provider row give
+    ``connector``; None when the row lacks what the connector needs."""
+    if connector == "livekit":
+        if own is None or own.provider_type != ProviderType.LIVEKIT:
+            return None
+        target = str(own.agent_name or "").strip()
+        livekit_url = str(own.server_url or "").strip()
+        if not (target and livekit_url and own.get_api_key() and own.get_api_secret()):
+            return None
+        return target, livekit_url
+    if connector == "phone":
+        return str(snapshot.get("contact_number") or "").strip(), ""
+    return str(snapshot.get("assistant_id") or "").strip(), ""
+
+
+def _recording(
+    definition: AgentDefinition, version: AgentVersion, user: Any = None
+) -> _Recording | None:
+    """What a build would record for a version with no side row, read from the
+    version's own settings snapshot and provider row with the connect rules; None when
+    it can't be built from those. Reads only: nothing is written or asked of a
+    provider, and nothing raises."""
+    from simulate.services.agent_versions import connect_kind, connected_payload
+    from simulate.services.harness_versioning.backfill import legacy_source
+
+    snapshot = version.configuration_snapshot or {}
+    if not snapshot:
+        return None
+    provider = str(snapshot.get("provider") or "").strip()
+    family = _RECORDED_KEY_FAMILIES.get(provider)
+    try:
+        own = _own_provider_row(version.id)
+        api_key = (
+            own.get_api_key()
+            if own is not None and family is not None and own.provider_type == family
+            else ""
+        )
+        connector = connect_kind(
+            {
+                "provider": provider,
+                "agent_type": snapshot.get("agent_type"),
+                "assistant_id": snapshot.get("assistant_id"),
+                "api_key": api_key,
+                "contact_number": snapshot.get("contact_number"),
+                # Not versioned: the agent's own.
+                "websocket_url": definition.websocket_url,
+            }
+        )
+        # The build binds only an agent whose type runs the connector.
+        if connector is None or definition.agent_type != _connector_agent_type(
+            connector
+        ):
+            return None
+        reached = _recording_target(connector, snapshot, own)
+        if reached is None or not reached[0]:
+            return None
+        target, livekit_url = reached
+        # A phone target dials through the platform: no key of its own.
+        provider_secrets = {} if connector == "phone" else _row_values(own)
+        payload = connected_payload(
+            connector,
+            target=target,
+            inbound=bool(snapshot.get("inbound", definition.inbound)),
+            speaks_first=snapshot.get("target_speaks_first"),
+            prompt=version.description or "",
+            livekit_url=livekit_url,
+        )
+        payload[RECORDED_AT_BUILD] = True
+        payload["source_access"] = {}
+        source_kind, source = legacy_source(
+            {
+                "source": {"kind": "provider"} if family is not None else {},
+                "agent": payload,
+            }
+        )
+        secret_set = CredentialSet()
+        fingerprints = _fingerprints(
+            definition.organization_id, secret_set, provider_secrets
+        )
+        names = secret_set.names()
+        runtime = HarnessAgentVersionRuntime(
+            agent_definition=definition,
+            organization_id=definition.organization_id,
+            workspace_id=definition.workspace_id,
+            agent_version=version,
+            prompt_hash=_prompt_hash(version.description or ""),
+            source_kind=source_kind,
+            source=source,
+            source_fingerprint=None,
+            agent_payload=payload,
+            credential_blob=_encode(secret_set),
+            credential_set_hash=hashing.credential_set_hash(fingerprints),
+            credential_fingerprints=fingerprints,
+            credential_names_hash=hashing.credential_names_hash(names),
+            credential_names=names,
+            required_variable_names=None,
+            preflight_status=Status.PENDING,
+            parent=None,
+            trigger=Trigger.BACKFILL,
+            created_by=user,
+        )
+        # Its own identity: a twin version with the same settings records its own.
+        runtime.hash = _runtime_hash(runtime, after=version.id)
+    except Exception as exc:  # noqa: BLE001 - nothing of a key may reach the log
+        logger.warning(
+            "harness_agent_version_not_recordable version=%s error=%s",
+            version.id,
+            type(exc).__name__,
+        )
+        return None
+    return _Recording(runtime=runtime, provider_secrets=provider_secrets)
+
+
+def version_recording_plan(
+    definition: AgentDefinition, version: AgentVersion, user: Any = None
+) -> HarnessAgentVersionRuntime | None:
+    """The unsaved side row a build would record for ``version``, which has none: its
+    connector, target and provider key names from its own settings and provider row,
+    no owner, and the keys left in that row. None when it can't be built from them."""
+    recording = _recording(definition, version, user)
+    return recording.runtime if recording is not None else None
+
+
+def recordable_at_build(definition: AgentDefinition, version: AgentVersion) -> bool:
+    """Whether a build naming ``version``, which has no side row, would check and
+    record it: the build preflight's answer for such a version."""
+    return (
+        recording_at_build_enabled()
+        and not connected_agent(definition.id)
+        and not environment_owned(definition.id)
+        and version_recording_plan(definition, version) is not None
+    )
+
+
+def _check_recording(
+    definition: AgentDefinition, recording: _Recording
+) -> tuple[bool, dict[str, Any]]:
+    """The version's check, as ``preflight_agent_version`` runs it; names only."""
+    try:
+        return _run_preflight(
+            definition.organization,
+            _preflight_payload(
+                recording.runtime, CredentialSet(), recording.provider_secrets
+            ),
+            None,
+            workspace_id=definition.workspace_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - its text may carry a value
+        logger.warning(
+            "harness_agent_version_preflight_error version=%s error=%s",
+            recording.runtime.agent_version_id,
+            type(exc).__name__,
+        )
+        return False, _report([], [], [], "preflight_error")
+
+
+def _recorded_or_none(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> HarnessAgentVersionRuntime | None:
+    return runtime if recorded_at_build(runtime) else None
+
+
+def record_version_at_build(
+    organization_id: Any,
+    workspace_id: Any,
+    metadata: Mapping[str, Any],
+    user: Any = None,
+) -> HarnessAgentVersionRuntime | None:
+    """The side row of the version a build names, recorded once the version's check
+    passes, for a version made before versions were recorded (by the older agent forms,
+    a replay or the model) of an agent neither connected on the Agents page nor made by
+    environments. The row marks no owner, and the agent, its versions and their keys
+    are left as they are.
+
+    None when the version can't be recorded: the build refuses it as before. A row a
+    build recorded already is returned as it is; any other row is never touched. A
+    check that does not pass is refused (``version_not_ready``) and nothing is kept,
+    so the next build checks again. Asks the provider, so never call it inside a
+    transaction.
+    """
+    if not recording_at_build_enabled():
+        return None
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+        version_id = uuid.UUID(str(metadata.get("agent_version_id") or ""))
+    except ValueError:
+        return None
+    definition = (
+        AgentDefinition.no_workspace_objects.select_related("organization")
+        .filter(
+            id=definition_id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            deleted=False,
+        )
+        .first()
+    )
+    if definition is None:
+        return None
+    version = AgentVersion.no_workspace_objects.filter(
+        id=version_id, agent_definition=definition, deleted=False
+    ).first()
+    if version is None:
+        return None
+    existing = _side_row(version.id)
+    if existing is not None:
+        return _recorded_or_none(existing)
+    if connected_agent(definition.id) or environment_owned(definition.id):
+        return None
+    recording = _recording(definition, version, user)
+    if recording is None:
+        return None
+    started = time.monotonic()
+    passed, report = _check_recording(definition, recording)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if not passed:
+        logger.info(
+            "harness_agent_version_not_recorded version=%s definition=%s"
+            " elapsed_ms=%d",
+            version.id,
+            definition.id,
+            elapsed_ms,
+        )
+        raise HostedHarnessError(
+            "version_not_ready",
+            "This version has not passed its check yet",
+            status_code=409,
+            details={"preflight_status": str(Status.FAILED), "report": report},
+        )
+    runtime = recording.runtime
+    now = timezone.now()
+    runtime.preflight_status = Status.PASSED
+    runtime.preflight_report = {**report, RECORDED_AT_BUILD: True}
+    runtime.preflighted_at = now
+    runtime.check_started_at = now
+    with transaction.atomic():
+        # The definition's lock, as a version made for it takes: a build racing this
+        # one waits here and then finds the row this one saved.
+        locked = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(id=definition.id, deleted=False)
+            .first()
+        )
+        if locked is None:
+            return None
+        if not AgentVersion.no_workspace_objects.filter(
+            id=version.id, deleted=False
+        ).exists():
+            return None
+        existing = _side_row(version.id)
+        if existing is not None:
+            return _recorded_or_none(existing)
+        if connected_agent(definition.id) or environment_owned(definition.id):
+            return None
+        try:
+            with transaction.atomic():
+                runtime.save()
+        except IntegrityError:
+            # Another build saved the version's row first.
+            existing = HarnessAgentVersionRuntime._base_manager.filter(
+                agent_version_id=version.id, deleted=False
+            ).first()
+            return _recorded_or_none(existing)
+    logger.info(
+        "harness_agent_version_recorded_at_build version=%s definition=%s kind=%s"
+        " elapsed_ms=%d",
+        version.id,
+        definition.id,
+        runtime.source_kind,
+        elapsed_ms,
+    )
+    return runtime
 
 
 def agent_definition_owner(job: HostedHarnessJob) -> str:

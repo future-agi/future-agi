@@ -2456,6 +2456,29 @@ class HostedHarnessProvider:
             connected_runtime = None
             version_bound = False
             agent_reused = False
+        if (
+            connected_runtime is None
+            and (payload.get("source") or {}).get("kind") == "provider"
+            and names_agent_version(payload["agent"], payload.get("metadata"))
+        ):
+            # A version made before versions were recorded is checked now and
+            # recorded, then built as a connected agent's; else it is refused below.
+            from simulate.services.harness_agent_versions import (
+                record_version_at_build,
+            )
+
+            try:
+                recorded = record_version_at_build(
+                    organization.id,
+                    getattr(workspace, "id", None),
+                    payload.get("metadata") or {},
+                    request.user,
+                )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
+            if recorded is not None:
+                payload["source"] = _connected_build_source(recorded, payload)
+                connected_runtime = recorded
         connected_build = connected_runtime is not None
         source = payload.get("source") or {}
         if (

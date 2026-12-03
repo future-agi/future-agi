@@ -309,9 +309,14 @@ def _pins_a_profile(runtime: HarnessAgentVersionRuntime) -> bool:
 def refreshed_agent(
     runtime: HarnessAgentVersionRuntime | None,
 ) -> HarnessAgentVersionRuntime | None:
+    from simulate.services.harness_agent_versions import recorded_at_build
+
+    # A row recorded by a build only is never synced: a build never syncs the agent,
+    # and a version made from that row would take the agent as connected.
     if (
         runtime is None
         or getattr(runtime, "source_kind", None) != SourceKind.PROVIDER
+        or recorded_at_build(runtime)
         or not _pins_a_profile(runtime)
     ):
         return runtime

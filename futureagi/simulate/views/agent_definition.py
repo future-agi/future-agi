@@ -63,6 +63,7 @@ from simulate.services.agent_overview import (
     version_list_context,
 )
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     document_prompt,
     store_provider_document,
@@ -146,23 +147,7 @@ def _text(value) -> str:
 
 
 def _connected_kind(validated) -> str | None:
-    provider = _text(validated.get("provider"))
-    if reads_at_connect(
-        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
-    ):
-        return provider
-    if validated.get("agent_type") != AgentDefinition.AgentTypeChoices.VOICE:
-        return None
-    if provider in ("livekit", "livekit_bridge"):
-        return "livekit"
-    if (
-        provider in ("phone", ProviderChoices.OTHERS)
-        and _text(validated.get("contact_number"))
-        and not _text(validated.get("assistant_id"))
-        and not _text(validated.get("websocket_url"))
-    ):
-        return "phone"
-    return None
+    return connect_kind(validated)
 
 
 def _provider_key(validated):
