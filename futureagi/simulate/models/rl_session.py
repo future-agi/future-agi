@@ -36,8 +36,29 @@ class RlSession(BaseModel):
         Workspace, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     # Its environment and suite versions never change, so the session serves exactly them.
+    # None for a ready environment trained on straight from the catalogue: no lock of the
+    # organization's own, the releases below and their own stable split instead.
     locked_version = models.ForeignKey(
-        "simulate.HarnessLockedVersion", on_delete=models.CASCADE, related_name="+"
+        "simulate.HarnessLockedVersion",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # The sealed releases it serves; set for every session opened since this field existed.
+    environment_release = models.ForeignKey(
+        "simulate.HarnessEnvironmentRelease",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    suite_release = models.ForeignKey(
+        "simulate.HarnessSuiteRelease",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
     )
     api_key = models.ForeignKey(
         OrgApiKey, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"

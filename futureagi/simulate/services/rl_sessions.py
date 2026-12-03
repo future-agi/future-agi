@@ -172,10 +172,32 @@ def served_releases(lock: HarnessLockedVersion) -> tuple[Any, Any]:
     )
 
 
+def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
+    """A ready (system) suite release's own train and test split, the same for every
+    organization: the lock's split rule, run once over its scenarios with the release's
+    digest as the seed, so it never changes while the release does not."""
+    from simulate.services.harness_versioning.locked_versions import Task, plan_splits
+
+    tasks = [
+        Task(
+            str(entry["key"]),
+            str(entry["key"]),
+            str(entry.get("use_case") or "").strip().casefold(),
+        )
+        for entry in (suite.manifest or {}).get("scenarios") or []
+        if isinstance(entry, dict) and entry.get("key")
+    ]
+    if not tasks:
+        return {}
+    plan = plan_splits(tasks, {}, suite.digest)
+    return {task.key: plan.splits[task.scenario_id] for task in tasks}
+
+
 @dataclass(frozen=True)
 class Playable:
-    lock: HarnessLockedVersion
-    # Scenario key to split: the lock's roster as it locked it.
+    # None for a ready environment trained on straight from the catalogue.
+    lock: HarnessLockedVersion | None
+    # Scenario key to split: the lock's roster as it locked it, or the release's own.
     roster: Mapping[str, str]
     environment_release: Any
     suite_release: Any
@@ -184,9 +206,25 @@ class Playable:
     def of(cls, lock: HarnessLockedVersion) -> Playable:
         return cls(lock, locked_version_splits(lock.id).splits, *served_releases(lock))
 
+    @classmethod
+    def of_release(cls, suite: HarnessSuiteRelease) -> Playable:
+        return cls(None, release_roster(suite), suite.environment, suite)
+
+    @classmethod
+    def of_session(cls, session: RlSession) -> Playable:
+        """What a session plays: its lock's, or the ready releases it opened on."""
+        if session.locked_version_id is not None:
+            return cls.of(session.locked_version)
+        return cls.of_release(session.suite_release)
+
     @property
     def name(self) -> str:
         return self.environment_release.name
+
+    @property
+    def label(self) -> str | None:
+        """The lock's label; a ready environment has no lock of the organization's own."""
+        return self.lock.label if self.lock is not None else None
 
     def train_tasks(self) -> list[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
@@ -232,20 +270,70 @@ def _named_releases(request):
     return _usable(HarnessEnvironmentRelease, request_organization(request))
 
 
-def list_environments(request) -> list[str]:
-    """The ORS names of every environment the caller may train on."""
-    return sorted(
-        set(
-            _named_releases(request)
-            .filter(
-                digest__in=_published_locks(request).values("environment_version__hash")
-            )
-            .values_list("name", flat=True)
+def ready_suites():
+    """The ready (system) suite releases any allowed organization may train on straight from
+    the catalogue, newest first: an environment release that stands alone (the sandbox stages
+    one), with a split of at least the lock's minimum test tasks and one train task."""
+    from simulate.services.harness_versioning.locked_versions import MIN_TEST_TASKS
+
+    suites = (
+        HarnessSuiteRelease.no_workspace_objects.filter(
+            organization__isnull=True,
+            deleted=False,
+            environment__organization__isnull=True,
+            environment__deleted=False,
+            environment__parent__isnull=True,
         )
+        .select_related("environment")
+        .order_by("-created_at")
+    )
+    for suite in suites:
+        splits = list(release_roster(suite).values())
+        if splits.count(TaskSplit.TEST) >= MIN_TEST_TASKS and TaskSplit.TRAIN in splits:
+            yield suite
+
+
+def _ready_suite(request, env_name: str):
+    """The newest ready suite release of the environment named ``env_name``, or None. A key
+    limited to one of the organization's environments reaches no ready one."""
+    if _bound_environment_id(request) is not None:
+        return None
+    return next(
+        (suite for suite in ready_suites() if suite.environment.name == env_name), None
     )
 
 
+def list_environments(request) -> list[str]:
+    """The ORS names of every environment the caller may train on: its own locked ones and
+    the ready ones from the catalogue."""
+    own = set(
+        _named_releases(request)
+        .filter(
+            digest__in=_published_locks(request).values("environment_version__hash")
+        )
+        .values_list("name", flat=True)
+    )
+    ready = (
+        set()
+        if _bound_environment_id(request) is not None
+        else {suite.environment.name for suite in ready_suites()}
+    )
+    return sorted(own | ready)
+
+
 def resolve_playable(request, env_name: str | None) -> Playable:
+    """The environment a trainer names: the organization's own locked one first, otherwise a
+    ready one from the catalogue, which needs no copy or lock of its own."""
+    try:
+        return _own_playable(request, env_name)
+    except HostedHarnessError:
+        suite = _ready_suite(request, env_name) if env_name else None
+        if suite is None:
+            raise
+        return Playable.of_release(suite)
+
+
+def _own_playable(request, env_name: str | None) -> Playable:
     lock = (
         _published_locks(request)
         .filter(
@@ -327,11 +415,21 @@ def open_session(request, playable: Playable) -> RlSession:
     require_admissions_open()
     require_rl_credits(request_organization(request).id)
     now = timezone.now()
+    key = getattr(request, "org_api_key", None)
+    if playable.lock is not None:
+        organization = playable.lock.environment.organization
+        workspace = playable.lock.environment.workspace
+    else:
+        # A ready environment belongs to no organization: the session is the caller's.
+        organization = request_organization(request)
+        workspace = getattr(key, "workspace", None)
     return RlSession.no_workspace_objects.create(
-        organization=playable.lock.environment.organization,
-        workspace=playable.lock.environment.workspace,
+        organization=organization,
+        workspace=workspace,
         locked_version=playable.lock,
-        api_key=getattr(request, "org_api_key", None),
+        environment_release=playable.environment_release,
+        suite_release=playable.suite_release,
+        api_key=key,
         sandbox_token=secrets.token_urlsafe(32),
         last_seen_at=now,
         expires_at=now + timedelta(seconds=IDLE_SECONDS),
@@ -344,7 +442,7 @@ def open_session(request, playable: Playable) -> RlSession:
                 "name": playable.suite_release.name,
                 "digest": playable.suite_release.digest,
             },
-            "lock": playable.lock.label,
+            "lock": playable.label,
             "reward_version": REWARD_VERSION,
         },
     )
@@ -364,6 +462,8 @@ def session_of(request, session_id: str | None) -> RlSession:
                 "locked_version__environment",
                 "locked_version__environment_version",
                 "locked_version__suite_version",
+                "environment_release",
+                "suite_release__environment",
             ).filter(id=key, organization=request_organization(request)),
             request,
         ).first()
@@ -372,13 +472,20 @@ def session_of(request, session_id: str | None) -> RlSession:
     )
     bound = _bound_environment_id(request)
     if session is None or (
-        bound is not None and session.locked_version.environment_id != bound
+        bound is not None
+        and (
+            session.locked_version is None
+            or session.locked_version.environment_id != bound
+        )
     ):
         raise _refuse("session_not_found", f"unknown session {session_id}", 404)
     return session
 
 
 def _lock_is_active(session: RlSession) -> bool:
+    # A ready environment's session has no lock to lose: its releases never change.
+    if session.locked_version_id is None:
+        return True
     return HarnessLockedVersion.no_workspace_objects.filter(
         id=session.locked_version_id, unlocked_at__isnull=True
     ).exists()
@@ -471,6 +578,7 @@ def ensure_booting(session: RlSession) -> bool:
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
         _require_sandbox_capacity(session)
+        # One org-level check for both kinds of session: RL bills as chat calls.
         require_rl_credits(session.organization_id)
     claimed = RlSession.no_workspace_objects.filter(
         id=session.id, state=RlSession.State.OPEN
@@ -623,11 +731,12 @@ def sweep_sessions() -> dict[str, int]:
 # --- booting a sandbox for a session -----------------------------------------------------
 
 
-def _release_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
-    """The lock's two sealed releases, each with the directory it lands in under BUNDLE_ROOT."""
+def _release_archives(playable: Playable) -> list[tuple[str, bytes]]:
+    """The two sealed releases a session plays, each with the directory it lands in under
+    BUNDLE_ROOT."""
     from simulate.services.harness_releases import _download
 
-    environment, suite = served_releases(lock)
+    environment, suite = playable.environment_release, playable.suite_release
     if environment.parent_id is not None or suite.environment_id != environment.id:
         # The sandbox loads one environment release and a suite proved against it.
         raise _refuse(
@@ -716,17 +825,22 @@ def _boot(session_id) -> None:
         "locked_version__environment",
         "locked_version__environment_version",
         "locked_version__suite_version",
+        "environment_release",
+        "suite_release__environment",
     ).get(id=session_id)
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
-    lock = session.locked_version
-    name = served_releases(lock)[0].name
-    releases = _release_archives(lock)
+    playable = Playable.of_session(session)
+    name = playable.name
+    releases = _release_archives(playable)
     token = session.bearer()
     provider = hosted_sandbox.get_sandbox_provider()
     simulator_env = _platform_simulator_material()
+    # A ready environment has no job of the organization's: no customer egress of its own.
     allowed_domains = _resolved_egress_domains(
-        lock.environment.payload, {}, simulator_env
+        playable.lock.environment.payload if playable.lock is not None else {},
+        {},
+        simulator_env,
     )
     _validate_resolved_egress_domains(
         allowed_domains, max_domains=provider.max_egress_domains
@@ -820,7 +934,7 @@ def _boot(session_id) -> None:
         json={
             "environment": name,
             "bundle_root": BUNDLE_ROOT,
-            "roster": dict(Playable.of(lock).roster),
+            "roster": dict(playable.roster),
         },
         headers=headers,
         timeout=(10.0, 120.0),
@@ -1233,7 +1347,8 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
     body["environment"] = {
         "env_name": playable.name,
         "train_tasks": len(playable.train_tasks()),
-        "lock": playable.lock.label,
+        "lock": playable.label,
+        "ready": playable.lock is None,
         "release": {
             "environment": {
                 "name": playable.environment_release.name,

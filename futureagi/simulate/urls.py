@@ -40,6 +40,7 @@ from simulate.views.rl_front_door import (
     EpisodeRelayView,
     ListEnvironmentsView,
     PingView,
+    ReadyRlAccessView,
     RlAccessView,
     RunEpisodesView,
     RunsView,
@@ -326,6 +327,11 @@ urlpatterns = [
         "api/rl-access/<uuid:environment_id>/",
         RlAccessView.as_view(),
         name="rl-access",
+    ),
+    path(
+        "api/rl-access/ready/<uuid:suite_release_id>/",
+        ReadyRlAccessView.as_view(),
+        name="rl-access-ready",
     ),
     re_path(_RL + r"sessions/?$", SessionsView.as_view(), name="rl-sessions"),
     re_path(

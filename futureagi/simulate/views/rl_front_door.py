@@ -48,7 +48,7 @@ def _named(request, env_name: str | None) -> str | None:
 def _session_environment(request, session: RlSession, env_name: str | None) -> None:
     """A path or X-Deployment naming another environment than the session's is a 404."""
     named = _named(request, env_name)
-    if named and named != rl_sessions.served_releases(session.locked_version)[0].name:
+    if named and named != rl_sessions.Playable.of_session(session).name:
         raise HostedHarnessError(
             "environment_not_found", f"No environment named {named!r}.", status_code=404
         )
@@ -59,7 +59,7 @@ def _playable(request, env_name: str | None) -> rl_sessions.Playable:
     if _sid(request):
         session = rl_sessions.live_session(request, _sid(request))
         _session_environment(request, session, env_name)
-        return rl_sessions.Playable.of(session.locked_version)
+        return rl_sessions.Playable.of_session(session)
     return rl_sessions.resolve_playable(request, _named(request, env_name))
 
 
@@ -158,7 +158,7 @@ class PingView(_OrsView):
 class CreateView(_OrsView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
-        playable = rl_sessions.Playable.of(session.locked_version)
+        playable = rl_sessions.Playable.of_session(session)
         vetted = rl_sessions.check_create(_body(request), playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
@@ -205,7 +205,7 @@ class EpisodeRelayView(_OrsView):
             )
         if session.state != RlSession.State.READY:
             return rl_sessions.starting_response()
-        name = rl_sessions.served_releases(session.locked_version)[0].name
+        name = rl_sessions.Playable.of_session(session).name
         # Only the tools listing takes a query, and only its format; nothing else reaches the sandbox.
         fmt = request.GET.get("format") if route in ("tools", "task_tools") else None
         return rl_sessions.relay(
@@ -307,3 +307,67 @@ class RlAccessView(APIView):
         if body is None:
             return Response({"error": "environment_not_found"}, status=404)
         return Response(body)
+
+
+class ReadyRlAccessView(APIView):
+    """The RL access tab of a ready environment in the catalogue: trainable straight away,
+    without a copy or a lock of the organization's own. Its release's own split, the name a
+    trainer uses, and this organization's sessions on it."""
+
+    swagger_schema = None
+
+    def handle_exception(self, exc):
+        if isinstance(exc, HostedHarnessError):
+            return Response(exc.as_dict(), status=exc.status_code)
+        return super().handle_exception(exc)
+
+    def get(self, request, suite_release_id):
+        from simulate.services.harness_provider import request_organization, scope_jobs
+
+        rl_sessions.require_rl_enabled(request)
+        suite = next(
+            (
+                suite
+                for suite in rl_sessions.ready_suites()
+                if suite.id == suite_release_id
+            ),
+            None,
+        )
+        if suite is None:
+            return Response({"error": "environment_not_found"}, status=404)
+        playable = rl_sessions.Playable.of_release(suite)
+        splits = list(playable.roster.values())
+        sessions = scope_jobs(
+            RlSession.no_workspace_objects.filter(
+                organization=request_organization(request),
+                suite_release=suite,
+                locked_version__isnull=True,
+            ),
+            request,
+        ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+        rows = []
+        for session in sessions.order_by("-created_at")[:50]:
+            row = rl_sessions.session_view(session)
+            row.pop("moves")
+            rows.append(
+                {"kind": "whole_agent", "run_id": None, "episode_id": None, **row}
+            )
+        return Response(
+            {
+                "suite_release_id": str(suite.id),
+                "ready": True,
+                "release": {
+                    "environment": {
+                        "name": suite.environment.name,
+                        "digest": suite.environment.digest,
+                    },
+                    "suite": {"name": suite.name, "digest": suite.digest},
+                },
+                "train_tasks": splits.count("train"),
+                "test_tasks": splits.count("test"),
+                "env_name": playable.name,
+                "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+                "reward_version": rl_sessions.REWARD_VERSION,
+                "sessions": rows,
+            }
+        )
