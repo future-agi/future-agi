@@ -1577,15 +1577,12 @@ def pair_archive(
     from simulate.services.harness_versioning import assembly
     from simulate.services.hosted_harness_gateway import authoring_content_digest
 
-    kept = (metadata.get("default_pairs") or {}).get(
+    found = (metadata.get("default_pairs") or {}).get(
         _pair_name(environment_version, suite_version)
     )
+    kept: dict[str, Any] = found if isinstance(found, dict) else {}
     # Only an archive under this job's own prefix is kept for it.
-    kept_key = (
-        archives.own_key(job, kept.get("key"), archives.AUTHORING_KEY_ROOTS)
-        if isinstance(kept, dict)
-        else ""
-    )
+    kept_key = archives.own_key(job, kept.get("key"), archives.AUTHORING_KEY_ROOTS)
     pair = None
     if (
         kept_key
