@@ -3499,9 +3499,7 @@ def lineage_version_ids(
     return allowed
 
 
-def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
-    """The values names-only refs of a job no version answers for are read from: its
-    own pin's, else its environment's default's. ``None`` without a credential set."""
+def environment_version_id(job: HostedHarnessJob) -> Any:
     version_id = job.agent_version_id
     if version_id is None and job.environment_id is not None:
         version_id = (
@@ -3511,9 +3509,196 @@ def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | Non
             .values_list("agent_version_id", flat=True)
             .first()
         )
+    return version_id
+
+
+def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
+    """The values names-only refs of a job no version answers for are read from: its
+    own pin's, else its environment's default's. ``None`` without a credential set."""
+    version_id = environment_version_id(job)
     if version_id is None:
         return None
     return _version_values(job.organization_id, version_id)
+
+
+def _destination(agent: Mapping[str, Any] | None) -> tuple[str, str]:
+    agent = agent or {}
+    config = agent.get("config") or {}
+    target = (
+        config.get("assistant_id")
+        or config.get("agent_id")
+        or config.get("agent_name")
+        or ""
+    )
+    return str(agent.get("connector") or ""), str(target).strip()
+
+
+def _row_destination(row: ProviderCredentials | None) -> tuple[str, str]:
+    if row is None:
+        return "", ""
+    return "", str(row.assistant_id or row.agent_name or "").strip()
+
+
+def _same_destination(run: tuple[str, str], held: tuple[str, str]) -> bool:
+    return held[1] == run[1] and (not held[0] or held[0] == run[0])
+
+
+def _vault_refs(refs: Any) -> dict[str, Mapping[str, Any]]:
+    return {
+        str(alias): reference
+        for alias, reference in (refs or {}).items()
+        if isinstance(reference, Mapping) and not is_names_only_ref(reference)
+    }
+
+
+def _stored_values(
+    job: HostedHarnessJob, refs: Mapping[str, Mapping[str, Any]]
+) -> dict[str, str]:
+    from simulate.services.hosted_harness_gateway import resolve_secret_reference
+
+    secret_values: dict[str, str] = {}
+    for alias, reference in refs.items():
+        try:
+            secret_values[alias] = resolve_secret_reference(
+                job.organization, alias, reference, workspace=job.workspace
+            )
+        except HostedHarnessError:
+            continue
+    return secret_values
+
+
+def _environment_agent(job: HostedHarnessJob) -> Mapping[str, Any]:
+    stored = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=job.environment_id or job.id, organization_id=job.organization_id
+        )
+        .values_list("payload", flat=True)
+        .first()
+    )
+    return (stored or {}).get("agent") or {}
+
+
+def _borrow_sources(job: HostedHarnessJob, version: AgentVersion) -> Iterable[Any]:
+    versions = list(
+        AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=version.agent_definition_id,
+            organization_id=job.organization_id,
+        )
+        .exclude(id=version.id)
+        .order_by("-version_number")
+        .values_list("id", flat=True)
+    )
+    ordered = [version.id, *versions]
+    runtimes = {
+        runtime.agent_version_id: runtime
+        for runtime in HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id__in=ordered, organization_id=job.organization_id
+        ).exclude(preflight_status=Status.DISCARDED)
+    }
+    rows = {
+        row.agent_version_id: row
+        for row in ProviderCredentials.objects.filter(agent_version_id__in=ordered)
+    }
+    for version_id in ordered:
+        runtime = runtimes.get(version_id)
+        row = rows.get(version_id)
+        anchor = version_id == version.id
+        if runtime is None and row is None and not anchor:
+            continue
+        legacy = runtime is None or not runtime.credential_blob
+        agent = runtime.agent_payload if runtime else None
+        refs = _vault_refs((agent or {}).get("legacy_secret_refs")) if legacy else {}
+        if anchor and legacy:
+            agent = _environment_agent(job)
+            refs.update(_vault_refs(agent.get("secret_refs")))
+        try:
+            secret_values = {
+                **(
+                    _flat_values(credential_set(runtime), {})
+                    if not legacy
+                    else _stored_values(job, refs)
+                ),
+                **_row_values(row),
+            }
+        except (HostedHarnessError, ValueError):
+            logger.warning(
+                "harness_credentials_unreadable version=%s source=%s",
+                version.id,
+                version_id,
+            )
+            continue
+        destination = (
+            _destination(agent) if agent is not None else _row_destination(row)
+        )
+        yield str(version_id), destination, secret_values
+    definition_row = ProviderCredentials.objects.filter(
+        agent_definition_id=version.agent_definition_id, agent_version__isnull=True
+    ).first()
+    if definition_row is not None:
+        try:
+            secret_values = _row_values(definition_row)
+        except ValueError:
+            logger.warning(
+                "harness_credentials_unreadable version=%s source=definition:%s",
+                version.id,
+                version.agent_definition_id,
+            )
+            return
+        yield (
+            f"definition:{version.agent_definition_id}",
+            _row_destination(definition_row),
+            secret_values,
+        )
+
+
+def borrowed_credential_values(
+    job: HostedHarnessJob,
+    version_id: Any,
+    names: Iterable[str],
+) -> dict[str, str]:
+    """Values for names-only refs of ``version_id``, a version with no credential set:
+    from its own legacy refs, then the nearest version of the same agent, newest first,
+    then the agent's own stored credential. A provider's keys come together from one
+    source with the run's destination."""
+    wanted = {str(name) for name in names}
+    version = (
+        AgentVersion.no_workspace_objects.filter(
+            id=version_id, organization_id=job.organization_id
+        )
+        .only("id", "agent_definition_id")
+        .first()
+    )
+    if version is None or not wanted:
+        return {}
+    run = _destination((job.payload or {}).get("agent"))
+    families = {
+        provider: wanted & set(aliases)
+        for provider, aliases in _PROVIDER_ALIASES.items()
+        if wanted & set(aliases)
+    }
+    loose = wanted - set(hashing.PROVIDER_CREDENTIAL_ALIASES)
+    borrowed_secrets: dict[str, str] = {}
+    for source, destination, secret_values in _borrow_sources(job, version):
+        taken = []
+        for provider, needed in list(families.items()):
+            if needed <= secret_values.keys() and _same_destination(run, destination):
+                taken.extend(needed)
+                del families[provider]
+        taken.extend(
+            name for name in loose - borrowed_secrets.keys() if name in secret_values
+        )
+        for name in taken:
+            borrowed_secrets[name] = secret_values[name]
+        if taken:
+            logger.info(
+                "harness_credentials_borrowed version=%s source=%s names=%s",
+                version.id,
+                source,
+                ",".join(sorted(taken)),
+            )
+        if not families and loose <= borrowed_secrets.keys():
+            break
+    return borrowed_secrets
 
 
 def submitted_credentials(

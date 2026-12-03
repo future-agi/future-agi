@@ -1708,7 +1708,9 @@ def resolve_secret_reference(
 class PlatformSecretResolver:
     def resolve(self, job: HostedHarnessJob) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
+            borrowed_credential_values,
             environment_credential_values,
+            environment_version_id,
             pinned_credential_values,
         )
         from simulate.services.harness_credentials import is_names_only_ref
@@ -1719,12 +1721,21 @@ class PlatformSecretResolver:
         pinned_secrets = pinned_credential_values(job)
         secret_refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
         environment_secrets = None
-        if pinned_secrets is None and any(
-            is_names_only_ref(reference) for reference in secret_refs.values()
-        ):
+        borrowed_secrets: dict[str, str] = {}
+        names_only = {
+            alias
+            for alias, reference in secret_refs.items()
+            if is_names_only_ref(reference)
+        }
+        if pinned_secrets is None and names_only:
             # Names-only refs no pin answers (an unpinned run, or versioning off):
             # the environment's default version holds their values.
-            environment_secrets = environment_credential_values(job) or {}
+            environment_secrets = environment_credential_values(job)
+            if environment_secrets is None:
+                borrowed_secrets = borrowed_credential_values(
+                    job, environment_version_id(job), names_only
+                )
+                environment_secrets = {}
         resolved_secrets: dict[str, str] = {}
         for alias, reference in secret_refs.items():
             if pinned_secrets is not None:
@@ -1740,6 +1751,9 @@ class PlatformSecretResolver:
                     )
             elif environment_secrets is not None and is_names_only_ref(reference):
                 _check_secret_reference(alias, reference)
+                if alias in borrowed_secrets:
+                    resolved_secrets[alias] = borrowed_secrets[alias]
+                    continue
                 if alias not in environment_secrets:
                     raise HostedHarnessError(
                         "credential_unavailable",
