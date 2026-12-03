@@ -140,6 +140,7 @@ function call(id: string, key: string, passed: boolean): Json {
     source_scenario_key: key,
     trial_index: 1,
     outcome: passed ? 'passed' : 'failed',
+    required_evals_failed: [],
     execution_status: 'completed',
     modality: 'text',
     provider: 'harness',
