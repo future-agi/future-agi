@@ -13,6 +13,7 @@ from simulate.serializers.websocket_fields import (
     WebsocketUrlField,
 )
 from tfc.permissions.utils import cached_is_read_only_user
+from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 
 MASKED_CREDENTIAL_VALUE = "********"
 
@@ -186,6 +187,24 @@ class ObserveProjectRefSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class ObserveProjectDetailRefSerializer(ObserveProjectRefSerializer):
+    has_traces = serializers.BooleanField(read_only=True, allow_null=True)
+
+
+class ProductionProjectLinkedAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
+class ProductionProjectConflictResponseSerializer(
+    ApiErrorWithDetailsResponseSerializer
+):
+    linked_agent = ProductionProjectLinkedAgentSerializer(
+        required=False, allow_null=True, read_only=True
+    )
+    active_poller = serializers.BooleanField(required=False, read_only=True)
+
+
 class AgentFoundCheckSerializer(serializers.Serializer):
     """Whether what the first reading found still waits to be confirmed, and when
     it was."""
@@ -322,7 +341,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     environment_count = serializers.IntegerField(read_only=True)
     tested_by_environment = serializers.BooleanField(read_only=True)
     observability_enabled = serializers.BooleanField(read_only=True)
-    observe_project = ObserveProjectRefSerializer(read_only=True, allow_null=True)
+    observe_project = ObserveProjectDetailRefSerializer(read_only=True, allow_null=True)
     connected = serializers.BooleanField(read_only=True)
     managed_by = RunEnvironmentRefSerializer(read_only=True, allow_null=True)
     managed_by_environment = serializers.BooleanField(read_only=True)
