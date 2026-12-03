@@ -4121,6 +4121,21 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
+                    if not on_draft and _same_field_value(
+                        target, field, change.get("value")
+                    ):
+                        # Nothing to save: the archive, and the Runs keyed to it, stay.
+                        # Drafts never rewrite the archive; _amend_draft answers there.
+                        receipts.append(
+                            {
+                                "scenario": name,
+                                "outcome": "applied",
+                                "why": f"{field} unchanged: it already has that value",
+                                "code": "applied",
+                                "field": field,
+                            }
+                        )
+                        continue
                     target[field] = change.get("value")
                     touched = True
                     changed.add(name)
@@ -5227,6 +5242,14 @@ def _store_edited_sources(
     HostedHarnessScenario.no_workspace_objects.filter(job=job, scenario_key=key).update(
         sources=[dict(one) for one in sources if one.get("kind") != "file"] + results
     )
+
+
+def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
+    """Whether a scenario already holds this value for the field, compared as JSON."""
+    if field not in document:
+        return False
+    held = json.dumps(document[field], sort_keys=True, default=str)
+    return held == json.dumps(value, sort_keys=True, default=str)
 
 
 def uncovered_levels(job: HostedHarnessJob) -> UncoveredLevels:
