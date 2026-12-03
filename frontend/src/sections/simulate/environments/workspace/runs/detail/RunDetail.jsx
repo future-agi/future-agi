@@ -769,6 +769,7 @@ export default function RunDetail({
           {tab === "evaluate" && backed && (
             <EvaluateTab
               executionId={executionId}
+              environmentId={env?.id}
               runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
               disabledReason={
                 !access.canRun

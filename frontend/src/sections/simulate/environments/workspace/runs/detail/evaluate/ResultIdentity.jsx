@@ -9,6 +9,7 @@ import {
   resultIdOf,
   whenOf,
 } from "./askModel";
+import { evaluationOfAsk, mappingSummaryOf } from "./evalModel";
 
 /*
   What a saved result says about itself: its id, the evaluator, the parts it
@@ -43,6 +44,10 @@ export default function ResultIdentity({ ask, runLabel }) {
     [ask.results],
   );
   const price = creditsLabel(ask.credits_estimate);
+  // An evaluation's result names the evaluation and what each of its inputs
+  // read; a typed question's names Instant eval and the parts it read.
+  const evaluation = evaluationOfAsk(ask);
+  const inputReads = mappingSummaryOf(evaluation?.mapping);
   return (
     <Box sx={{ mt: 2, maxWidth: 640 }}>
       <Row label="Result">
@@ -50,8 +55,10 @@ export default function ResultIdentity({ ask, runLabel }) {
           <Box component="span">{resultIdOf(ask.id)}</Box>
         </Tooltip>
       </Row>
-      <Row label="Evaluator">Instant eval</Row>
-      <Row label="Reads">{readsLabelOfKinds(ask.questions?.[0]?.kinds)}</Row>
+      <Row label="Evaluator">{evaluation?.name || "Instant eval"}</Row>
+      <Row label="Reads">
+        {inputReads || readsLabelOfKinds(ask.questions?.[0]?.kinds)}
+      </Row>
       <Row label="Evidence">
         <Typography sx={{ typography: "s1" }}>
           {runLabel} · {askScopeLabelOf(ask)} · {ask.requested} trials

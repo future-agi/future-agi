@@ -25,19 +25,23 @@ import {
 
 import { askTitleOf, whenOf } from "./askModel";
 import AskTrialsComposer from "./AskTrialsComposer";
+import { evaluationOfAsk } from "./evalModel";
 import TrialAnswersView from "./TrialAnswersView";
+import UseEvaluationComposer from "./UseEvaluationComposer";
 import useRunCallIndex from "./useRunCallIndex";
 
 /*
   The run's Evaluate tab: saved results on the left, newest first; on the
   right, ask a question about the run's saved trials, or read a result. The
   agent isn't run again, and a result never rewrites the run's own task
-  checks. "Use an evaluation" comes in a later change.
+  checks. Use an evaluation scores the trials with one of the environment's
+  evaluations: its result sits in the same rail and opens the same view.
 */
 const MODES = { ASK: "ask", EVALUATION: "evaluation" };
 
 export default function EvaluateTab({
   executionId,
+  environmentId,
   runLabel,
   disabledReason = null,
   onOpenCall,
@@ -59,6 +63,7 @@ export default function EvaluateTab({
   const [picked, setPicked] = useState(null);
   const [composing, setComposing] = useState(null);
   const [seed, setSeed] = useState(null);
+  const [mode, setMode] = useState(MODES.ASK);
   const [stopping, setStopping] = useState(false);
   const isComposing = composing ?? !asks.length;
   const openId = isComposing ? null : picked ?? asks[0]?.id ?? null;
@@ -69,8 +74,11 @@ export default function EvaluateTab({
     setPicked(id);
     setComposing(false);
   };
-  const compose = (from = null) => {
+  // A new composer opens on the mode asked for; asking again from a result
+  // opens the mode that made it.
+  const compose = (from = null, next = MODES.ASK) => {
     setSeed(from);
+    setMode(next);
     setComposing(true);
   };
   const launched = (id) => {
@@ -211,19 +219,28 @@ export default function EvaluateTab({
       <Box sx={{ minWidth: 0 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5 }}>
           <SegmentedTabs
-            value={MODES.ASK}
-            onChange={(_, value) => value === MODES.ASK && compose()}
+            value={mode}
+            onChange={(_, value) => value !== mode && compose(null, value)}
           >
             <Tab value={MODES.ASK} label="Ask a question" />
-            <Tab value={MODES.EVALUATION} label="Use an evaluation" disabled />
+            <Tab value={MODES.EVALUATION} label="Use an evaluation" />
           </SegmentedTabs>
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            Use an evaluation: coming next
-          </Typography>
         </Stack>
 
         {isComposing ? (
-          isLoading ? null : (
+          isLoading ? null : mode === MODES.EVALUATION ? (
+            <UseEvaluationComposer
+              key={`evaluation-${seed?.id || "new"}`}
+              executionId={executionId}
+              environmentId={environmentId}
+              runLabel={runLabel}
+              calls={calls}
+              initial={seed}
+              disabledReason={disabledReason}
+              onCancel={asks.length ? () => setComposing(false) : undefined}
+              onLaunched={launched}
+            />
+          ) : (
             <AskTrialsComposer
               key={`ask-${seed?.id || "new"}`}
               executionId={executionId}
@@ -250,7 +267,12 @@ export default function EvaluateTab({
             canStop={!disabledReason}
             stopping={stopping}
             onStop={stop}
-            onAskAgain={() => compose(open)}
+            onAskAgain={() =>
+              compose(
+                open,
+                evaluationOfAsk(open) ? MODES.EVALUATION : MODES.ASK,
+              )
+            }
             onOpenCall={onOpenCall}
           />
         )}
@@ -260,6 +282,8 @@ export default function EvaluateTab({
 }
 EvaluateTab.propTypes = {
   executionId: PropTypes.string,
+  // The environment whose evaluations Use an evaluation offers.
+  environmentId: PropTypes.string,
   runLabel: PropTypes.string.isRequired,
   // Why the person can't ask or stop here (a viewer, a run still going).
   disabledReason: PropTypes.string,

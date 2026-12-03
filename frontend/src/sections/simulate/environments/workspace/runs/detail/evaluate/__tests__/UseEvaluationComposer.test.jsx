@@ -1,0 +1,259 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+
+const checkAsk = vi.fn();
+const launchAsk = vi.fn();
+vi.mock("src/api/simulate-environments/runAsks", async (orig) => ({
+  ...(await orig()),
+  checkAsk: (...args) => checkAsk(...args),
+  launchAsk: (...args) => launchAsk(...args),
+}));
+
+const offered = vi.fn();
+vi.mock("src/api/simulate-environments/runEvaluations", () => ({
+  useOfferedEvaluations: (...args) => offered(...args),
+}));
+
+const { default: UseEvaluationComposer } = await import(
+  "../UseEvaluationComposer"
+);
+
+const CALLS = {
+  count: 3,
+  complete: true,
+  failedIds: ["c1"],
+  passedIds: ["c2", "c3"],
+};
+const TASK = {
+  id: "cfg-1",
+  name: "Task success v2",
+  description: "Did the agent complete the task?",
+  runnable: true,
+  inputs: [
+    { key: "output", source: "transcript", label: "Output" },
+    {
+      key: "expected",
+      source: "scenario_columns.situation.value",
+      label: "Expected",
+    },
+  ],
+};
+const AUDIO = {
+  name: "Audio quality",
+  inputs: [{ key: "audio", source: "voice_recording", label: "Audio" }],
+};
+const CHECK = {
+  requested: 3,
+  answers: 2,
+  credits_estimate: 0.33,
+  priced_by_use: [],
+  refusal: null,
+  questions: [
+    {
+      name: "Task success v2",
+      kinds: ["transcript", "scenario"],
+      ready: 2,
+      unmeasured: 1,
+      not_applicable: 0,
+      by_kind: {
+        scenario: {
+          present: 2,
+          not_applicable: 0,
+          not_captured: { no_record: 1 },
+        },
+      },
+    },
+  ],
+};
+
+const renderComposer = (props = {}) => {
+  const onLaunched = vi.fn();
+  const onCancel = vi.fn();
+  const utils = render(
+    <UseEvaluationComposer
+      executionId="ex1"
+      environmentId="env1"
+      runLabel="Run 2"
+      calls={CALLS}
+      onLaunched={onLaunched}
+      onCancel={onCancel}
+      {...props}
+    />,
+  );
+  return { ...utils, onLaunched, onCancel };
+};
+
+// Checks wait out a 500 ms debounce: give each wait room past it.
+const SLOW = { timeout: 3000 };
+const evaluateButton = () => screen.getByRole("button", { name: /^Evaluate/ });
+
+beforeEach(() => {
+  checkAsk.mockReset();
+  launchAsk.mockReset();
+  offered.mockReset();
+  checkAsk.mockResolvedValue(CHECK);
+  launchAsk.mockResolvedValue({ id: "ask-new", status: "running" });
+  offered.mockReturnValue({
+    applied: [TASK],
+    available: [AUDIO],
+    isLoading: false,
+    error: null,
+  });
+});
+
+describe("UseEvaluationComposer", () => {
+  it("lists applied and platform evaluations and reads the first one's inputs", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    expect(screen.getByText(/aren't run again/)).toBeInTheDocument();
+    expect(screen.getByText(/never rewritten/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Did the agent complete the task?"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Output reads" }),
+    ).toHaveTextContent("Conversation");
+    expect(
+      screen.getByRole("combobox", { name: "Expected reads" }),
+    ).toHaveTextContent("Caller's goal");
+
+    await user.click(screen.getByRole("combobox", { name: "Evaluation" }));
+    const list = within(screen.getByRole("listbox"));
+    expect(list.getByText("Applied to this environment")).toBeInTheDocument();
+    expect(list.getByText("Platform evaluations")).toBeInTheDocument();
+    expect(list.getByText("Audio quality")).toBeInTheDocument();
+  });
+
+  it("checks with the evaluation and its mapping, then launches that check", async () => {
+    const user = userEvent.setup();
+    const { onLaunched } = renderComposer();
+
+    await waitFor(
+      () => expect(evaluateButton()).toHaveTextContent("Evaluate 2 trials"),
+      SLOW,
+    );
+    expect(checkAsk).toHaveBeenCalledWith("ex1", {
+      selection: { kind: "runs" },
+      questions: [
+        {
+          configured_eval: { name: "Task success v2", eval_config_id: "cfg-1" },
+          mapping: { output: "transcript", expected: "scenario" },
+        },
+      ],
+    });
+    // "1 trial can't be read", counted as skipped, with the way to see why.
+    expect(screen.getByText(/1 trial can't be read/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Show missing inputs" }),
+    ).toBeInTheDocument();
+
+    expect(evaluateButton()).toBeEnabled();
+    await user.click(evaluateButton());
+    await waitFor(() => expect(onLaunched).toHaveBeenCalledWith("ask-new"));
+    const [, body, check] = launchAsk.mock.calls[0];
+    expect(body.questions[0].configured_eval.name).toBe("Task success v2");
+    expect(check.launchKey).toBeTruthy();
+  });
+
+  it("keeps Evaluate disabled, and checks nothing, until every field is mapped", async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      // Audio has no default part to read: the person has to choose one.
+      initial: { questions: [{ configured_eval: { name: "Audio quality" } }] },
+    });
+
+    expect(
+      screen.getByRole("combobox", { name: "Audio reads" }),
+    ).toHaveTextContent("Choose what it reads");
+    expect(screen.getByTestId("eval-unmapped")).toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(checkAsk).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: "Audio reads" }));
+    await user.click(screen.getByRole("option", { name: "Conversation" }));
+    await waitFor(() => expect(checkAsk).toHaveBeenCalled(), SLOW);
+    expect(checkAsk.mock.calls[0][1].questions[0].mapping).toEqual({
+      audio: "transcript",
+    });
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(screen.queryByTestId("eval-unmapped")).not.toBeInTheDocument();
+  });
+
+  it("checks again when a field's read changes", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(1), SLOW);
+
+    await user.click(screen.getByRole("combobox", { name: "Output reads" }));
+    expect(
+      screen.queryByRole("option", { name: "Conversation and tool calls" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Tool calls" }));
+    await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
+    const asked = checkAsk.mock.calls[1][1].questions[0];
+    expect(asked.mapping).toEqual({ output: "tool_calls", expected: "scenario" });
+    expect(asked.kinds).toBeUndefined();
+  });
+
+  it("shows the check's refusal and keeps Evaluate disabled", async () => {
+    checkAsk.mockResolvedValue({
+      ...CHECK,
+      refusal: {
+        code: "eval_not_offered",
+        message: "This eval can't be asked over saved calls yet.",
+      },
+    });
+    renderComposer();
+    expect(
+      await screen.findByTestId("eval-refusal", {}, SLOW),
+    ).toHaveTextContent("can't be asked over saved calls");
+    expect(evaluateButton()).toBeDisabled();
+  });
+
+  it("calls Cancel without checking or launching anything more", async () => {
+    const user = userEvent.setup();
+    const { onCancel, onLaunched } = renderComposer();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(launchAsk).not.toHaveBeenCalled();
+    expect(onLaunched).not.toHaveBeenCalled();
+  });
+
+  it("says so when the environment has no evaluations, and when they can't be read", () => {
+    offered.mockReturnValue({
+      applied: [],
+      available: [],
+      isLoading: false,
+      error: null,
+    });
+    const { unmount } = renderComposer();
+    expect(screen.getByTestId("eval-none")).toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+    unmount();
+
+    offered.mockReturnValue({
+      applied: undefined,
+      available: undefined,
+      isLoading: false,
+      error: new Error("Couldn't read it"),
+    });
+    renderComposer();
+    expect(screen.getByTestId("eval-offer-error")).toHaveTextContent(
+      "Couldn't read it",
+    );
+  });
+
+  it("explains why it can't run when the person may not", () => {
+    renderComposer({ disabledReason: "Wait for this run to finish." });
+    expect(
+      screen.getByText("Wait for this run to finish."),
+    ).toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+    expect(checkAsk).not.toHaveBeenCalled();
+  });
+});
