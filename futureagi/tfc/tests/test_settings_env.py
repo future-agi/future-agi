@@ -4,6 +4,7 @@ Each case loads the settings module in a fresh interpreter with the variable
 set, since the value is fixed once the module has been imported.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -250,3 +251,55 @@ def test_an_unreadable_saml_switch_refuses_to_load(value):
     loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
     assert loaded.returncode != 0
     assert "SAML_LOGIN_ENABLED" in loaded.stderr
+
+
+# SKILLS_LOAD_VIA_DENYLIST is the B7 kill switch for skill loads: "*" or a
+# workspace UUID mapped to fi.skill.load.via values every reader drops. Blank
+# denies nothing. Anything unreadable refuses to start, so a typo cannot
+# silently leave a bad emitter's loads in every verdict.
+
+_WORKSPACE = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+
+
+@pytest.mark.parametrize("value", ["", " ", "{}"])
+def test_unset_load_via_denylist_is_empty(value):
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"], SKILLS_LOAD_VIA_DENYLIST=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "{}"
+
+
+def test_load_via_denylist_normalises_workspace_ids_and_values():
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"],
+        SKILLS_LOAD_VIA_DENYLIST=json.dumps(
+            {_WORKSPACE: ["lock", "host.codex", "lock"], "*": ["explicit"]}
+        ),
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == (
+        "{'*': ('explicit',), "
+        "'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa': ('host.codex', 'lock')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "[]",
+        '{"*": "host.codex"}',
+        '{"*": ["host.cursor"]}',
+        '{"*": [1]}',
+        '{"team": ["lock"]}',
+        '{"*": ["lock"], "*": ["explicit"]}',
+        f'{{"{_WORKSPACE}": ["lock"], "{_WORKSPACE.lower()}": ["explicit"]}}',
+    ],
+)
+def test_invalid_load_via_denylist_refuses_to_load(value):
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"], SKILLS_LOAD_VIA_DENYLIST=value
+    )
+    assert loaded.returncode != 0
+    assert "ImproperlyConfigured: SKILLS_LOAD_VIA_DENYLIST must be" in loaded.stderr
