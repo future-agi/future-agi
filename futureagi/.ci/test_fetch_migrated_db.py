@@ -122,7 +122,7 @@ class EligibleRunTest(unittest.TestCase):
             "repository": [{"full_name": "owner/repo"}, {"full_name": "o/r"}, None],
         }
         for values in itertools.product(*variants.values()):
-            run = run_row(1, **dict(zip(variants, values)))
+            run = run_row(1, **dict(zip(variants, values, strict=True)))
             with self.subTest(run=values):
                 self.assertEqual(
                     fetcher.eligible(run, "owner/repo"),
