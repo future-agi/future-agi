@@ -4397,6 +4397,9 @@ class TestChatSendMessageViewInitiateOnce:
         assert text_calls[0].amount >= self.TURNS * self.TURN_TOKENS
         assert text_calls[0].properties["outcome"] == "completed"
         _assert_attempt_event_id(text_calls, call_execution)
+
+
+# ============================================================================
 # Tests for process_prompt_based_chat_simulations
 # ============================================================================
 
