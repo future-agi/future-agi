@@ -16527,8 +16527,7 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            },
-            "minItems": 1
+            }
           },
           "enable_tool_evaluation": {
             "anyOf": [
