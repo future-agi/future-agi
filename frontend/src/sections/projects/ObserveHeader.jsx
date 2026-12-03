@@ -419,7 +419,7 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
           {/* Linked agent in header */}
           {observeId && projectDetail && (
             <ProjectAgentLink
-              key={observeId}
+              key={`agent-link-${observeId}`}
               projectId={observeId}
               projectName={projectDetail.name || currentProject?.label}
               linkedAgent={projectDetail.linked_agent ?? null}
