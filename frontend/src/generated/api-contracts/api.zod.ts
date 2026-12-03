@@ -19244,11 +19244,25 @@ export const ModelHubApiModelVoicesListResponse = zod.object({
   }),
 });
 
+export const modelHubApiModelsListListQueryPageDefault = 1;
+
 export const ModelHubApiModelsListListQueryParams = zod.object({
   name: zod.string().optional(),
   search: zod.string().optional(),
   model_type: zod.string().optional(),
   exclude_providers: zod.array(zod.string()).optional(),
+  page: zod
+    .number()
+    .min(1)
+    .default(modelHubApiModelsListListQueryPageDefault)
+    .describe("1-based page number. The URL also accepts `last`."),
+  limit: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe(
+      "Number of results per page. Invalid or non-positive values use the default page size of 10.",
+    ),
 });
 
 export const ModelHubApiModelsListListResponse = zod.object({
@@ -89897,6 +89911,7 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -89973,6 +89988,7 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90034,6 +90050,7 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90193,6 +90210,7 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90223,6 +90241,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationReadResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateParams =
@@ -90254,6 +90273,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessAttemptsArtifactsArtifactManifestParams =
@@ -105053,7 +105073,7 @@ export const TracerChartsFetchGraphResponse = zod.object({
       data: zod.array(
         zod.object({
           timestamp: zod.string(),
-          value: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
           primary_traffic: zod.number().optional(),
         }),
       ),

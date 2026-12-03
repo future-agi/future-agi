@@ -13226,6 +13226,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
               },
             },
           },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              default: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
         },
         responses: {
           200: {
@@ -81698,6 +81713,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                   },
                   value: {
                     type: "number",
+                    "x-nullable": true,
                   },
                   primary_traffic: {
                     type: "number",
@@ -81970,6 +81986,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                         },
                         value: {
                           type: "number",
+                          "x-nullable": true,
                         },
                         primary_traffic: {
                           type: "number",
@@ -88302,6 +88319,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+        failed_before_generation: {
+          title: "Failed before generation",
+          type: "boolean",
         },
       },
       "x-nullable": true,

@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 184
+expected_tool_count: 218
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -433,93 +433,102 @@ tools:
     description: Return an agent definition by its identifier.
     operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/"}
     access: read
-  - name: list_scenarios
-    group: agents
-    description: List simulation scenarios in the current workspace.
-    operation: {method: GET, path: "/simulate/scenarios/"}
-    access: read
-    pagination:
-      limit: {maximum: 100}
   - name: list_test_executions
     group: agents
-    description: List simulation test executions.
+    description: List runs (test executions) in the current workspace, newest first, environment runs included. For one environment's runs use list_environment_runs; read a run with list_run_calls and get_run_analytics.
     operation: {method: GET, path: "/simulate/api/test-executions/"}
     access: read
     pagination:
       limit: {maximum: 100}
-  - name: get_test_execution
-    group: agents
-    description: Return a simulation test execution by its identifier.
-    operation: {method: GET, path: "/simulate/test-executions/{test_execution_id}/"}
-    access: read
-    pagination:
-      limit: {maximum: 100}
-  - name: run_simulation
-    group: agents
-    description: Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.
-    operation: {method: POST, path: "/simulate/run-tests/{run_test_id}/execute/"}
-    access: write
-    open_world: true
-  # simulation
-  - name: create_environment_build
-    group: simulation
-    description: Start an environment builder job. Supply agent, artifacts and a fresh Idempotency-Key UUID for this build; reuse the key only for a retry of the same build. May incur usage charges. Poll get_harness_environment with the returned job.job_id.
-    operation: {method: POST, path: "/simulate/api/harness-jobs/"}
-    access: write
-    open_world: true
-  - name: get_scenario
-    group: simulation
-    description: Return a simulation scenario by its identifier.
-    operation: {method: GET, path: "/simulate/scenarios/{scenario_id}/"}
-    access: read
-  - name: get_test_execution_analytics
-    group: simulation
-    description: Return aggregated analytics for a simulation test execution.
-    operation: {method: GET, path: "/simulate/test-executions/{test_execution_id}/analytics/"}
-    access: read
+  # simulation: agents and their versions, through the version engine
   - name: create_agent
     group: simulation
-    description: Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider.
+    description: 'Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent''s versions are built from with create_environment_build''s agent version body.'
     operation: {method: POST, path: "/simulate/agent-definitions/create/"}
     access: write
   - name: update_agent
     group: simulation
-    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call create_agent_version, or supply the changes directly to create_agent_version.
+    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.
     operation: {method: PUT, path: "/simulate/agent-definitions/{agent_id}/edit/"}
     access: write
-  - name: create_agent_version
+  - name: scan_agent_source
     group: simulation
-    description: Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
-    operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/create/"}
-    access: write
-  - name: create_scenario
-    group: simulation
-    description: Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.
-    operation: {method: POST, path: "/simulate/scenarios/create/"}
+    description: 'Find the agents in a GitHub repository (kind github: repository, optionally ref; a private one, visibility private, needs installation_id) or an uploaded folder (kind archive: archive_artifact_id), before connect_agent. It reads the source in a sandbox, which may incur usage charges. Returns the scan''s id; poll get_agent_scan.'
+    operation: {method: POST, path: "/simulate/agents/scan/"}
     access: write
     open_world: true
-  - name: update_scenario
+  - name: get_agent_scan
     group: simulation
-    description: Edit supported scenario fields such as name, description, graph or prompt. This is not a dataset-row editor or a simulation execution.
-    operation: {method: PUT, path: "/simulate/scenarios/{scenario_id}/edit/"}
-    access: write
-  - name: list_simulation_tests
-    group: simulation
-    description: List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect runs.
-    operation: {method: GET, path: "/simulate/run-tests/"}
+    description: Return a scan from scan_agent_source, pending or running, then the agents it found (name, subfolder, entry, framework, confidence and the env_names its code reads), none, or why it failed. Pass the chosen agent's subfolder and entry to connect_agent.
+    operation: {method: GET, path: "/simulate/agents/scan/{scan_id}/"}
     access: read
-    pagination:
-      limit: {maximum: 100}
-  - name: get_simulation_test
+  - name: connect_agent
     group: simulation
-    description: Read a saved simulation test configuration, its agent/version and scenarios.
-    operation: {method: GET, path: "/simulate/run-tests/{run_test_id}/"}
-    access: read
-  - name: create_simulation_test
-    group: simulation
-    description: Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to run_simulation.
-    operation: {method: POST, path: "/simulate/run-tests/create/"}
+    description: 'Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder''s archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building.'
+    operation: {method: POST, path: "/simulate/agents/connect/"}
     access: write
+    idempotent: true
+    open_world: true
+  - name: get_agent_reading
+    group: simulation
+    description: Return the agent as the platform stored it for one version, what its reading or build found (its kind, behaviour, tools, model, voice and framework), and whether that is stale. Writes nothing.
+    operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/agent/"}
+    access: read
+  - name: confirm_agent_found_check
+    group: simulation
+    description: Confirm what the first reading found about a connected agent, after the user has reviewed it with get_agent_reading. A connected agent is built or run only once this is confirmed; get_build_preflight reports it as found_check until then.
+    operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/found-check/"}
+    access: write
+    idempotent: true
+  - name: change_agent_version
+    group: simulation
+    description: 'Make a new version of an agent through the version engine, as the Agents page does. kind manual changes a prompt or provider agent''s prompt and/or settings; sync reads a GitHub agent''s branch head again (a Vapi or Retell agent syncs from its provider); upload takes a code agent''s new upload (archive_artifact_id); credentials sets values (secret_values) or removes them (remove_names). Send only the fields of that kind. The same content again returns the version that already stands for it. Returns the version, created, up_to_date and missing_required_names. A new version of a connected agent is checked first: poll get_agent_version until its preflight_status has passed before building from it or making it production with set_production_version. It also works on an agent an environment made, except kind credentials, which is refused with managed_by_environment; the new version keeps that owner, but it is not recorded for any environment and is not made any environment''s default, and such an agent has no production version. To change the agent one environment uses, use create_environment_agent_version instead.'
+    operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/change/"}
+    access: write
+    idempotent: true
+    open_world: true
+  - name: list_agent_versions
+    group: simulation
+    description: List an agent's versions, newest first, with each version's source, check (preflight_status) and whether it is in production.
+    operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/versions/"}
+    access: read
+  - name: get_agent_version
+    group: simulation
+    description: Return one agent version with its source, configuration and check (preflight_status, check_step and check_failure). Poll it after change_agent_version or connect_agent until the check has passed.
+    operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/"}
+    access: read
+  - name: get_agent_version_values
+    group: simulation
+    description: List the names of a version's values (never a value), each with whether the reading requires it, whether the test environment makes it itself and whether it is a voice provider's key, and the required names it has no value for. Set or remove values with change_agent_version kind credentials.
+    operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/"}
+    access: read
+  - name: retry_agent_version
+    group: simulation
+    description: Check an agent version whose check failed again, which may incur usage charges. Refused for a version that has no check. Poll get_agent_version.
+    operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/"}
+    access: write
+    open_world: true
+  - name: discard_agent_version
+    group: simulation
+    description: Set an agent version aside so it is never built or made production, and stop its check. The production version cannot be discarded; make another production first.
+    operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/"}
+    access: destructive
+  - name: set_production_version
+    group: simulation
+    description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.
+    operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/"}
+    access: write
+    idempotent: true
+  - name: list_agent_runs
+    group: simulation
+    description: List an agent's latest runs (test executions) across its environments, newest first, with the version each ran. limit is at most 20.
+    operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/runs/"}
+    access: read
+  - name: get_build_preflight
+    group: simulation
+    description: Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.
+    operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/build-preflight/"}
+    access: read
   # simulation environments: an environment is the world, its actors and the
   # scenarios a run plays against an agent. Edits to actors land in the
   # environment's draft; save_environment_drafts makes them a version.
@@ -530,6 +539,29 @@ tools:
     access: read
     pagination:
       limit: {maximum: 100}
+  - name: preflight_environment_build
+    group: simulation
+    description: 'Check a new environment build before create_environment_build, with the same body create_environment_build will send (see its description). Required before building a Vapi, Retell, LiveKit or phone agent. It checks the provider live with the keys in credential_values (VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET; a LiveKit agent reached by phone may add LIVEKIT_URL and LIVEKIT_AGENT_NAME to check its routing). credential_values are write-only: used for this check only, never stored or returned. Build only when ready_to_submit is true; checks lists each failed check and its fix, and credentials.probe gives the provider''s name for the agent as target_name. Nothing is created.'
+    operation: {method: POST, path: "/simulate/api/harness-jobs/preflight/"}
+    access: write
+    open_world: true
+    idempotent: true
+  - name: create_environment_build
+    group: simulation
+    description: 'Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider''s name for the agent from the preflight probe''s target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment''s first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a code agent''s version from connect_agent or change_agent_version, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version''s source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version''s own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment''s ID; poll get_environment_build until it is built, then read get_harness_environment.'
+    operation: {method: POST, path: "/simulate/api/harness-jobs/"}
+    access: write
+    open_world: true
+  - name: get_environment_build
+    group: simulation
+    description: Return an environment's build (the job create_environment_build started) with its status, stage, events and failure. Poll it until the build has finished; pass events_after, the last event number read, to read only new events. id is the environment's ID.
+    operation: {method: GET, path: "/simulate/api/harness-jobs/{id}/"}
+    access: read
+  - name: cancel_environment_build
+    group: simulation
+    description: Cancel an environment build that is still running. It cannot be resumed; build again with create_environment_build. id is the environment's ID.
+    operation: {method: POST, path: "/simulate/api/harness-jobs/{id}/cancel/"}
+    access: destructive
   - name: get_harness_environment
     group: simulation
     description: Return one simulation environment with its overview, contract, world, scenarios, evaluations and actors. A section still being built is null.
@@ -607,7 +639,7 @@ tools:
     access: read
   - name: run_environment
     group: simulation
-    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. For saved simulation tests use run_simulation. Check get_environment_run_plan first; read each trial with get_call_execution.
+    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/run/"}
     access: write
     open_world: true
@@ -705,6 +737,161 @@ tools:
     description: List the version pairings certified on an environment, newest first, with the exact agent, environment and suite versions of each.
     operation: {method: GET, path: "/simulate/api/harness-environments/{id}/capabilities/history/"}
     access: read
+  # simulation environments: versions, rebuild offers, scenario edits and drafts
+  - name: create_environment_agent_version
+    group: simulation
+    description: 'Make a new agent version for the agent one environment uses, from a new upload (archive_artifact_id), a prompt edit (prompt) or a settings edit (agent_payload). It starts from that environment''s current agent version, is recorded as made for that environment, is checked next, which may incur usage charges, and is then made the environment''s default unless make_default is false. Refused (agent_connected) when the environment''s agent was connected on the Agents page; change that agent with change_agent_version. For an agent an environment made, this is the tool to use when the change is meant for that environment; a version from change_agent_version is not made any environment''s default. Read it with list_environment_versions.'
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/agent/"}
+    access: write
+    open_world: true
+  - name: retry_environment_agent_version
+    group: simulation
+    description: Check again an agent version of the environment whose check failed, which may incur usage charges. Returns every version.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/agent/{version_id}/retry/"}
+    access: write
+    open_world: true
+  - name: discard_environment_agent_version
+    group: simulation
+    description: Set an agent version of the environment aside so no run picks it. Returns every version.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/agent/{version_id}/discard/"}
+    access: destructive
+  - name: set_environment_default_version
+    group: simulation
+    description: Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes. Returns every version.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/"}
+    access: write
+    idempotent: true
+  - name: get_environment_version_diff
+    group: simulation
+    description: Return what one agent, environment or suite version (piece) changed, against its parent or against another version of the same piece (against). Writes nothing.
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/"}
+    access: read
+  - name: list_suite_version_members
+    group: simulation
+    description: List the scenarios in one suite version by number, each with the Error Feed issue it came from, if any.
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/"}
+    access: read
+  - name: set_environment_agent_policy
+    group: simulation
+    description: Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/agent-policy/"}
+    access: write
+    idempotent: true
+  - name: preview_environment_lock
+    group: simulation
+    description: Return whether the default environment and suite versions can be locked now, why not, and the train and test splits a lock would give. Writes nothing.
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/versions/lock-preview/"}
+    access: read
+  - name: lock_environment_versions
+    group: simulation
+    description: Lock an environment version and a suite version (environment_version_id and suite_version_id, the defaults from preview_environment_lock) with train and test splits, so scores stay comparable. Returns every version and the locked-version history.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/lock/"}
+    access: write
+  - name: unlock_environment_version
+    group: simulation
+    description: Unlock a locked version (locked_version_id), as a workspace admin or owner. Its versions, splits and scores stay. Returns every version and the locked-version history.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/unlock/"}
+    access: write
+  - name: list_environment_nudges
+    group: simulation
+    description: List the environment's offers to rebuild its environment or suite after something it depends on changed, such as a new agent version, newest first. state narrows the list (comma-separated pending, answered_no, queued, running, applied, no_change, replaced or failed).
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/nudges/"}
+    access: read
+  - name: answer_environment_nudge
+    group: simulation
+    description: Answer a pending rebuild offer from list_environment_nudges, answer yes to rebuild or no to skip it. A rebuild runs the environment's builder, which calls models and may incur usage charges. Returns the nudge.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/"}
+    access: write
+    open_world: true
+  - name: stop_environment_nudge
+    group: simulation
+    description: Stop a queued or running rebuild started from a nudge; it can be run again. Returns the nudge.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/"}
+    access: write
+  - name: amend_environment_scenarios
+    group: simulation
+    description: 'Edit an environment''s scenarios, one receipt per change. Each change has an op: drop, set_field (field and value) or set_persona (persona), on scenario (its name) or scenarios. Where the environment keeps drafts, the edit goes to its unsaved changes; save them with save_environment_drafts. rework false refuses a change that needs the scenarios proved again. id is the environment''s ID.'
+    operation: {method: POST, path: "/simulate/api/harness-jobs/{id}/scenarios/amend/"}
+    access: write
+  - name: get_scenario_coverage
+    group: simulation
+    description: Return the environment's scenario coverage grid over the whole suite. id is the environment's ID. Writes nothing.
+    operation: {method: GET, path: "/simulate/api/harness-jobs/{id}/scenarios/coverage/"}
+    access: read
+  - name: get_scenario_starting_records
+    group: simulation
+    description: Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. Writes nothing.
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/"}
+    access: read
+  - name: rework_scenario_starting_record
+    group: simulation
+    description: Ask the environment's builder to rework a scenario so it starts from another seeded row (table and key, from get_scenario_records) in place of the starting record at path. The builder calls models, so it may incur usage charges; its rework goes to the environment's unsaved changes.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/"}
+    access: write
+    open_world: true
+  - name: decide_environment_draft_changes
+    group: simulation
+    description: Accept or reject the changes review_environment_drafts lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. Pass expected_revisions, per piece the revision the review read. Returns the review.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/drafts/review/decisions/"}
+    access: write
+    idempotent: true
+  - name: discard_environment_draft
+    group: simulation
+    description: Throw away the unsaved changes of one piece of the environment (piece environment or suite). Discarding none is not an error.
+    operation: {method: DELETE, path: "/simulate/api/harness-environments/{id}/drafts/{piece}/"}
+    access: destructive
+  # simulation runs: an environment run is a test execution; these read and act on one
+  - name: list_environment_runs
+    group: simulation
+    description: List one environment's runs (test executions), newest first, with each run's status, success rate and call counts. run_test_id is the environment's run test, overview.run.run_test_id from get_harness_environment.
+    operation: {method: GET, path: "/simulate/run-tests/{run_test_id}/executions/"}
+    access: read
+  - name: list_run_calls
+    group: simulation
+    description: Return one page of a run's calls (trials), the run's status and summary, and its status counts and evaluation columns; search, filters, ordering and group_by narrow it. test_execution_id is the run's ID, as run_environment returns it. Poll it while the run is going; read one trial with get_call_execution.
+    operation: {method: GET, path: "/simulate/v3/test-executions/{test_execution_id}/calls/"}
+    access: read
+    pagination:
+      page_size: {maximum: 100}
+  - name: get_run_analytics
+    group: simulation
+    description: Return a run's analytics, its summary, scenario risk, reliability, evaluations, failure breakdown, distributions, costs and trends. test_execution_id is the run's ID.
+    operation: {method: GET, path: "/simulate/v3/test-executions/{test_execution_id}/analytics/"}
+    access: read
+  - name: get_run_reliability
+    group: simulation
+    description: Return a run's reliability alone, as the run header shows it. test_execution_id is the run's ID.
+    operation: {method: GET, path: "/simulate/v3/test-executions/{test_execution_id}/reliability/"}
+    access: read
+  - name: get_run_trial_routes
+    group: simulation
+    description: Line up one scenario's trials in a run (scenario_key, the source_scenario_key list_run_calls gives) by who asked whom, and the first step where they went different ways. tool_calls adds a column per tool; compare puts two trial numbers side by side, as 3,1.
+    operation: {method: GET, path: "/simulate/v3/test-executions/{test_execution_id}/trial-routes/"}
+    access: read
+  - name: get_run_call_traces
+    group: simulation
+    description: Return the traces the agent sent for one call (call_execution_id) of a run. test_execution_id is the run's ID.
+    operation: {method: GET, path: "/simulate/v3/test-executions/{test_execution_id}/traces/"}
+    access: read
+  - name: compare_environment_runs
+    group: simulation
+    description: Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it.
+    operation: {method: GET, path: "/simulate/api/harness-environments/{id}/compare-runs/"}
+    access: read
+    pagination:
+      page_size: {maximum: 100}
+  - name: add_run_evaluation
+    group: simulation
+    description: Add an eval (name) to the environment from inside a finished run (execution_id, its test execution ID) and grade that run's calls with it. Grading calls models, so it may incur usage charges.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/"}
+    access: write
+    open_world: true
+  - name: rerun_run_evaluations
+    group: simulation
+    description: Grade a finished run's calls again (execution_id, its test execution ID) with evals the environment already has (eval_config_ids); the calls are not run again and each previous score is replaced. enable_tool_evaluation turns the tool-call judge on or off first. Grading calls models, so it may incur usage charges.
+    operation: {method: POST, path: "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/"}
+    access: write
+    open_world: true
   # epoch: Debug failures, evidence imports and Epoch, the loop from a failing run
   # to a shipped change. `entitlement` hides a tool from organizations whose plan
   # lacks the feature its REST view checks.

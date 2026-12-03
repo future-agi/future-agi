@@ -38025,6 +38025,7 @@ export interface HarnessSourceScenarioGenerationApi {
   suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
   /** @minLength 1 */
   error: string;
+  failed_before_generation?: boolean;
 }
 
 export interface HarnessSourceReviewReadApi {
@@ -44796,7 +44797,7 @@ export const FetchGraphResponseApiResultMetricStatistic = {
 
 export type FetchGraphResponseApiResultDataItem = {
   timestamp: string;
-  value: number;
+  value: number | null;
   primary_traffic?: number;
   [key: string]: unknown;
 };
@@ -59268,6 +59269,16 @@ export type ModelHubApiModelsListListParams = {
   search?: string;
   model_type?: string;
   exclude_providers?: string[];
+  /**
+   * 1-based page number. The URL also accepts `last`.
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * Number of results per page. Invalid or non-positive values use the default page size of 10.
+   * @minimum 1
+   */
+  limit?: number;
 };
 
 export type ModelHubDatasetOptimizationListParams = {
