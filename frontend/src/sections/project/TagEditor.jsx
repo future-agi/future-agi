@@ -70,6 +70,10 @@ const patchListPages = (queryClient, projectId, tags) => {
 // settles.
 const confirmedByProject = new Map();
 
+// Only tag saves are counted: other mutations (e.g. annotations) also carry
+// a projectId in their variables.
+const TAG_SAVE_KEY = ["project-tags", "save"];
+
 const TagEditor = ({ projectId, tags: listTags }) => {
   const [opened, setOpened] = useState(false);
   const queryClient = useQueryClient();
@@ -118,10 +122,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // variables, which never change.
   const countSaves = (id) =>
     queryClient.isMutating({
+      mutationKey: TAG_SAVE_KEY,
       predicate: (m) => m.state.variables?.projectId === id,
     });
 
   const mutation = useMutation({
+    mutationKey: TAG_SAVE_KEY,
     // Saves for one project run one after another, so they reach the server
     // and settle in the order the user made them.
     scope: { id: scopeFor(projectId) },
@@ -138,7 +144,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
         await queryClient.cancelQueries({ queryKey: key, exact: true });
       }
       const prev = queryClient.getQueryData(key);
-      if (countSaves(id) <= 1) confirmedByProject.set(id, prev);
+      // The first save of a run snapshots what the server last confirmed: no
+      // other tag save pending, or none recorded yet (e.g. a grid save was
+      // already in flight).
+      if (countSaves(id) <= 1 || !confirmedByProject.has(id)) {
+        confirmedByProject.set(id, prev);
+      }
       // Optimistically set new tags on the cached project detail
       queryClient.setQueryData(key, (current) =>
         withProjectTags(current, newTags),
@@ -173,6 +184,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
         });
       }
       patchListPages(queryClient, id, savedTags);
+      if (confirmedByProject.has(id)) {
+        confirmedByProject.set(
+          id,
+          withProjectTags(confirmedByProject.get(id), savedTags),
+        );
+      }
       // Keep the project header's cached detail in step with a grid save.
       queryClient.setQueryData(projectDetailQueryKey(id), (current) =>
         withProjectTags(current, savedTags),

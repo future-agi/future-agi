@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   QueryClient,
   QueryClientProvider,
+  useMutation,
   useQuery,
 } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
@@ -380,6 +381,41 @@ describe("TagEditor", () => {
     // The server confirmed ["x", "a"]; the failed save's "b" is dropped.
     await waitFor(() => expect(detailCalls()).toHaveLength(2));
     expect(headerTags()).toEqual(["x", "a"]);
+  });
+
+  it("still rolls a failed header save back while another kind of save for the project is pending", async () => {
+    axiosGetMock
+      .mockResolvedValueOnce({
+        data: { status: true, result: { id: "p1", tags: ["x"] } },
+      })
+      .mockReturnValue(new Promise(() => {}));
+    fetchAllObserveProjectsMock.mockResolvedValue([{ id: "p9", tags: ["a"] }]);
+    axiosPatchMock.mockRejectedValue(new Error("Request failed with status 500"));
+    // E.g. an annotation save, whose variables also carry the projectId.
+    const OtherSave = () => {
+      const other = useMutation({ mutationFn: () => new Promise(() => {}) });
+      React.useEffect(() => {
+        other.mutate({ projectId: "p1" });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      return null;
+    };
+
+    const { container, queryClient } = renderWithClient(
+      <>
+        <OtherSave />
+        <TagEditor projectId="p1" />
+      </>,
+    );
+    const headerTags = () =>
+      queryClient.getQueryData(["project-detail", "p1"])?.data?.result?.tags;
+    await waitFor(() => expect(chipLabels(container)).toEqual(["x"]));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(1));
+
+    await addTagFromPopover(container, "a");
+    // Rolled back and refreshed as if the tag save were alone.
+    await waitFor(() => expect(detailCalls()).toHaveLength(2));
+    expect(headerTags()).toEqual(["x"]);
   });
 
   it("keeps the header disabled until its tags have loaded, so a save cannot drop them", async () => {
