@@ -1,6 +1,6 @@
+import hashlib
 import json
 import math
-import re
 import time
 
 import jinja2
@@ -9,7 +9,16 @@ from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
+from agentic_eval.core.utils.jinja_utils import (
+    PLACEHOLDER_PATTERN,
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
+    bind_spaced_placeholders_as_text,
+    nest_dotted_value,
+    render_variables,
+    replace_placeholders_literally,
+)
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
@@ -29,6 +38,51 @@ logger = structlog.get_logger(__name__)
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
 _MAX_CONTEXT_CHARS = 200000
+
+
+class JudgeTemplateRenderError(ValueError):
+    """A judge template part could not be rendered; the message is shown as is."""
+
+
+SPACED_FIELD_POSITION_MESSAGE = (
+    "Field placeholders like {{Field Name}} can only be used on their own. "
+    "To use a field's value in a condition or expression, map the field to a "
+    "variable name without spaces, such as {{field_name}}, and use that name."
+)
+
+
+def _log_template_fallback(template_str: str, part: str, reason: str) -> None:
+    """Log one ``judge_template_fallback`` warning for a template Jinja did not render.
+
+    Only a digest of the template, the part and a fixed reason are logged:
+    template text and field values never belong in this event.
+    """
+    logger.warning(
+        "judge_template_fallback",
+        template_digest=hashlib.sha256(
+            template_str.encode("utf-8", "surrogatepass")
+        ).hexdigest()[:16],
+        template_part=part,
+        reason=reason,
+    )
+
+
+def _template_render_error(
+    template_str: str, part: str, exc: Exception
+) -> JudgeTemplateRenderError:
+    """Log the fallback warning and build the error the user sees."""
+    _log_template_fallback(template_str, part, "render_error")
+    return JudgeTemplateRenderError(f"Error rendering {part} template: {exc}")
+
+
+def _spaced_field_position_error(
+    template_str: str, part: str, exc: SpacedPlaceholderPositionError
+) -> JudgeTemplateRenderError:
+    """Log the fallback warning for a spaced field used other than on its own."""
+    _log_template_fallback(template_str, part, exc.reason)
+    return JudgeTemplateRenderError(
+        f"{SPACED_FIELD_POSITION_MESSAGE} Check the {part}."
+    )
 
 
 class CustomPromptEvaluator(LLM):
@@ -168,45 +222,62 @@ class CustomPromptEvaluator(LLM):
         return ""
 
     def _render_template(
-        self, template_str: str, safe_context: dict, fallback_kwargs: dict | None = None
+        self,
+        template_str: str,
+        safe_context: dict,
+        fallback_kwargs: dict | None = None,
+        part: str = "message",
     ) -> str:
         """Render a fragment with the same edge-case handling as rule_prompt.
 
         `safe_context.pop(...)` below mutates in-place, so a key consumed by
         an earlier turn is gone here; `fallback_kwargs` is the recovery source.
+
+        A spaced field used anywhere but on its own raises
+        ``JudgeTemplateRenderError``. A template that cannot be tokenized is
+        sent as plain text with the spaced values filled in.
         """
         if not template_str:
             return template_str
-        fallback_kwargs = fallback_kwargs or {}
-        to_render = template_str
-
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", to_render)
-        for var_name in raw_vars:
-            stripped = var_name.strip()
-            if " " in stripped:
-                if stripped in safe_context:
-                    replacement = str(safe_context.pop(stripped))
-                else:
-                    replacement = str(
-                        fallback_kwargs.get(stripped, "{{" + stripped + "}}")
-                    )
-                to_render = to_render.replace("{{" + var_name + "}}", replacement)
-                to_render = to_render.replace("{{ " + stripped + " }}", replacement)
-            elif "." in stripped and stripped in safe_context:
-                parts = stripped.split(".")
-                value = safe_context.pop(stripped)
-                nest_dotted_value(safe_context, parts, value)
+        # Spaced names are not valid Jinja identifiers; bind their values as
+        # render variables so mapped data is never compiled as template text.
+        try:
+            to_render, bindings = bind_spaced_placeholders(
+                template_str, safe_context, fallback_kwargs, env=self.env
+            )
+        except SpacedPlaceholderUnclassifiableError as exc:
+            _log_template_fallback(template_str, part, exc.reason)
+            to_render, bindings = bind_spaced_placeholders_as_text(
+                template_str, safe_context, fallback_kwargs
+            )
+            self._nest_dotted_keys(to_render, safe_context)
+            return replace_placeholders_literally(to_render, safe_context, bindings)
+        except SpacedPlaceholderPositionError as exc:
+            raise _spaced_field_position_error(template_str, part, exc) from exc
+        self._nest_dotted_keys(to_render, safe_context)
 
         try:
-            return self.env.from_string(to_render).render(**safe_context)
+            return self.env.from_string(to_render).render(
+                **render_variables(safe_context, bindings, self.env)
+            )
         except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
             # Sandbox rejection or parse failure: str.replace fallback so the
             # payload reaches the LLM as literal text instead of crashing.
-            rendered = to_render
-            for key, value in safe_context.items():
-                rendered = rendered.replace("{{" + key + "}}", str(value))
-                rendered = rendered.replace("{{ " + key + " }}", str(value))
-            return rendered
+            _log_template_fallback(template_str, part, "sent_as_literal_text")
+            return replace_placeholders_literally(to_render, safe_context, bindings)
+
+    @staticmethod
+    def _nest_dotted_keys(template_str: str, safe_context: dict) -> None:
+        """Nest flat ``a.b`` keys so Jinja resolves ``{{a.b}}`` as attribute access.
+
+        Numeric segments become list indices.
+        """
+        for var_name in PLACEHOLDER_PATTERN.findall(template_str):
+            stripped = var_name.strip()
+            if " " not in stripped and "." in stripped and stripped in safe_context:
+                parts = stripped.split(".")
+                value = safe_context.pop(stripped)
+                nest_dotted_value(safe_context, parts, value)
 
     @staticmethod
     def _normalize_choice(value, choices):
@@ -345,35 +416,27 @@ class CustomPromptEvaluator(LLM):
         # Render the rule prompt with the template context using Jinja2
         # IMPORTANT: Use a local variable to avoid mutating self.rule_prompt (which would break reuse)
         try:
-            # Pre-process: handle variable names with spaces (e.g., {{TTS Testing}})
-            # Jinja2 doesn't allow spaces in variable names, so we do simple string
-            # replacement for these before Jinja2 parsing.
-            prompt_to_render = self.rule_prompt
+            # Pre-process: variable names with spaces (e.g., {{TTS Testing}})
+            # are not valid Jinja identifiers. Point them at generated render
+            # variables so their values are data, never compiled.
             safe_context = dict(template_context)
-
-            # Find all {{...}} variables and check for ones with spaces
-            raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", prompt_to_render)
-            for var_name in raw_vars:
-                stripped = var_name.strip()
-                if " " in stripped:
-                    if stripped in safe_context:
-                        replacement = str(safe_context.pop(stripped))
-                    else:
-                        # Variable has a space but isn't mapped — substitute it
-                        # as literal text so Jinja2 doesn't crash trying to parse it.
-                        replacement = str(kwargs.get(stripped, "{{" + stripped + "}}"))
-                    prompt_to_render = prompt_to_render.replace(
-                        "{{" + var_name + "}}", replacement
-                    )
-                    prompt_to_render = prompt_to_render.replace(
-                        "{{ " + stripped + " }}", replacement
-                    )
-                elif "." in stripped and stripped in safe_context:
-                    # Jinja parses dots as nested access; numeric segments
-                    # become list indices.
-                    parts = stripped.split(".")
-                    value = safe_context.pop(stripped)
-                    nest_dotted_value(safe_context, parts, value)
+            unreadable = False
+            try:
+                prompt_to_render, spaced_bindings = bind_spaced_placeholders(
+                    self.rule_prompt, safe_context, kwargs, env=self.env
+                )
+            except SpacedPlaceholderUnclassifiableError as exc:
+                # Jinja cannot read this template: send it as plain text.
+                unreadable = True
+                _log_template_fallback(self.rule_prompt, "rule prompt", exc.reason)
+                prompt_to_render, spaced_bindings = bind_spaced_placeholders_as_text(
+                    self.rule_prompt, safe_context, kwargs
+                )
+            except SpacedPlaceholderPositionError as exc:
+                raise _spaced_field_position_error(
+                    self.rule_prompt, "rule prompt", exc
+                ) from exc
+            self._nest_dotted_keys(prompt_to_render, safe_context)
 
             # In Jinja mode, parse JSON strings to native objects right
             # before rendering so {% for %} loops work correctly.
@@ -391,18 +454,27 @@ class CustomPromptEvaluator(LLM):
                                 pass
 
             try:
-                template = self.env.from_string(prompt_to_render)
-                rendered_prompt = template.render(**safe_context)
+                if unreadable:
+                    rendered_prompt = replace_placeholders_literally(
+                        prompt_to_render, safe_context, spaced_bindings
+                    )
+                else:
+                    template = self.env.from_string(prompt_to_render)
+                    rendered_prompt = template.render(
+                        **render_variables(safe_context, spaced_bindings, self.env)
+                    )
             except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
                 # Parse failure or sandbox rejection: str.replace fallback.
-                rendered_prompt = prompt_to_render
-                for key, value in safe_context.items():
-                    rendered_prompt = rendered_prompt.replace(
-                        "{{" + key + "}}", str(value)
-                    )
-                    rendered_prompt = rendered_prompt.replace(
-                        "{{ " + key + " }}", str(value)
-                    )
+                _log_template_fallback(
+                    self.rule_prompt, "rule prompt", "sent_as_literal_text"
+                )
+                rendered_prompt = replace_placeholders_literally(
+                    prompt_to_render, safe_context, spaced_bindings
+                )
+            except Exception as exc:
+                raise _template_render_error(
+                    self.rule_prompt, "rule prompt", exc
+                ) from exc
 
             # Append data section with XML-tagged values for clarity
             if template_context:
@@ -413,6 +485,8 @@ class CustomPromptEvaluator(LLM):
                         val_str = val_str[:500] + "..."
                     rendered_prompt += f"<{k}>{val_str}</{k}>\n"
                 rendered_prompt += "--- End Input Data ---"
+        except JudgeTemplateRenderError:
+            raise
         except Exception as e:
             raise ValueError(f"Error rendering rule prompt template: {str(e)}") from e
 
@@ -488,9 +562,14 @@ class CustomPromptEvaluator(LLM):
         if self.system_prompt:
             try:
                 system_content = self._render_template(
-                    self.system_prompt, safe_context, kwargs
+                    self.system_prompt, safe_context, kwargs, part="system prompt"
                 )
-            except Exception:
+            except JudgeTemplateRenderError:
+                raise
+            except Exception:  # noqa: BLE001 - logged; raw prompt as on dev
+                _log_template_fallback(
+                    self.system_prompt, "system prompt", "sent_unrendered"
+                )
                 system_content = self.system_prompt
         else:
             system_content = self._system_message()
@@ -534,7 +613,10 @@ class CustomPromptEvaluator(LLM):
                 if content.strip():
                     try:
                         rendered = self._render_template(content, safe_context, kwargs)
-                    except Exception:
+                    except JudgeTemplateRenderError:
+                        raise
+                    except Exception:  # noqa: BLE001 - logged; raw turn as on dev
+                        _log_template_fallback(content, "message", "sent_unrendered")
                         rendered = content
                     messages.append({"role": role, "content": rendered})
 

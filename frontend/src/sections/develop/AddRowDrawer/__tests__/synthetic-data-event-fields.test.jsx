@@ -7,16 +7,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const MARK = "SYNTHETIC_DATASET_TEXT_4c7e";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
     post: vi.fn(),
     knowledgeBases: {
       data: [
@@ -28,7 +20,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", async () => {
   const actual = await vi.importActual("src/utils/axios");
   return {
@@ -97,12 +92,12 @@ const expectedViewFields = {
 };
 
 const trackedProperties = (eventName) =>
-  mocks.mixpanel.track.mock.calls
+  mocks.posthog.capture.mock.calls
     .filter(([name]) => name === eventName)
     .map(([, properties]) => properties);
 
 const expectNoTextSent = () => {
-  mocks.mixpanel.track.mock.calls.forEach(([, properties]) => {
+  mocks.posthog.capture.mock.calls.forEach(([, properties]) => {
     expect(JSON.stringify(properties)).not.toContain(MARK);
   });
 };
@@ -132,7 +127,7 @@ const submitForm = (container) => {
 
 describe("synthetic data analytics events", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
     mocks.post.mockReset();
     mocks.put.mockReset();
     mocks.post.mockResolvedValue({ data: { result: { data: { id: "d-1" } } } });

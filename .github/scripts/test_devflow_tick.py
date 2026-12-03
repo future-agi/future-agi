@@ -94,6 +94,30 @@ class Cascade(unittest.TestCase):
         jobs = {r["id"]: shard_failed() for r in runs}
         self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [10, 11, 12]}])
 
+    def test_report_only_overlay_does_not_trip_but_shard_still_does(self):
+        runs = [group(pr, pr, str(pr) * 40) for pr in (1, 2, 3)]
+        overlay = {**shard_failed()[0], "name": "backend / Extended overlay cloud tests"}
+        jobs = {run["id"]: [overlay, *shard_failed()] for run in runs}
+        self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [1, 2, 3]}])
+
+    def test_report_only_overlay_on_dev_push_is_not_a_base_signal(self):
+        runs = [
+            {**group(run_id, run_id, str(run_id) * 40), "head_branch": "dev"}
+            for run_id in (1, 2)
+        ]
+        jobs = [
+            {**shard_failed()[0], "name": name}
+            for name in ("Extended overlay cloud tests", "pytest shard 3")
+        ]
+        failures = [
+            failure
+            for i, run in enumerate(runs)
+            for failure in t.queue_failures(
+                [run], {run["id"]: jobs}, "backend / ", dev=True, prior=bool(i)
+            )
+        ]
+        self.assertEqual(self.trips([], {}, failures), [{"job": SHARD, "prs": [], "dev": 2}])
+
     def dev_failures(self, run_id=50, at="2026-11-26T11:30:00Z", prior=False):
         dev_run = {"id": run_id, "path": ".github/workflows/backend-ci.yml", "conclusion": "failure",
                    "created_at": "2026-11-26T11:00:00Z", "updated_at": at}

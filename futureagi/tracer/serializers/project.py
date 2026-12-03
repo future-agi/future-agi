@@ -7,17 +7,39 @@ from tracer.serializers.filters import (
     MetricSortParamListField,
     ObserveGraphMetricConfigField,
     StrictInputSerializer,
-    filter_list_field,
     filter_list_query_param_field,
+    skill_filter_list_field,
 )
 from tracer.serializers.usage_coverage import CostCoverageBucketSerializer
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
+
+
+class ProjectTagsField(JsonValueField):
+    """A JSON value PostgreSQL jsonb can store, checked before it reaches the DB."""
+
+    def to_internal_value(self, data):
+        if self.binary or getattr(data, "is_json_string", False):
+            # Form input is JSON text: decode it before checking the value.
+            try:
+                data = super().to_internal_value(data)
+            except RecursionError:
+                raise serializers.ValidationError(TAGS_TOO_DEEP) from None
+            error = tag_validation_error(data)
+        else:
+            # Check first: DRF's own json.dumps check can run out of stack.
+            error = tag_validation_error(data)
+            if error is None:
+                data = super().to_internal_value(data)
+        if error:
+            raise serializers.ValidationError(error)
+        return data
 
 
 class ProjectSerializer(serializers.ModelSerializer):
     config = JsonValueField(required=False, allow_null=True)
     session_config = JsonValueField(required=False, allow_null=True)
-    tags = JsonValueField(required=False, allow_null=True)
+    tags = ProjectTagsField(required=False, allow_null=True)
 
     class Meta:
         model = Project
@@ -164,7 +186,7 @@ class ProjectVersionExportSerializer(StrictInputSerializer):
     runs_ids = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_null=True, default=list
     )
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(required=False, default=list)
     sort_params = MetricSortParamListField(required=False, default=list)
 
 
@@ -219,7 +241,7 @@ class ProjectUserMetricsRequestSerializer(StrictInputSerializer):
     end_user_id = serializers.UUIDField()
     project_id = serializers.UUIDField()
     interval = serializers.CharField(required=False, default="day", allow_blank=False)
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(required=False, default=list)
 
     def validate_filters(self, value):
         return validate_users_filter_capabilities(value)
@@ -228,7 +250,7 @@ class ProjectUserMetricsRequestSerializer(StrictInputSerializer):
 class ProjectUsersAggregateGraphDataRequestSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
     interval = serializers.CharField(required=False, default="day", allow_blank=False)
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(required=False, default=list)
     property = serializers.CharField(
         required=False, default="average", allow_blank=False
     )
@@ -245,7 +267,7 @@ class ProjectUserGraphDataQuerySerializer(StrictInputSerializer):
 
 class ProjectUserGraphDataRequestSerializer(StrictInputSerializer):
     interval = serializers.CharField(required=False, default="hour", allow_blank=False)
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(required=False, default=list)
 
     def validate_filters(self, value):
         return validate_users_filter_capabilities(value)

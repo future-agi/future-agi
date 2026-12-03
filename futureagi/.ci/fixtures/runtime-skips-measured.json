@@ -1,6 +1,6 @@
 {
-  "source": "Backend CI run 45072697969 (#4296 at 0c1420c1), artifact backend-runtime-skips 14775911291, 22 Nov 2026",
-  "total": 268,
+  "source": "Backend CI run 45072697969 (#4296 at 0c1420c1), artifact backend-runtime-skips 14775911291, 22 Nov 2026; plus the platform and ALK source lifecycle suites from Backend CI run 46662569573 (#4421), artifact backend-runtime-skips 15499088421, 1 Dec 2026",
+  "total": 284,
   "pairs": [
     {
       "file": "model_hub/tests/test_annotation_e2e_gaps.py",
@@ -16,6 +16,16 @@
       "file": "model_hub/tests/test_dataset_huggingface_api.py",
       "reason": "Skipped: API returned 400: {'status': False, 'type': 'validation_error', 'code': 'invalid', 'detail': '(\\'model_type\\', [ErrorDetail(string=\\'\"\" is not a valid choice.\\', code=\\'invalid_choice\\')]) is invalid', 'message': '(\\'model_type\\', [ErrorDetail(string=\\'\"\" is not a valid choice.\\', code=\\'invalid_choice\\')]) is invalid', 'error': '(\\'model_type\\', [ErrorDetail(string=\\'\"\" is not a valid choice.\\', code=\\'invalid_choice\\')]) is invalid', 'result': '(\\'model_type\\', [ErrorDetail(string=\\'\"\" is not a valid choice.\\', code=\\'invalid_choice\\')]) is invalid', 'details': {'non_field_errors': ['(\\'model_type\\', [ErrorDetail(string=\\'\"\" is not a valid choice.\\', code=\\'invalid_choice\\')]) is invalid']}}",
       "tests": 1
+    },
+    {
+      "file": "simulate/tests/test_connected_source_lifecycle.py",
+      "reason": "Skipped: Set TEST_ALK_PYTHON to run the platform and ALK integration.",
+      "tests": 7
+    },
+    {
+      "file": "simulate/tests/test_design_source_lifecycle.py",
+      "reason": "Skipped: Set TEST_ALK_PYTHON to run the platform and ALK integration.",
+      "tests": 9
     },
     {
       "file": "simulate/tests/test_scenario_fault_rules.py",

@@ -23,6 +23,9 @@ export const IN_FLIGHT_MESSAGE_STATES = new Set([
   "streaming",
 ]);
 
+export const POST_BUILD_CHECK_LINE =
+  "Checking the environment against your agent…";
+
 const nudgeLine = (payload = {}) => {
   const label = payload.trigger_label || "an unnumbered version";
   return payload.stage === "suite"
@@ -226,12 +229,14 @@ export function projectConversation(conversation) {
         if (cmd === "interrupt" || cmd === "cancel_operation") continue;
         // A Rebuild's builder message has no text on polls: the builder's
         // turn opens with a line naming what it updates.
-        if (cmd === "nudge") {
+        if (cmd === "nudge" || cmd === "post_build_check") {
           endBuilder();
           startBuilder().steps.push({
             id: m.message_id,
             kind: "nudge-line",
-            text: nudgeLine(m.payload),
+            text:
+              cmd === "nudge" ? nudgeLine(m.payload) : POST_BUILD_CHECK_LINE,
+            check: cmd === "post_build_check",
           });
           continue;
         }
@@ -239,7 +244,14 @@ export function projectConversation(conversation) {
         // resolved ask card (answerText) — don't also render it as a bubble.
         if (m.reply_to) continue;
         endBuilder();
-        turns.push({ id: m.message_id, role: "user", text: m.content });
+        turns.push({
+          id: m.message_id,
+          role: "user",
+          text: m.content,
+          ...(m.payload?.source_review_id
+            ? { sourceReviewId: m.payload.source_review_id }
+            : {}),
+        });
         continue;
       }
       // A nudge card is its own system turn: never inside a builder turn or the
@@ -306,6 +318,10 @@ export function projectConversation(conversation) {
                   reason: answerFor[m.message_id].payload?.failure_reason || "",
                 }
               : undefined,
+          closed:
+            !answered && m.payload?.closed_reason
+              ? { reason: m.payload.closed_reason }
+              : undefined,
         });
         continue;
       }
@@ -346,9 +362,13 @@ export function projectConversation(conversation) {
           ? toolByCall.get(e.function_call_id)
           : null;
         const isError = Boolean(e.payload?.is_error);
-        const result =
-          e.payload?.text ||
+        const tool = e.payload?.tool || existing?.label;
+        const sourceRead = tool === "read_source" || tool === "read source";
+        let result = e.payload?.text ||
           (e.payload?.artifact ? `wrote ${e.payload.artifact}` : "");
+        if (sourceRead) {
+          result = isError ? "Couldn’t read the reviewed source." : "Read reviewed source material.";
+        }
         if (existing) {
           existing.state = isError ? "failed" : "completed";
           existing.result = result;

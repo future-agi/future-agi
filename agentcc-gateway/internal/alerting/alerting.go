@@ -302,6 +302,9 @@ func NewWebhookChannel(url string, headers map[string]string) *WebhookChannel {
 	}
 }
 
+// UseTransport sends the channel's requests through rt.
+func (c *WebhookChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
+
 func (c *WebhookChannel) Send(alert Alert) error {
 	body, err := json.Marshal(alert)
 	if err != nil {
@@ -339,6 +342,9 @@ func NewSlackChannel(url string) *SlackChannel {
 		client: &http.Client{Timeout: 10 * time.Second},
 	}
 }
+
+// UseTransport sends the channel's requests through rt.
+func (c *SlackChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
 
 func (c *SlackChannel) Send(alert Alert) error {
 	text := fmt.Sprintf(":rotating_light: *Alert: %s*\nMetric: `%s` = %.2f (threshold: %s %.2f)\nWindow: %s | Fired: %s",

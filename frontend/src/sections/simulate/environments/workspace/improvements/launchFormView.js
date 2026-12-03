@@ -3,6 +3,16 @@
 // hold a fix, and it stops at the limit with the best it found.
 import { formatCredits, formatMinutes } from "./fixRunView";
 
+// A bordered key-value sheet: the plan's rows read as one block.
+export const sheetSx = {
+  border: 1,
+  borderColor: "divider",
+  borderRadius: 1,
+  px: 1.5,
+  py: 0.5,
+  "& > *:first-of-type": { pt: 1 },
+};
+
 // Fewer failing cases than a fix needs: it first writes variations of each.
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);
@@ -177,6 +187,12 @@ export function launchError({
     return "A case can't be both fixed and protected.";
   }
   if (!surfaces.length) return "Pick at least one part it may change.";
+  return guardsError({ models, seenModels, costLimit });
+}
+
+// What's wrong with the model lock or the cost limit: the rows under More
+// settings, which open while one is wrong.
+export function guardsError({ models = [], seenModels = [], costLimit = "" }) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
   const keyOf = (name) => name.toLowerCase().split("/").pop();

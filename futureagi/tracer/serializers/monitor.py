@@ -79,7 +79,7 @@ class UserAlertMonitorListItemSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField()
     metric_type = serializers.CharField()
     filters = serializers.JSONField(allow_null=True)
-    status = serializers.ChoiceField(choices=["triggered", "healthy"])
+    status = serializers.ChoiceField(choices=["triggered", "healthy", "needs_project"])
     no_of_alerts = serializers.IntegerField(min_value=0)
     last_triggered = serializers.DateTimeField(allow_null=True)
     is_mute = serializers.BooleanField()

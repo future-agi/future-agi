@@ -673,6 +673,7 @@ if [ -d "$repo/deploy/standalone/clickhouse" ]; then
   diff -u "$repo/deploy/standalone/clickhouse/config.d/zz-small-host.xml" "$chart/files/clickhouse/config.d/zz-small-host.xml"
   diff -u "$repo/deploy/standalone/clickhouse/users.d/zz-small-host.xml" "$chart/files/clickhouse/users.d/zz-small-host.xml"
   diff -u "$repo/futureagi/.ci/clickhouse-storage-policy.xml" "$chart/files/clickhouse/config.d/storage-policy.xml"
+  diff -u "$repo/deploy/clickhouse/config.d/zz-access-control.xml" "$chart/files/clickhouse/config.d/zz-access-control.xml"
   echo "ok   identical"
 else
   echo "skip (not in the repository)"

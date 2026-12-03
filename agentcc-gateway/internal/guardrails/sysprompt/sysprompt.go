@@ -2,7 +2,6 @@ package sysprompt
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -22,7 +21,7 @@ func New(cfg map[string]interface{}) *SystemPromptGuardrail {
 	}
 }
 
-func (g *SystemPromptGuardrail) Name() string           { return "system-prompt-protection" }
+func (g *SystemPromptGuardrail) Name() string            { return "system-prompt-protection" }
 func (g *SystemPromptGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // ChecksRequestTextOnly marks that Check reads only request messages.
@@ -39,7 +38,7 @@ func (g *SystemPromptGuardrail) Check(ctx context.Context, input *guardrails.Che
 		if m.Role != "user" {
 			continue
 		}
-		if t, ok := extractContentText(m.Content); ok {
+		if t, ok := guardrails.ExtractContentText(m.Content); ok {
 			userTexts = append(userTexts, t)
 		}
 	}
@@ -96,15 +95,4 @@ func compileDefaults() []*regexp.Regexp {
 		compiled = append(compiled, regexp.MustCompile(p))
 	}
 	return compiled
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	return "", false
 }

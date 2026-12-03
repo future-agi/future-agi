@@ -271,16 +271,24 @@ def _finding_payload(finding, clusters: dict, goals: set[str]) -> dict:
 _EMPTY_DIAGNOSIS = {"summary": None, "goals": [], "one_offs": []}
 
 
-def debug_analysis_state(execution: TestExecution) -> dict:
-    """The run's analysis: every call's current report rolled up into one view."""
-    jobs = list(
-        TraceInvestigationJob.objects.filter(
+def debug_analysis_state(
+    execution: TestExecution, hidden_calls: frozenset = frozenset()
+) -> dict:
+    """The run's analysis: every call's current report rolled up into one view.
+
+    ``hidden_calls`` are left out as if the run never had them: their analysis, their
+    verdicts, and any cluster that also groups one of them, whose title can describe
+    it."""
+    jobs = [
+        job
+        for job in TraceInvestigationJob.objects.filter(
             test_execution=execution,
             workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
         )
         .select_related("current_report", "call_execution")
         .order_by("call_execution__created_at", "call_execution_id")
-    )
+        if job.call_execution_id not in hidden_calls
+    ]
     if not jobs:
         return {
             "test_execution_id": str(execution.id),
@@ -325,10 +333,20 @@ def debug_analysis_state(execution: TestExecution) -> dict:
         ),
         key=lambda finding: (order[finding.report_id], finding.ordinal),
     )
+    shared = (
+        set(
+            TraceInvestigationFinding.objects.filter(
+                cluster_id__in={f.cluster_id for f in findings if f.cluster_id},
+                report__job__call_execution_id__in=hidden_calls,
+            ).values_list("cluster_id", flat=True)
+        )
+        if hidden_calls
+        else set()
+    )
     clusters = {
         group.id: group
         for group in TraceErrorGroup.objects.filter(
-            id__in={f.cluster_id for f in findings if f.cluster_id},
+            id__in={f.cluster_id for f in findings if f.cluster_id} - shared,
             target_type="simulation",
             test_execution=execution,
             deleted=False,
@@ -357,7 +375,12 @@ def debug_analysis_state(execution: TestExecution) -> dict:
         if job not in in_flight and job.current_report not in succeeded
     }
     diagnosis = build_diagnosis(
-        execution, findings, finding_goal, clusters, unanalyzed=unanalyzed
+        execution,
+        findings,
+        finding_goal,
+        clusters,
+        unanalyzed=unanalyzed,
+        hidden_calls=hidden_calls,
     )
     grouping = {report.grouping_status for report in succeeded}
     latest = max(reports, key=lambda report: report.recorded_at) if reports else None

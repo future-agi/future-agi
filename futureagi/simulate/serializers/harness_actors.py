@@ -731,6 +731,13 @@ class HarnessEnvironmentFileRoleSerializer(serializers.Serializer):
     expected_revision = serializers.IntegerField(min_value=0, required=False)
 
 
+class HarnessActorWrittenSerializer(HarnessActorListSerializer):
+    role_note = serializers.CharField(
+        allow_blank=True,
+        help_text="Set when the typed role took another actor's spelling of it; empty otherwise.",
+    )
+
+
 class HarnessEnvironmentFileUploadedSerializer(HarnessActorListSerializer):
     uploaded_path = serializers.CharField(
         help_text="Where the file was stored in the environment, as the knowledge sources list it."

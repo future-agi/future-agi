@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import { fDateTime } from "src/utils/format-time";
-import { VersionBadge } from "../EnvVersionPin";
+import { VersionBadge } from "./VersionBadge";
 import { VERSIONS_COPY } from "../workspace.constants";
 import { PreflightBadge } from "../agents/PreflightStatus";
 
@@ -46,9 +46,7 @@ export default function VersionHeader({ version }) {
             </Box>
           )}
         </Typography>
-        {version.isDefault && (
-          <VersionBadge label={VERSIONS_COPY.default} />
-        )}
+        {version.isDefault && <VersionBadge label={VERSIONS_COPY.default} />}
         {status && <VersionBadge label={status} />}
         <PreflightBadge status={version.preflightStatus} />
       </Stack>

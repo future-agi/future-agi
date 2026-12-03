@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
-import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
 import { SHARED_ISSUE } from './shared-issue.payload';
@@ -19,10 +18,8 @@ import {
   type Ids,
   type IssuePhase,
 } from './run-epoch-from-issue.payload';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no Error Feed seeder, no builder and no simulation runner,
-// so it cannot hold an issue, a drafted import, a baseline or an epoch. Stub only
-// those responses here, as FEED-E2E-001 and SIM-E2E-007/008 do. The stubs live in
+// This flow uses a captured issue and stubs the draft, baseline, and Epoch responses:
+// the managed stack has no builder or simulation runner. The stubs live in
 // run-epoch-from-issue.payload.ts, which the frontend suite parses with the
 // generated contract (epochFromIssueStubs.test.js), so they cannot drift from the
 // API. The issue page, the drawer, its requests, the status strip, the epoch page's
@@ -54,17 +51,6 @@ async function stubApi(page: Page, ids: Ids) {
   const state: { phase: IssuePhase | null } = { phase: null };
   const issueRow = { ...SHARED_ISSUE.issue.row, cluster_id: ids.cluster, project_id: PROJECT_ID };
 
-  // The real capabilities, with the Error Feed and Epoch switched on.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await fetchRoute(route);
-    const json = await response.json();
-    json.features = {
-      ...json.features,
-      error_feed: { ...json.features?.error_feed, allowed: true },
-      fix_my_agent: { ...json.features?.fix_my_agent, allowed: true },
-    };
-    await route.fulfill({ response, json });
-  });
   // The issue's own reads: the captured shared-issue responses, under this issue's id.
   const issuePath = `/tracer/feed/issues/${ids.cluster}/`;
   await page.route((url) => url.pathname.includes(issuePath), (route) => {

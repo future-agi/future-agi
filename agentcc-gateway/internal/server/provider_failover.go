@@ -73,9 +73,10 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		// The selected target is new; metadata from an earlier model does not decide
 		// whether its configured org credentials apply.
 		p := overrides.apply(id, base)
-		// Preserve the existing explicit provider-lock entry policy. Ordinary
-		// org-primary traversal cannot introduce an operator credential.
-		if h.orgProvidersOnly(callCtx, rc) && rc.Metadata["provider_locked"] != "true" && p == base {
+		// A key limited to its org's providers reaches an operator credential
+		// only under an accepted provider lock, and only when it is a managed
+		// key, whose request the credits plugin has already admitted.
+		if h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
 			return nil, routing.ExcludeTarget(h.unavailableModelError(rc, rc.Model))
 		}
 		resolved[id] = p

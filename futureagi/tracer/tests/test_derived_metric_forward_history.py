@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 from clickhouse_driver.errors import ServerException
+from django.utils import timezone
 
 from tracer.models.derived_metric import (
     DerivedMetric,
@@ -1117,6 +1118,8 @@ def test_forward_window_past_the_consumed_cut_is_not_calculated_yet_never_no_dat
     are not_calculated; and a snapshot must end at or before the cut.
     """
     runner, clock = setup_runner
+    # Retention counts back from timezone.now; NOW is fixed, so read it there too.
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
     draft = make_version(observe_project, workspace)
     DerivedMetricVersion.objects.filter(id=draft.id).update(
         created_at=NOW - timedelta(hours=3)

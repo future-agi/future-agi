@@ -191,13 +191,15 @@ class AgentFixCandidate(BaseModel):
 
 
 class AgentFixIssueJob(BaseModel):
-    """One Run Epoch from an Error Feed issue. A sample of the issue's traces is imported
-    as evidence for one environment, and the builder drafts them into scenarios. A person
-    reviews the drafts, and the kept ones join the environment's suite. A run of the
-    current version on them is the baseline, and the epoch starts from that run.
+    """One Run Epoch from an evidence import (an Error Feed issue or any other source).
+    For an issue, a sample of its traces is imported as evidence for one environment, and
+    the builder drafts them into scenarios. A person reviews the drafts, and the kept ones
+    join the environment's suite. A run of the current version on them is the baseline,
+    and the epoch starts from that run.
 
-    The issue is the import's (``EvidenceImport.source_issue``). The job's phase is
-    derived from what it holds (selectors.agent_fix_issue.issue_job_phase), never stored."""
+    The issue, when there is one, is the import's (``EvidenceImport.source_issue``). The
+    job's phase is derived from what it holds (selectors.agent_fix_issue.issue_job_phase),
+    never stored."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
@@ -213,8 +215,9 @@ class AgentFixIssueJob(BaseModel):
     environment = models.ForeignKey(
         "simulate.HostedHarnessJob", on_delete=models.CASCADE, related_name="+"
     )
-    evidence_import = models.OneToOneField(
-        "simulate.EvidenceImport", on_delete=models.CASCADE, related_name="issue_job"
+    # An import holds one open job; Run Epoch asked again after one ended makes another.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport", on_delete=models.CASCADE, related_name="issue_jobs"
     )
     # The traces picked, each with why (pydantic_schemas.agent_fix_issue.SamplePick).
     sample = models.JSONField(default=list)

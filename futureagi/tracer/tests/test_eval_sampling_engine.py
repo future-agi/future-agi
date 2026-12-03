@@ -1608,3 +1608,70 @@ def test_stored_policy_task_with_hidden_window_fails_closed(
     task.refresh_from_db()
     with pytest.raises(InvalidSamplingPolicy, match="task date range"):
         task_policy(task, now=timezone.now())
+
+
+def test_rollback_reader_refuses_unknown_policy_before_touching_queued_work(
+    project, custom_eval_config, monkeypatch, settings
+):
+    """Exercise the strict-policy rollback boundary, not an old deployment."""
+    from tracer.services.eval_tasks.sampling import policy as policy_module
+
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    task = make_task(project, custom_eval_config)
+    task.sampling_policy["attribute_semantics"] = "overflow-v1"
+    task.save(update_fields=["sampling_policy"])
+    stub_materialization(monkeypatch, task)
+
+    def stream(sql, params):
+        if "WHERE selected" in sql:
+            yield [("session:x", '["default",[]]', 1.0, 1)]
+        else:
+            yield [("queued-row", "session:x", "", 0, 0)]
+
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", stream
+    )
+    reconcile(task)
+    settings.EVAL_SAMPLING_ATTRIBUTE_SEMANTICS = 1  # This must not unpin the worker.
+    reconcile(task)
+    entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    cohorts = EvalSamplingCohort.objects.filter(task=task)
+    members = EvalSamplingMember.objects.filter(cohort__task=task)
+    assert (
+        entries.get().output_metadata["_task_selection"]["sampling"][
+            "attribute_semantics"
+        ]
+        == "overflow-v1"
+    )
+    assert cohorts.get().policy["attribute_semantics"] == "overflow-v1"
+    assert members.count() == 1
+
+    def persisted():
+        return [
+            list(queryset.order_by("pk").values())
+            for queryset in (entries, cohorts, members)
+        ]
+
+    before = persisted()
+    original_keys = policy_module._keys
+
+    def legacy_keys(value, allowed, context):
+        # The pre-marker validator's actual contract: reject unknown top-level
+        # keys before interpreting a policy. Keep every other check in place.
+        original_keys(
+            value,
+            allowed - {"attribute_semantics"} if context == "policy" else allowed,
+            context,
+        )
+
+    with (
+        patch.object(policy_module, "_keys", legacy_keys),
+        patch("tracer.services.eval_tasks.sampling.service._acquire") as acquire,
+    ):
+        with pytest.raises(
+            policy_module.InvalidSamplingPolicy, match="unknown policy fields"
+        ):
+            reconcile(task)
+    acquire.assert_not_called()
+    assert persisted() == before

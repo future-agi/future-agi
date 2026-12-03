@@ -1630,6 +1630,30 @@ class TestRunTestExecutionsView:
             TestExecution.ExecutionStatus.COMPLETED.lower()
         )
 
+    def test_search_by_scenario_name_returns_only_matching_executions(
+        self, auth_client, run_test_with_v10_scenario, scenario_with_prompt_version
+    ):
+        matching = TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            scenario_ids=[str(scenario_with_prompt_version.id)],
+        )
+        TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            scenario_ids=[],
+        )
+
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test_with_v10_scenario.id}/executions/",
+            {"search": scenario_with_prompt_version.name.upper(), "summary": "false"},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        body = response.json()
+        assert body["count"] == 1
+        assert [row["id"] for row in body["results"]] == [str(matching.id)]
+
     def test_get_run_test_executions_counts_covered_scenarios_over_every_page(
         self, auth_client, run_test_with_v10_scenario
     ):
@@ -1778,9 +1802,9 @@ class TestRunTestExecutionsView:
         test_execution = TestExecution.objects.create(
             run_test=run_test_with_v10_scenario,
             status=TestExecution.ExecutionStatus.COMPLETED,
-            total_scenarios=5,
-            total_calls=5,
-            completed_calls=5,
+            total_scenarios=6,
+            total_calls=6,
+            completed_calls=6,
         )
         job = HostedHarnessJob.no_workspace_objects.create(
             organization=organization,
@@ -1795,7 +1819,8 @@ class TestRunTestExecutionsView:
             artifact_level="standard",
             max_artifact_bytes=1024,
             deadline_at=timezone.now() + timedelta(hours=1),
-            scenario_count=5,
+            scenario_count=6,
+            current_attempt_number=1,
             payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
         )
         attempt = HostedHarnessAttempt.objects.create(
@@ -1806,7 +1831,9 @@ class TestRunTestExecutionsView:
             expires_at=timezone.now() + timedelta(hours=1),
         )
 
-        def receipt(key, receipt_status, *, deleted, through_execution, outcome=None):
+        def receipt(
+            key, receipt_status, *, deleted, through_execution, outcome=None, body=None
+        ):
             call_execution = CallExecution.all_objects.create(
                 test_execution=test_execution,
                 scenario=scenario_with_prompt_version,
@@ -1839,11 +1866,19 @@ class TestRunTestExecutionsView:
                 attempt_number=1,
                 digest="sha256:" + "0" * 64,
                 status=receipt_status,
-                body={},
+                body=body or {},
             )
 
         receipt("kept-passed", "passed", deleted=False, through_execution=True)
-        receipt("kept-failed", "failed", deleted=False, through_execution=False)
+        receipt("kept-failed", "failed", deleted=False, through_execution=True)
+        # An explicit agent-domain error is a failed verdict, unlike the unclassified error below.
+        receipt(
+            "kept-agent-error",
+            "errored",
+            deleted=False,
+            through_execution=False,
+            body={"failure": {"domain": "agent"}},
+        )
         receipt("kept-skipped", "skipped", deleted=False, through_execution=True)
         receipt("kept-errored", "errored", deleted=False, through_execution=True)
         receipt("gone-passed", "passed", deleted=True, through_execution=True)
@@ -1868,16 +1903,16 @@ class TestRunTestExecutionsView:
             for item in response.json()["results"]
             if item["id"] == str(test_execution.id)
         )
-        assert row["calls"] == 5
-        assert row["total_calls"] == 5
-        # Receipts by status: the no-score call's passed receipt is counted as no score, never a pass, and
-        # outcome_failed is failed plus errored.
+        assert row["calls"] == 6
+        assert row["total_calls"] == 6
+        # The no-score call's passed receipt is counted as no score, never a pass. Infrastructure errors are
+        # reported separately from genuine failures and excluded from the pass-rate base.
         assert row["outcome_passed"] == 1
         assert row["outcome_failed"] == 2
         assert row["outcome_errored"] == 1
         assert row["outcome_skipped"] == 1
         assert row["outcome_no_score"] == 1
-        # The rate scores the one real pass over the four calls that ran to a verdict.
+        # The rate scores the one real pass over the passed, failed, and skipped calls.
         assert (row["outcome_status"], row["pass_rate"], row["scored"]) == (
             "failed",
             25,

@@ -917,7 +917,7 @@ def sdk_protect_post(monkeypatch, protect_engine):
         "ee.usage.services.config.BillingConfig.get", Mock(return_value=None)
     )
     monkeypatch.setattr(eval_views, "get_mixpanel_properties", Mock(return_value={}))
-    monkeypatch.setattr(eval_views, "track_mixpanel_event", Mock())
+    monkeypatch.setattr(eval_views, "track_mixpanel_event_in_background", Mock())
 
     def post(content, *, protect_flash=False, unavailable=False):
         call_type = "protect_flash" if protect_flash else "protect"
