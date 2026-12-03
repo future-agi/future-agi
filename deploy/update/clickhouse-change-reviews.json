@@ -879,8 +879,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "3d9f37dfa0bf8bb92de2331c4cea6852517fa499a74478f1ba1d210a74d29185",
-      "after_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
+      "before_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
+      "after_sha256": "65fcc547db43317128cfd7a3649d30ccc1eca7608c4ee1f03b4cd1f762b12a9a",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -889,16 +889,16 @@
         "tables": [
           "clickhouse:simulate_agent_definition"
         ],
-        "mitigation": "Fresh-install DDL for simulate_agent_definition gains the same three nullable columns as cdc_003, so new and upgraded installs converge on one shape. CREATE TABLE IF NOT EXISTS only; no change to existing tables or data.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448272",
+        "mitigation": "No ClickHouse statement is added, edited or removed. get_drop_statements (full teardown, called only by tests) now raises unless settings.TESTING is set, so outside tests it refuses instead of returning DROP statements; only unconfigured settings count as not testing. A comment records that the legacy CDC chain drop removes replication objects, not customer data. Rollback: revert the commit.",
+        "review": "https://github.com/future-agi/future-agi/pull/5583#discussion_r4783300501",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
-      "before_sha256": "88157a90cd2ef1118dc3ace72911828b3653fa4b8b1543fcb54c669f2a7526be",
-      "after_sha256": "c04232e70334193b537fbaf0acc77941a272a91d8e142dfba4019ca58d80ee93",
+      "before_sha256": "c04232e70334193b537fbaf0acc77941a272a91d8e142dfba4019ca58d80ee93",
+      "after_sha256": "0992bd3ff0d1a5821939a6379082d694218aa8211457ab2c8f5a4b49de8fd32c",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -909,8 +909,8 @@
           "clickhouse:tables",
           "clickhouse:columns"
         ],
-        "mitigation": "No ClickHouse statement is added or edited. Landing definitions are now computed (and an unsupported source type rejected) before PeerDB takeover or capture can discard slots or write, then passed to ensure_landing_tables unchanged; the existing CREATE TABLE IF NOT EXISTS / ADD COLUMN statements and their order are the same.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448378",
+        "mitigation": "Comment only: records that the PeerDB takeover drop of _peerdb_raw_* tables removes transient replication staging tables, not customer data. No ClickHouse statement is added, edited or removed, and no runtime behaviour changes. Rollback: revert the comment.",
+        "review": "https://github.com/future-agi/future-agi/pull/5583#discussion_r4783300274",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -930,6 +930,54 @@
         ],
         "mitigation": "Operator/compose bootstrap only for the OSS property catalog; idempotent CREATE ... IF NOT EXISTS / ALTER USER on its own database and two catalog users; GRANTs on two catalog tables only; no ALTER/DROP/INSERT on existing data; rollback: drop the catalog database and the two users.",
         "review": "https://github.com/future-agi/future-agi/pull/4861#discussion_r4732009091",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/agentic_eval/core/database/ch_vector.py",
+      "before_sha256": "f43e5df34413250c58fda3430e812775f7c3f177d39b2931a64b7ab2221d1fe4",
+      "after_sha256": "19643c90ec9625bec0e150b1798718336abae962035a953e6377ee753fe909ca",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:feedbacks",
+          "clickhouse:ground_truths",
+          "clickhouse:syn",
+          "clickhouse:error_embeddings",
+          "clickhouse:dataset_embeddings",
+          "clickhouse:all_tags",
+          "clickhouse:all_tags_properties",
+          "clickhouse:insights_key",
+          "clickhouse:insights_value",
+          "clickhouse:vectors",
+          "clickhouse:feedbacks__repl_tmp",
+          "clickhouse:syn__repl_tmp"
+        ],
+        "mitigation": "Removes only the unused drop_table (DROP TABLE IF EXISTS {table_name}); nothing called it, and customer knowledge-base data is soft-deleted, never dropped. The remaining CREATE TABLE and ALTER TABLE ... UPDATE deleted = 1 statements are unchanged and only shift lines. Rollback: revert the commit.",
+        "review": "https://github.com/future-agi/future-agi/pull/5583#discussion_r4783299716",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
+      "before_sha256": "e549ccb4296d81c6f20d2f59de3daa13a8e1a66f15538fe18530e1d57897b0f0",
+      "after_sha256": "763f6c8c40e7d9f00cc1eb75441c8379eddd5c052cabae6bc9263f09a448440f",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:ground_truths",
+          "clickhouse:syn"
+        ],
+        "mitigation": "Removes only the unused delete_table, which held no SQL and was the only caller of drop_table. The existing ALTER TABLE ... UPDATE deleted = 1 (ground_truths) and chunk ALTER TABLE ... DELETE (syn) statements are unchanged and only shift lines. Rollback: revert the commit.",
+        "review": "https://github.com/future-agi/future-agi/pull/5583#discussion_r4783299999",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
