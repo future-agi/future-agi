@@ -83,6 +83,7 @@ for (const [name, options, expectedHost, expectedDatabase] of [
       headers: {
         "X-ClickHouse-User": "default",
         "X-ClickHouse-Key": "attached-password",
+        Connection: "close",
       },
     });
     assert.deepEqual(calls[1].init.headers, calls[0].init.headers);
@@ -161,3 +162,37 @@ for (const file of ["e2e.env", "standalone-e2e.env"]) {
     );
   });
 }
+
+// ClickHouse closes a keep-alive connection once it has been idle for its keep-alive timeout.
+// A worker blocked in a synchronous step (seedEnvironment's docker exec) can send its next
+// query on such a connection just as ClickHouse closes it: "fetch failed: other side closed".
+// This server closes a used connection the moment a second query arrives on it, so a probe
+// that reuses connections fails here every time, not once in many runs.
+test("a query never goes out on a connection ClickHouse may be closing", async (t) => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  const used = new WeakSet();
+  const server = createServer((req, res) => {
+    if (used.has(req.socket)) {
+      req.socket.destroy();
+      return;
+    }
+    used.add(req.socket);
+    req.resume();
+    req.on("end", () => res.end('{"n":1}\n'));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const probe = new StateProbe({
+    api: {},
+    chUrl: `http://127.0.0.1:${server.address().port}`,
+    chDatabase: "default",
+    chPassword: "attached-password",
+    pgUrl: "postgresql://unused:unused@localhost:1/unused",
+  });
+  t.after(() => probe.dispose());
+  for (let query = 0; query < 4; query++) {
+    assert.deepEqual(await probe.ch("SELECT 1 AS n"), [{ n: 1 }]);
+  }
+});
