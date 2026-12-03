@@ -63,17 +63,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return
 
         # Parse workspace_id from query string FIRST — it determines the org
-        params = parse_qs(self.scope.get("query_string", b"").decode())
+        params = parse_qs(
+            self.scope.get("query_string", b"").decode(), keep_blank_values=True
+        )
         self.workspace_id = params.get("workspace_id", [None])[0]
 
-        # Resolve organization: prefer workspace_id (accurate), fall back to membership
+        # Resolve organization from an explicitly selected workspace. Only an
+        # omitted selector may use the membership-based organization fallback.
         resolved_at = time.monotonic()
-        if self.workspace_id:
-            org = await self._get_organization_from_workspace(self.workspace_id)
-            if org is None:
-                # workspace_id invalid or user has no access — fall back
-                org = await self._get_organization()
-            self.organization = org
+        if self.workspace_id is not None:
+            self.organization = await self._get_organization_from_workspace(
+                self.workspace_id
+            )
+            if self.organization is None:
+                await self.close(code=4001)
+                return
         else:
             self.organization = await self._get_organization()
 
@@ -99,6 +103,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         # Resolve workspace
         self.workspace = await self._get_workspace()
+        if self.workspace_id is not None and self.workspace is None:
+            await self.close(code=4001)
+            return
 
         # The per-user group lets membership changes close this socket.
         self.user_group_name = user_socket_group(self.user.id)
@@ -733,8 +740,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if not self.organization_id:
             return None
 
-        # Prefer workspace_id from query params
-        if self.workspace_id:
+        # An explicit selector is terminal: never resolve another workspace.
+        if self.workspace_id is not None:
             try:
                 workspace = Workspace.objects.get(
                     id=self.workspace_id,
@@ -743,8 +750,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 )
                 if self.user.can_access_workspace(workspace):
                     return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
+            return None
 
         # Fallback to user.config
         user_config = getattr(self.user, "config", {}) or {}

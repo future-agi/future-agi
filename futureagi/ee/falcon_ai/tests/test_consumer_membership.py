@@ -6,15 +6,19 @@ is replaced, by a task that waits until it is stopped.
 """
 
 import asyncio
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 from asgiref.sync import sync_to_async
 from channels.routing import URLRouter
 from django.urls import re_path
 
+from accounts.models import Workspace
 from accounts.services.token_service import issue_tokens
 from ee.falcon_ai.consumers import FalconAIConsumer
+from sockets.membership import user_socket_group
 from sockets.tests.test_membership_revalidation import (
     MEMBERSHIP_CLOSE_CODE,
     FakeClock,
@@ -52,6 +56,67 @@ def falcon_environment(settings):
         patch.object(FalconAIConsumer, "_handle_chat", start_run),
     ):
         yield runs
+
+
+async def connect_falcon(user, query_string):
+    consumer = FalconAIConsumer()
+    consumer.scope = {"type": "websocket", "user": user, "query_string": query_string}
+    consumer.channel_name = "test.falcon"
+    consumer.channel_layer = SimpleNamespace(group_add=AsyncMock())
+    consumer.accept = AsyncMock()
+    consumer.close = AsyncMock()
+    await consumer.connect()
+    return consumer
+
+
+def assert_workspace_refused(consumer):
+    consumer.close.assert_awaited_once_with(code=4001)
+    consumer.accept.assert_not_awaited()
+    consumer.channel_layer.group_add.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "selector", ["", "not-a-uuid", "missing"], ids=["blank", "malformed", "missing"]
+)
+def test_falcon_distinguishes_omitted_from_invalid_workspace(selector):
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    if selector == "missing":
+        selector = str(uuid4())
+        assert not Workspace.no_workspace_objects.filter(pk=selector).exists()
+
+    omitted = asyncio.run(connect_falcon(member, b""))
+    assert omitted.workspace.pk == workspace.pk
+    omitted.accept.assert_awaited_once_with()
+    omitted.channel_layer.group_add.assert_awaited_once_with(
+        user_socket_group(member.pk), omitted.channel_name
+    )
+    omitted.close.assert_not_awaited()
+
+    explicit = asyncio.run(connect_falcon(member, f"workspace_id={selector}".encode()))
+    assert_workspace_refused(explicit)
+
+
+@pytest.mark.parametrize("other_org", [True, False], ids=["other-org", "same-org"])
+def test_falcon_refuses_inaccessible_requested_workspace(other_org):
+    org, owner, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    if other_org:
+        _, _, requested, _ = create_organization()
+    else:
+        requested = Workspace.no_workspace_objects.create(
+            name="Second workspace",
+            organization=org,
+            created_by=owner,
+            is_active=True,
+            is_default=False,
+        )
+    assert member.can_access_workspace(workspace)
+    assert not member.can_access_workspace(requested)
+    explicit = asyncio.run(
+        connect_falcon(member, f"workspace_id={requested.pk}".encode())
+    )
+    assert_workspace_refused(explicit)
 
 
 async def open_falcon_socket(user, workspace):
