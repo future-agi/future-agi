@@ -1043,28 +1043,41 @@ SCAN_UNAVAILABLE = "scan_unavailable"
 SCAN_TIMED_OUT = "scan_timed_out"
 
 
-def fail_scan(scan_id: UUID | str, *, code: str = SCAN_UNAVAILABLE) -> bool:
-    """Mark a scan that can no longer finish as failed. A finished scan is left
-    alone. Returns whether this call failed it."""
+def fail_scan(
+    scan_id: UUID | str,
+    *,
+    code: str = SCAN_UNAVAILABLE,
+    error: HostedHarnessError | None = None,
+) -> bool:
+    """Mark a scan that can no longer finish as failed, saying why when the last
+    attempt's ``error`` does. A finished scan is left alone. Returns whether this
+    call failed it."""
     now = timezone.now()
-    failed = AgentScan.no_workspace_objects.filter(
-        id=scan_id,
-        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
-    ).update(
-        status=AgentScan.Status.FAILED,
-        failure={
+    failure = (
+        _platform_failure(error)
+        if error is not None
+        else {
             "domain": "environment",
             "stage": "acquiring_source",
             "code": code,
             "message": "We couldn't read this source. Try again.",
             "retryable": True,
             "details": {},
-        },
+        }
+    )
+    failed = AgentScan.no_workspace_objects.filter(
+        id=scan_id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure=failure,
         finished_at=now,
         updated_at=now,
     )
     if failed:
-        logger.warning("agent_scan_abandoned", scan_id=str(scan_id), code=code)
+        logger.warning(
+            "agent_scan_abandoned", scan_id=str(scan_id), code=failure["code"]
+        )
     return bool(failed)
 
 

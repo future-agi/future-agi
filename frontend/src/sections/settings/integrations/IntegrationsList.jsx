@@ -29,6 +29,7 @@ import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "./utils";
+import { reportToOpener } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
@@ -83,6 +84,7 @@ export default function IntegrationsList() {
     }
     const githubOutcome = params.get("github");
     const finishGitHub = (outcome) => {
+      if (reportToOpener({ outcome })) return;
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
@@ -110,14 +112,14 @@ export default function IntegrationsList() {
       navigate(location.pathname, { replace: true });
       completeGitHubInstall(handoff, {
         onSuccess: (response) => finishGitHub(response.data?.result?.outcome),
-        onError: (error) =>
-          setInstallMessage({
-            severity: "error",
-            text: getErrorMessage(
-              error,
-              "Could not connect GitHub. Please try again.",
-            ),
-          }),
+        onError: (error) => {
+          const text = getErrorMessage(
+            error,
+            "Could not connect GitHub. Please try again.",
+          );
+          if (reportToOpener({ outcome: "error", message: text })) return;
+          setInstallMessage({ severity: "error", text });
+        },
         onSettled: () => {
           completingGitHub.current = false;
         },
@@ -125,10 +127,10 @@ export default function IntegrationsList() {
     } else if (GITHUB_INSTALL_OUTCOMES[githubOutcome]) {
       finishGitHub(githubOutcome);
     } else if (githubOutcome === "error") {
-      setInstallMessage({
-        severity: "error",
-        text: "Could not connect GitHub. Please try again.",
-      });
+      const text = "Could not connect GitHub. Please try again.";
+      if (!reportToOpener({ outcome: "error", message: text })) {
+        setInstallMessage({ severity: "error", text });
+      }
     }
   }, [
     location.search,

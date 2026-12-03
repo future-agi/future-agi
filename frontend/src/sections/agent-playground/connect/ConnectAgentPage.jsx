@@ -46,9 +46,9 @@ export default function ConnectAgentPage() {
     setParams({});
   };
   // A folder dropped on the page is already uploaded and being read, so the
-  // drawer opens on the agents it found, not on picking a folder again.
+  // drawer opens with the agents it found listed under the folder.
   const openScanned = ({ folder, scanId }) => {
-    saveConnectDraft({ stage: "agents", folder, scanId }, UPLOAD_SOURCE);
+    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
     setParams({ source: UPLOAD_SOURCE });
   };
   const discard = () => {
