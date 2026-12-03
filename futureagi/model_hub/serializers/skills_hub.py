@@ -32,6 +32,10 @@ class HubSerializer(s.Serializer):
             cls.Meta = type("Meta", (), {"ref_name": f"SkillsHub{cls.__name__}"})
 
 
+class EmptyRequest(HubSerializer):
+    pass
+
+
 class FileText(s.CharField):
     """Keep file bytes intact; the domain checker reports invalid text and paths."""
 
