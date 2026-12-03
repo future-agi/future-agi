@@ -1435,21 +1435,10 @@ class TestOneAgentPerRepository:
     ):
         # The repository's connected agent is a text agent: a LiveKit build bound to
         # it failed scenario provisioning ("modality does not match") on every attempt.
-        body = _repo(values=VALUES)
-        body["agent"] = {
-            "connector": "livekit",
-            "config": {
-                "agent_name": "lk-agent",
-                "target_system_prompt": "You are LiveKit support.",
-                "livekit_url": "wss://lk.example.test",
-            },
-            "secret_refs": {},
-        }
-        body["credential_values"] = {
-            **VALUES,
-            "LIVEKIT_API_KEY": "val-lk-key",
-            "LIVEKIT_API_SECRET": "val-lk-secret",
-        }
+        # The suite's connected LiveKit agent, built from the repository's code.
+        body = _livekit()
+        body["source"] = _repo()["source"]
+        body["metadata"] = {"name": "Harbor"}
 
         job = _job(_post(client, workspace, body))
 
