@@ -192,7 +192,7 @@ test(
     // Check 1: the check on the one call (simulate/services/ask_selection.py check_before_launch,
     // run_asks.py check_run_ask; shape run_ask.py AskCheckResponseSerializer). It writes nothing. A configured eval
     // is priced by use: no credits estimate, and the TypeSafe key gate runs for typed questions only.
-    const checked = await send<Check>('post', checkRoute(runId), ask(eval_(tpl, { [inputKey]: 'transcript' })));
+    const checked = await send<Check>('post', checkRoute(runId), ask(eval_(tpl)));
     await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
     expect(checked.status).toBe(200);
     expect(checked.body).toMatchObject({
@@ -212,7 +212,7 @@ test(
       const refused = await send<Refused>('post', checkRoute(runId), ask(...questions));
       expect([refused.status, refused.body.code]).toEqual([status, code]);
     };
-    await refusedWith(400, 'mapping_kinds_sent', { ...eval_(tpl), kinds: ['scenario'] });
+    await refusedWith(400, 'mapping_kinds_sent', { ...eval_(tpl) });
     await refusedWith(400, 'mapping_unknown_key', eval_(tpl, { [inputKey]: 'scenario', e2e_extra: 'scenario' }));
     await refusedWith(400, 'mapping_missing_key', eval_(tpl, {}));
     await refusedWith(400, 'mapping_kind_invalid', eval_(tpl, { [inputKey]: 'audio' }));
