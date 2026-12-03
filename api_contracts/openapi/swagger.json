@@ -228161,6 +228161,35 @@
                 }
             }
         },
+        "AskConfiguredEvalSummary": {
+            "required": [
+                "name",
+                "eval_config_id",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "AskRate": {
             "required": [
                 "answered",
@@ -228432,6 +228461,25 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 500
+                }
+            }
+        },
+        "AskConfiguredEvalRef": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -261519,54 +261567,6 @@
                         "oss",
                         "enterprise"
                     ]
-                }
-            }
-        },
-        "AskConfiguredEvalSummary": {
-            "required": [
-                "name",
-                "eval_config_id",
-                "mapping"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "eval_config_id": {
-                    "title": "Eval config id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "mapping": {
-                    "title": "Mapping",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "AskConfiguredEvalRef": {
-            "required": [
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "eval_config_id": {
-                    "title": "Eval config id",
-                    "type": "string",
-                    "format": "uuid"
                 }
             }
         }
