@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { fetchRoute } from '../../lib/backend-request';
 import { addAnswer, caseDetail, draftedReview, type StubCase } from './evidence-import-drafts.payload';
 
 // Serves the drafting an import would get from the builder (see the payload's note),
@@ -12,7 +13,7 @@ export async function stubDrafting(page: Page, opts: { environmentId: string; pr
   // the body after the page does, so the page's first drafting read could come first.
   await page.route((url) => url.pathname === base, async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     if (response.ok()) created = await response.json();
     return route.fulfill({ response });
   });
