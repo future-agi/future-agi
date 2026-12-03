@@ -18,6 +18,7 @@ from simulate.models.test_execution import (
     CallExecution,
     TestExecution as SimulationTestExecution,
 )
+from simulate.services.harness_credential_probes import LIVEKIT_MAX_RESPONSE_BYTES
 from simulate.views.livekit_api import (
     LIVEKIT_CHECK_FAILED_MESSAGE,
     LIVEKIT_URL_REFUSED_MESSAGE,
@@ -51,9 +52,10 @@ def livekit_server():
 
     Every request that would go on the wire is recorded in ``sent``. A Twirp
     method answers 200 with ``{}`` unless ``answers`` names a status and
-    headers for it; redirect handling stays with requests itself.
+    headers for it, or ``bodies`` a body; redirect handling stays with
+    requests itself.
     """
-    server = SimpleNamespace(sent=[], answers={})
+    server = SimpleNamespace(sent=[], answers={}, bodies={})
 
     def send(adapter, request, **kwargs):
         server.sent.append(request)
@@ -64,7 +66,7 @@ def livekit_server():
         raw = urllib3.HTTPResponse(
             status=status,
             headers=headers,
-            body=io.BytesIO(b"{}"),
+            body=server.bodies.get(method) or io.BytesIO(b"{}"),
             preload_content=False,
         )
         return adapter.build_response(request, raw)
@@ -75,6 +77,53 @@ def livekit_server():
 
 def _sent_methods(server):
     return [request.url.rsplit("/", 1)[-1] for request in server.sent]
+
+
+class _CountingBody(io.BytesIO):
+    """A body that records how many of its bytes were read."""
+
+    def __init__(self, content):
+        super().__init__(content)
+        self.consumed = 0
+
+    def read(self, *args):
+        data = super().read(*args)
+        self.consumed += len(data)
+        return data
+
+    def read1(self, *args):
+        data = super().read1(*args)
+        self.consumed += len(data)
+        return data
+
+
+class _DroppedBody(io.BytesIO):
+    """A body whose connection drops before any of it arrives."""
+
+    def read(self, *args):
+        raise ConnectionResetError("connection dropped")
+
+    read1 = read
+
+
+class _StalledBody(io.BytesIO):
+    """A body that does not arrive before the read timeout."""
+
+    def read(self, *args):
+        raise TimeoutError("timed out")
+
+    read1 = read
+
+
+# A 200 answer whose body cannot be read, as (headers, body factory).
+_UNREADABLE_ANSWERS = {
+    "dropped": ({}, _DroppedBody),
+    "stalled": ({}, _StalledBody),
+    "undecodable": (
+        {"Content-Encoding": "gzip"},
+        lambda: io.BytesIO(b"not gzip data"),
+    ),
+}
 
 
 @pytest.fixture
@@ -368,3 +417,69 @@ class TestValidateCredentials:
             "error": LIVEKIT_URL_REFUSED_MESSAGE,
         }
         assert livekit_server.sent == []
+
+    @pytest.mark.parametrize("status", [302, 307])
+    def test_validate_credentials_does_not_read_a_redirect_body(
+        self, auth_client, fake_dns, livekit_server, status
+    ):
+        body = _CountingBody(b"x" * (LIVEKIT_MAX_RESPONSE_BYTES + 1))
+        livekit_server.answers["CreateRoom"] = (
+            status,
+            {"Location": "http://10.0.0.5:8080/any/path"},
+        )
+        livekit_server.bodies["CreateRoom"] = body
+
+        response = auth_client.post(self.URL, self._payload(), format="json")
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_CHECK_FAILED_MESSAGE,
+        }
+        assert _sent_methods(livekit_server) == ["CreateRoom"]
+        assert body.consumed == 0
+
+    @pytest.mark.parametrize("failure", sorted(_UNREADABLE_ANSWERS))
+    def test_validate_credentials_stay_valid_when_the_cleanup_answer_is_unreadable(
+        self, auth_client, fake_dns, livekit_server, failure
+    ):
+        headers, body = _UNREADABLE_ANSWERS[failure]
+        livekit_server.answers["DeleteRoom"] = (200, headers)
+        livekit_server.bodies["DeleteRoom"] = body()
+
+        response = auth_client.post(self.URL, self._payload(), format="json")
+
+        assert self._result(response) == {"valid": True}
+        assert _sent_methods(livekit_server) == ["CreateRoom", "DeleteRoom"]
+
+    @pytest.mark.parametrize("failure", sorted(_UNREADABLE_ANSWERS))
+    def test_validate_credentials_stay_valid_when_the_dispatch_answer_is_unreadable(
+        self, auth_client, fake_dns, livekit_server, failure
+    ):
+        headers, body = _UNREADABLE_ANSWERS[failure]
+        livekit_server.answers["CreateDispatch"] = (200, headers)
+        livekit_server.bodies["CreateDispatch"] = body()
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        assert self._result(response) == {"valid": True}
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
+
+    def test_validate_credentials_keep_a_missing_agent_when_cleanup_is_unreadable(
+        self, auth_client, fake_dns, livekit_server
+    ):
+        livekit_server.answers["CreateDispatch"] = (404, {})
+        livekit_server.bodies["DeleteRoom"] = _DroppedBody()
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("agent_not_found:")

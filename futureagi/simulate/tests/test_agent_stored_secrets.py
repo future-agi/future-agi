@@ -1,7 +1,9 @@
+import io
 from unittest.mock import Mock, patch
 
 import jwt
 import pytest
+import urllib3
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from simulate.models import AgentDefinition, AgentVersion
@@ -119,9 +121,14 @@ def test_saving_the_masked_values_back_keeps_the_stored_ones(
 
 
 def _fake_livekit_post():
-    answer = Mock(status_code=200)
-    answer.raw.read.return_value = b"{}"
-    return Mock(return_value=answer)
+    def answer(*args, **kwargs):
+        response = Mock(status_code=200)
+        response.raw = urllib3.HTTPResponse(
+            body=io.BytesIO(b"{}"), preload_content=False
+        )
+        return response
+
+    return Mock(side_effect=answer)
 
 
 def _first_request(livekit_post):
