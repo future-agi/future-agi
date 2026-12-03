@@ -14,6 +14,7 @@ from accounts.models.workspace import Workspace
 from simulate.models import (  # SimulatorAgent
     AgentDefinition,
     CallExecution,
+    CallExecutionSnapshot,
     HostedHarnessJob,
     RunTest,
     TestExecution,
@@ -508,26 +509,25 @@ def monitor_chat_timeout_call_executions():
     """
     try:
         now = timezone.now()
-        timed_out = _fail_native_chats(
-            _idle_started_chats(now - timedelta(minutes=CHAT_TIMEOUT_MINUTES)),
-            CHAT_TIMEOUT_ENDED_REASON,
-            now,
+        # Each path rolls up the runs of the chats it failed before the next
+        # path runs, so a run whose last open chat was failed settles or fails
+        # instead of waiting.
+        _roll_up_chat_runs(
+            _fail_native_chats(
+                _idle_started_chats(now - timedelta(minutes=CHAT_TIMEOUT_MINUTES)),
+                CHAT_TIMEOUT_ENDED_REASON,
+                now,
+            )
         )
-        abandoned = _fail_native_chats(
-            _abandoned_unstarted_chats(
-                now - timedelta(minutes=ABANDONED_CHAT_RUN_MINUTES)
-            ),
-            ABANDONED_CHAT_ENDED_REASON,
-            now,
+        _roll_up_chat_runs(
+            _fail_native_chats(
+                _abandoned_unstarted_chats(
+                    now - timedelta(minutes=ABANDONED_CHAT_RUN_MINUTES)
+                ),
+                ABANDONED_CHAT_ENDED_REASON,
+                now,
+            )
         )
-
-        # Each run with a failed chat is rolled up, so a run whose last open
-        # chat was failed settles or fails instead of waiting.
-        for test_execution_id in dict.fromkeys(
-            row[1] for row in [*timed_out, *abandoned]
-        ):
-            _roll_up_chat_run(str(test_execution_id))
-
         return
     except Exception as e:
         logger.exception(f"Error monitoring chat call executions: {str(e)}")
@@ -535,10 +535,12 @@ def monitor_chat_timeout_call_executions():
 
 
 def _native_text_calls():
-    """TEXT calls the platform itself drives. A hosted run (one that has a
-    hosted harness job) and a call marked for an external runner are closed
-    by that runner; the run link survives a rerun that clears call metadata."""
-    hosted_run = HostedHarnessJob.no_workspace_objects.filter(
+    """TEXT calls the platform itself drives. A call marked for an external
+    runner, or on a run that has a hosted harness job, is closed by that
+    runner. The job link also covers a repository run's calls after a rerun
+    cleared their metadata."""
+    # Any job row, soft-deleted or not, makes the run a hosted one.
+    hosted_run = HostedHarnessJob._base_manager.filter(
         test_execution_id=OuterRef("test_execution_id")
     )
     return (
@@ -577,8 +579,9 @@ def _abandoned_unstarted_chats(cutoff):
     run_calls = CallExecution.objects.filter(
         test_execution_id=OuterRef("test_execution_id")
     )
-    # The run's last activity: its newest chat message, call start or new
-    # call. updated_at is left out, so the sweep's own writes do not count.
+    # The run's last activity: its newest chat message, call start, new call
+    # or rerun reset. updated_at is left out, so the sweep's own writes do
+    # not count.
     newest_created = Subquery(
         run_calls.order_by("-created_at").values("created_at")[:1]
     )
@@ -594,12 +597,16 @@ def _abandoned_unstarted_chats(cutoff):
         .order_by("-created_at")
         .values("created_at")[:1]
     )
+    newest_reset = Subquery(
+        CallExecutionSnapshot.objects.filter(
+            call_execution__test_execution_id=OuterRef("test_execution_id")
+        )
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
     return (
         _native_text_calls()
-        .filter(
-            status=CallExecution.CallStatus.PENDING,
-            started_at__isnull=True,
-        )
+        .filter(status=CallExecution.CallStatus.PENDING)
         .exclude(
             test_execution__status__in=[
                 TestExecution.ExecutionStatus.CANCELLING,
@@ -613,6 +620,7 @@ def _abandoned_unstarted_chats(cutoff):
                 newest_created,
                 Coalesce(newest_start, newest_created),
                 Coalesce(newest_message, newest_created),
+                Coalesce(newest_reset, newest_created),
             )
         )
         .filter(run_last_activity_at__lte=cutoff)
@@ -644,6 +652,12 @@ def _fail_native_chats(stale, ended_reason: str, now) -> list[Any]:
             updated_at=now,  # because .update() won't auto-update updated_at
         )
     return failed
+
+
+def _roll_up_chat_runs(rows: list[Any]) -> None:
+    """Roll up each run among failed (id, test_execution_id) rows once."""
+    for test_execution_id in dict.fromkeys(row[1] for row in rows):
+        _roll_up_chat_run(str(test_execution_id))
 
 
 def _roll_up_chat_run(test_execution_id: str) -> None:

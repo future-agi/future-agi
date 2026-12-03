@@ -1555,7 +1555,7 @@ class TestMonitorChatTimeoutCallExecutions:
         assert call.status == CallExecution.CallStatus.ONGOING
         mock_monitor.assert_not_called()
 
-    def test_pending_native_chat_that_never_started_is_left_alone(
+    def test_pending_native_chat_is_not_timed_out_before_it_starts(
         self, mock_monitor, call_execution
     ):
         _backdate(call_execution, created_minutes=31)
@@ -1578,7 +1578,7 @@ class TestMonitorChatTimeoutCallExecutions:
             call_metadata={"call_channel": "chat", "external_runner": "alk"},
         )
         _backdate(alk_call, created_minutes=40)
-        # A call on a hosted run is that runner.s to end, even with its
+        # A call on a hosted run is that runner's to end, even with its
         # marker cleared by a rerun.
         hosted = _hosted_run(run_test, agent_definition)
         executor_call = CallExecution.objects.create(
@@ -1740,6 +1740,35 @@ class TestMonitorChatTimeoutCallExecutions:
         current.refresh_from_db()
         assert waiting.status == CallExecution.CallStatus.PENDING
         assert current.status == CallExecution.CallStatus.ONGOING
+        mock_monitor.assert_not_called()
+
+    def test_a_recent_message_on_another_chat_keeps_the_batch_open(
+        self, mock_monitor, test_execution, scenario, organization, workspace
+    ):
+        waiting = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(waiting, created_minutes=130)
+        finished = _text_call(
+            test_execution, scenario, CallExecution.CallStatus.COMPLETED
+        )
+        _backdate(finished, created_minutes=130, started_minutes=130)
+        # The batch's previous chat was still talking a few minutes ago.
+        message = ChatMessageModel.objects.create(
+            call_execution=finished,
+            role=ChatRole.USER,
+            messages=["Thanks, that's all"],
+            content=[{"role": "user", "content": "Thanks, that's all"}],
+            session_id="test-session-123",
+            organization=organization,
+            workspace=workspace,
+        )
+        ChatMessageModel.objects.filter(id=message.id).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        waiting.refresh_from_db()
+        assert waiting.status == CallExecution.CallStatus.PENDING
         mock_monitor.assert_not_called()
 
     def test_unstarted_rows_of_a_hosted_run_without_their_marker_are_left_alone(
