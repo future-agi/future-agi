@@ -728,6 +728,23 @@ describe("EvidenceReviewDrawer", () => {
     expect(await tooltipOf(run)).toBe("BACKEND-NOTHING-TO-RUN");
   });
 
+  it("shows a human-readable simulation-run notice for failing_case imports, never raw enum text", async () => {
+    open(
+      routesFor(
+        review(five.slice(0, 3), {
+          source_kind: "failing_case",
+          simulated: true,
+          production: false,
+        }),
+      ),
+    );
+    const provenance = await screen.findByTestId("evidence-provenance");
+    expect(provenance).toHaveTextContent(
+      "These variations come from a simulation run, so they make tests, never regression tests: no customer did this.",
+    );
+    expect(provenance).not.toHaveTextContent("failing_case");
+  });
+
   it("says a failed read and retries it", async () => {
     const { get } = open({
       [`GET ${importUrl("review/")}`]: refusal("boom", 500),

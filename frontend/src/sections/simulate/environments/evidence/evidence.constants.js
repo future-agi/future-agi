@@ -100,10 +100,15 @@ export const EVIDENCE_COPY = {
     production
       ? "You said these transcripts come from production, so each case is regression evidence. They are yours, not Observe's."
       : NOT_PRODUCTION_NOTICE,
-  // A Simulator project's sources are our own simulations, never production evidence.
-  simulated: (kind) => `Simulated ${kind}, not production`,
+  // A Simulator project's sources (and failing-run variations) are our own simulations, never production evidence.
+  simulated: (kind) =>
+    kind === "failing_case"
+      ? "Simulation run variation, not production"
+      : `Simulated ${kind}, not production`,
   simulatedNotice: (kind) =>
-    `These ${kind}s come from a Simulator project, so they make tests, never regression tests: no customer did this.`,
+    kind === "failing_case"
+      ? "These variations come from a simulation run, so they make tests, never regression tests: no customer did this."
+      : `These ${kind}s come from a Simulator project, so they make tests, never regression tests: no customer did this.`,
   notFound: "This import is not available.",
   loadError: "Couldn't load this import. Try again in a moment.",
   loading: "Loading this import…",
