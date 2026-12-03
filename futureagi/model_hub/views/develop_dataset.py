@@ -7420,8 +7420,13 @@ class DownloadDatasetView(APIView):
         }
     )
     def get(self, request, dataset_id, *args, **kwargs):
-        # Get dataset and verify it exists
-        dataset = get_object_or_404(Dataset, id=dataset_id)
+        # Get dataset and verify it exists in the caller's organization
+        dataset = get_object_or_404(
+            Dataset,
+            id=dataset_id,
+            organization=getattr(request, "organization", None)
+            or request.user.organization,
+        )
 
         try:
             # Get all columns in the correct order

@@ -55463,6 +55463,18 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
   results: zod
     .array(
       zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -63810,6 +63822,18 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         name: zod.string().min(1),
       }),
       last_run: zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -97724,6 +97748,18 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
   results: zod
     .array(
       zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()

@@ -5863,6 +5863,10 @@ class RunTestExecutionsView(APIView):
                 execution_ids, organization_id=user_organization.id
             )
             trials = trial_passes(result_page or [])
+            # The pass rate the run's own page and compare show, so the list reads the same number.
+            from simulate.services.run_results_v3_page import graded_passes
+
+            graded = graded_passes(list(result_page or []))
             agent_turn_counts = {}
             chat_duration_map = {}
             if execution_ids:
@@ -6091,6 +6095,7 @@ class RunTestExecutionsView(APIView):
                             },
                         ),
                         **trials[test_execution.id],
+                        **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
                     }

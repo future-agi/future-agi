@@ -21,11 +21,16 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from agent_playground.models.choices import GraphVersionStatus
+from agent_playground.models.graph import Graph
+from agent_playground.models.graph_version import GraphVersion
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
+    OwnerChoices,
     SourceChoices,
     StatusType,
 )
@@ -42,12 +47,14 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.models.experiments import (
+    ExperimentAgentConfig,
     ExperimentComparison,
     ExperimentDatasetTable,
+    ExperimentPromptConfig,
     ExperimentsTable,
     PendingRowTask,
 )
-from model_hub.models.run_prompt import RunPrompter
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -2239,6 +2246,703 @@ class TestExperimentOrganizationIsolation:
             f"/model-hub/experiments/?experiment_id={other_org_experiment.id}"
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    @pytest.fixture
+    def other_org_cells(self, db, other_org_experiment):
+        other_dataset = other_org_experiment.dataset
+        other_input = Column.objects.create(
+            name="Other Input Column",
+            dataset=other_dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        other_row = Row.objects.create(dataset=other_dataset, order=0)
+        Cell.objects.create(
+            dataset=other_dataset,
+            column=other_org_experiment.column,
+            row=other_row,
+            value="Other org output value",
+        )
+        Cell.objects.create(
+            dataset=other_dataset,
+            column=other_input,
+            row=other_row,
+            value="Other org input value",
+        )
+
+    @pytest.fixture
+    def other_org_comparison(self, db, other_org_experiment):
+        other_exp_dataset = ExperimentDatasetTable.objects.create(
+            name="Other Experiment Dataset",
+            status=StatusType.COMPLETED.value,
+            experiment=other_org_experiment,
+        )
+        return ExperimentComparison.objects.create(
+            experiment=other_org_experiment,
+            experiment_dataset=other_exp_dataset,
+            response_time_weight=1.0,
+            total_tokens_weight=1.0,
+            completion_tokens_weight=1.0,
+            avg_completion_tokens=100.0,
+            avg_total_tokens=150.0,
+            avg_response_time=1.5,
+            normalized_completion_tokens=5.0,
+            normalized_total_tokens=5.0,
+            normalized_response_time=5.0,
+            rank=1,
+        )
+
+    def test_experiment_list_leaves_out_other_org_experiments(
+        self, auth_client, experiment, other_org_experiment
+    ):
+        response = auth_client.get("/model-hub/experiments/data/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert str(experiment.id).encode() in response.content
+        assert str(other_org_experiment.id).encode() not in response.content
+
+    def test_experiment_list_by_other_org_dataset_is_empty(
+        self, auth_client, other_org_experiment
+    ):
+        response = auth_client.get(
+            "/model-hub/experiments/data/",
+            {"dataset_id": str(other_org_experiment.dataset_id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert str(other_org_experiment.id).encode() not in response.content
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/download/",
+            "/model-hub/experiments/v2/{}/download/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_download_other_org_experiment_returns_not_found(
+        self, auth_client, other_org_experiment, other_org_cells, path
+    ):
+        response = auth_client.get(path.format(other_org_experiment.id))
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not response.streaming
+        assert b"Other org input value" not in response.content
+        assert b"Other org output value" not in response.content
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/download/",
+            "/model-hub/experiments/v2/{}/download/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_download_own_experiment_returns_csv(
+        self, auth_client, experiment, output_column, input_cell, path
+    ):
+        Cell.objects.create(
+            dataset=experiment.dataset,
+            column=output_column,
+            row=input_cell.row,
+            value="Test output value",
+        )
+
+        response = auth_client.get(path.format(experiment.id))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response["Content-Type"] == "text/csv"
+        lines = b"".join(response.streaming_content).decode("utf-8").splitlines()
+        assert len(lines) == 2
+        assert "Input Column" in lines[0]
+        assert "Output Column" in lines[0]
+        assert "Test input value" in lines[1]
+        assert "Test output value" in lines[1]
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/comparisons/",
+            "/model-hub/experiments/v2/{}/comparisons/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_comparisons_for_other_org_experiment_return_not_found(
+        self, auth_client, other_org_experiment, other_org_comparison, path
+    ):
+        response = auth_client.get(path.format(other_org_experiment.id))
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        body = response.content.decode("utf-8")
+        assert str(other_org_comparison.experiment_dataset_id) not in body
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/comparisons/",
+            "/model-hub/experiments/v2/{}/comparisons/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_comparisons_for_own_experiment_are_returned(
+        self, auth_client, experiment, experiment_dataset, path
+    ):
+        ExperimentComparison.objects.create(
+            experiment=experiment,
+            experiment_dataset=experiment_dataset,
+            response_time_weight=1.0,
+            total_tokens_weight=1.0,
+            completion_tokens_weight=1.0,
+            avg_completion_tokens=100.0,
+            avg_total_tokens=150.0,
+            avg_response_time=1.5,
+            normalized_completion_tokens=5.0,
+            normalized_total_tokens=5.0,
+            normalized_response_time=5.0,
+            rank=1,
+        )
+
+        response = auth_client.get(path.format(experiment.id))
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["total_comparisons"] == 1
+        comparison = result["comparisons"][0]
+        assert comparison["experiment_dataset_id"] == str(experiment_dataset.id)
+
+
+@pytest.mark.django_db
+class TestExperimentReferencedObjectsOrganizationScope:
+    """Eval templates, agent versions and prompt versions picked by id must
+    belong to the caller's organization (eval templates may also be built-in).
+    """
+
+    @pytest.fixture
+    def other_organization(self, db):
+        return Organization.objects.create(name="Other Organization")
+
+    @pytest.fixture
+    def other_org_user(self, db, other_organization):
+        other_user = User.objects.create_user(
+            email="otherorg@example.com",
+            password="testpassword123",
+            name="Other Org User",
+            organization=other_organization,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user,
+            organization=other_organization,
+            defaults={"is_active": True},
+        )
+        return other_user
+
+    @pytest.fixture
+    def other_org_eval_template(self, db, other_organization):
+        return EvalTemplate.objects.create(
+            name="other-org-eval-template",
+            organization=other_organization,
+            owner=OwnerChoices.USER.value,
+            criteria="Evaluate the following: {{output}}",
+            model="gpt-4",
+        )
+
+    @pytest.fixture
+    def built_in_eval_template(self, db):
+        template = EvalTemplate.objects.create(
+            name="built-in-eval-template",
+            organization=None,
+            owner=OwnerChoices.SYSTEM.value,
+            criteria="Evaluate the following: {{output}}",
+            model="gpt-4",
+        )
+        # save() fills organization and workspace from an active request
+        # context; built-in templates carry neither.
+        EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+            organization=None, workspace=None
+        )
+        template.refresh_from_db()
+        assert template.organization_id is None
+        return template
+
+    @pytest.fixture
+    def own_prompt_version(self, db, organization, workspace, user):
+        template = PromptTemplate.objects.create(
+            name="Own Prompt",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        return PromptVersion.objects.create(
+            original_template=template,
+            template_version="v1",
+        )
+
+    @pytest.fixture
+    def other_org_prompt_version(self, db, other_organization, other_org_user):
+        template = PromptTemplate.objects.create(
+            name="Other Org Prompt",
+            organization=other_organization,
+            created_by=other_org_user,
+        )
+        return PromptVersion.objects.create(
+            original_template=template,
+            template_version="v1",
+        )
+
+    @pytest.fixture
+    def own_graph_version(self, db, organization, workspace, user):
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=user,
+            organization=organization,
+            defaults={"is_active": True},
+        )
+        graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Own Agent",
+            created_by=user,
+        )
+        return GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+            tags=[],
+        )
+
+    @pytest.fixture
+    def other_org_graph_version(self, db, other_organization, other_org_user):
+        graph = Graph.no_workspace_objects.create(
+            organization=other_organization,
+            name="Other Org Agent",
+            created_by=other_org_user,
+        )
+        return GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+            tags=[],
+        )
+
+    @pytest.fixture
+    def snapshot_experiment(self, db, experiment, dataset):
+        experiment.snapshot_dataset = dataset
+        experiment.save(update_fields=["snapshot_dataset"])
+        return experiment
+
+    @staticmethod
+    def _eval_entry(template, name="scoped-eval"):
+        return {
+            "template_id": str(template.id),
+            "name": name,
+            "config": {"mapping": {"output": "output_column"}},
+        }
+
+    def _add_eval(self, auth_client, experiment, template, name, copy):
+        payload = self._eval_entry(template, name=name)
+        payload["save_as_template"] = copy
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            return auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/add-eval/",
+                payload,
+                format="json",
+            )
+
+    def _create_v2(self, auth_client, dataset, name, prompt_entry, eval_template):
+        payload = {
+            "name": name,
+            "dataset_id": str(dataset.id),
+            "experiment_type": "llm",
+            "prompt_config": [prompt_entry],
+            "user_eval_metrics": [self._eval_entry(eval_template)],
+        }
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
+            return auth_client.post(
+                "/model-hub/experiments/v2/", payload, format="json"
+            )
+
+    def _update_v2(self, auth_client, experiment, prompt_entry):
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
+            return auth_client.put(
+                f"/model-hub/experiments/v2/{experiment.id}/",
+                {"prompt_config": [prompt_entry]},
+                format="json",
+            )
+
+    # ---- eval templates ----
+
+    def test_add_eval_copy_only_from_own_or_built_in_template(
+        self,
+        auth_client,
+        experiment,
+        organization,
+        eval_template,
+        built_in_eval_template,
+        other_org_eval_template,
+    ):
+        response = self._add_eval(
+            auth_client,
+            experiment,
+            other_org_eval_template,
+            name="copied-other-org-template",
+            copy=True,
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not EvalTemplate.no_workspace_objects.filter(
+            name="copied-other-org-template"
+        ).exists()
+        assert not UserEvalMetric.objects.filter(
+            name="copied-other-org-template"
+        ).exists()
+
+        for source, name in [
+            (eval_template, "copied-own-template"),
+            (built_in_eval_template, "copied-built-in-template"),
+        ]:
+            response = self._add_eval(
+                auth_client, experiment, source, name=name, copy=True
+            )
+
+            assert response.status_code == status.HTTP_200_OK
+            copied = EvalTemplate.no_workspace_objects.get(name=name)
+            assert copied.organization_id == organization.id
+            assert UserEvalMetric.objects.filter(name=name, template=copied).exists()
+
+    def test_add_eval_uses_only_own_or_built_in_template(
+        self,
+        auth_client,
+        experiment,
+        built_in_eval_template,
+        other_org_eval_template,
+    ):
+        response = self._add_eval(
+            auth_client,
+            experiment,
+            other_org_eval_template,
+            name="other-org-template-eval",
+            copy=False,
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not UserEvalMetric.objects.filter(
+            template=other_org_eval_template
+        ).exists()
+
+        response = self._add_eval(
+            auth_client,
+            experiment,
+            built_in_eval_template,
+            name="built-in-template-eval",
+            copy=False,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert UserEvalMetric.objects.filter(
+            name="built-in-template-eval", template=built_in_eval_template
+        ).exists()
+
+    def test_inline_eval_metrics_use_only_own_or_built_in_template(
+        self,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        built_in_eval_template,
+        other_org_eval_template,
+    ):
+        from model_hub.views.experiments import _create_eval_metrics_inline
+
+        with pytest.raises(ValueError, match="Eval template not found"):
+            _create_eval_metrics_inline(
+                eval_entries=[self._eval_entry(other_org_eval_template)],
+                experiment=experiment,
+                snapshot_dataset=dataset,
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        assert not UserEvalMetric.objects.filter(
+            template=other_org_eval_template
+        ).exists()
+
+        (metric,) = _create_eval_metrics_inline(
+            eval_entries=[self._eval_entry(built_in_eval_template)],
+            experiment=experiment,
+            snapshot_dataset=dataset,
+            organization=organization,
+            user=user,
+            workspace=workspace,
+        )
+
+        assert metric.template_id == built_in_eval_template.id
+
+    def test_eval_update_refuses_switch_to_other_org_template(
+        self,
+        snapshot_experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        other_org_eval_template,
+    ):
+        from model_hub.views.experiments import _diff_and_update_evals
+
+        metric = UserEvalMetric.objects.create(
+            name="scoped-eval",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(snapshot_experiment.id),
+            user=user,
+        )
+        snapshot_experiment.user_eval_template_ids.add(metric)
+        entry = self._eval_entry(other_org_eval_template)
+        entry["id"] = metric.id
+
+        with pytest.raises(ValueError, match="Eval template not found"):
+            _diff_and_update_evals(
+                experiment=snapshot_experiment,
+                new_eval_entries=[entry],
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        metric.refresh_from_db()
+        assert metric.template_id == eval_template.id
+
+    def test_v2_create_with_other_org_eval_template_returns_not_found(
+        self, auth_client, dataset, own_prompt_version, other_org_eval_template
+    ):
+        response = self._create_v2(
+            auth_client,
+            dataset,
+            "other-org-eval-template-experiment",
+            {
+                "prompt_id": str(own_prompt_version.original_template_id),
+                "prompt_version": str(own_prompt_version.id),
+                "model": "gpt-4o",
+            },
+            other_org_eval_template,
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not ExperimentsTable.objects.filter(
+            name="other-org-eval-template-experiment"
+        ).exists()
+        assert not UserEvalMetric.objects.filter(
+            template=other_org_eval_template
+        ).exists()
+
+    # ---- agent and prompt versions ----
+
+    def test_v2_create_with_other_org_prompt_version_is_refused(
+        self, auth_client, dataset, eval_template, other_org_prompt_version
+    ):
+        response = self._create_v2(
+            auth_client,
+            dataset,
+            "other-org-prompt-experiment",
+            {
+                "prompt_id": str(other_org_prompt_version.original_template_id),
+                "prompt_version": str(other_org_prompt_version.id),
+                "model": "gpt-4o",
+            },
+            eval_template,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ExperimentsTable.objects.filter(
+            name="other-org-prompt-experiment"
+        ).exists()
+        assert not ExperimentPromptConfig.objects.filter(
+            prompt_version=other_org_prompt_version
+        ).exists()
+
+    def test_v2_create_with_other_org_agent_version_is_refused(
+        self, auth_client, dataset, eval_template, other_org_graph_version
+    ):
+        response = self._create_v2(
+            auth_client,
+            dataset,
+            "other-org-agent-experiment",
+            {
+                "agent_id": str(other_org_graph_version.graph_id),
+                "agent_version": str(other_org_graph_version.id),
+            },
+            eval_template,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ExperimentsTable.objects.filter(
+            name="other-org-agent-experiment"
+        ).exists()
+        assert not ExperimentAgentConfig.objects.filter(
+            graph_version=other_org_graph_version
+        ).exists()
+
+    def test_v2_update_uses_only_own_prompt_version(
+        self,
+        auth_client,
+        snapshot_experiment,
+        own_prompt_version,
+        other_org_prompt_version,
+    ):
+        prompt_id = str(own_prompt_version.original_template_id)
+        response = self._update_v2(
+            auth_client,
+            snapshot_experiment,
+            {
+                "prompt_id": prompt_id,
+                "prompt_version": str(other_org_prompt_version.id),
+                "model": "gpt-4o",
+            },
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ExperimentPromptConfig.objects.filter(
+            prompt_version=other_org_prompt_version
+        ).exists()
+
+        response = self._update_v2(
+            auth_client,
+            snapshot_experiment,
+            {
+                "prompt_id": prompt_id,
+                "prompt_version": str(own_prompt_version.id),
+                "model": "gpt-4o",
+            },
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        epc = ExperimentPromptConfig.objects.get(
+            experiment_dataset__experiment=snapshot_experiment,
+            experiment_dataset__deleted=False,
+        )
+        assert epc.prompt_version_id == own_prompt_version.id
+        assert epc.prompt_template_id == own_prompt_version.original_template_id
+
+    def test_v2_config_update_keeps_unchanged_prompt_after_template_delete(
+        self,
+        snapshot_experiment,
+        organization,
+        own_prompt_version,
+        other_org_prompt_version,
+    ):
+        from model_hub.views.experiments import _diff_and_update_configs
+
+        prompt_id = str(own_prompt_version.original_template_id)
+        entry = {
+            "prompt_id": prompt_id,
+            "prompt_version": str(own_prompt_version.id),
+            "model": "gpt-4o",
+        }
+        with patch("model_hub.views.experiment_runner.ExperimentRunner"):
+            rerun_prompt_ids, _ = _diff_and_update_configs(
+                snapshot_experiment, [entry], organization
+            )
+        epc_id = rerun_prompt_ids[0]
+
+        changed_entry = {
+            **entry,
+            "id": epc_id,
+            "prompt_version": str(other_org_prompt_version.id),
+        }
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            pytest.raises(ValueError, match="PromptVersion"),
+        ):
+            _diff_and_update_configs(snapshot_experiment, [changed_entry], organization)
+
+        epc = ExperimentPromptConfig.objects.get(id=epc_id)
+        assert epc.prompt_version_id == own_prompt_version.id
+
+        own_prompt_version.original_template.delete()
+
+        with patch("model_hub.views.experiment_runner.ExperimentRunner"):
+            _diff_and_update_configs(
+                snapshot_experiment, [{**entry, "id": epc_id}], organization
+            )
+
+        epc.refresh_from_db()
+        assert not epc.experiment_dataset.deleted
+        assert epc.prompt_template_id == own_prompt_version.original_template_id
+        assert epc.prompt_version_id == own_prompt_version.id
+
+    def test_v2_update_with_other_org_agent_version_is_refused(
+        self, auth_client, snapshot_experiment, other_org_graph_version
+    ):
+        response = self._update_v2(
+            auth_client,
+            snapshot_experiment,
+            {
+                "agent_id": str(other_org_graph_version.graph_id),
+                "agent_version": str(other_org_graph_version.id),
+            },
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ExperimentAgentConfig.objects.filter(
+            graph_version=other_org_graph_version
+        ).exists()
+
+    def test_v2_config_update_uses_only_own_agent(
+        self,
+        snapshot_experiment,
+        organization,
+        own_graph_version,
+        other_org_graph_version,
+    ):
+        from model_hub.views.experiments import _diff_and_update_configs
+
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            pytest.raises(ValueError, match="not found"),
+        ):
+            _diff_and_update_configs(
+                snapshot_experiment,
+                [
+                    {
+                        "agent_id": other_org_graph_version.graph_id,
+                        "agent_version": own_graph_version.id,
+                    }
+                ],
+                organization,
+            )
+
+        assert not ExperimentAgentConfig.objects.filter(
+            graph=other_org_graph_version.graph
+        ).exists()
+
+        with patch("model_hub.views.experiment_runner.ExperimentRunner"):
+            _, rerun_agent_ids = _diff_and_update_configs(
+                snapshot_experiment,
+                [
+                    {
+                        "agent_id": own_graph_version.graph_id,
+                        "agent_version": own_graph_version.id,
+                    }
+                ],
+                organization,
+            )
+
+        eac = ExperimentAgentConfig.objects.get(
+            experiment_dataset__experiment=snapshot_experiment
+        )
+        assert eac.graph_version_id == own_graph_version.id
+        assert rerun_agent_ids == [str(eac.id)]
 
 
 @pytest.mark.django_db
