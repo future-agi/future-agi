@@ -16,14 +16,6 @@ vi.mock("src/api/simulate-environments/environments", () => ({
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }));
-const dataset = vi.hoisted(() => ({ columns: [] }));
-vi.mock("src/api/develop/develop-detail", () => ({
-  useDatasetColumnConfig: () => dataset.columns,
-  getDatasetQueryOptions: (id) => ({
-    queryKey: ["dataset", id],
-    queryFn: () => Promise.resolve({}),
-  }),
-}));
 
 const { default: axios } = await import("src/utils/axios");
 const { default: CreateEnvironmentTestDialog } = await import(
@@ -64,23 +56,16 @@ beforeEach(() => {
   nav.navigate.mockReset();
   envs.rows = [{ id: ENV, name: "Refunds" }];
   envs.answer = null;
-  dataset.columns = [
-    { field: "col-chat", headerName: "chat", dataType: "text" },
-    { field: "col-expected", headerName: "expected", dataType: "text" },
-    { field: "col-audio", headerName: "recording", dataType: "audio" },
-  ];
 });
 
-const renderRows = () =>
+const renderRows = (props = {}) =>
   renderDialog({
     projectId: undefined,
     datasetId: "d1",
     sourceKind: "dataset",
     ids: ["r1", "r2"],
+    ...props,
   });
-
-const pick = (testId, value) =>
-  fireEvent.change(screen.getByTestId(testId), { target: { value } });
 
 describe("CreateEnvironmentTestDialog", () => {
   it("imports into the picked environment and opens its review", async () => {
@@ -158,67 +143,50 @@ describe("CreateEnvironmentTestDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalled();
   });
+});
 
-  it("imports dataset rows through the picked columns, not as production unsaid", async () => {
-    axios.post.mockResolvedValue({ data: { id: IMPORT, cases: [] } });
+// The Datasets-page shortcut asks for the environment only, then lands in
+// that environment's Add scenarios drawer with the dataset and rows picked.
+describe("CreateEnvironmentTestDialog: dataset rows", () => {
+  it("asks only for the environment, then hands the rows to its drawer", async () => {
     const { onClose } = renderRows();
-    expect(screen.getByText(/2 rows from this dataset/)).toBeInTheDocument();
     expect(
-      screen.getByText(/Audio-only rows are not supported yet/),
+      screen.getByText(
+        "Pick the environment these rows test. You set what each column becomes there.",
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Conversation column/)).toBeNull();
+    expect(
+      screen.queryByRole("checkbox", {
+        name: "These rows come from production",
+      }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 
     pickEnvironment();
-    // No conversation column yet: nothing to read the rows through.
-    expect(
-      screen.getByRole("button", { name: "Create environment test" }),
-    ).toBeDisabled();
-    pick("evidence-conversation-column", "col-chat");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create environment test" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(axios.post).toHaveBeenCalledWith(
-      `/simulate/api/harness-environments/${ENV}/evidence-imports/`,
+    expect(onClose).toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(nav.navigate).toHaveBeenCalledWith(
+      `/dashboard/simulate/environments/${ENV}?tab=scenarios&add=dataset&dataset=d1`,
       {
-        source_kind: "dataset",
-        dataset_id: "d1",
-        ids: ["r1", "r2"],
-        columns: { conversation: "col-chat", labels: [], expected: null },
-        production: false,
+        state: {
+          source: "dataset",
+          row_ids: ["r1", "r2"],
+          selected_all_rows: false,
+        },
       },
     );
-    expect(nav.navigate.mock.calls.at(-1)[0]).toMatch(
-      new RegExp(`[?&]import=${IMPORT}$`),
-    );
   });
 
-  it("sends the expected outcome column, and production only when ticked", async () => {
-    axios.post.mockResolvedValue({ data: { id: IMPORT, cases: [] } });
-    renderRows();
+  it("hands over Select all with the rows left out", async () => {
+    renderRows({ ids: ["r9"], selectedAllRows: true });
     pickEnvironment();
-    pick("evidence-conversation-column", "col-chat");
-    pick("evidence-expected-column", "col-expected");
-    await userEvent.click(
-      screen.getByRole("checkbox", { name: "These rows come from production" }),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create environment test" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    await waitFor(() => expect(axios.post).toHaveBeenCalled());
-    expect(axios.post.mock.calls[0][1]).toMatchObject({
-      columns: { conversation: "col-chat", expected: "col-expected" },
-      production: true,
+    expect(nav.navigate.mock.calls.at(-1)[1]).toEqual({
+      state: { source: "dataset", row_ids: ["r9"], selected_all_rows: true },
     });
-  });
-
-  it("never offers an audio column as the conversation", () => {
-    renderRows();
-    pickEnvironment();
-    pick("evidence-conversation-column", "col-audio");
-    expect(
-      screen.getByRole("button", { name: "Create environment test" }),
-    ).toBeDisabled();
   });
 });

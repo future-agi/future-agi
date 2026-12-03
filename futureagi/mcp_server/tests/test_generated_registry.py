@@ -11,7 +11,7 @@ from mcp_server.generated_registry import (
 def test_committed_generated_registry_loads_all_tools():
     registry = GeneratedToolRegistry.from_manifest()
 
-    assert registry.count() == 183
+    assert registry.count() == 184
     for name in ("run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"):
         assert registry.get(name).group == "observability"
     for name, group in [
@@ -79,6 +79,7 @@ def test_agents_group_matches_legacy_agents_category():
     assert {tool.name for tool in registry.list_by_groups(["simulation"])} == {
         "get_scenario",
         "get_test_execution_analytics",
+        "create_environment_build",
         "create_agent",
         "update_agent",
         "create_agent_version",
