@@ -102,6 +102,37 @@ def test_a_stop_while_a_row_grades_lets_it_land_and_the_counts_add_up(
 
 
 @pytest.mark.django_db
+def test_a_stop_after_every_remaining_row_was_claimed_cancels_nothing_and_every_answer_lands(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+    first, second = _rows(ask)
+
+    def claim_the_rest_then_stop():
+        SimulateEvalResult.objects.filter(id=second.id).update(
+            claimed_at=timezone.now()
+        )
+        assert stop_ask(ask.id) is True
+
+    decision_model.before = claim_the_rest_then_stop
+    grade_row(str(first.id))
+    decision_model.before = None
+    # The second row's own grading lands after the stop.
+    second.refresh_from_db()
+    engine._write(second, second.claimed_at, state=STATE.ANSWERED, label="Yes")
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.state, second.state) == (STATE.ANSWERED, STATE.ANSWERED)
+    ask.refresh_from_db()
+    # Stopped by the person, with every answer present: nothing was cancelled.
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.STOPPED, "person")
+    [counts] = result_counts(ask).values()
+    assert counts["answered"] == counts["requested"] == 2
+    assert counts["cancelled"] == counts["pending"] == 0
+
+
+@pytest.mark.django_db
 def test_a_cancelled_row_is_never_graded_or_charged(
     organization, workspace, user, selection, gate_passes, queued, decision_model
 ):
@@ -216,6 +247,13 @@ def test_a_job_out_of_time_closes_its_rows_charges_nothing_and_reads_interrupted
     assert (summary["status"], summary["stop_cause"]) == ("stopped", "not_run")
     assert summary["stop_cause"] != engine.STOPPED_BY_PERSON
     assert summary["pending"] == 0
+    # Every row the job closed is counted, so the counts add up to the calls asked.
+    [counts] = result_counts(ask).values()
+    assert counts["infrastructure_error"] == counts["requested"] == 2
+    assert (
+        sum(counts[state.value] for state in engine.COUNTED_STATES)
+        == counts["requested"]
+    )
 
 
 @pytest.mark.django_db
