@@ -15,7 +15,10 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import InheritedBadge from "../components/InheritedBadge";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import { GUARDRAIL_CHECKS } from "./guardrailChecks";
+import {
+  GUARDRAIL_CHECKS,
+  SAVED_MASK_ACTION_WARNING,
+} from "./guardrailChecks";
 
 // Future AGI star logo as inline SVG icon
 const FutureAGIIcon = ({ size = 20, enabled }) => (
@@ -946,6 +949,11 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             {summary && (
               <Typography variant="caption" color="text.secondary">
                 {summary}
+              </Typography>
+            )}
+            {action === "mask" && (
+              <Typography variant="caption" color="warning.main">
+                {SAVED_MASK_ACTION_WARNING}
               </Typography>
             )}
           </Stack>

@@ -182,3 +182,69 @@ describe("GuardrailConfigTab pipeline timeout", () => {
     },
   );
 });
+
+describe("GuardrailConfigTab saved Mask rules", () => {
+  const maskWarning = /nothing is masked.*until you choose Block, Warn or Log/;
+
+  const cardFor = (label) => {
+    let node = screen.getByText(label);
+    while (node && within(node).queryAllByRole("button").length === 0)
+      node = node.parentElement;
+    return node;
+  };
+
+  it.each([
+    [
+      "a checks map",
+      { checks: { "pii-detection": { enabled: true, action: "mask" } } },
+    ],
+    [
+      "an org-config rules list",
+      { rules: [{ name: "pii-detector", enabled: true, action: "mask" }] },
+    ],
+  ])(
+    "keeps Mask through edit and save from %s and shows the warning",
+    async (_, guardrails) => {
+      const onChange = vi.fn();
+      render(
+        <GuardrailConfigTab guardrails={guardrails} onChange={onChange} />,
+      );
+
+      expect(screen.getByText("Action: mask")).toBeInTheDocument();
+      expect(screen.getByText(maskWarning)).toBeInTheDocument();
+
+      fireEvent.click(
+        within(cardFor("PII Detection")).getAllByRole("button")[0],
+      );
+      const dialog = await screen.findByRole("dialog");
+
+      expect(
+        within(dialog).getByRole("combobox", { name: "Action" }),
+      ).toHaveTextContent("Mask");
+      expect(within(dialog).getByText(maskWarning)).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      const saved = onChange.mock.calls.at(-1)[0];
+      expect(saved.checks["pii-detection"].action).toBe("mask");
+    },
+  );
+
+  it("keeps Mask when a saved rule is switched off", () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          checks: { "pii-detection": { enabled: true, action: "mask" } },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(within(cardFor("PII Detection")).getByRole("checkbox"));
+
+    expect(onChange).toHaveBeenCalledWith({
+      checks: { "pii-detection": { enabled: false, action: "mask" } },
+    });
+  });
+});

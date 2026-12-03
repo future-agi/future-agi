@@ -373,6 +373,11 @@ export const hasNoRestriction = (name, config = {}) => {
   return false;
 };
 
+// The gateway has no Mask action and runs a saved "mask" rule as Log. New
+// checks cannot choose it; saved rules keep their value and show this warning.
+export const SAVED_MASK_ACTION_WARNING =
+  "Mask is not supported, so nothing is masked. This rule runs as Log until you choose Block, Warn or Log.";
+
 export const GUARDRAIL_CHECKS = [
   {
     name: "pii-detection",

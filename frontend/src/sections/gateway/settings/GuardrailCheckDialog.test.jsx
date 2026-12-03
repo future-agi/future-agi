@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
 
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
 import GuardrailConfigTab from "./GuardrailConfigTab";
@@ -205,4 +206,65 @@ describe("GuardrailConfigTab -> dialog Base URL", () => {
       expect(saved.config.base_url).toBe("https://api.crowdstrike.com");
     },
   );
+});
+
+describe("GuardrailCheckDialog action options", () => {
+  const maskWarning = /nothing is masked.*until you choose Block, Warn or Log/;
+
+  const actionOptions = async (user) => {
+    await user.click(screen.getByRole("combobox", { name: "Action" }));
+    return screen.getAllByRole("option").map((option) => option.textContent);
+  };
+
+  it.each([
+    ["a new check", null],
+    ["a saved Block rule", { enabled: true, action: "block" }],
+  ])("does not offer Mask for %s", async (_, initialData) => {
+    const user = userEvent.setup();
+    renderDialog({ checkName: "pii-detection", initialData });
+
+    expect(await actionOptions(user)).toEqual(["Block", "Warn", "Log"]);
+    expect(screen.queryByText(maskWarning)).toBeNull();
+  });
+
+  it("keeps a saved Mask rule unchanged and warns that nothing is masked", () => {
+    const onSave = vi.fn();
+    renderDialog({
+      checkName: "pii-detection",
+      initialData: { enabled: true, action: "mask" },
+      onSave,
+    });
+
+    expect(
+      screen.getByRole("combobox", { name: "Action" }),
+    ).toHaveTextContent("Mask");
+    expect(screen.getByText(maskWarning)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledWith(
+      "pii-detection",
+      expect.objectContaining({ action: "mask" }),
+    );
+  });
+
+  it("clears the warning once the user chooses a supported action", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    renderDialog({
+      checkName: "pii-detection",
+      initialData: { enabled: true, action: "mask" },
+      onSave,
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Action" }));
+    await user.click(screen.getByRole("option", { name: "Log" }));
+
+    expect(screen.queryByText(maskWarning)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "pii-detection",
+      expect.objectContaining({ action: "log" }),
+    );
+  });
 });
