@@ -106,7 +106,11 @@ describe("ConnectAgentDrawer", () => {
       agent_tools: [{ name: "find_order" }],
     };
     connectInPlace
-      .mockRejectedValueOnce({ error: "environment_run_in_progress" })
+      .mockRejectedValueOnce({
+        error: "adaptation_agent_unsupported",
+        message:
+          "the agent has no provider agent id; reconnect it on the Agents page",
+      })
       .mockResolvedValueOnce({ job: { job_id: "adapt-1" } });
     const review = {
       state: "awaiting_approval",
@@ -136,7 +140,9 @@ describe("ConnectAgentDrawer", () => {
     await waitFor(() => expect(use).toBeEnabled());
     await userEvent.click(use);
     expect(
-      await screen.findByText(/A run of this environment is still going/),
+      await screen.findByText(
+        "The agent has no provider agent id. Reconnect it on the Agents page.",
+      ),
     ).toBeInTheDocument();
     await userEvent.click(use);
     // The review opens in the drawer; Connect approves it and the drawer closes on the environment.
