@@ -1,7 +1,13 @@
 """When Update CI runs its two Real rehearsals (stdlib only)."""
 
+import json
+import os
+import re
 import runpy
 import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -91,6 +97,113 @@ class RehearsalDecisionTest(unittest.TestCase):
             timeout=30,
         )
         self.assertNotEqual(result.returncode, 0)
+
+
+class ProvenReleaseMetadataTest(unittest.TestCase):
+    """PROVEN comes from scripts/update-rehearsal-proven.sh in the changes job."""
+
+    def test_a_proven_pull_request_into_main_runs_neither(self):
+        self.assertEqual(
+            decide(
+                "pull_request", BASE_REF="main", PROVEN="true", PROVEN_RUN="42", **QUIET
+            ),
+            NEITHER,
+        )
+        # The planner flags a Chart.yaml version bump as built; the proof
+        # already covers what the rehearsals would build.
+        loud = {**QUIET, "TOOLING_CHANGED": "true", "BUILT_CHANGED": "true"}
+        self.assertEqual(
+            decide("pull_request", BASE_REF="main", PROVEN="true", **loud), NEITHER
+        )
+
+    def test_the_label_still_runs_both_on_a_proven_pull_request(self):
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="main",
+                PROVEN="true",
+                **{**QUIET, "LABELLED": "true"},
+            ),
+            BOTH,
+        )
+
+    def test_without_a_proof_a_pull_request_into_main_runs_both(self):
+        # Older workflows do not pass PROVEN at all; an empty value is the same.
+        self.assertEqual(decide("pull_request", BASE_REF="main", **QUIET), BOTH)
+        for value in ("false", ""):
+            self.assertEqual(
+                decide("pull_request", BASE_REF="main", PROVEN=value, **QUIET),
+                BOTH,
+                value,
+            )
+
+    def test_an_unknown_proven_value_fails_instead_of_skipping(self):
+        for base in ("main", "dev"):
+            for value in ("bogus", "TRUE", "1", "true "):
+                self.assertEqual(
+                    decide("pull_request", BASE_REF=base, PROVEN=value, **QUIET),
+                    1,
+                    (base, value),
+                )
+
+    def test_proven_changes_nothing_outside_a_pull_request_into_main(self):
+        self.assertEqual(
+            decide("pull_request", BASE_REF="dev", PROVEN="true", **QUIET), NEITHER
+        )
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="dev",
+                PROVEN="true",
+                **{**QUIET, "TOOLING_CHANGED": "true"},
+            ),
+            BOTH,
+        )
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="dev",
+                PROVEN="true",
+                **{**QUIET, "BUILT_CHANGED": "true"},
+            ),
+            {"upgrade": "true", "abc": "false"},
+        )
+        for value in ("true", "bogus"):
+            self.assertEqual(decide("schedule", PROVEN=value), BOTH, value)
+            self.assertEqual(decide("workflow_dispatch", PROVEN=value), BOTH, value)
+            self.assertEqual(decide("push", BASE_REF="dev", PROVEN=value), BOTH, value)
+            self.assertEqual(
+                decide("push", BASE_REF="main", PROVEN=value), NEITHER, value
+            )
+            self.assertEqual(
+                decide("merge_group", BASE_REF="main", PROVEN=value), NEITHER, value
+            )
+
+    def test_the_proof_run_id_only_appears_in_the_reason_when_it_is_digits(self):
+        def reason(run):
+            result = subprocess.run(
+                ["bash", str(SCRIPT)],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "EVENT_NAME": "pull_request",
+                    "BASE_REF": "main",
+                    "PROVEN": "true",
+                    "PROVEN_RUN": run,
+                    **QUIET,
+                },
+                capture_output=True,
+                check=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.stdout, "upgrade=false\nabc=false\n")
+            return result.stderr
+
+        self.assertIn("proven by run 9876543210 for this tree", reason("9876543210"))
+        for run in ("", "12a", "1 2", "-1", "1" * 21):
+            text = reason(run)
+            self.assertIn("proven by an earlier run for this tree", text, run)
+            self.assertNotIn("proven by run", text, run)
 
 
 class RehearsalWorkflowTest(unittest.TestCase):
@@ -213,6 +326,447 @@ class RehearsalWorkflowTest(unittest.TestCase):
             ),
         ]:
             self.assertTrue(classify([path])[1], path)
+
+    def job(self, name):
+        body = self.text.split("\n  " + name + ":\n", 1)[1]
+        return re.split(r"\n  [a-z0-9-]+:\n", body, maxsplit=1)[0]
+
+    @staticmethod
+    def step(body, first_line):
+        return body.split("\n      - " + first_line + "\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+
+    def test_the_proof_check_comes_from_the_base_and_never_fails_the_job(self):
+        self.assertIn("      actions: read\n", self.changes)
+        self.assertIn("      issues: read\n", self.changes)
+        self.assertNotIn("issues: write", self.changes)
+        order = [
+            self.changes.index("\n      - id: " + name + "\n")
+            for name in ("labels", "proven", "decide")
+        ]
+        self.assertEqual(order, sorted(order))
+        proven = self.step(self.changes, "id: proven")
+        self.assertIn("        if: github.event_name == 'pull_request'\n", proven)
+        self.assertIn("        continue-on-error: true\n", proven)
+        self.assertIn('git show "$POLICY:scripts/update-rehearsal-proven.sh"', proven)
+        self.assertIn(
+            "          POLICY: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}\n",
+            proven,
+        )
+        self.assertIn("          CANDIDATE: ${{ github.sha }}\n", proven)
+        self.assertIn(
+            "          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}\n",
+            proven,
+        )
+        self.assertIn(
+            "          LABELLED: ${{ steps.labels.outputs.rehearsal == 'true' }}\n",
+            proven,
+        )
+        self.assertNotIn("FAGI_UPDATE_RELEASE_TOKEN", proven)
+        decide = self.step(self.changes, "id: decide")
+        self.assertIn(
+            "          PROVEN: ${{ steps.proven.outputs.proven == 'true' }}\n", decide
+        )
+        self.assertIn(
+            "          PROVEN_RUN: ${{ steps.proven.outputs.proven_run }}\n", decide
+        )
+
+    def run_proof_step(self, probe_out, probe_rc=0, with_probe=True):
+        """Runs the proven step's shell in a scratch repository whose base holds
+        a stand-in probe that prints probe_out and exits with probe_rc."""
+        body = self.step(self.changes, "id: proven").split("        run: |\n", 1)[1]
+        script = textwrap.dedent(body) + "\n"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            repo, bin_dir = temp / "repo", temp / "bin"
+            repo.mkdir()
+            bin_dir.mkdir()
+            env = {
+                "PATH": str(bin_dir) + ":/usr/bin:/bin",
+                "HOME": str(temp),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@example.invalid",
+                "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+            }
+            # GitHub's runners have coreutils timeout; a developer machine may not.
+            found = subprocess.run(
+                ["sh", "-c", "command -v timeout"],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            if found.returncode:
+                shim = bin_dir / "timeout"
+                shim.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+                shim.chmod(0o755)
+
+            def git(*args, data=None):
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=repo,
+                    env=env,
+                    input=data,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                ).stdout.strip()
+
+            git("init", "-q")
+            (repo / "scripts").mkdir()
+            (repo / "scripts/update-rehearsal-proven.sh").write_text(
+                'printf \'%s\\n\' "$BASE" > "$PROBE_SEEN"\n'
+                'printf \'%s\' "$PROBE_OUT"\n'
+                'exit "$PROBE_RC"\n'
+            )
+            git("add", "scripts")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            empty = git("commit-tree", git("mktree", data=""), "-m", "no probe")
+            policy = base if with_probe else empty
+            other = git("commit-tree", base + "^{tree}", "-p", base, "-m", "head")
+            merge = git(
+                "commit-tree", base + "^{tree}", "-p", base, "-p", other, "-m", "merge"
+            )
+            git("reset", "-q", "--soft", merge)
+            output, seen = temp / "output", temp / "seen"
+            output.write_text("")
+            result = subprocess.run(
+                ["bash", "-e", "-c", script],
+                cwd=repo,
+                env={
+                    **env,
+                    "POLICY": policy,
+                    "RUNNER_TEMP": str(temp),
+                    "GITHUB_OUTPUT": str(output),
+                    "PROBE_OUT": probe_out,
+                    "PROBE_RC": str(probe_rc),
+                    "PROBE_SEEN": str(seen),
+                },
+                capture_output=True,
+                check=False,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if seen.exists():
+                # The probe gets the merge's first parent as BASE.
+                self.assertEqual(seen.read_text(), base + "\n")
+            else:
+                self.assertFalse(with_probe)
+            return output.read_text()
+
+    def test_the_proof_step_writes_its_own_two_lines_and_fails_closed(self):
+        proven = "proven=true\nproven_run=42\n"
+        unproven = "proven=false\nproven_run=\n"
+        self.assertEqual(self.run_proof_step("proven=true\nproven_run=42\n"), proven)
+        self.assertEqual(self.run_proof_step("proven_run=42\nproven=true"), proven)
+        for out, rc in (
+            ("proven=false\nproven_run=", 0),
+            ("proven=true\nproven_run=", 0),
+            ("proven=true\nproven_run=42\nupgrade=false", 0),
+            ("proven=true\nproven_run=42", 1),
+            ("proven=yes\nproven_run=42", 0),
+            ("proven=true\nproven_run=42x", 0),
+            ("proven=true", 0),
+            ("", 0),
+        ):
+            self.assertEqual(self.run_proof_step(out, rc), unproven, (out, rc))
+        self.assertEqual(
+            self.run_proof_step("proven=true\nproven_run=42", with_probe=False),
+            unproven,
+        )
+
+    def test_each_real_job_records_what_it_proved_only_on_success(self):
+        for job, kind in (("automatic-upgrade", "upgrade"), ("automatic-a-b-c", "abc")):
+            body = self.job(job)
+            record = self.step(body, "name: Record the rehearsal this run proved")
+            self.assertIn("        if: success()\n", record, job)
+            self.assertIn(
+                '"$RUNNER_TEMP/real-rehearsal-proof/' + kind + '.json"', record, job
+            )
+            self.assertNotIn("FAGI_UPDATE_RELEASE_TOKEN", record, job)
+            # The last step of the job: it ends at the blank line before the next.
+            retain = self.step(body, "name: Retain the proof marker")
+            retain = retain.split("\n\n", 1)[0].rstrip("\n")
+            self.assertEqual(
+                retain,
+                "        if: success()\n"
+                "        uses: actions/upload-artifact@v4\n"
+                "        with:\n"
+                "          name: real-rehearsal-proof-" + kind + "\n"
+                "          path: ${{ runner.temp }}/real-rehearsal-proof/" + kind + ".json\n"
+                "          if-no-files-found: error\n"
+                "          retention-days: 30",
+                job,
+            )
+            self.assertLess(
+                body.index("- name: Retain bounded public CI result only\n"),
+                body.index("- name: Record the rehearsal this run proved\n"),
+            )
+            self.assertLess(
+                body.index("- name: Record the rehearsal this run proved\n"),
+                body.index("- name: Retain the proof marker\n"),
+            )
+        self.assertEqual(self.text.count("name: real-rehearsal-proof-"), 3)
+
+    def test_the_distributed_trials_record_what_they_proved_only_on_success(self):
+        body = self.job("distributed-trials-upgrade")
+        # The job's own pins stay as they were.
+        self.assertIn("    needs: changes\n", body)
+        self.assertIn(
+            "    if: github.event_name == 'pull_request' && needs.changes.outputs.upgrade == 'true'\n",
+            body,
+        )
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", body)
+        self.assertIn("persist-credentials: false", body)
+        record = self.step(body, "name: Record the trials this run proved")
+        self.assertIn("        if: success()\n", record)
+        self.assertIn("          STABLE: ${{ steps.stable.outputs.tag }}\n", record)
+        self.assertIn(
+            "          PR_HEAD: ${{ github.event.pull_request.head.sha }}\n", record
+        )
+        self.assertIn('"$RUNNER_TEMP/real-rehearsal-proof/distributed.json"', record)
+        self.assertNotIn("FAGI_UPDATE_RELEASE_TOKEN", record)
+        self.assertNotIn("secrets.", record)
+        # The last step of the job.
+        retain = self.step(body, "name: Retain the proof marker").rstrip("\n")
+        self.assertEqual(
+            retain,
+            "        if: success()\n"
+            "        uses: actions/upload-artifact@v4\n"
+            "        with:\n"
+            "          name: real-rehearsal-proof-distributed\n"
+            "          path: ${{ runner.temp }}/real-rehearsal-proof/distributed.json\n"
+            "          if-no-files-found: error\n"
+            "          retention-days: 30",
+        )
+        self.assertLess(
+            body.index(
+                "- name: Install current stable, upgrade retained data and reapply the CDC bootstrap\n"
+            ),
+            body.index("- name: Record the trials this run proved\n"),
+        )
+        self.assertLess(
+            body.index("- name: Record the trials this run proved\n"),
+            body.index("- name: Retain the proof marker\n"),
+        )
+
+    def test_the_distributed_marker_records_the_stable_tag_and_the_head(self):
+        step = "name: Record the trials this run proved"
+        head = "f" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "distributed.json"
+            args = ["distributed", str(marker)]
+            result = self.write_marker(
+                "distributed-trials-upgrade",
+                args,
+                step=step,
+                extra={"STABLE": "v1.61.0", "PR_HEAD": head},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                marker.read_text(),
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "kind": "distributed",
+                        "run_id": 9876543210,
+                        "run_attempt": 2,
+                        "stable_tag": "v1.61.0",
+                        "tested_head": head,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                ),
+            )
+            marker.unlink()
+            # A value out of its expected form, or a missing one, writes
+            # nothing and fails.
+            for extra in (
+                {"STABLE": "v1.61", "PR_HEAD": head},
+                {"STABLE": "v1.61.0-rc1", "PR_HEAD": head},
+                {"STABLE": "1.61.0", "PR_HEAD": head},
+                {"STABLE": "", "PR_HEAD": head},
+                {"PR_HEAD": head},
+                {"STABLE": "v1.61.0", "PR_HEAD": "f" * 39},
+                {"STABLE": "v1.61.0", "PR_HEAD": "F" * 40},
+                {"STABLE": "v1.61.0", "PR_HEAD": ""},
+                {"STABLE": "v1.61.0"},
+            ):
+                result = self.write_marker(
+                    "distributed-trials-upgrade", args, step=step, extra=extra
+                )
+                self.assertNotEqual(result.returncode, 0, extra)
+                self.assertFalse(marker.exists(), extra)
+            for extra in (
+                {"GITHUB_RUN_ID": "0"},
+                {"GITHUB_RUN_ID": "12a"},
+                {"GITHUB_RUN_ATTEMPT": ""},
+            ):
+                result = self.write_marker(
+                    "distributed-trials-upgrade",
+                    args,
+                    step=step,
+                    extra={"STABLE": "v1.61.0", "PR_HEAD": head, **extra},
+                )
+                self.assertNotEqual(result.returncode, 0, extra)
+                self.assertFalse(marker.exists(), extra)
+            result = self.write_marker(
+                "distributed-trials-upgrade",
+                ["abc", str(marker)],
+                step=step,
+                extra={"STABLE": "v1.61.0", "PR_HEAD": head},
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
+
+    def write_marker(
+        self,
+        job,
+        args,
+        sha="c" * 40,
+        step="name: Record the rehearsal this run proved",
+        extra=None,
+    ):
+        record = self.step(self.job(job), step)
+        code = textwrap.dedent(record.split("<<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+        return subprocess.run(
+            [sys.executable, "-I", "-", *args],
+            input=code,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "GITHUB_RUN_ID": "9876543210",
+                "GITHUB_RUN_ATTEMPT": "2",
+                "GITHUB_SHA": sha,
+                **(extra or {}),
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=30,
+        )
+
+    def test_the_upgrade_marker_records_the_tree_and_the_source_images(self):
+        tree = "d" * 40
+        components = {
+            "standalone": {
+                "image": "docker.io/futureagi/standalone:v1.61.0",
+                "digest": "sha256:" + "a" * 64,
+                "platforms": ["linux/amd64"],
+            },
+            "serving_gpu": {
+                "image": "docker.io/futureagi/serving:v1.61.0-gpu",
+                "digest": "sha256:" + "b" * 64,
+                "platforms": ["linux/amd64"],
+            },
+        }
+        inputs = {
+            "mode": "upgrade",
+            "versions": ["v1.61.0", "v1.62.0"],
+            "candidates": {"v1.61.0": {"components": components}, "v1.62.0": {}},
+            "run_id": 9876543210,
+        }
+        pins = {
+            name: {"image": pin["image"], "digest": pin["digest"]}
+            for name, pin in components.items()
+        }
+
+        def expected(latest, fallback):
+            return json.dumps(
+                {
+                    "schema_version": 1,
+                    "kind": "upgrade",
+                    "run_id": 9876543210,
+                    "run_attempt": 2,
+                    "tested_commit": "c" * 40,
+                    "tested_tree": tree,
+                    "source": {
+                        "tag": "v1.61.0",
+                        "latest": latest,
+                        "fallback": fallback,
+                        "components": pins,
+                    },
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+            )
+
+        with tempfile.TemporaryDirectory() as temp:
+            out, marker = Path(temp), Path(temp) / "marker.json"
+            (out / "inputs.json").write_text(json.dumps(inputs))
+            args = ["upgrade", str(out), str(marker), tree]
+            result = self.write_marker("automatic-upgrade", args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(marker.read_text(), expected("v1.61.0", False))
+            marker.unlink()
+            (out / "upgrade-source.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "latest": "v1.62.0",
+                        "source": "v1.61.0",
+                        "reason": "latest_images_not_published",
+                    }
+                )
+            )
+            result = self.write_marker("automatic-upgrade", args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(marker.read_text(), expected("v1.62.0", True))
+            marker.unlink()
+            (out / "upgrade-source.json").unlink()
+            # A field out of its expected form writes nothing and fails.
+            for name, value in (
+                ("digest", "sha256:" + "A" * 64),
+                ("digest", "sha256:" + "a" * 63),
+                ("image", "docker.io/futureagi/standalone:v1.60.0"),
+                ("image", "ghcr.io/futureagi/standalone:v1.61.0"),
+            ):
+                broken = json.loads(json.dumps(inputs))
+                broken["candidates"]["v1.61.0"]["components"]["standalone"][name] = value
+                (out / "inputs.json").write_text(json.dumps(broken))
+                result = self.write_marker("automatic-upgrade", args)
+                self.assertNotEqual(result.returncode, 0, value)
+                self.assertFalse(marker.exists(), value)
+            (out / "inputs.json").write_text(json.dumps(inputs))
+            result = self.write_marker("automatic-upgrade", args, sha="c" * 39)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
+            (out / "inputs.json").unlink()
+            result = self.write_marker("automatic-upgrade", args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
+
+    def test_the_abc_marker_records_the_tree_and_no_source(self):
+        tree = "e" * 40
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "abc.json"
+            result = self.write_marker("automatic-a-b-c", ["abc", str(marker), tree])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                json.loads(marker.read_text()),
+                {
+                    "schema_version": 1,
+                    "kind": "abc",
+                    "run_id": 9876543210,
+                    "run_attempt": 2,
+                    "tested_commit": "c" * 40,
+                    "tested_tree": tree,
+                    "source": None,
+                },
+            )
+            marker.unlink()
+            result = self.write_marker("automatic-a-b-c", ["abc", str(marker), "HEAD"])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

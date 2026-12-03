@@ -6,6 +6,7 @@ a workspace they can access, or none, and never that workspace's memories.
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -390,6 +391,41 @@ def test_slash_skill_resolves_only_in_the_socket_workspace(
     consumer._start_agent_run.assert_called_once()
     resolved = consumer._run_agent.call_args.kwargs["skill_id"]
     assert resolved == (str(skill.id) if skill_home == "current" else None)
+
+
+@pytest.mark.parametrize("skill_home", ["current", "other"])
+def test_agent_gets_skill_id_only_from_the_socket_workspace(
+    skill_home, user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [private])
+    skill = Skill.no_workspace_objects.create(
+        organization=organization,
+        workspace=private if skill_home == "current" else workspace,
+        name="Synthetic skill",
+        slug=f"synthetic-skill-{uuid.uuid4().hex[:8]}",
+        instructions="synthetic skill instructions",
+    )
+    current = _conversation(member, organization, private)
+    consumer = _connect(member)
+    assert consumer.workspace == private
+    consumer.send_json = AsyncMock()
+    allowed = SimpleNamespace(allowed=True, reason="")
+
+    with (
+        patch("ee.falcon_ai.consumers.check_usage", return_value=allowed),
+        patch("ee.falcon_ai.consumers.StreamBuffer"),
+        patch("ee.falcon_ai.consumers.AgentLoop") as agent_loop,
+    ):
+        # The turn stops at the model call: no model, no billing.
+        run = agent_loop.return_value.run = AsyncMock(side_effect=RuntimeError)
+        async_to_sync(consumer._run_agent)(
+            str(current.id), "synthetic question", None, skill_id=str(skill.id)
+        )
+
+    run.assert_awaited_once()
+    expected = skill if skill_home == "current" else None
+    assert run.call_args.kwargs["skill"] == expected
 
 
 def test_member_of_default_workspace_gets_it(user, organization, workspace):

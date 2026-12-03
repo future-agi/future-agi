@@ -4,6 +4,8 @@ import {
   fetchAllObserveProjects,
   OBSERVE_PROJECT_PAGE_SIZE,
   OBSERVE_PROJECT_REQUEST_TIMEOUT_MS,
+  OBSERVE_PROJECTS_DEFAULT_VIEW,
+  observeProjectsPageQuery,
   readObserveProjectPage,
 } from "../observe-project-list";
 
@@ -151,6 +153,76 @@ describe("fetchAllObserveProjects", () => {
       rows: [project(201)],
       totalRows: 205,
       totalPages: 3,
+    });
+  });
+});
+
+describe("observeProjectsPageQuery", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("gives the default view and the grid's first view the same key", () => {
+    // The page wrapper calls it with no view; the grid passes its state,
+    // which starts at the default view.
+    expect(observeProjectsPageQuery().queryKey).toEqual(
+      observeProjectsPageQuery({
+        search: "",
+        page: 0,
+        pageSize: 25,
+        sortBy: "updated_at",
+        sortOrder: "desc",
+        apiFilters: null,
+      }).queryKey,
+    );
+    expect(observeProjectsPageQuery().queryKey).toEqual([
+      "observe-projects",
+      { ...OBSERVE_PROJECTS_DEFAULT_VIEW },
+    ]);
+  });
+
+  it("gives a different view a different key", () => {
+    expect(observeProjectsPageQuery({ page: 1 }).queryKey).not.toEqual(
+      observeProjectsPageQuery().queryKey,
+    );
+    expect(
+      observeProjectsPageQuery({ search: "checkout" }).queryKey,
+    ).not.toEqual(observeProjectsPageQuery().queryKey);
+  });
+
+  it("reads the view's page with its search, sort and filters", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: {
+          metadata: {
+            total_rows: 0,
+            page_number: 2,
+            page_size: 50,
+            total_pages: 0,
+          },
+          table: [],
+        },
+      },
+    });
+    const filters = [{ column_id: "name", filter_config: {} }];
+
+    await observeProjectsPageQuery({
+      search: "checkout",
+      page: 2,
+      pageSize: 50,
+      sortBy: "name",
+      sortOrder: "asc",
+      apiFilters: filters,
+    }).queryFn({ signal: undefined });
+
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(axios.get.mock.calls[0][1].params).toEqual({
+      name: "checkout",
+      page_number: 2,
+      page_size: 50,
+      sort_by: "name",
+      sort_direction: "asc",
+      filters,
+      project_type: "observe",
     });
   });
 });
