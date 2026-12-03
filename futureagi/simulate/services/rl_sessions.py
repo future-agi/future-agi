@@ -226,7 +226,16 @@ class Playable:
 
     @property
     def name(self) -> str:
+        """The environment's name inside the sandbox, which is what the relay addresses."""
         return self.environment_release.name
+
+    @property
+    def public_name(self) -> str:
+        """The name a trainer uses: an organization's own environment by its name, a ready one by
+        ``<environment>@<release>``, so the two never share a name."""
+        if self.lock is not None:
+            return self.name
+        return ready_name(self.suite_release)
 
     @property
     def label(self) -> str | None:
@@ -300,13 +309,25 @@ def ready_suites():
             yield suite
 
 
+READY_NAME_SEPARATOR = "@"
+
+
+def ready_name(suite: HarnessSuiteRelease) -> str:
+    """A ready release's own trainer-facing name: its environment and its release, e.g.
+    ``retail@retail_base``. An organization's environment names never carry the separator."""
+    return f"{suite.environment.name}{READY_NAME_SEPARATOR}{suite.name}"
+
+
 def _ready_suite(request, env_name: str):
-    """The newest ready suite release of the environment named ``env_name``, or None. A key
+    """The ready suite release named ``env_name`` (``<environment>@<release>``), or None. A key
     limited to one of the organization's environments reaches no ready one."""
-    if _bound_environment_id(request) is not None:
+    if (
+        _bound_environment_id(request) is not None
+        or READY_NAME_SEPARATOR not in env_name
+    ):
         return None
     return next(
-        (suite for suite in ready_suites() if suite.environment.name == env_name), None
+        (suite for suite in ready_suites() if ready_name(suite) == env_name), None
     )
 
 
@@ -323,38 +344,61 @@ def list_environments(request) -> list[str]:
     ready = (
         set()
         if _bound_environment_id(request) is not None
-        else {suite.environment.name for suite in ready_suites()}
+        else {ready_name(suite) for suite in ready_suites()}
     )
     return sorted(own | ready)
 
 
 def resolve_playable(request, env_name: str | None) -> Playable:
-    """The environment a trainer names: the organization's own locked one first, otherwise a
-    ready one from the catalogue, which needs no copy or lock of its own.
-
-    The catalogue is used only when the organization has no environment release of that name:
-    an organization's own environment always wins, so one that is not locked or published says
-    so instead of quietly training on the catalogue original. Any other refusal surfaces."""
+    """The environment a trainer names. A plain name is only ever the organization's own locked
+    environment; a ready one from the catalogue is reached only by its own name
+    (``<environment>@<release>``). A name never falls back from one to the other, so an
+    organization's environment that was unlocked is refused instead of quietly training on a
+    catalogue release that happens to share its name."""
+    if env_name and READY_NAME_SEPARATOR in env_name:
+        suite = _ready_suite(request, env_name)
+        if suite is None:
+            raise _refuse(
+                "environment_not_found",
+                f"No ready environment named {env_name!r} is offered for training.",
+                404,
+            )
+        return Playable.of_release(suite)
     try:
         return _own_playable(request, env_name)
     except HostedHarnessError as exc:
         if (
-            exc.code != "environment_not_found"
-            or not env_name
-            or _owns_environment_named(request, env_name)
+            exc.code == "environment_not_found"
+            and env_name
+            and _was_unlocked(request, env_name)
         ):
-            raise
-        suite = _ready_suite(request, env_name)
-        if suite is None:
-            raise
-        return Playable.of_release(suite)
+            raise _refuse(
+                "environment_unlocked",
+                f"The environment {env_name!r} was unlocked; lock it again to train on it.",
+                410,
+            ) from exc
+        raise
 
 
-def _owns_environment_named(request, env_name: str) -> bool:
-    """Whether the caller's organization has an environment release of its own with this name."""
-    return HarnessEnvironmentRelease.no_workspace_objects.filter(
-        organization=request_organization(request), name=env_name, deleted=False
-    ).exists()
+def _was_unlocked(request, env_name: str) -> bool:
+    """Whether one of the caller's environments by this name had a published lock that is now
+    unlocked, and none is active."""
+    unlocked = HarnessLockedVersion.no_workspace_objects.filter(
+        unlocked_at__isnull=False,
+        environment_version__hash__in=_named_releases(request)
+        .filter(name=env_name)
+        .values("digest"),
+        environment__in=scope_jobs(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=request_organization(request), environment__isnull=True
+            ),
+            request,
+        ),
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        unlocked = unlocked.filter(environment_id=bound)
+    return unlocked.exists()
 
 
 def _own_playable(request, env_name: str | None) -> Playable:
@@ -398,10 +442,13 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
     either form. Fails closed: a handle not in the train roster never reaches the sandbox.
     Returns the body to relay: the protocol's fields only, as vetted here."""
     named = body.get("env_name")
-    if named not in (None, "") and named != playable.name:
+    if named not in (None, "") and named != playable.public_name:
         raise _refuse(
             "environment_mismatch", "env_name is not this session's environment.", 400
         )
+    if named not in (None, ""):
+        # The sandbox knows the environment by its own name, not the trainer-facing one.
+        body = {**body, "env_name": playable.name}
     task_spec = body.get("task_spec")
     if task_spec is not None:
         split = playable.roster.get(str(task_spec))
@@ -1369,7 +1416,7 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
         return body
     playable = resolve_playable(request, env_name)
     body["environment"] = {
-        "env_name": playable.name,
+        "env_name": playable.public_name,
         "train_tasks": len(playable.train_tasks()),
         "lock": playable.label,
         "ready": playable.lock is None,
@@ -1507,8 +1554,17 @@ def sessions_of(
     bound = _bound_environment_id(request)
     if bound is not None:
         sessions = sessions.filter(locked_version__environment_id=bound)
-    if env_name:
-        sessions = sessions.filter(release__environment__name=env_name)
+    if env_name and READY_NAME_SEPARATOR in env_name:
+        environment, _, suite = env_name.partition(READY_NAME_SEPARATOR)
+        sessions = sessions.filter(
+            locked_version__isnull=True,
+            release__environment__name=environment,
+            release__suite__name=suite,
+        )
+    elif env_name:
+        sessions = sessions.filter(
+            locked_version__isnull=False, release__environment__name=env_name
+        )
     rows = []
     for session in sessions.order_by("-created_at")[:limit]:
         row = session_view(session)

@@ -48,7 +48,7 @@ def _named(request, env_name: str | None) -> str | None:
 def _session_environment(request, session: RlSession, env_name: str | None) -> None:
     """A path or X-Deployment naming another environment than the session's is a 404."""
     named = _named(request, env_name)
-    if named and named != rl_sessions.Playable.of_session(session).name:
+    if named and named != rl_sessions.Playable.of_session(session).public_name:
         raise HostedHarnessError(
             "environment_not_found", f"No environment named {named!r}.", status_code=404
         )
@@ -118,7 +118,7 @@ class TasksView(_OrsView):
         playable = _playable(request, env_name)
         rl_sessions.require_train_split(_body(request).get("split"))
         return JsonResponse(
-            {"tasks": playable.train_tasks(), "env_name": playable.name}
+            {"tasks": playable.train_tasks(), "env_name": playable.public_name}
         )
 
 
@@ -367,7 +367,7 @@ class ReadyRlAccessView(APIView):
                 },
                 "train_tasks": splits.count("train"),
                 "test_tasks": splits.count("test"),
-                "env_name": playable.name,
+                "env_name": playable.public_name,
                 "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
                 "reward_version": rl_sessions.REWARD_VERSION,
                 "sessions": rows,

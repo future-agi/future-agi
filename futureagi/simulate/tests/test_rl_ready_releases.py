@@ -18,6 +18,9 @@ from simulate.tests.test_rl_front_door import provider as _provider_fixture
 
 pytestmark = pytest.mark.django_db
 
+# A ready release is reached only by its own name, never by an organization's environment name.
+READY = f"{ENV}@retail_base"
+
 provider = _provider_fixture
 
 
@@ -107,8 +110,8 @@ class TestTrainingWithoutACopy:
     def test_an_organization_with_no_lock_sees_the_ready_environment(
         self, trainer, ready
     ):
-        assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
-        checked = trainer.get(f"{BASE}/check_key", {"env_name": ENV}).json()[
+        assert trainer.get(f"{BASE}/list_environments").json() == [READY]
+        checked = trainer.get(f"{BASE}/check_key", {"env_name": READY}).json()[
             "environment"
         ]
         assert (checked["ready"], checked["lock"]) == (True, None)
@@ -119,11 +122,19 @@ class TestTrainingWithoutACopy:
     def test_a_session_on_it_records_the_release_and_no_lock(
         self, trainer, ready, provider, workspace
     ):
-        sid = _open(trainer)
-        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        sid = _open(trainer, READY)
+        assert (
+            _create(trainer, sid, {"split": "train", "index": 0}, env=READY).status_code
+            == 200
+        )
         _content(
             _call(
-                trainer, "post", "/call", sid, {"name": "end_conversation", "input": {}}
+                trainer,
+                "post",
+                "/call",
+                sid,
+                {"name": "end_conversation", "input": {}},
+                env=READY,
             )
         )
 
@@ -140,11 +151,13 @@ class TestTrainingWithoutACopy:
         assert record["task"] == rl_sessions.Playable.of_release(ready).train_tasks()[0]
 
     def test_a_test_task_is_still_refused(self, trainer, ready, provider):
-        sid = _open(trainer)
+        sid = _open(trainer, READY)
         roster = rl_sessions.release_roster(ready)
         test_task = next(key for key, split in roster.items() if split == "test")
 
-        response = _create(trainer, sid, {"split": "train", "task_spec": test_task})
+        response = _create(
+            trainer, sid, {"split": "train", "task_spec": test_task}, env=READY
+        )
 
         assert response.status_code in (403, 404)
 
@@ -173,8 +186,11 @@ class TestReadyAccessScreen:
     def test_the_catalogue_tab_reads_the_release_split_and_this_organization_s_sessions(
         self, trainer, ready, provider, user, workspace
     ):
-        sid = _open(trainer)
-        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        sid = _open(trainer, READY)
+        assert (
+            _create(trainer, sid, {"split": "train", "index": 0}, env=READY).status_code
+            == 200
+        )
         client = _Client()
         client.force_authenticate(user=user)
 
@@ -191,7 +207,7 @@ class TestReadyAccessScreen:
             splits.count("train"),
             splits.count("test"),
         )
-        assert body["env_name"] == ENV
+        assert body["env_name"] == READY
         assert [row["session_id"] for row in body["sessions"]] == [sid]
 
     def test_a_release_that_is_not_ready_is_not_found(self, ready, user, workspace):
@@ -224,8 +240,11 @@ class TestReadySessionsSafety:
         )
         monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
 
-        sid = _open(trainer)
-        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        sid = _open(trainer, READY)
+        assert (
+            _create(trainer, sid, {"split": "train", "index": 0}, env=READY).status_code
+            == 200
+        )
         provider.server.usage = 90
         with django_capture_on_commit_callbacks(execute=True):
             _content(
@@ -235,6 +254,7 @@ class TestReadySessionsSafety:
                     "/call",
                     sid,
                     {"name": "end_conversation", "input": {}},
+                    env=READY,
                 )
             )
 
@@ -242,18 +262,7 @@ class TestReadySessionsSafety:
             ("text_call", 90)
         ]
 
-    def test_an_organization_s_own_environment_of_the_same_name_wins(
-        self, trainer, ready, workspace
-    ):
-        own = HarnessEnvironmentRelease.no_workspace_objects.create(
-            organization=workspace.organization,
-            digest="sha256:" + "3" * 64,
-            name=ENV,
-            object_key="own/env",
-            manifest={},
-        )
-        assert own.organization_id == workspace.organization_id
-
+    def test_a_plain_name_never_reaches_a_ready_release(self, trainer, ready):
         response = trainer.post(
             f"{BASE}/create_session",
             HTTP_X_DEPLOYMENT=ENV,
@@ -261,16 +270,58 @@ class TestReadySessionsSafety:
         )
 
         assert response.status_code == 404
+        assert response.json()["error"] == "environment_not_found"
         assert not RlSession.no_workspace_objects.exists()
+
+    def test_an_unlocked_copy_of_a_ready_world_is_refused_not_served_the_ready_one(
+        self, trainer, ready, lock
+    ):
+        """A copy started from a ready world locks the ready world's own releases. Once it is
+        unlocked, its name is refused; it never falls back to the ready release it shares a
+        name with."""
+        from django.utils import timezone
+
+        from simulate.models import HarnessLockedVersion
+
+        for version, digest in (
+            (lock.environment_version, ready.environment.digest),
+            (lock.suite_version, ready.digest),
+        ):
+            version.hash = digest
+            version.save(update_fields=["hash"])
+        HarnessEnvironmentRelease.no_workspace_objects.exclude(
+            id=ready.environment_id
+        ).update(deleted=True)
+        HarnessSuiteRelease.no_workspace_objects.exclude(id=ready.id).update(
+            deleted=True
+        )
+        assert ENV in trainer.get(f"{BASE}/list_environments").json()
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+
+        response = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_ACCEPT="text/event-stream",
+        )
+
+        assert response.status_code == 410
+        assert response.json()["error"] == "environment_unlocked"
+        assert not RlSession.no_workspace_objects.exists()
+        assert trainer.get(f"{BASE}/list_environments").json() == [READY]
 
     def test_a_session_whose_release_was_removed_is_told_so(
         self, trainer, ready, provider
     ):
-        sid = _open(trainer)
-        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        sid = _open(trainer, READY)
+        assert (
+            _create(trainer, sid, {"split": "train", "index": 0}, env=READY).status_code
+            == 200
+        )
         RlSession.no_workspace_objects.filter(id=sid).update(suite_release=None)
 
-        response = _call(trainer, "get", "/prompt", sid)
+        response = _call(trainer, "get", "/prompt", sid, env=READY)
 
         assert response.status_code == 410
         assert response.json()["error"] == "release_removed"
@@ -281,9 +332,19 @@ class TestReadySessionsSafety:
         from simulate.tests.test_rl_front_door import _tenant
 
         other = _tenant()
-        mine, theirs = _open(trainer), _open(other)
-        assert _create(trainer, mine, {"split": "train", "index": 0}).status_code == 200
-        assert _create(other, theirs, {"split": "train", "index": 0}).status_code == 200
+        mine, theirs = _open(trainer, READY), _open(other, READY)
+        assert (
+            _create(
+                trainer, mine, {"split": "train", "index": 0}, env=READY
+            ).status_code
+            == 200
+        )
+        assert (
+            _create(
+                other, theirs, {"split": "train", "index": 0}, env=READY
+            ).status_code
+            == 200
+        )
         assert (
             RlSession.no_workspace_objects.get(id=theirs).organization_id
             != workspace.organization_id

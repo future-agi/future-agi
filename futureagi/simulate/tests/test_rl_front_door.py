@@ -416,21 +416,21 @@ def _open(client, env=ENV):
     return events["task_id"]
 
 
-def _call(client, method, path, sid, body=None):
+def _call(client, method, path, sid, body=None, env=ENV):
     send = getattr(client, method)
     return send(
         f"{BASE}{path}",
         body if body is not None else {},
         format="json",
         HTTP_X_SESSION_ID=sid,
-        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_DEPLOYMENT=env,
     )
 
 
-def _create(client, sid, body):
+def _create(client, sid, body, env=ENV):
     """`/create` as the stock client sends it, riding out 503 starting."""
     for _ in range(3):
-        response = _call(client, "post", "/create", sid, body)
+        response = _call(client, "post", "/create", sid, body, env=env)
         if not (
             response.status_code == 503
             and response.get("X-Backend-State") == "starting"
@@ -634,14 +634,14 @@ class TestRefusals:
         assert response.status_code == 404
         assert response.json()["error"] == "environment_not_found"
 
-    def test_an_unlocked_environment_is_404(self, trainer, lock):
+    def test_an_unlocked_environment_is_410_and_says_so(self, trainer, lock):
         HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
             unlocked_at=timezone.now()
         )
         assert trainer.get(f"{BASE}/list_environments").json() == []
         response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
-        assert response.status_code == 404
-        assert response.json()["error"] == "environment_not_found"
+        assert response.status_code == 410
+        assert response.json()["error"] == "environment_unlocked"
 
     def test_a_lock_of_an_authored_environment_is_404(self, trainer, lock):
         """Its versions index no release, so there is nothing a trainer's sandbox can serve."""
