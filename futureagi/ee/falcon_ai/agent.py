@@ -129,13 +129,23 @@ class AgentLoop:
 
     @database_sync_to_async
     def _load_memories(self):
-        """Load workspace memories for the prompt builder."""
+        """Load workspace memories for the prompt builder.
+
+        Memories belong to one workspace. None are loaded without a workspace
+        or when the user cannot access it.
+        """
         from ee.falcon_ai.models import FalconMemory
 
+        user = self.tool_context.user
+        workspace = self.tool_context.workspace
         try:
-            memories = FalconMemory.objects.filter(
+            if user is None or workspace is None:
+                return []
+            if not user.can_access_workspace(workspace):
+                return []
+            memories = FalconMemory.no_workspace_objects.filter(
                 organization=self.tool_context.organization,
-                workspace=self.tool_context.workspace,
+                workspace=workspace,
             ).values("key", "value")[:20]
             return list(memories)
         except Exception:
@@ -270,7 +280,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "Default"
+                else "No workspace"
             )
             user_email = self.tool_context.user.email
 

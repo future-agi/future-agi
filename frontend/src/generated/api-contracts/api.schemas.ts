@@ -15090,7 +15090,19 @@ export interface PromptFolderApi {
   readonly updated_at?: string;
   readonly is_sample?: boolean;
   parent_folder?: string;
+  /**
+     *
+  Return the name of the user who created this folder.
+  Returns None if created_by is None.
+
+     * @minLength 1
+     */
   readonly created_by?: string;
+}
+
+export interface PromptFolderListResponseApi {
+  status: boolean;
+  result: PromptFolderApi[];
 }
 
 export type PromptHistoryExecutionApiOutput = { [key: string]: unknown };
@@ -24377,18 +24389,18 @@ export interface AgentDefinitionListResponseApi {
    */
   readonly agent_name?: string;
   readonly agent_type?: AgentDefinitionListResponseApiAgentType;
-  contact_number?: string | null;
+  readonly contact_number?: string | null;
   /** Whether the agent handles inbound calls */
   readonly inbound?: boolean;
-  target_speaks_first?: boolean | null;
+  readonly target_speaks_first?: boolean | null;
   /**
    * Detailed description of the AI agent's purpose and capabilities
    * @minLength 1
    */
   readonly description?: string;
-  assistant_id?: string | null;
-  provider?: string | null;
-  language?:
+  readonly assistant_id?: string | null;
+  readonly provider?: string | null;
+  readonly language?:
     | "ar"
     | "bg"
     | "zh"
@@ -24419,7 +24431,7 @@ export interface AgentDefinitionListResponseApi {
     | "uk"
     | "vi"
     | null;
-  languages?:
+  readonly languages?:
     | readonly (
         | "ar"
         | "bg"
@@ -24452,20 +24464,20 @@ export interface AgentDefinitionListResponseApi {
         | "vi"
       )[]
     | null;
-  websocket_url?: string | null;
-  websocket_headers?: AgentDefinitionListResponseApiWebsocketHeaders;
-  workspace?: string | null;
-  knowledge_base?: string | null;
+  readonly websocket_url?: string | null;
+  readonly websocket_headers?: AgentDefinitionListResponseApiWebsocketHeaders;
+  readonly workspace?: string | null;
+  readonly knowledge_base?: string | null;
   /** Organization this agent definition belongs to */
   readonly organization?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
-  latest_version?: number | null;
-  latest_version_id?: string | null;
-  model_details?: AgentDefinitionListResponseApiModelDetails;
-  model?: string | null;
-  agent_kind?: string | null;
-  source?: string | null;
+  readonly latest_version?: number | null;
+  readonly latest_version_id?: string | null;
+  readonly model_details?: AgentDefinitionListResponseApiModelDetails;
+  readonly model?: string | null;
+  readonly agent_kind?: string | null;
+  readonly source?: string | null;
   readonly version_count?: number;
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
@@ -25039,6 +25051,7 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionEditRequestApi {
+  source_version_id?: string;
   observability_enabled?: boolean;
   production_project_id?: string;
   /**
@@ -25118,6 +25131,12 @@ export const HarnessRunSummaryApiOutcomeStatus = {
 } as const;
 
 export interface HarnessRunSummaryApi {
+  /** Calls that passed. */
+  graded_passed: number;
+  /** Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart. */
+  graded_measured: number;
+  /** Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed. */
+  graded_pass_rate: number | null;
   /** Comparable trials that passed. */
   trials_passed: number;
   /** Comparable trials that passed or failed: the trial pass rate's base. */
@@ -25399,6 +25418,7 @@ export interface AgentVersionCreateRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  source_version_id?: string;
   commit_message?: string;
   observability_enabled?: boolean;
 }
@@ -26457,6 +26477,8 @@ export type AgentDefinitionApiWebsocketHeaders = { [key: string]: unknown };
  */
 export type AgentDefinitionApiModelDetails = { [key: string]: unknown };
 
+export type AgentDefinitionApiLivekitConfigJson = { [key: string]: unknown };
+
 export interface AgentDefinitionApi {
   readonly id?: string;
   /**
@@ -26525,6 +26547,14 @@ export interface AgentDefinitionApi {
   /** @maxLength 255 */
   livekit_api_key?: string;
   livekit_api_secret?: string;
+  /** @maxLength 255 */
+  livekit_agent_name?: string;
+  livekit_config_json?: AgentDefinitionApiLivekitConfigJson;
+  /**
+   * @minimum 1
+   * @maximum 25
+   */
+  livekit_max_concurrency?: number;
 }
 
 /**
@@ -27503,7 +27533,13 @@ export interface AgentFixRunApi {
   state?: AgentFixRunApiState;
   /** @maxLength 32 */
   stage?: string;
-  step?: "variations" | "reproduce" | "search" | "verify" | "done" | null;
+  readonly step?:
+    | "variations"
+    | "reproduce"
+    | "search"
+    | "verify"
+    | "done"
+    | null;
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
@@ -27514,7 +27550,7 @@ export interface AgentFixRunApi {
   retried_from_id: string | null;
   readonly retryable?: boolean;
   attempt_of_id: string | null;
-  counted?: boolean | null;
+  readonly counted?: boolean | null;
   readonly limited_validation?: boolean;
   readonly held_back_verified_min?: number;
   issue?: AgentFixEpochIssueApi | null;
@@ -27872,7 +27908,13 @@ export interface AgentFixRunDetailApi {
   state?: AgentFixRunDetailApiState;
   /** @maxLength 32 */
   stage?: string;
-  step?: "variations" | "reproduce" | "search" | "verify" | "done" | null;
+  readonly step?:
+    | "variations"
+    | "reproduce"
+    | "search"
+    | "verify"
+    | "done"
+    | null;
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
@@ -27883,7 +27925,7 @@ export interface AgentFixRunDetailApi {
   retried_from_id: string | null;
   readonly retryable?: boolean;
   attempt_of_id: string | null;
-  counted?: boolean | null;
+  readonly counted?: boolean | null;
   readonly limited_validation?: boolean;
   readonly held_back_verified_min?: number;
   issue?: AgentFixEpochIssueApi | null;
@@ -37908,6 +37950,7 @@ export interface HarnessSourceScenarioGenerationApi {
   suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
   /** @minLength 1 */
   error: string;
+  failed_before_generation?: boolean;
 }
 
 export interface HarnessSourceReviewReadApi {
@@ -40857,6 +40900,12 @@ export const TestExecutionItemResponseApiSplit = {
 } as const;
 
 export interface TestExecutionItemResponseApi {
+  /** Calls that passed. */
+  graded_passed: number;
+  /** Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart. */
+  graded_measured: number;
+  /** Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed. */
+  graded_pass_rate: number | null;
   /** Comparable trials that passed. */
   trials_passed: number;
   /** Comparable trials that passed or failed: the trial pass rate's base. */
@@ -44673,7 +44722,7 @@ export const FetchGraphResponseApiResultMetricStatistic = {
 
 export type FetchGraphResponseApiResultDataItem = {
   timestamp: string;
-  value: number;
+  value: number | null;
   primary_traffic?: number;
   [key: string]: unknown;
 };
@@ -59795,24 +59844,6 @@ export type ModelHubPromptExecutionsList200 = {
   next?: string;
   previous?: string;
   results: PromptExecutionApi[];
-};
-
-export type ModelHubPromptFoldersListParams = {
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type ModelHubPromptFoldersList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: PromptFolderApi[];
 };
 
 export type ModelHubPromptHistoryExecutionsListParams = {

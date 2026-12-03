@@ -31,7 +31,13 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.develop_dataset import (
+    Cell,
+    Column,
+    Dataset,
+    KnowledgeBaseFile,
+    Row,
+)
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
@@ -201,6 +207,28 @@ def valid_eval_config():
         },
         "config": {},
     }
+
+
+@pytest.fixture
+def own_knowledge_base(db, organization, workspace):
+    return KnowledgeBaseFile.objects.create(
+        name="Own Knowledge Base",
+        organization=organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+
+
+@pytest.fixture
+def other_org_knowledge_base(db):
+    other_org = Organization.objects.create(name="Other KB Organization")
+    return KnowledgeBaseFile.objects.create(
+        name="Other Knowledge Base",
+        organization=other_org,
+        status=StatusType.COMPLETED.value,
+        created_by="Other User",
+    )
 
 
 # ==================== AddUserEvalView Tests ====================
@@ -439,6 +467,46 @@ class TestAddUserEvalView:
         assert clone.output_type_normalized == output_type_normalized
         assert clone.choice_scores == choice_scores
         assert clone.pass_threshold == pass_threshold
+
+    def test_add_user_eval_refused_kb_id_leaves_no_template_copy(
+        self,
+        auth_client,
+        dataset,
+        output_column,
+        valid_eval_config,
+        eval_template,
+        own_knowledge_base,
+        other_org_knowledge_base,
+    ):
+        """A refused knowledge base is answered before the template copy, so
+        a retry with the same name and an own knowledge base succeeds."""
+        url = f"/model-hub/develops/{dataset.id}/add_user_eval/"
+        payload = {
+            "name": "kb-retry-copy",
+            "template_id": str(eval_template.id),
+            "config": valid_eval_config,
+            "save_as_template": True,
+            "run": False,
+            "kb_id": str(other_org_knowledge_base.id),
+        }
+
+        response = auth_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Knowledge base not found" in str(response.data)
+        copies = EvalTemplate.no_workspace_objects.filter(name="kb-retry-copy")
+        assert not copies.exists()
+        metrics = UserEvalMetric.no_workspace_objects.filter(name="kb-retry-copy")
+        assert not metrics.exists()
+
+        payload["kb_id"] = str(own_knowledge_base.id)
+        response = auth_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        copy = EvalTemplate.no_workspace_objects.get(name="kb-retry-copy")
+        metric = metrics.get()
+        assert metric.template_id == copy.id
+        assert metric.kb_id == own_knowledge_base.id
 
 
 # ==================== StartEvalsProcess Tests ====================
@@ -1803,6 +1871,63 @@ class TestEditAndRunUserEvalView:
             "output": "Output Column",
             "expected": "Expected Column",
         }
+
+    def test_edit_user_eval_refused_kb_id_changes_nothing(
+        self,
+        auth_client,
+        dataset,
+        user_eval_metric,
+        eval_template,
+        output_column,
+        other_org_knowledge_base,
+    ):
+        """A refused knowledge base is answered before the template copy and
+        swap that save_as_template asks for, so nothing is written."""
+        config_before = dict(user_eval_metric.config)
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+            f"{user_eval_metric.id}/",
+            {
+                "name": "kb-refused-copy",
+                "config": {"mapping": {"output": "Output Column"}},
+                "kb_id": str(other_org_knowledge_base.id),
+                "save_as_template": True,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Knowledge base not found" in str(response.data)
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.template_id == eval_template.id
+        assert user_eval_metric.kb_id is None
+        assert user_eval_metric.config == config_before
+        copies = EvalTemplate.no_workspace_objects.filter(name="kb-refused-copy")
+        assert not copies.exists()
+
+    def test_edit_user_eval_accepts_own_kb_id(
+        self,
+        auth_client,
+        dataset,
+        user_eval_metric,
+        output_column,
+        own_knowledge_base,
+    ):
+        with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                f"{user_eval_metric.id}/",
+                {
+                    "config": {"mapping": {"output": "Output Column"}},
+                    "kb_id": str(own_knowledge_base.id),
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.kb_id == own_knowledge_base.id
 
 
 # ==================== PreviewRunEvalView Tests ====================

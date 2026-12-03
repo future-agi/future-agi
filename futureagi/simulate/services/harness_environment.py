@@ -612,6 +612,10 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
         {job.environment_id for job in jobs.values() if job.environment_id}
     )
     trials = trial_passes(executions)
+    # The pass rate the run's own page and compare show, so the agent's pages read the same number.
+    from simulate.services.run_results_v3_page import graded_passes
+
+    graded = graded_passes(executions)
     run_numbers = dict(
         TestExecution.no_workspace_objects.filter(id__in=ids)
         .annotate(
@@ -661,6 +665,7 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
                 calls=None,
             ),
             **trials[execution.id],
+            **graded[execution.id],
             "started_at": _isoformat(execution.started_at),
             "completed_at": _isoformat(execution.completed_at),
         }

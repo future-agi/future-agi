@@ -152,6 +152,10 @@ concurrency:
   # waiting one. A real rehearsal takes about 3 h, and per-SHA dev runs piled
   # up one pair per merge. Push to main: per-SHA, so release runs never cancel
   # each other. Same rule as Backend CI.
+  # A pull request into main that changes release metadata only skips the Real
+  # rehearsals when an earlier run passed them on the same tree (the changes
+  # job's proof check). A run cancelled by a newer push records no proof, so
+  # until one run finishes, each push restarts both rehearsals in full.
   group: update-ci-${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref }}-${{ ((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && github.run_id || 'candidate' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -162,10 +166,16 @@ jobs:
     if: ${{ !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) }}
     name: Update-relevant changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The proof check below is bounded to 4 minutes on its own.
+    timeout-minutes: 10
     permissions:
+      # Other runs, their jobs and artifacts, for the proof check.
+      actions: read
       contents: read
       pull-requests: read
+      # Pull request timelines (issues/{number}/timeline), so the proof check
+      # can see a base change; the same grant as ci-base-gate.yml.
+      issues: read
     outputs:
       ordinary: ${{ steps.filter.outputs.ordinary_update }}
       scope: ${{ steps.filter.outputs.scope }}
@@ -251,6 +261,45 @@ jobs:
         run: |
           labelled=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'any(.labels[]; .name == "update-rehearsal")')
           echo "rehearsal=$labelled" >> "$GITHUB_OUTPUT"
+      - id: proven
+        # Whether an earlier run already passed both Real rehearsals on this
+        # tree, so a pull request into main that changes release metadata only
+        # can skip them. The check comes from the base, like the decision below.
+        # Anything but a clean, well-formed "proven=true" means not proven and
+        # the rehearsals run; this step never fails the job.
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          CANDIDATE: ${{ github.sha }}
+          POLICY: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          LABELLED: ${{ steps.labels.outputs.rehearsal == 'true' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          proven=false run= out=
+          # The filter step checked that HEAD is $GITHUB_SHA and that its first
+          # parent descends from the event base.
+          read -r first _ <<< "$(git show -s --format=%P HEAD)"
+          if [[ $(git ls-tree "$POLICY" -- scripts/update-rehearsal-proven.sh) ]]; then
+            if git show "$POLICY:scripts/update-rehearsal-proven.sh" > "$RUNNER_TEMP/proven.sh"; then
+              out=$(BASE=${first:-} timeout 240 bash "$RUNNER_TEMP/proven.sh") || out=
+            fi
+            # Exactly two lines, in either order: proven=true|false and
+            # proven_run=<digits or empty>.
+            shape=$'^proven=(true|false)\nproven_run=([0-9]{0,20})$'
+            if [[ $(printf '%s\n' "$out" | LC_ALL=C sort) =~ $shape ]]; then
+              proven=${BASH_REMATCH[1]} run=${BASH_REMATCH[2]}
+            fi
+            [[ -n $run ]] || proven=false
+          else
+            echo "The base has no scripts/update-rehearsal-proven.sh: not proven." >&2
+          fi
+          printf 'proven=%s\nproven_run=%s\n' "$proven" "$run" >> "$GITHUB_OUTPUT"
       - id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -259,6 +308,8 @@ jobs:
           LABELLED: ${{ steps.labels.outputs.rehearsal == 'true' }}
           TOOLING_CHANGED: ${{ steps.filter.outputs.tooling }}
           BUILT_CHANGED: ${{ steps.filter.outputs.built }}
+          PROVEN: ${{ steps.proven.outputs.proven == 'true' }}
+          PROVEN_RUN: ${{ steps.proven.outputs.proven_run }}
         run: |
           # The candidate does not decide whether its own Real rehearsals run.
           if [[ $(git ls-tree "$POLICY" -- scripts/update-rehearsal-decision.sh) ]]; then
@@ -649,13 +700,79 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/migration-reference.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ${{ runner.temp }}/pr-mirror-probe.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-*.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Record the rehearsal this run proved
+        # The tested tree and the published source images it upgraded from, for
+        # scripts/update-rehearsal-proven.sh in a later release pull request.
+        # A field that does not match its expected form fails the job: this
+        # record must never be wrong.
+        if: success()
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p "$RUNNER_TEMP/real-rehearsal-proof"
+          python3 -I - upgrade "$HOME/fagi-upd-e2e-real-upgrade-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "$RUNNER_TEMP/real-rehearsal-proof/upgrade.json" "$tree" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          kind, out, marker, tree = sys.argv[1:]
+          VERSION = r'v[0-9]+\.[0-9]+\.[0-9]+'
+          def require(ok, what):
+              if not ok:
+                  sys.exit('Proof record not written: unexpected ' + what)
+          def form(value, pattern):
+              return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+          env = os.environ
+          require(kind == 'upgrade', 'kind')
+          require(form(env.get('GITHUB_RUN_ID'), r'[1-9][0-9]{0,19}'), 'run id')
+          require(form(env.get('GITHUB_RUN_ATTEMPT'), r'[1-9][0-9]{0,9}'), 'run attempt')
+          require(form(env.get('GITHUB_SHA'), r'[0-9a-f]{40}'), 'commit')
+          require(form(tree, r'[0-9a-f]{40}'), 'tree')
+          inputs = json.loads(Path(out, 'inputs.json').read_bytes())
+          versions = inputs['versions']
+          require(isinstance(versions, list) and len(versions) >= 2, 'versions')
+          tag = versions[0]
+          require(form(tag, VERSION), 'source tag')
+          chosen = Path(out, 'upgrade-source.json')
+          fallback, latest = chosen.exists(), tag
+          if fallback:
+              record = json.loads(chosen.read_bytes())
+              require(isinstance(record, dict) and record.get('source') == tag, 'fallback source')
+              latest = record.get('latest')
+              require(form(latest, VERSION) and latest != tag, 'latest release')
+          pins = inputs['candidates'][tag]['components']
+          require(isinstance(pins, dict) and len(pins) > 0, 'components')
+          components = {}
+          for name, pin in pins.items():
+              require(form(name, r'[a-z0-9_]+') and isinstance(pin, dict), 'component')
+              image, digest = pin.get('image'), pin.get('digest')
+              require(form(image, r'docker\.io/futureagi/[a-z0-9-]+:' + re.escape(tag) + r'(-[a-z0-9]+)?'), 'image')
+              require(form(digest, r'sha256:[0-9a-f]{64}'), 'digest')
+              components[name] = dict(image=image, digest=digest)
+          proof = dict(schema_version=1, kind=kind, run_id=int(env['GITHUB_RUN_ID']),
+                       run_attempt=int(env['GITHUB_RUN_ATTEMPT']), tested_commit=env['GITHUB_SHA'],
+                       tested_tree=tree, source=dict(tag=tag, latest=latest, fallback=fallback,
+                                                     components=components))
+          Path(marker).write_bytes(json.dumps(proof, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Retain the proof marker
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-rehearsal-proof-upgrade
+          path: ${{ runner.temp }}/real-rehearsal-proof/upgrade.json
+          if-no-files-found: error
+          retention-days: 30
 
   # automatic-upgrade exercises the published Standalone scheduler and its
   # cold restore. Distributed cannot opt into that scheduler, and Standalone
@@ -692,6 +809,47 @@ jobs:
           STABLE: ${{ steps.stable.outputs.tag }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash deploy/tests/update_e2e/distributed_trials_upgrade.sh "$STABLE" "$PR_HEAD"
+      - name: Record the trials this run proved
+        # The stable release and the exact pull request head these trials ran,
+        # for scripts/update-rehearsal-proven.sh in a later release pull request.
+        # A field that does not match its expected form fails the job: this
+        # record must never be wrong.
+        if: success()
+        env:
+          STABLE: ${{ steps.stable.outputs.tag }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/real-rehearsal-proof"
+          python3 -I - distributed "$RUNNER_TEMP/real-rehearsal-proof/distributed.json" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          kind, marker = sys.argv[1:]
+          def require(ok, what):
+              if not ok:
+                  sys.exit('Proof record not written: unexpected ' + what)
+          def form(value, pattern):
+              return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+          env = os.environ
+          require(kind == 'distributed', 'kind')
+          require(form(env.get('GITHUB_RUN_ID'), r'[1-9][0-9]{0,19}'), 'run id')
+          require(form(env.get('GITHUB_RUN_ATTEMPT'), r'[1-9][0-9]{0,9}'), 'run attempt')
+          require(form(env.get('STABLE'), r'v[0-9]+\.[0-9]+\.[0-9]+'), 'stable tag')
+          require(form(env.get('PR_HEAD'), r'[0-9a-f]{40}'), 'tested head')
+          proof = dict(schema_version=1, kind=kind, run_id=int(env['GITHUB_RUN_ID']),
+                       run_attempt=int(env['GITHUB_RUN_ATTEMPT']), stable_tag=env['STABLE'],
+                       tested_head=env['PR_HEAD'])
+          Path(marker).write_bytes(json.dumps(proof, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Retain the proof marker
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-rehearsal-proof-distributed
+          path: ${{ runner.temp }}/real-rehearsal-proof/distributed.json
+          if-no-files-found: error
+          retention-days: 30
 
   automatic-a-b-c:
     name: Real one-opt-in v1.53.0 to v1.54.0 to v1.55.0
@@ -777,12 +935,53 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/migration-reference.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Record the rehearsal this run proved
+        # The tested tree, for scripts/update-rehearsal-proven.sh in a later
+        # release pull request. a-b-c installs fixed published releases, so it
+        # records no source. A field that does not match its expected form
+        # fails the job: this record must never be wrong.
+        if: success()
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p "$RUNNER_TEMP/real-rehearsal-proof"
+          python3 -I - abc "$RUNNER_TEMP/real-rehearsal-proof/abc.json" "$tree" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          kind, marker, tree = sys.argv[1:]
+          def require(ok, what):
+              if not ok:
+                  sys.exit('Proof record not written: unexpected ' + what)
+          def form(value, pattern):
+              return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+          env = os.environ
+          require(kind == 'abc', 'kind')
+          require(form(env.get('GITHUB_RUN_ID'), r'[1-9][0-9]{0,19}'), 'run id')
+          require(form(env.get('GITHUB_RUN_ATTEMPT'), r'[1-9][0-9]{0,9}'), 'run attempt')
+          require(form(env.get('GITHUB_SHA'), r'[0-9a-f]{40}'), 'commit')
+          require(form(tree, r'[0-9a-f]{40}'), 'tree')
+          proof = dict(schema_version=1, kind=kind, run_id=int(env['GITHUB_RUN_ID']),
+                       run_attempt=int(env['GITHUB_RUN_ATTEMPT']), tested_commit=env['GITHUB_SHA'],
+                       tested_tree=tree, source=None)
+          Path(marker).write_bytes(json.dumps(proof, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Retain the proof marker
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-rehearsal-proof-abc
+          path: ${{ runner.temp }}/real-rehearsal-proof/abc.json
+          if-no-files-found: error
+          retention-days: 30
 
   daemon-storage:
     needs: changes
