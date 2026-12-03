@@ -1,0 +1,85 @@
+name: Base-health breaker
+
+# The base-health breaker (.github/scripts/devflow_tick.py --breaker-only) on
+# every push to dev. It reads the merge-queue and dev push runs of the queue
+# suites and files (or closes) one base-red issue per failing job; the batch
+# train pauses while one is open. Issues need the repository variable
+# DEVFLOW_HEARTBEAT=live; without it a run only writes its job summary.
+# No schedule, no Slack and no secret but GITHUB_TOKEN
+# (futureagi/.ci/test_base_health_breaker.py pins this).
+#
+# pr-digest.yml's tick job also runs the breaker on every push to dev. Before
+# pr-digest.yml is enabled again, remove its "Base-health breaker" step, or
+# each push runs the breaker twice and the two can file the same issue. Two
+# tests in .github/scripts/test_devflow_tick.py pin that step; change their
+# counts from 2 to 1 too:
+# - Heartbeat.test_every_tick_step_passes_the_heartbeat: the DEVFLOW_HEARTBEAT
+#   and devflow_tick.py counts.
+# - test_the_breaker_reads_rollups_and_the_train_login_everywhere: the
+#   DEVFLOW_TRAIN_LOGIN count.
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    # test_devflow_tick.py imports devflow_train.py, so changes to either
+    # train file run the self-test too.
+    paths:
+      - ".github/scripts/devflow_tick.py"
+      - ".github/scripts/test_devflow_tick.py"
+      - ".github/scripts/devflow_train.py"
+      - ".github/scripts/test_devflow_train.py"
+      - ".github/workflows/base-health-breaker.yml"
+
+permissions: {}
+
+concurrency:
+  # One breaker at a time on dev; a newer push waits and never cancels a
+  # running one. Pull request self-tests run side by side.
+  group: base-health-breaker-${{ github.event_name == 'push' && 'dev' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  breaker:
+    name: Base-health breaker
+    if: github.repository == 'future-agi/future-agi' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # queue and dev push runs and their jobs
+      pull-requests: read # the train's rollup pull requests
+      issues: write # the base-red issues and their label
+    defaults:
+      run:
+        # bash -eo pipefail: a breaker that fails is not hidden by its tee.
+        shell: bash
+    steps:
+      - name: Script from the pushed commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Base-health breaker
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # Issues only when "live"; otherwise the summary only.
+          DEVFLOW_HEARTBEAT: ${{ vars.DEVFLOW_HEARTBEAT }}
+          DEVFLOW_TRAIN_LOGIN: ${{ vars.DEVFLOW_TRAIN_LOGIN }}
+        run: python3 -I .github/scripts/devflow_tick.py --breaker-only | tee -a "$GITHUB_STEP_SUMMARY"
+
+  self-test:
+    name: Breaker self-test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # Full checkout: the tests read .github/workflows and import devflow_train.py.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -I .github/scripts/test_devflow_tick.py -v
