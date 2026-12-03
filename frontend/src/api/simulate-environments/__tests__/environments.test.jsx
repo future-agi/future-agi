@@ -306,7 +306,7 @@ describe("useMyEnvironments", () => {
           envRow("env-b", "building"),
         ],
       });
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 

@@ -2383,6 +2383,72 @@ class TestRunRoutesWorkspaceScope:
 
 
 @pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestHostedTextRunChatTimeout:
+    def test_chat_timeout_sweep_leaves_hosted_trials_to_their_runner(
+        self, auth_client, text_run_test, scenario
+    ):
+        """A hosted text Run's pre-created trials are not the native chat
+        timeout's to fail, however long the Run lasts: a waiting or running
+        trial stays open, so one result cannot close the Run early."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_test_execution,
+            mark_alk_sim_call_ongoing,
+            precreate_alk_sim_call_executions,
+        )
+        from simulate.services.scoring_status import TRANSPORT_RUN_STATUSES
+        from simulate.tasks.chat_sim import monitor_chat_timeout_call_executions
+
+        execution = create_alk_sim_test_execution(text_run_test)
+        assert execution.picked_up_by_executor is True
+        execution.execution_metadata = {
+            "harness_executions": [
+                {
+                    "scenario_id": str(scenario.id),
+                    "execution_key": f"trial-{index}",
+                    "scenario_key": "late-refund",
+                    "trial_index": index,
+                }
+                for index in range(3)
+            ]
+        }
+        execution.save(update_fields=["execution_metadata"])
+        call_ids = precreate_alk_sim_call_executions(execution)
+        calls = CallExecution.objects.filter(id__in=call_ids)
+        assert len(call_ids) == 3
+        assert {call.simulation_call_type for call in calls} == {"text"}
+        old = timezone.now() - timedelta(minutes=31)
+        calls.update(created_at=old, updated_at=old)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        assert sorted(call.status for call in calls.all()) == ["pending"] * 3
+
+        # A trial that has started is still the runner's, not the sweep's.
+        assert mark_alk_sim_call_ongoing(CallExecution.objects.get(id=call_ids[1]))
+        monitor_chat_timeout_call_executions._original_func()
+        assert (
+            CallExecution.objects.get(id=call_ids[1]).status
+            == CallExecution.CallStatus.ONGOING
+        )
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {"status": "completed", "transcript": _transcript_payload()},
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        execution.refresh_from_db()
+        assert execution.status in TRANSPORT_RUN_STATUSES
+
+
+@pytest.mark.integration
 @pytest.mark.django_db
 class TestBuildRunnerJob:
     def test_builds_chat_job_for_text_run(self, text_run_test, scenario):
