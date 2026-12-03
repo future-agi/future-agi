@@ -4,7 +4,8 @@ import { validateContractedRequestConfig } from "src/api/contracts/openapi-contr
 const http = vi.hoisted(() => ({ post: vi.fn(), read: vi.fn() }));
 
 // The run's eight Insights routes, built as src/utils/axios builds them.
-// Observe's routes are left out: reaching one would throw.
+// Observe's routes are left out (`project` is empty): reaching one would
+// throw.
 vi.mock("src/utils/axios", async () => {
   const { apiPath: path } = await import("src/api/contracts/api-surface");
   const base = "/simulate/v3/test-executions/{test_execution_id}/insights";
@@ -12,6 +13,7 @@ vi.mock("src/utils/axios", async () => {
     default: { post: (...args) => http.post(...args) },
     readQuery: (...args) => http.read(...args),
     endpoints: {
+      project: {},
       runResultsV3: {
         insightConfigs: (id) =>
           path(`${base}/configs/`, { test_execution_id: id }),
@@ -65,8 +67,17 @@ const INSIGHTS = `/simulate/v3/test-executions/${EX}/insights`;
 
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
 const lastPost = () => http.post.mock.calls.at(-1);
-const requestOk = (url, data) =>
-  validateContractedRequestConfig({ url, method: "post", data });
+// Checked against the contract, never skipped.
+const requestOk = (url, data) => {
+  const request = validateContractedRequestConfig({
+    url,
+    method: "post",
+    data,
+  });
+  expect(request.skipped).toBeUndefined();
+  expect(request.error).toBeUndefined();
+  return request;
+};
 
 // What the failures template sends: the six fields, nothing else.
 const FAILURES_CONFIG = {

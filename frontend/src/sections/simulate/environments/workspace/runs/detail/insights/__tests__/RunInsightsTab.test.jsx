@@ -4,6 +4,12 @@ import { render, screen, waitFor } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+// The shared Insights helpers import the app's axios; nothing here calls it.
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+  readQuery: vi.fn(),
+  endpoints: { project: {}, runResultsV3: {} },
+}));
 
 // The server's count and price for a run of four finished trials.
 const PRICED = {
