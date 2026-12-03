@@ -547,12 +547,14 @@ class TestClickHouseSchema:
                 get_drop_statements()
 
     def test_get_drop_statements_refused_when_settings_unavailable(self):
-        """A settings lookup that errors (e.g. unconfigured) fails closed."""
+        """Unconfigured settings fail closed."""
+        from django.core.exceptions import ImproperlyConfigured
+
         from tracer.services.clickhouse import schema
 
         class _BrokenSettings:
             def __getattr__(self, name):
-                raise RuntimeError("settings are not configured")
+                raise ImproperlyConfigured("settings are not configured")
 
         with mock.patch("django.conf.settings", _BrokenSettings()):
             with pytest.raises(RuntimeError, match="test-only"):

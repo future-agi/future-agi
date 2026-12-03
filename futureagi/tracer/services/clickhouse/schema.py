@@ -2171,14 +2171,16 @@ def detect_spans_table_shape(execute_fn) -> str:
 def _running_under_test_settings() -> bool:
     """Whether the active Django settings are the test settings.
 
-    Reuses the ``TESTING`` flag that ``tfc.settings.test`` sets. Settings
-    that are missing, unconfigured or fail to load count as "not testing".
+    Reuses the ``TESTING`` flag that ``tfc.settings.test`` sets. Unconfigured
+    settings count as "not testing"; any other error propagates, so the
+    caller still refuses.
     """
-    try:
-        from django.conf import settings as django_settings
+    from django.conf import settings as django_settings
+    from django.core.exceptions import ImproperlyConfigured
 
+    try:
         return getattr(django_settings, "TESTING", False) is True
-    except Exception:
+    except ImproperlyConfigured:
         return False
 
 
