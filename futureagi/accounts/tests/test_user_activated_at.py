@@ -2,7 +2,8 @@
 
 Invite and activation links use ``ever_activated`` to tell a deactivated
 account from an invitee or signup awaiting its first activation: the stamp
-or its history; an accepted invite for its address counts only for an
+or its history. An accepted invite counts for the account recorded as having
+accepted it; one without that record counts by address, and only for an
 account created before the stamp existed.
 ``deactivation_source`` records which organization turned an account off.
 """
@@ -285,6 +286,89 @@ class TestEverActivatedWithoutAStamp:
         assert account.ever_activated is counts
         assert account.is_deactivated is counts
         assert _matches_filter(account) is counts
+
+
+def _accepted_invite(target_email, inviter, organization, accepted_by):
+    return OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=target_email,
+        level=Level.MEMBER,
+        invited_by=inviter,
+        status=InviteStatus.ACCEPTED,
+        accepted_by=accepted_by,
+    )
+
+
+@pytest.mark.django_db
+class TestEverActivatedByWhoAcceptedTheInvite:
+    """An accepted invite that records who accepted it counts for that account
+    only, whatever the address or the account's age. The property and the
+    filter agree."""
+
+    def test_an_invite_another_account_accepted_does_not_count(
+        self, inviter, stamp_org
+    ):
+        # The first account accepted an invite at this address and has since
+        # moved to another one. A new account with the address was never
+        # active; it was created before the stamp, where an invite recorded
+        # only by address would still count.
+        first = _create("stamp-reused@futureagi.com")
+        _accepted_invite(first.email.upper(), inviter, stamp_org, accepted_by=first)
+        User.objects.filter(pk=first.pk).update(email="stamp-moved@futureagi.com")
+        reused = _unstamped("stamp-reused@futureagi.com", inviter, stamp_org)
+
+        assert reused.ever_activated is False
+        assert reused.is_deactivated is False
+        assert not _matches_filter(reused)
+
+    @pytest.mark.parametrize("since_the_stamp", [False, True])
+    def test_an_invite_the_account_accepted_counts(
+        self, since_the_stamp, inviter, stamp_org
+    ):
+        # No stamp and no sign-in. The invite went to an address the account
+        # has since left, so only ``accepted_by`` ties it to the account.
+        account = _create(
+            "stamp-accepter@futureagi.com",
+            is_active=False,
+            invited_by=inviter,
+            organization=stamp_org,
+        )
+        if since_the_stamp:
+            User.objects.filter(pk=account.pk).update(
+                created_at=ACTIVATED_AT_INTRODUCED
+            )
+        else:
+            _created_before_the_stamp(account)
+        account.refresh_from_db()
+        assert account.ever_activated is False
+        _accepted_invite(
+            "stamp-accepter-old@futureagi.com",
+            inviter,
+            stamp_org,
+            accepted_by=account,
+        )
+
+        account.refresh_from_db()
+        assert account.activated_at is None
+        assert account.ever_activated is True
+        assert account.is_deactivated is True
+        assert _matches_filter(account)
+
+    def test_an_invite_without_the_record_still_counts_before_the_stamp(
+        self, inviter, stamp_org
+    ):
+        # Accepted before ``accepted_by`` existed: the address is all there is.
+        account = _unstamped("stamp-unrecorded@futureagi.com", inviter, stamp_org)
+        other = _create("stamp-unrecorded-other@futureagi.com")
+        _accepted_invite(account.email, inviter, stamp_org, accepted_by=other)
+        assert account.ever_activated is False
+        assert not _matches_filter(account)
+
+        _accepted_invite(account.email, inviter, stamp_org, accepted_by=None)
+
+        assert account.ever_activated is True
+        assert account.is_deactivated is True
+        assert _matches_filter(account)
 
 
 @pytest.mark.django_db

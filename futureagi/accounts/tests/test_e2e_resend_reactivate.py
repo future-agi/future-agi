@@ -50,6 +50,7 @@ MEMBER_REACTIVATE_URL = "/accounts/organization/members/reactivate/"
 DEACTIVATE_URL = "/accounts/user/deactivate/"
 DELETE_USERS_URL = "/accounts/delete-users/"
 WORKSPACE_INVITE_URL = "/accounts/workspace/invite/"
+LOGIN_URL = "/accounts/token/"
 
 
 def _ws_member_list_url(workspace_id):
@@ -1652,6 +1653,10 @@ class TestFirstActivationStillWorks:
         # only the address, which a new account then reuses.
         email = former_member.email
         old_id = str(former_member.id)
+        accepted = OrganizationInvite.objects.get(
+            target_email__iexact=email, status=InviteStatus.ACCEPTED
+        )
+        assert accepted.accepted_by_id == former_member.id
         resp = owner_client.delete(
             DELETE_USERS_URL, {"user_ids": [old_id]}, format="json"
         )
@@ -1660,9 +1665,10 @@ class TestFirstActivationStillWorks:
             {"user_id": old_id, "message": "User deleted successfully."}
         ]
         assert not User.objects.filter(pk=old_id).exists()
-        assert OrganizationInvite.objects.filter(
-            target_email__iexact=email, status=InviteStatus.ACCEPTED
-        ).exists()
+        # The invite stays, and no longer names the deleted account.
+        accepted.refresh_from_db()
+        assert accepted.status == InviteStatus.ACCEPTED
+        assert accepted.accepted_by_id is None
 
         with patch("accounts.utils.email_helper") as mail:
             resp = _invite_user(
@@ -1691,6 +1697,122 @@ class TestFirstActivationStillWorks:
         assert invitee.is_active is True
         assert invitee.activated_at is not None
         assert _has_active_membership(invitee, org)
+
+
+def _sign_in(account, password="pass123"):
+    with patch("accounts.views.user.verify_recaptcha", return_value=True):
+        return _anonymous().post(
+            LOGIN_URL, {"email": account.email, "password": password}, format="json"
+        )
+
+
+@pytest.mark.django_db
+class TestAcceptedInviteRecordsTheAccount:
+    """Every path that marks an invite accepted records the account that
+    accepted it, and that record alone keeps a deactivated account off."""
+
+    def test_the_invite_link_records_the_account(self, former_member, org):
+        invite = OrganizationInvite.objects.get(
+            organization=org, target_email=former_member.email
+        )
+
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.accepted_by_id == former_member.id
+
+    def test_signing_in_records_the_account(self, org, default_ws):
+        # Signing in accepts a pending invite to another organization.
+        member = _make_user(
+            org, "signin_accept@test.com", "Member", Level.MEMBER, default_ws
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=Organization.objects.create(name="Signin Accept Org"),
+            target_email=member.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+
+        resp = _sign_in(member)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.accepted_by_id == member.id
+
+    def test_signing_in_records_the_account_on_an_expired_invite(
+        self, owner, org, default_ws
+    ):
+        # Signing in skips an expired invite, then marks the ones to the
+        # organization it signs in to as accepted in a single row update.
+        member = _make_user(
+            org, "signin_expired@test.com", "Member", Level.MEMBER, default_ws
+        )
+        invite = _pending_invite(
+            org, owner, default_ws, member.email, timezone.now() - timedelta(days=30)
+        )
+        assert invite.is_expired
+
+        resp = _sign_in(member)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.accepted_by_id == member.id
+
+    def test_inviting_back_a_removed_member_records_the_account(
+        self, owner_client, org, default_ws
+    ):
+        # An active account whose membership here was turned off is let back
+        # in at once, and its invite is marked accepted for it.
+        email = "returning_member@test.com"
+        member = _make_user(org, email, "Member", Level.MEMBER, default_ws)
+        OrganizationMembership.all_objects.filter(
+            user=member, organization=org
+        ).update(is_active=False)
+
+        with patch("accounts.utils.email_helper"):
+            resp = _invite_user(
+                owner_client, [email], Level.MEMBER, _member_access(default_ws)
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.data["result"]["invited"] == [email]
+        invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.accepted_by_id == member.id
+        assert _has_active_membership(member, org)
+
+    def test_a_deactivated_account_with_only_that_record_stays_off(
+        self, former_member, deactivate, owner, org, default_ws
+    ):
+        # Created since the stamp, so an accepted invite counts only through
+        # ``accepted_by``. With no stamp and no sign-in left, that record
+        # alone marks the account as once active.
+        deactivate(former_member, org)
+        User.objects.filter(pk=former_member.pk).update(
+            activated_at=None, created_at=ACTIVATED_AT_INTRODUCED
+        )
+        AuthToken._base_manager.filter(
+            user_id=former_member.pk, auth_type=AuthTokenType.REFRESH.value
+        ).update(auth_type=AuthTokenType.ACCESS.value)
+        former_member.refresh_from_db()
+        assert former_member.activated_at is None
+        assert former_member.is_deactivated
+        assert User.objects.filter(
+            User.ever_activated_q(), pk=former_member.pk
+        ).exists()
+
+        _pending_invite(org, owner, default_ws, former_member.email)
+        password = former_member.password
+        client = _anonymous()
+        invalid = _accept_url(former_member, NOT_A_LINK)
+        invalid_post = _observed(client.post(invalid, ACCEPT_BODY, format="json"))
+        url = _accept_url(former_member, _invite_token(former_member))
+
+        assert _observed(client.post(url, ACCEPT_BODY, format="json")) == invalid_post
+        former_member.refresh_from_db()
+        assert former_member.is_active is False
+        assert former_member.password == password
+        assert not _has_active_membership(former_member, org)
 
 
 def _pre_stamp_account(organization, inviter, workspace, email):

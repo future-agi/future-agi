@@ -48,11 +48,12 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
 # unticking "active" in the Django admin records it (CustomUserAdmin).
 DEACTIVATION_SOURCE_STAFF = "staff"
 
-# When ``User.activated_at`` was added. An accepted invite for an account's
-# address counts as history only for an account created before this: invites
-# are matched by address and outlive a deleted account with that address. A
-# refresh token and an organization without an inviter belong to the row
-# itself, so they count for any account.
+# When ``User.activated_at`` was added. An accepted invite that does not record
+# who accepted it (``OrganizationInvite.accepted_by``) is matched by address
+# only, and it outlives a deleted account with that address, so it counts as
+# history only for an account created before this. A refresh token, an
+# organization without an inviter and an invite this account accepted belong
+# to the row itself, so they count for any account.
 ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC)
 
 
@@ -184,17 +185,25 @@ class User(AbstractBaseUser, PermissionsMixin):
         existed may have none, so its history stands in: a refresh token (it
         signed in), an organization without an inviter (a signup that was
         activated; a signup still waiting for its activation has no
-        organization yet), or an accepted invite for its address. Invites are
-        matched by address and outlive a deleted account, so they count only
-        for accounts created before ACTIVATED_AT_INTRODUCED; a later account
-        with that address is stamped when it is first active.
-        ``ever_activated_q`` is the same check as a filter.
+        organization yet), or an accepted invite.
 
-        Known case: an invitee created before ACTIVATED_AT_INTRODUCED that has
-        not accepted yet, at an address a since-deleted account once accepted
-        an invite with, counts as activated through that older invite. A
-        backfill that sets ``activated_at`` from the row's own evidence (a
-        refresh token, an organization without an inviter) closes it.
+        Every accept records the accepting account in ``accepted_by``, and only
+        an active account accepts, so an invite this account accepted counts
+        for any account, at any address. An invite that another account
+        accepted never counts, even at this account's address: that address
+        may have been reused. An accepted invite without ``accepted_by`` was
+        accepted before that field existed (or by an account since deleted).
+        It names only an address, so it counts only for accounts created
+        before ACTIVATED_AT_INTRODUCED; a later account is stamped when it is
+        first active, and every invite it accepts records it.
+
+        Such an older invite cannot tell an account created before
+        ACTIVATED_AT_INTRODUCED and last active then from one that never was
+        active, at an address a since-deleted account accepted an invite with
+        before ``accepted_by`` existed. Both count as once active, so a
+        deactivated account is never taken for an invitee; the cost is that
+        the other one's invite link is refused too.
+        ``ever_activated_q`` is the same check as a filter.
         """
         if self.activated_at is not None:
             return True
@@ -207,10 +216,15 @@ class User(AbstractBaseUser, PermissionsMixin):
             user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
         ).exists():
             return True
+        accepted_invites = OrganizationInvite._base_manager.filter(
+            status=InviteStatus.ACCEPTED
+        )
+        if accepted_invites.filter(accepted_by_id=self.pk).exists():
+            return True
         if self.created_at is None or self.created_at >= ACTIVATED_AT_INTRODUCED:
             return False
-        return OrganizationInvite._base_manager.filter(
-            target_email__iexact=self.email, status=InviteStatus.ACCEPTED
+        return accepted_invites.filter(
+            target_email__iexact=self.email, accepted_by__isnull=True
         ).exists()
 
     @classmethod
@@ -223,16 +237,23 @@ class User(AbstractBaseUser, PermissionsMixin):
             user_id=models.OuterRef("pk"), auth_type=AuthTokenType.REFRESH.value
         )
         accepted_invites = OrganizationInvite._base_manager.filter(
+            status=InviteStatus.ACCEPTED
+        )
+        own_accepted_invites = accepted_invites.filter(
+            accepted_by_id=models.OuterRef("pk")
+        ).values("pk")
+        unrecorded_accepted_invites = accepted_invites.filter(
             target_email__iexact=models.OuterRef("email"),
-            status=InviteStatus.ACCEPTED,
+            accepted_by__isnull=True,
         ).values("pk")
         return (
             models.Q(activated_at__isnull=False)
             | models.Q(invited_by__isnull=True, organization__isnull=False)
             | models.Q(models.Exists(refresh_tokens))
+            | models.Q(models.Exists(own_accepted_invites))
             | (
                 models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
-                & models.Q(models.Exists(accepted_invites))
+                & models.Q(models.Exists(unrecorded_accepted_invites))
             )
         )
 

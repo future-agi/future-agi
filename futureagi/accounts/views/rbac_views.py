@@ -326,7 +326,8 @@ class InviteCreateAPIView(APIView):
                         ).exists()
                     ):
                         invite.status = InviteStatus.ACCEPTED
-                        invite.save(update_fields=["status"])
+                        invite.accepted_by = existing
+                        invite.save(update_fields=["status", "accepted_by"])
 
                     send_invite_email(email, organization, user)
 
