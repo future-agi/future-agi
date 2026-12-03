@@ -275,6 +275,7 @@ import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulate
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { enqueueSnackbar } from "notistack";
+import { getAnnotationSaveFailure } from "src/sections/project-detail/annotationSaveResult";
 import {
   useUpdateSavedView,
   useCreateSavedView,
@@ -793,7 +794,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const { mutate: addAnnotationValues } = useMutation({
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValuesForSpan(), data),
-    onSuccess: () => {
+    onSuccess: (response) => {
+      const failure = getAnnotationSaveFailure(response);
+      if (failure) {
+        enqueueSnackbar(failure.message, { variant: failure.variant });
+        return;
+      }
       enqueueSnackbar("Annotation saved", { variant: "success" });
       setOpenAnnotateDrawer(false);
     },
