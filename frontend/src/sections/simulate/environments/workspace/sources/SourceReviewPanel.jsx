@@ -632,6 +632,7 @@ function SourceReviewEditor({
                   group={group}
                   count={inGroup.length}
                   first={index === 0}
+                  flush={compact}
                   inset={0}
                 />
                 {inGroup.map(renderItem)}
