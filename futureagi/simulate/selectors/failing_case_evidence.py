@@ -101,10 +101,11 @@ def _failing_trial_context(
     }
     live_evals = live_eval_specs(execution.run_test_id)
     configs, _ = build_evaluation_catalog(execution, live_evals=live_evals)
+    required_ids = live_evals.required_ids()
     required_configs = [
-        (c["id"], c["name"], live_evals.get(c["id"]))
+        (c["id"], c["name"], live)
         for c in configs
-        if (live_evals.get(c["id"]) is not None and live_evals[c["id"]].config.required)
+        if c["id"] in required_ids and (live := live_evals.get(c["id"])) is not None
     ]
 
     # Pick one failing call per scenario so transcript read stays bounded.

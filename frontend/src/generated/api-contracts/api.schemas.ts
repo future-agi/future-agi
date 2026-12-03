@@ -25054,6 +25054,7 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionEditRequestApi {
+  source_version_id?: string;
   observability_enabled?: boolean;
   production_project_id?: string;
   /**
@@ -25422,6 +25423,7 @@ export interface AgentVersionCreateRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  source_version_id?: string;
   commit_message?: string;
   observability_enabled?: boolean;
 }
@@ -26480,6 +26482,8 @@ export type AgentDefinitionApiWebsocketHeaders = { [key: string]: unknown };
  */
 export type AgentDefinitionApiModelDetails = { [key: string]: unknown };
 
+export type AgentDefinitionApiLivekitConfigJson = { [key: string]: unknown };
+
 export interface AgentDefinitionApi {
   readonly id?: string;
   /**
@@ -26548,6 +26552,14 @@ export interface AgentDefinitionApi {
   /** @maxLength 255 */
   livekit_api_key?: string;
   livekit_api_secret?: string;
+  /** @maxLength 255 */
+  livekit_agent_name?: string;
+  livekit_config_json?: AgentDefinitionApiLivekitConfigJson;
+  /**
+   * @minimum 1
+   * @maximum 25
+   */
+  livekit_max_concurrency?: number;
 }
 
 /**

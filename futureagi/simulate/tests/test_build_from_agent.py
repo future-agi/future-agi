@@ -527,8 +527,12 @@ def test_a_hosted_agent_builds_from_its_connect_version(
 
 
 def test_an_older_livekit_agent_builds_once_a_version_is_added(
-    auth_client, user, workspace
+    auth_client, user, workspace, settings
 ):
+    # Re-entry off (the default): the version's own unstamped key is carried only
+    # to the same destination, so the new version keeps dispatch name "old". A
+    # new dispatch name needs fresh credentials (see test_voice_binding.py).
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
     definition = AgentDefinition.objects.create(
         agent_name="front desk",
         agent_type=AgentDefinition.AgentTypeChoices.VOICE,
@@ -555,7 +559,9 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
         " checked. Add a version of the agent to make a version that can be built"
     )
 
-    version = manual_version(definition, settings={"agent_name": "new"})
+    # A settings change that keeps the destination adds the version to build from.
+    version = manual_version(definition, settings={"target_speaks_first": True})
+    assert version.id != first.id
     with patch(NUDGE):
         _preflight(version)
 

@@ -108,8 +108,6 @@ def _issue_import_counts(
     )
     for row in cases:
         issue_id = row["source_issue_id"] or row["evidence_import__source_issue_id"]
-        if issue_id is None:
-            continue
         bucket = counts[issue_id]
         if row["status"] == EvidenceImportCase.Status.ADDED:
             bucket["added_count"] += 1

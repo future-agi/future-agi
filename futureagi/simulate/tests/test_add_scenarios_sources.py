@@ -703,7 +703,7 @@ class TestErrorFeedFailingCasesAndReproduce:
         c0.refresh_from_db()
         assert c0.status == EvidenceImportCase.Status.REJECTED
         unreject_cases(imp, [str(c0.id)])
-        c0.refresh_from_db()
+        c0 = EvidenceImportCase.objects.get(id=c0.id)
         assert c0.status == EvidenceImportCase.Status.DRAFTED
         assert c0.reason == ""
 
@@ -987,6 +987,7 @@ class TestErrorFeedFailingCasesAndReproduce:
         # advance_reproduce waits while TestExecution is still EVALUATING async evals.
         assert advance_reproduce(str(imp.id)) is False
         case.refresh_from_db()
+        assert case.reproduction is not None
         assert case.reproduction["status"] == "running"
 
         # Once TestExecution completes, advance_reproduce settles from receipts.
@@ -994,6 +995,7 @@ class TestErrorFeedFailingCasesAndReproduce:
         repro_exec.save(update_fields=["status"])
         assert advance_reproduce(str(imp.id)) is True
         case.refresh_from_db()
+        assert case.reproduction is not None
         assert case.reproduction["status"] == "reproduced"
         assert case.reproduction["failed"] == 1
         assert case.reproduction["passed"] == 1
@@ -1025,6 +1027,7 @@ class TestErrorFeedFailingCasesAndReproduce:
         ):
             assert _launch_reproduce_chunks(imp2, [case2]) is False
         case2.refresh_from_db()
+        assert case2.reproduction is not None
         assert case2.reproduction["status"] == "failed"
         assert not EvidenceReproduceRun.objects.filter(evidence_import=imp2).exists()
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 from django.conf import settings
@@ -230,12 +230,12 @@ def _build_private_versions(
         locked_import = EvidenceImport.no_workspace_objects.select_for_update().get(
             id=evidence_import.id
         )
-        if locked_import.check_suite_version_id is not None and (
-            not needs_private_env
-            or locked_import.check_environment_version_id is not None
+        existing_suite = locked_import.check_suite_version
+        existing_env = locked_import.check_environment_version
+        if existing_suite is not None and (
+            not needs_private_env or existing_env is not None
         ):
-            env_ver = locked_import.check_environment_version or base_env
-            return env_ver, locked_import.check_suite_version
+            return (existing_env or base_env), existing_suite
 
         env_ver = base_env
         if needs_private_env:
@@ -479,10 +479,11 @@ def _settle_chunk(
         if execution is not None:
             live_evals = live_eval_specs(execution.run_test_id)
             configs, _ = build_evaluation_catalog(execution, live_evals=live_evals)
+            required_ids = live_evals.required_ids()
             required = [
                 (c["id"], live_evals[c["id"]])
                 for c in configs
-                if c["id"] in live_evals and live_evals[c["id"]].config.required
+                if c["id"] in required_ids
             ]
             if required:
                 for call in CallExecution.no_workspace_objects.filter(
@@ -504,19 +505,24 @@ def _settle_chunk(
     for case in chunk_cases:
         rows = by_key.get(case.scenario_key, [])
         passed = failed = errored = 0
-        for row in rows:
-            judged = judged_sub_goals(row["body"])
-            call_id = str(row["call_execution_id"]) if row["call_execution_id"] else ""
+        for receipt in rows:
+            judged = judged_sub_goals(receipt["body"])
+            receipt_call_id = (
+                str(receipt["call_execution_id"])
+                if receipt["call_execution_id"]
+                else ""
+            )
             if (
                 False in judged.values()
-                or call_id in failed_eval_calls
-                or row["status"] == "failed"
+                or receipt_call_id in failed_eval_calls
+                or receipt["status"] == "failed"
             ):
                 failed += 1
-            elif row["status"] == "passed":
+            elif receipt["status"] == "passed":
                 passed += 1
             else:
                 errored += 1
+        verdict: Literal["reproduced", "not_reproduced", "inconclusive", "failed"]
         if failed >= 1:
             verdict = "reproduced"
         elif passed >= 1:

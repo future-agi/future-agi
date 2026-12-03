@@ -15,7 +15,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
@@ -547,7 +547,7 @@ def scenario_provenance(
         )
         .order_by("evidence_import__created_at", "position", "variant")
     )
-    live_issues: dict[UUID, object] = {}
+    live_issues: dict[UUID, Any] = {}
     run_ids = {c.source_run_id for c in cases if c.source_run_id}
     run_numbers: dict[UUID, int] = {}
     if run_ids:
@@ -606,7 +606,8 @@ def scenario_provenance(
                 "issue_cluster_id": getattr(resolved_issue, "cluster_id", None),
                 "issue_project_id": (
                     str(resolved_issue.project_id)
-                    if getattr(resolved_issue, "project_id", None)
+                    if resolved_issue is not None
+                    and getattr(resolved_issue, "project_id", None)
                     else None
                 ),
                 "issue_title": getattr(resolved_issue, "title", None),

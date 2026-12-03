@@ -518,7 +518,11 @@ def environment_rows(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
-                agent_source=runtime_sources.get(job.agent_version_id),
+                agent_source=(
+                    runtime_sources.get(job.agent_version_id)
+                    if job.agent_version_id is not None
+                    else None
+                ),
             ),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),
@@ -1991,7 +1995,7 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
         job.run_test.enable_tool_evaluation if job.run_test_id else False
     )
     settings["allow_production_scenarios"] = bool(
-        job.workspace.allow_production_scenarios if job.workspace_id else True
+        job.workspace.allow_production_scenarios if job.workspace is not None else True
     )
     settings["workspace_id"] = str(job.workspace_id) if job.workspace_id else None
     return settings

@@ -232,12 +232,12 @@ def observe_project(agent: AgentDefinition, kind: str | None) -> dict[str, str] 
         and observability_on(agent)
         and agent.observability_provider is not None
     ):
-        project = agent.observability_provider.project
-    else:
-        project = agent.production_project
-        if project is None or project.deleted:
-            return None
-    return {"id": str(project.id), "name": project.name}
+        managed = agent.observability_provider.project
+        return {"id": str(managed.id), "name": managed.name}
+    linked = agent.production_project
+    if linked is None or linked.deleted:
+        return None
+    return {"id": str(linked.id), "name": linked.name}
 
 
 def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
