@@ -73,6 +73,8 @@ import { CONNECT_PARAM } from "../helpers/useWorkspaceTab";
 // finishes with a sample agent.
 const LIVE_PLATFORMS = { retell: "retell", vapi: "vapi" };
 const LIVE_CODE = new Set(["github", "upload"]);
+// The source an agent saved by each way gets; a platform's is its own name.
+const LIVE_SOURCE = { github: "github", upload: "archive" };
 const liveFlowOf = (item, modality) => {
   if (item?.setup?.panel === "hosted" && LIVE_PLATFORMS[item.id])
     return { kind: "platform", platform: LIVE_PLATFORMS[item.id] };
@@ -642,7 +644,12 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   const Form =
     connecting?.item && !liveFlow && CONNECT_FORMS[connecting.item.setup.panel];
   // A real agent comes back picked in the list, as a sample one does.
-  const onLiveConnected = (agent) => {
+  const onLiveConnected = (saved) => {
+    // The saved agent doesn't say where it came from; the card shows it.
+    const agent = {
+      source: LIVE_SOURCE[liveFlow.kind] || liveFlow.platform,
+      ...saved,
+    };
     connecting?.onConnected?.(agent);
     setConnecting(null);
     setPicked(agent);

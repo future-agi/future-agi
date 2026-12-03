@@ -361,23 +361,27 @@ export function ReviewSkeleton() {
     <Stack spacing={2} sx={skeletonSx}>
       <Box>
         <Typography sx={{ ...T13, fontWeight: 600 }}>Tools</Typography>
-        <Skeleton width={260} height={16} sx={{ mt: 0.25 }} />
+        <Skeleton width={260} height={10} sx={{ mt: 0.75 }} />
         <Box sx={{ ...cardSx, mt: 1 }}>
           {[0, 1, 2].map((index) => (
-            <Box key={index} sx={rowSx(index === 0)}>
-              <Stack direction="row" justifyContent="space-between">
-                <Skeleton width={140} height={18} />
-                <Skeleton width={48} height={18} />
+            <Stack key={index} spacing={1} sx={rowSx(index === 0)}>
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+              >
+                <Skeleton width={140} height={12} />
+                <Skeleton width={48} height={12} />
               </Stack>
-              <Skeleton width="80%" height={16} />
-            </Box>
+              <Skeleton width="80%" height={10} />
+            </Stack>
           ))}
         </Box>
       </Box>
       {["Rules", "Cases"].map((title) => (
         <Box key={title}>
           <Typography sx={{ ...T13, fontWeight: 600 }}>{title}</Typography>
-          <Skeleton width={200} height={16} sx={{ mt: 0.25 }} />
+          <Skeleton width={200} height={10} sx={{ mt: 0.75 }} />
         </Box>
       ))}
     </Stack>
