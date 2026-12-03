@@ -184,6 +184,14 @@ def _default_branch(
     if cached is not None:
         return str(cached)
     if private:
+        from integrations.services.github_app import installation_connected
+
+        if not installation_connected(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            installation_id=installation_id,
+        ):
+            return ""
         branch = _private_default_branch(installation_id, repository)
     else:
         branch = _public_default_branch(organization_id, workspace_id, repository)
@@ -309,14 +317,29 @@ def _picked(
     )
 
 
+def _claim_entry(row: HarnessAgentVersionRuntime, entry: str) -> bool:
+    return bool(
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=row.id)
+        .exclude(agent_payload__has_key="entry")
+        .update(
+            agent_payload={**(row.agent_payload or {}), "entry": entry},
+            updated_at=timezone.now(),
+        )
+    )
+
+
 def existing_connected_agent(
-    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+    claim: bool = False,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     """The agent already connected from this repository, folder and branch (or
     upload) and entry file in the workspace, with its first version. A blank branch
     is the repository's default one. From GitHub, a source naming no entry file is
     the one agent of its folder and branch, and an agent connected with no entry
-    file stands for any entry picked there."""
+    file stands for the first entry picked there; with ``claim`` that entry is
+    recorded on it, so another entry gets its own agent."""
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         organization_id=organization_id,
         workspace_id=workspace_id,
@@ -354,6 +377,8 @@ def existing_connected_agent(
     if match is None and source.get("kind") != "archive":
         if entry:
             match = next((row for row, row_entry in on_branch if not row_entry), None)
+            if match is not None and claim and not _claim_entry(match, entry):
+                match = None
         elif len(on_branch) == 1:
             match = on_branch[0][0]
     if match is None:
@@ -398,7 +423,9 @@ def connect_checked_source(
     workspace_id = getattr(workspace, "id", None)
     with transaction.atomic():
         advisory_xact_lock(connect_lock_name(organization.id, workspace_id, source))
-        found = existing_connected_agent(organization.id, workspace_id, source)
+        found = existing_connected_agent(
+            organization.id, workspace_id, source, claim=True
+        )
         if found is not None:
             return Connected(*found, created=False)
         definition = AgentDefinition.no_workspace_objects.create(
@@ -456,7 +483,7 @@ def connect_agent(
     workspace_id = getattr(workspace, "id", None)
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, workspace_id, cleaned)
-    found = existing_connected_agent(organization.id, workspace_id, cleaned)
+    found = existing_connected_agent(organization.id, workspace_id, cleaned, claim=True)
     if found is not None:
         definition, version = found
         logger.info(

@@ -425,6 +425,24 @@ class TestOneAgentPerBranch:
         assert blank is None
         assert main[0].id == made.definition.id
 
+    def test_an_installation_the_workspace_has_not_connected_asks_github_nothing(
+        self, organization, workspace, user
+    ):
+        with (
+            patch(CONNECTED, return_value=True),
+            patch(LISTED, return_value=_page("acme/agent")),
+            patch(FINGERPRINT, return_value=None),
+        ):
+            _connect(organization, workspace, user, **PRIVATE)
+        foreign = {**PRIVATE, "installation_id": "999999", "ref": ""}
+
+        with patch(LISTED, return_value=_page("acme/agent")) as listed:
+            found = existing_connected_agent(organization.id, workspace.id, foreign)
+
+        assert found is None
+        listed.assert_not_called()
+        assert cache.get(default_branch_key(workspace.id, "acme/agent")) is None
+
     @pytest.mark.usefixtures("github")
     def test_a_private_source_without_its_installation_asks_github_nothing(
         self, organization, workspace, user
@@ -466,6 +484,25 @@ class TestOneAgentPerEntry:
         assert billing.definition.id != support.definition.id
         assert whole.created is True
         assert whole.definition.id not in {support.definition.id, billing.definition.id}
+
+    @pytest.mark.usefixtures("github")
+    def test_an_agent_with_no_entry_stands_for_one_named_entry_only(
+        self, organization, workspace, user
+    ):
+        whole = _connect(organization, workspace, user, entry=None)
+        looked = existing_connected_agent(
+            organization.id, workspace.id, {**PUBLIC, "entry": "billing/agent.py"}
+        )
+        support = _connect(organization, workspace, user, entry="support/agent.py")
+        billing = _connect(organization, workspace, user, entry="billing/agent.py")
+        again = _connect(organization, workspace, user, entry="support/agent.py")
+
+        assert looked[0].id == whole.definition.id
+        assert support.created is False
+        assert support.definition.id == whole.definition.id
+        assert billing.created is True
+        assert billing.definition.id != whole.definition.id
+        assert again.definition.id == whole.definition.id
 
     @pytest.mark.usefixtures("github")
     def test_a_legacy_agent_with_a_blank_branch_and_no_entry_is_reused(
