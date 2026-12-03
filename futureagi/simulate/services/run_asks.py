@@ -25,6 +25,7 @@ from simulate.services.ask_selection import (
     FrozenSelection,
     LaunchRefused,
     SelectionKind,
+    SelectionRefused,
     check_before_launch,
     freeze_selection,
     launch_gate,
@@ -84,6 +85,47 @@ def _offered_template(
     return template
 
 
+def _one_definition(
+    key: str,
+    one: Mapping[str, Any],
+    *,
+    execution: TestExecution,
+    organization: Any,
+    workspace_id: Any,
+) -> ask_engine.Definition:
+    if one.get("configured_eval") is None:
+        return ask_engine.typed_question(
+            key,
+            one["question"],
+            kinds=one["kinds"],
+            answer_type=one["answer_type"],
+            labels=one.get("labels") or (),
+            descriptions=one.get("descriptions") or None,
+        )
+    if one.get("kinds") is not None:
+        # The mapping's values are the eval's kinds: a second list would be a
+        # second source of them.
+        raise LaunchRefused(
+            "mapping_kinds_sent",
+            "An eval's kinds come from its mapping. Send the mapping alone.",
+        )
+    reference = one["configured_eval"]
+    template = _offered_template(
+        reference,
+        execution=execution,
+        organization=organization,
+        workspace_id=workspace_id,
+    )
+    config_id = reference.get("eval_config_id")
+    return ask_engine.configured_eval(
+        key,
+        template,
+        modality=run_modality(execution),
+        mapping=one["mapping"],
+        eval_config_id=None if config_id is None else str(config_id),
+    )
+
+
 def question_definitions(
     questions: Sequence[Mapping[str, Any]],
     *,
@@ -96,42 +138,21 @@ def question_definitions(
     definitions: list[ask_engine.Definition] = []
     for index, one in enumerate(questions, start=1):
         key = f"q{index}"
-        if one.get("configured_eval") is None:
+        try:
             definitions.append(
-                ask_engine.typed_question(
+                _one_definition(
                     key,
-                    one["question"],
-                    kinds=one["kinds"],
-                    answer_type=one["answer_type"],
-                    labels=one.get("labels") or (),
-                    descriptions=one.get("descriptions") or None,
+                    one,
+                    execution=execution,
+                    organization=organization,
+                    workspace_id=workspace_id,
                 )
             )
-            continue
-        if one.get("kinds") is not None:
-            # The mapping's values are the eval's kinds: a second list would be a
-            # second source of them.
-            raise LaunchRefused(
-                "mapping_kinds_sent",
-                "An eval's kinds come from its mapping. Send the mapping alone.",
-            )
-        reference = one["configured_eval"]
-        template = _offered_template(
-            reference,
-            execution=execution,
-            organization=organization,
-            workspace_id=workspace_id,
-        )
-        config_id = reference.get("eval_config_id")
-        definitions.append(
-            ask_engine.configured_eval(
-                key,
-                template,
-                modality=run_modality(execution),
-                mapping=one["mapping"],
-                eval_config_id=None if config_id is None else str(config_id),
-            )
-        )
+        except SelectionRefused as refused:
+            # Whichever question is refused is named, so the page can show it
+            # beside that question. The one place the key is added.
+            refused.details.setdefault("question", key)
+            raise
     return definitions
 
 

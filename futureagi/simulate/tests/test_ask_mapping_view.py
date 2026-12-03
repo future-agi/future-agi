@@ -754,3 +754,159 @@ def test_without_the_ee_folder_a_typed_question_keeps_its_own_refusal(
 
     assert checked.status_code == status.HTTP_200_OK, checked.data
     assert checked.data["refusal"]["code"] == "JEV_UNAVAILABLE"
+
+
+# --- a refusal names the question it is about ---------------------------------------
+
+
+def _envelope_keys():
+    from tfc.utils.api_errors import build_error_envelope
+
+    return set(build_error_envelope("x", status_code=400, code="x"))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("second", "code", "http"),
+    [
+        (
+            lambda template: _eval(template, {"agent_prompt": "agent_instructions"}),
+            "mapping_missing_key",
+            status.HTTP_400_BAD_REQUEST,
+        ),
+        (
+            lambda template: {**_eval(template), "kinds": ["transcript"]},
+            "mapping_kinds_sent",
+            status.HTTP_400_BAD_REQUEST,
+        ),
+        (
+            lambda template: _eval(
+                template, {**DEFAULT_MAPPING, "agent_prompt": "audio"}
+            ),
+            "mapping_kind_invalid",
+            status.HTTP_400_BAD_REQUEST,
+        ),
+        (
+            lambda template: {**view.QUESTION, "question": "Is {{ it }} fine?"},
+            "question_invalid",
+            status.HTTP_400_BAD_REQUEST,
+        ),
+    ],
+    ids=["mapping", "kinds beside a mapping", "kind", "typed question"],
+)
+def test_a_refusal_raised_while_a_question_is_built_names_that_question(
+    auth_client, run, calls, template, gate_passes, by_use, queued, second, code, http
+):
+    """The second question is the one refused, at the check and at the launch, and
+    the body says so, whatever kind of question it is. A typed question's body gains
+    that one field and no other."""
+    questions = [view.QUESTION, second(template)]
+    second_is_typed = "configured_eval" not in questions[1]
+    before = _nothing_written()
+
+    checked = _check(auth_client, run, questions=questions)
+    launched = _launch(auth_client, run, requested=3, questions=questions)
+
+    for response in (checked, launched):
+        assert response.status_code == http, response.data
+        assert response.data["code"] == code
+        assert response.data["question"] == "q2"
+        # The refusal's own facts may come with it; the key is one more.
+        assert set(response.data) >= _envelope_keys() | {"question"}
+        if second_is_typed:
+            assert set(response.data) == _envelope_keys() | {"question"}
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_an_eval_not_found_or_not_offered_names_its_question(
+    auth_client, run, calls, template, organization, gate_passes, by_use
+):
+    missing = {"configured_eval": {"name": "No such eval"}, "mapping": DEFAULT_MAPPING}
+
+    not_found = _check(auth_client, run, questions=[_eval(template), missing])
+
+    assert not_found.status_code == status.HTTP_404_NOT_FOUND, not_found.data
+    assert not_found.data["code"] == "not_found"
+    assert not_found.data["question"] == "q2"
+
+
+@pytest.mark.django_db
+def test_a_refusal_of_the_whole_ask_names_no_question(
+    auth_client, run, calls, template, gate_passes, by_use
+):
+    """Only a question's own refusal carries a question key: a launch that is held
+    for the number of answers is about the ask."""
+    response = _launch(auth_client, run, requested=3, questions=[_eval(template)])
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert response.data["code"] == "answers_required"
+    assert "question" not in response.data
+
+
+# --- the field errors of the request, word for word ---------------------------------
+
+TYPED_ONLY = "A configured eval has no typed question fields."
+
+
+def _field_error(message, *, code="invalid"):
+    """The one body a request's field error has: the envelope with the field's
+    message once in each of its places and once under ``details``."""
+    return {
+        "status": False,
+        "type": "validation_error",
+        "code": code,
+        "detail": f"questions: {message}",
+        "message": f"questions: {message}",
+        "error": f"questions: {message}",
+        "result": f"questions: {message}",
+        "attr": "questions",
+        "details": {"questions": [message]},
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            lambda template: {"configured_eval": {"name": template.name}},
+            _field_error("0: mapping: Say what each input of the eval reads."),
+        ),
+        (
+            lambda template: {
+                **_eval(template),
+                "question": "Is it fine?",
+                "answer_type": "yes_no",
+                "labels": ["A", "B"],
+            },
+            _field_error(
+                f"0: question: {TYPED_ONLY}; answer_type: {TYPED_ONLY}; "
+                f"labels: {TYPED_ONLY}"
+            ),
+        ),
+        (
+            lambda template: _eval(
+                template, {f"input_{n}": "transcript" for n in range(51)}
+            ),
+            _field_error("0: mapping: At most 50 inputs."),
+        ),
+        (
+            lambda template: {**view.QUESTION, "kinds": ["transcrip"]},
+            _field_error(
+                '0: kinds: 0: "transcrip" is not a valid choice.', code="invalid_choice"
+            ),
+        ),
+    ],
+    ids=["no mapping", "typed fields beside an eval", "51 inputs", "not a kind"],
+)
+def test_a_field_the_request_gets_wrong_is_refused_with_this_exact_body(
+    auth_client, run, calls, template, gate_passes, by_use, body, expected
+):
+    for response in (
+        _check(auth_client, run, questions=[body(template)]),
+        _launch(auth_client, run, requested=3, questions=[body(template)]),
+    ):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == expected
