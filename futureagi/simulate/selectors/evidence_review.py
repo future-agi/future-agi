@@ -27,6 +27,7 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
+    SessionTraces,
     _analysed,
     _case,
     _provenance,
@@ -111,13 +112,15 @@ def import_review(
     *,
     epoch_blocker: HostedHarnessError | None,
     readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
 ) -> dict[str, Any]:
     """The import as the review and the drafting progress show it.
     ``epoch_blocker`` is why Run Epoch cannot start now, the caller's to judge.
     ``readable``: for a coding agent, the environment's cases it may read, as
     import_bundle: a case added as a scenario it cannot read is left out of the cases
     and every count, with every case holding the same evidence
-    (readable_import_cases)."""
+    (readable_import_cases). ``traces``: what Observe said this request, as
+    tied_case_ids."""
     from simulate.selectors.agent_fix_issue import issue_job_phase, launch_defaults
 
     every = list(
@@ -125,7 +128,7 @@ def import_review(
         .defer("transcript", "new_sub_goals", "parts", "draft_notes")
         .order_by("position", "variant")
     )
-    cases = readable_import_cases(evidence_import, every, readable)
+    cases = readable_import_cases(evidence_import, every, readable, traces=traces)
     left_out = {case.id for case in every} - {case.id for case in cases}
     flying = in_flight_case_ids(evidence_import)
     counts = Counter(case.status for case in cases)

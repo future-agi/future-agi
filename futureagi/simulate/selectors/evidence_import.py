@@ -349,7 +349,10 @@ class OpenEvidenceImport:
 
 
 def open_evidence_imports(
-    environment: HostedHarnessJob, *, readable: frozenset[str] | None = None
+    environment: HostedHarnessJob,
+    *,
+    readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
 ) -> list[OpenEvidenceImport]:
     """The environment's imports a person can still finish, newest first: those
     with a case to draft, add or retry, or being drafted. An Error Feed issue's
@@ -360,9 +363,10 @@ def open_evidence_imports(
     which imports are listed, and their counts, statuses and names, leave out the
     cases it may not read (readable_import_cases). A transcript import is named to it only by a case added
     to the suite: listing marks no case as shown (import_readable), so a waiting
-    case's name stays unread until it reads the import."""
+    case's name stays unread until it reads the import. ``traces``: what Observe
+    said this request, as tied_case_ids."""
     hidden = (
-        unreadable_case_ids(environment.id, readable)
+        unreadable_case_ids(environment.id, readable, traces=traces)
         if readable is not None
         else frozenset()
     )
@@ -791,6 +795,7 @@ def import_bundle(
     evidence: dict[str, SourceEvidence] | None = None,
     *,
     readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
 ) -> ImportBundle:
     """The import as the review shows it. ``evidence`` is what its sources hold
     now (``current_evidence``); it is read when not given. A case repeating another
@@ -799,13 +804,15 @@ def import_bundle(
     (agent_fix_outside.cases_readable). A case added to the suite as any other
     scenario is left out, with every case holding the same evidence
     (readable_import_cases). Any other case not added yet is no scenario of the
-    environment, so it stays."""
+    environment, so it stays. ``traces``: what Observe said this request, as
+    tied_case_ids."""
     every = list(evidence_import.cases.all())
     own = {case.id for case in every}
     cases = readable_import_cases(
         evidence_import,
         [case for case in every if case.duplicate_of_id not in own],
         readable,
+        traces=traces,
     )
     also, repeated = _provenance(cases)
     if evidence is None:
@@ -859,26 +866,36 @@ def readable_import_cases(
     evidence_import: EvidenceImport,
     cases: list[EvidenceImportCase],
     readable: frozenset[str] | None,
+    *,
+    traces: SessionTraces | None = None,
 ) -> list[EvidenceImportCase]:
     """``cases`` of ``evidence_import`` as their reader may read them (``readable``,
     as import_bundle): every one, or for a coding agent each but those it may not
-    read (unreadable_case_ids)."""
+    read (unreadable_case_ids). ``traces``: as tied_case_ids."""
     if readable is None:
         return cases
-    hidden = unreadable_case_ids(evidence_import.environment_id, readable)
+    hidden = unreadable_case_ids(
+        evidence_import.environment_id, readable, traces=traces
+    )
     return [case for case in cases if case.id not in hidden]
 
 
-def unreadable_case_ids(environment_id, readable: frozenset[str]) -> frozenset[UUID]:
+def unreadable_case_ids(
+    environment_id,
+    readable: frozenset[str],
+    *,
+    traces: SessionTraces | None = None,
+) -> frozenset[UUID]:
     """The environment's cases a coding agent may not read: each added to the suite
     as a scenario outside ``readable``, and every case holding the same evidence as
-    one of those (tied_case_ids)."""
+    one of those (tied_case_ids, with ``traces``)."""
     return tied_case_ids(
         environment_id,
         EvidenceImportCase.no_workspace_objects.filter(
             evidence_import__environment_id=environment_id,
             status=EvidenceImportCase.Status.ADDED,
         ).exclude(scenario_key__in=readable),
+        traces=traces,
     )
 
 
@@ -900,6 +917,7 @@ def tied_case_ids(
     cases: QuerySet[EvidenceImportCase],
     *,
     apart: frozenset[UUID] = frozenset(),
+    traces: SessionTraces | None = None,
 ) -> frozenset[UUID]:
     """``cases`` and every case holding the same evidence as one of them, followed
     case by case until no further case is found:
@@ -917,17 +935,21 @@ def tied_case_ids(
       needed;
     - any Observe case of the environment reading one of its traces under another
       kind, whatever its status: a session's case, and the case of a call or trace
-      in that session imported on its own (_SessionTraces). Neither names the
+      in that session imported on its own (SessionTraces). Neither names the
       other's source, and their digests differ.
 
     Never passes through a case in ``apart``. Read from the database, so a case the
     caller leaves out of its own list is still followed, and from Observe only to
     tell which session a call or trace is in, when the environment holds the cases
     of both kinds in one project. Refused (503) when Observe cannot say: a smaller
-    set would let a read show a case it should hide."""
+    set would let a read show a case it should hide. ``traces``: what Observe said
+    earlier in the same request, for this environment; a project it was asked about
+    is not asked again. A call that marks or stores anything asks it first
+    (agent_fix_outside.import_readable), so a refusal leaves nothing behind."""
     found = list(cases.exclude(id__in=apart).values_list(*_TIE_FIELDS))
     tied: set[UUID] = set()
-    traces = _SessionTraces(environment_id)
+    if traces is None:
+        traces = SessionTraces(environment_id)
     while found:
         ids = {row[0] for row in found}
         tied |= ids
@@ -950,7 +972,7 @@ def tied_case_ids(
     return frozenset(tied)
 
 
-def _same_evidence(environment_id, found: list[tuple], traces: _SessionTraces) -> Q:
+def _same_evidence(environment_id, found: list[tuple], traces: SessionTraces) -> Q:
     """The environment's cases with the source or the conversation of a case in
     ``found`` (rows of _TIE_FIELDS), or one of its traces (``traces``); empty when
     none of them names any. A transcript has no source to name, and a blank digest
@@ -986,12 +1008,13 @@ def _same_evidence(environment_id, found: list[tuple], traces: _SessionTraces) -
 _TRACE_KINDS = (EvidenceImport.SourceKind.CALL, EvidenceImport.SourceKind.TRACE)
 
 
-class _SessionTraces:
+class SessionTraces:
     """Which Observe cases of an environment read one trace under two kinds: a
     session's case, and the case of a call or trace in that session imported on its
     own. Observe is asked which session each such trace is in once per project, and
     only when the environment holds a session's case and a call's or trace's case of
-    that project, whatever their status or import."""
+    that project, whatever their status or import. One is kept for a request, so
+    every read it makes is told the same, and Observe is asked once."""
 
     def __init__(self, environment_id) -> None:
         self.environment_id = environment_id

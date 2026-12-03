@@ -46,7 +46,7 @@ from simulate.selectors.agent_fix import (
     limited_validation,
     unsaved_changes,
 )
-from simulate.selectors.evidence_import import import_bundle
+from simulate.selectors.evidence_import import SessionTraces, import_bundle
 from simulate.services.agent_fix_agents import agent_kind, pickable_environments
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning import drafts
@@ -586,11 +586,13 @@ def issue_job_view(
     *,
     detail: bool = False,
     readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
 ) -> dict[str, Any]:
     """The job as the issue page and the CLI read it: its phase, its issue as the feed
     shows it now, its sample, and its baseline and newest epoch once it has them.
     ``readable``: for a coding agent, the environment's cases it may read; its import
-    leaves out the others (import_bundle)."""
+    leaves out the others (import_bundle, with what Observe said this request,
+    ``traces``)."""
     baseline = job.baseline_run
     epoch = job_epoch(job)
     view: dict[str, Any] = {
@@ -616,7 +618,9 @@ def issue_job_view(
         "created_at": job.created_at,
     }
     if detail:
-        view["evidence_import"] = import_bundle(job.evidence_import, readable=readable)
+        view["evidence_import"] = import_bundle(
+            job.evidence_import, readable=readable, traces=traces
+        )
         view["defaults"] = launch_defaults(job.environment)
     return view
 

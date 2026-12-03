@@ -4681,6 +4681,34 @@ class TestATraceOfAHeldBackSession:
         environment.refresh_from_db()
         assert held_back(environment) == before
 
+    def test_an_import_is_refused_while_observe_cannot_say(
+        self, user, workspace, environment, project, ids
+    ):
+        """The sign-in's import of a trace of a project holding a session's case: the
+        import is refused, rather than stored and shown without the cases that tie
+        would hide, and stores nothing and marks nothing."""
+        self._held_session(user, environment, project, ids)
+        imports = EvidenceImport.no_workspace_objects.filter(environment=environment)
+        count = imports.count()
+        environment.refresh_from_db()
+        before = held_back(environment)
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+
+        with (
+            patch(
+                "simulate.selectors.evidence_import.traces_in_sessions",
+                side_effect=RuntimeError("unreachable"),
+            ),
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            self._signed_in(user, workspace, environment, project, "trace", trace)
+
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        assert imports.count() == count
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
 
 def _lock(environment, *, test, train):
     """A lock of the environment's default pair with ``test`` and ``train`` splits."""

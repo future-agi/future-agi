@@ -2,6 +2,7 @@
 traces to a running epoch, and each issue's newest job. The issue page and the `fi` CLI
 read the same routes."""
 
+from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -26,8 +27,11 @@ from simulate.selectors.agent_fix_issue import (
     requested_issue,
     unpicked_blocker,
 )
-from simulate.selectors.agent_fix_outside import import_readable
-from simulate.selectors.evidence_import import evidence_project
+from simulate.selectors.agent_fix_outside import (
+    import_readable,
+    resolve_import_readable,
+)
+from simulate.selectors.evidence_import import SessionTraces, evidence_project
 from simulate.selectors.held_back import coding_agent_reader
 from simulate.serializers.agent_fix import AgentFixIssueRunSerializer
 from simulate.serializers.agent_fix_issue import (
@@ -45,7 +49,7 @@ from simulate.services.agent_fix_issue import (
 )
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
-from simulate.services.harness_verify import require_held_back
+from simulate.services.harness_verify import preview_required_held_back
 from simulate.services.hosted_harness_ingress import _public_base_url
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
@@ -116,18 +120,45 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             .first()
         )
 
-    def _detail(self, request, pk, status_code: int = status.HTTP_200_OK) -> Response:
-        """The job as its detail reads it now, or not found."""
+    def _detail(
+        self,
+        request,
+        pk,
+        status_code: int = status.HTTP_200_OK,
+        *,
+        traces: SessionTraces | None = None,
+    ) -> Response:
+        """The job as its detail reads it now, or not found. ``traces``: what Observe
+        said before the call stored anything (_asked)."""
         job = self._job(request, pk)
         if job is None:
             missing: Response = _not_found()
             return missing
-        view = issue_job_view(
-            job,
-            detail=True,
-            readable=import_readable(request, job.environment, job.evidence_import),
+        if traces is None:
+            traces = SessionTraces(job.environment_id)
+        readable = import_readable(
+            request, job.environment, job.evidence_import, traces=traces
         )
+        return self._shown(job, readable, traces, status_code)
+
+    def _shown(
+        self,
+        job: AgentFixIssueJob,
+        readable: frozenset[str] | None,
+        traces: SessionTraces,
+        status_code: int,
+    ) -> Response:
+        """The job's detail, its import read with ``readable`` (import_readable)."""
+        view = issue_job_view(job, detail=True, readable=readable, traces=traces)
         return Response(AgentFixIssueJobDetailSerializer(view).data, status=status_code)
+
+    def _asked(self, request, job: AgentFixIssueJob) -> SessionTraces:
+        """Observe asked now, before a call stores anything, what the detail answering
+        it asks (resolve_import_readable): a call refused because Observe cannot say
+        which session a trace is in stores nothing."""
+        traces = SessionTraces(job.environment_id)
+        resolve_import_readable(request, job.environment, job.evidence_import, traces)
+        return traces
 
     @validated_request(
         query_serializer=AgentFixIssuePlanQuerySerializer,
@@ -239,17 +270,31 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             return _not_found()
         if coding_agent_reader(request) is not None:
             # Its cases must join the cases shown to it (import_readable), which
-            # needs a suite version: refused before anything is imported or drafted.
-            require_held_back(environment)
-        job = create_issue_job(
-            issue,
-            environment=environment,
-            environments=self._environments(request),
-            member_ids=list(data["member_ids"]),
-            user=request.user,
-            endpoint_base_url=_public_base_url(request),
-        )
-        return self._detail(request, job.id, status.HTTP_201_CREATED)
+            # needs a suite version: refused before anything is imported, drafted
+            # or marked.
+            preview_required_held_back(environment)
+        traces = SessionTraces(environment.id)
+        with transaction.atomic():
+            # The job and the cases its reply shows are stored together, and its
+            # drafting is scheduled only once both are: one refused because Observe
+            # cannot say which session a trace is in (import_readable) stores
+            # neither.
+            created = create_issue_job(
+                issue,
+                environment=environment,
+                environments=self._environments(request),
+                member_ids=list(data["member_ids"]),
+                user=request.user,
+                endpoint_base_url=_public_base_url(request),
+            )
+            job = self._job(request, created.id)
+            if job is None:
+                missing: Response = _not_found()
+                return missing
+            readable = import_readable(
+                request, job.environment, job.evidence_import, traces=traces
+            )
+        return self._shown(job, readable, traces, status.HTTP_201_CREATED)
 
     @validated_request(responses={200: AgentFixIssueJobDetailSerializer})
     def retrieve(self, request, pk=None):
@@ -269,22 +314,20 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         if job is None:
             return _not_found()
         data = request.validated_data
-        run_issue_job(
-            job,
-            case_ids=[str(one) for one in data["case_ids"]],
-            launch=IssueLaunch(
-                surfaces=data["surfaces"],
-                locked_paths=data["locked_paths"],
-                budget_credits=data["budget_credits"],
-                max_minutes=data.get("max_minutes"),
-                allowed_models=data.get("allowed_models"),
-                reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
-                cost_margin_pct=data.get("cost_margin_pct"),
-                cost_limit_usd=data.get("cost_limit_usd"),
-            ),
-            user=request.user,
+        case_ids = [str(one) for one in data["case_ids"]]
+        launch = IssueLaunch(
+            surfaces=data["surfaces"],
+            locked_paths=data["locked_paths"],
+            budget_credits=data["budget_credits"],
+            max_minutes=data.get("max_minutes"),
+            allowed_models=data.get("allowed_models"),
+            reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
+            cost_margin_pct=data.get("cost_margin_pct"),
+            cost_limit_usd=data.get("cost_limit_usd"),
         )
-        return self._detail(request, pk, status.HTTP_202_ACCEPTED)
+        traces = self._asked(request, job)
+        run_issue_job(job, case_ids=case_ids, launch=launch, user=request.user)
+        return self._detail(request, pk, status.HTTP_202_ACCEPTED, traces=traces)
 
     @validated_request(
         request_serializer=EmptyRequestSerializer,
@@ -297,5 +340,6 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return _not_found()
+        traces = self._asked(request, job)
         stop_issue_job(job)
-        return self._detail(request, pk)
+        return self._detail(request, pk, traces=traces)
