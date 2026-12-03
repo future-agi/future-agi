@@ -62,7 +62,6 @@ from simulate.tests.test_harness_design_review_reading import (  # noqa: F401
     SCHEDULE,
     SIDE_ROW,
     STORED,
-    _own_runtime,
     _reading,
     _runtime,
     client,
@@ -548,7 +547,7 @@ class TestOpenReviewAfterReading:
     def test_a_reading_that_left_no_record_fails_instead_of_opening(
         self, user, workspace, django_capture_on_commit_callbacks
     ):
-        runtime = _own_runtime(user, workspace)
+        runtime = _runtime()
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
 
         with (
@@ -574,7 +573,7 @@ class TestReadingThatDies:
         keep_connection,
         django_capture_on_commit_callbacks,
     ):
-        runtime = _own_runtime(user, workspace)
+        runtime = _runtime()
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
         refusal = HostedHarnessError(
             "repository_unreachable", "The repository is gone.", retryable=False
@@ -603,7 +602,7 @@ class TestReadingThatDies:
         keep_connection,
         django_capture_on_commit_callbacks,
     ):
-        runtime = _own_runtime(user, workspace)
+        runtime = _runtime()
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
         refusal = HostedHarnessError(
             "repository_unreachable", "The repository is gone.", retryable=False
@@ -631,12 +630,7 @@ class TestReadingThatDies:
         keep_connection,
         django_capture_on_commit_callbacks,
     ):
-        job = _reading(
-            user,
-            workspace,
-            _own_runtime(user, workspace),
-            django_capture_on_commit_callbacks,
-        )
+        job = _reading(user, workspace, _runtime(), django_capture_on_commit_callbacks)
 
         with (
             patch(READ, side_effect=RuntimeError("sandbox died")),

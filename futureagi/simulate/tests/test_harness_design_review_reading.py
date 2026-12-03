@@ -43,7 +43,6 @@ from simulate.tests.test_harness_agent_creation import (  # noqa: F401
 )
 from simulate.tests.test_harness_design_review import CONTRACT
 from simulate.tests.test_harness_provider import _v1_payload
-from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 
 SourceKind = HarnessAgentVersionRuntime.SourceKind
 SCHEDULE = "simulate.tasks.harness_agent_versions.schedule_design_reading"
@@ -84,11 +83,6 @@ def _runtime(
         source={},
         agent_payload={"connector": connector, **({"mode": mode} if mode else {})},
     )
-
-
-def _own_runtime(user, workspace, *args, **kwargs):
-    version = _agent_version(_definition(user, workspace))
-    return _runtime(*args, version_id=version.id, **kwargs)
 
 
 def _received(user, workspace, **overrides):
@@ -265,7 +259,7 @@ class TestAfterReading:
     def test_the_read_design_opens_for_review_on_the_read_commit(
         self, user, workspace, review_on, django_capture_on_commit_callbacks
     ):
-        runtime = _own_runtime(user, workspace)
+        runtime = _runtime()
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
 
         with (
@@ -290,9 +284,7 @@ class TestAfterReading:
     def test_a_reading_that_left_no_design_fails_the_build(
         self, user, workspace, hosted_on, django_capture_on_commit_callbacks
     ):
-        runtime = _own_runtime(
-            user, workspace, SourceKind.PROVIDER, "vapi", "connect_only"
-        )
+        runtime = _runtime(SourceKind.PROVIDER, "vapi", "connect_only")
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
 
         with patch(SIDE_ROW, return_value=runtime), patch(STORED, return_value=None):
