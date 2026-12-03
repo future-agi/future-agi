@@ -769,8 +769,18 @@ export default function RunDetail({
           {tab === "evaluate" && backed && (
             <EvaluateTab
               executionId={executionId}
+<<<<<<< HEAD
               environmentId={env?.id}
               runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
+=======
+              runLabel={
+                fixRun
+                  ? `Check run ${fixRun.label}`
+                  : identity
+                    ? `Run ${identity.ordinal}`
+                    : "This run"
+              }
+>>>>>>> c3d4069bda
               disabledReason={
                 !access.canRun
                   ? "You don't have permission to ask about this run."
@@ -778,6 +788,7 @@ export default function RunDetail({
                     ? "Wait for this run to finish before asking about its trials."
                     : null
               }
+              canStop={!!access.canRun}
               onOpenCall={(callId) => openById(callId)}
             />
           )}

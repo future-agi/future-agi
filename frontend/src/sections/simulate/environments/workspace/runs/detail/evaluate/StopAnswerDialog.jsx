@@ -35,7 +35,8 @@ export default function StopAnswerDialog({
       </DialogTitle>
       <DialogContent>
         <DialogContentText sx={{ typography: "s2" }}>
-          Trials already answered are kept. The rest are left unread.
+          Trials already answered are kept, and those being answered now still
+          finish. Trials not started yet are left unread.
         </DialogContentText>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

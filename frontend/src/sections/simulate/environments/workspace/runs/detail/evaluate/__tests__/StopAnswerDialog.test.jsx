@@ -27,7 +27,7 @@ describe("StopAnswerDialog", () => {
     expect(screen.getByText("Stop answering?")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Trials already answered are kept. The rest are left unread.",
+        "Trials already answered are kept, and those being answered now still finish. Trials not started yet are left unread.",
       ),
     ).toBeInTheDocument();
     expect(
