@@ -672,6 +672,14 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.source_registry({**self.sources, 'unknown': True})
 
+    def test_placeholder_reviewer_in_review_row_refuses(self):
+        self.write('DROP TABLE spans')
+        self.review()
+        gate.review_rows(self.reviews, registry(), 'reviews.json')
+        self.reviews['changes'][0]['declaration']['reviewer'] = 'PENDING-OWNER'
+        with self.assertRaisesRegex(gate.GateError, 'placeholder'):
+            gate.review_rows(self.reviews, registry(), 'reviews.json')
+
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
         covered = gate.check_source_coverage(ROOT, sources)
@@ -1205,6 +1213,21 @@ class DeclarationTests(unittest.TestCase):
                            ('large_volume_rehearsal', 1), ('tables', ['unknown:table'])):
             with self.subTest(key=key, value=value), self.assertRaises(gate.GateError):
                 gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
+
+    def test_placeholder_reviewer_fails(self):
+        for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
+                     "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
+                     "placeholder", "xxx", "someone", "reviewer-login"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
+    def test_real_looking_reviewer_passes(self):
+        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
+                     "tbd-team"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
 
     def test_duplicate_and_unknown_registry_fail(self):
         duplicate = registry()

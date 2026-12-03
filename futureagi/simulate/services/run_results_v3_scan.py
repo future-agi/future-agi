@@ -53,6 +53,7 @@ from simulate.services.run_results_v3_scoring import (
     UNMEASURED_EVAL_STATUSES,
     EvalScoringSpec,
     LiveEvals,
+    judged_by_required_evals,
     live_eval_specs,
     score_tokens,
 )
@@ -463,19 +464,19 @@ def _outcome(
     failed: Truth,
     errored: Truth,
     passed: Truth,
+    failed_required: Truth = False,
+    errored_required: Truth = False,
     *,
     agent_failed: bool = False,
+    by_required: bool = False,
 ) -> str:
     """The ``result_outcome`` CASE, in its order."""
     if status in QUEUED_CALL_STATUSES:
         return "queued"
     if status in IN_PROGRESS_CALL_STATUSES:
         return "in_progress"
-    if (
-        status in CANCELLED_CALL_STATUSES
-        and harness_status not in SKIPPED_HARNESS_STATUSES
-    ):
-        return "cancelled"
+    if status in CANCELLED_CALL_STATUSES:
+        return "error" if harness_status in SKIPPED_HARNESS_STATUSES else "cancelled"
     if harness_status in _HARNESS_ERROR and agent_failed:
         # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
         return "failed"
@@ -483,6 +484,10 @@ def _outcome(
         return "error"
     if status != "completed":
         return "inconclusive"
+    if by_required:
+        return _outcome_by_required(
+            harness_status, failed, errored, passed, failed_required, errored_required
+        )
     if harness_status in _HARNESS_FAILED or failed is True:
         return "failed"
     if harness_status in _HARNESS_NO_SCORE and passed is not True:
@@ -490,6 +495,37 @@ def _outcome(
     if errored is True or harness_status in _HARNESS_INCONCLUSIVE:
         return "inconclusive"
     if harness_status in _HARNESS_PASSED or passed is True:
+        return "passed"
+    return "inconclusive"
+
+
+def _outcome_by_required(
+    harness_status: str | None,
+    failed: Truth,
+    errored: Truth,
+    passed: Truth,
+    failed_required: Truth,
+    errored_required: Truth,
+) -> str:
+    if harness_status in _HARNESS_FAILED:
+        return "failed"
+    if failed_required is True and (
+        harness_status in _HARNESS_NO_SCORE
+        or harness_status in _HARNESS_INCONCLUSIVE
+        or harness_status in _HARNESS_PASSED
+    ):
+        return "failed"
+    if harness_status in _HARNESS_NO_SCORE:
+        return "no_score"
+    if harness_status in _HARNESS_INCONCLUSIVE:
+        return "inconclusive"
+    if harness_status in _HARNESS_PASSED:
+        return "inconclusive" if errored_required is True else "passed"
+    if failed is True:
+        return "failed"
+    if errored is True:
+        return "inconclusive"
+    if passed is True:
         return "passed"
     return "inconclusive"
 
@@ -523,7 +559,13 @@ class _Judge:
     judged once.
     """
 
-    def __init__(self, specs: dict[str, EvalScoringSpec], column_ids: list[str]):
+    def __init__(
+        self,
+        specs: dict[str, EvalScoringSpec],
+        column_ids: list[str],
+        required: frozenset[str] = frozenset(),
+    ):
+        self.required = required
         self.verdicts = {
             eval_id: _ConfiguredVerdict(eval_id, spec)
             for eval_id, spec in specs.items()
@@ -578,8 +620,9 @@ class _Judge:
 
     def judge_entries(
         self, entries: dict[str, str]
-    ) -> tuple[dict[str, float | None], Truth, Truth, Truth]:
-        """Judge an object of entries: (scores, failed, errored, passed)."""
+    ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth]:
+        """Judge an object of entries: (scores, failed, errored, passed, failed_required,
+        errored_required)."""
         judged = {
             eval_id: self._verdict(eval_id, entries.get(eval_id))
             for eval_id in self.verdicts
@@ -610,11 +653,27 @@ class _Judge:
                 *(verdict[1] for verdict, _ in judged.values()),
                 any(n[2] for n in natives),
             ),
+            _or(
+                *(
+                    verdict[2]
+                    for eval_id, (verdict, _) in judged.items()
+                    if eval_id in self.required
+                ),
+                False,
+            ),
+            _or(
+                *(
+                    errored
+                    for eval_id, (_, errored) in judged.items()
+                    if eval_id in self.required
+                ),
+                False,
+            ),
         )
 
     def judge_value(
         self, evals: Any
-    ) -> tuple[dict[str, float | None], Truth, Truth, Truth]:
+    ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth]:
         """Judge eval outputs that are not an object, or SQL NULL as ``MISSING``."""
         judged = {eval_id: verdict(evals) for eval_id, verdict in self.verdicts.items()}
         scores = {
@@ -629,6 +688,22 @@ class _Judge:
             _or(*(verdict[2] for verdict in judged.values()), False),
             _or(*(_errored(evals, eval_id) for eval_id in self.verdicts), False),
             _or(*(verdict[1] for verdict in judged.values()), False),
+            _or(
+                *(
+                    verdict[2]
+                    for eval_id, verdict in judged.items()
+                    if eval_id in self.required
+                ),
+                False,
+            ),
+            _or(
+                *(
+                    _errored(evals, eval_id)
+                    for eval_id in self.verdicts
+                    if eval_id in self.required
+                ),
+                False,
+            ),
         )
 
 
@@ -643,6 +718,10 @@ SELECT ce.id, ce.status, ce.duration_seconds,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
+  EXISTS (SELECT 1 FROM simulate_hosted_harness_scenario r WHERE r.call_execution_id = ce.id
+    AND NOT r.deleted AND r.job_id = ANY(%s::uuid[])) OR
+  EXISTS (SELECT 1 FROM simulate_hosted_harness_execution t WHERE t.call_execution_id = ce.id
+    AND NOT t.deleted AND t.job_id = ANY(%s::uuid[])),
   NULLIF(ce.call_metadata ->> 'harness_scenario_key', ''),
   NULLIF(ce.call_metadata ->> 'use_case', ''),
   NULLIF(ce.call_metadata ->> 'goal', ''),
@@ -690,7 +769,7 @@ _SCORING_SQL = ", ".join(
     ("ce.created_at", "ce.completed_at", "ce.ended_at", "ce.overall_score")
     + scoring_sql("ce")
 )
-_SCORING_COLUMNS = 7
+_SCORING_COLUMNS = 4 + len(scoring_sql("ce"))
 _NO_SCORING_SQL = ", ".join(["NULL"] * _SCORING_COLUMNS)
 _CALLS_TABLE = CallExecution._meta.db_table
 
@@ -785,9 +864,11 @@ def scan_call_values(
     if live_evals is None:
         live_evals = live_eval_specs(execution.run_test_id)
     live_evals.warn_invalid_thresholds()
+    by_required = judged_by_required_evals(live_evals.required_ids())
     judge = _Judge(
         {eval_id: live.spec for eval_id, live in live_evals.items()},
         [str(column["id"]) for column in columns],
+        live_evals.required_ids(),
     )
     jobs = list(
         HostedHarnessJob.all_objects.filter(test_execution_id=execution.id)
@@ -801,7 +882,8 @@ def scan_call_values(
     pinned_suite_id = next(
         (suite for _, _, suite, deleted in jobs if suite and not deleted), None
     )
-    params: list[Any] = [str(execution.id)]
+    live_jobs = [str(job_id) for job_id, _, _, deleted in jobs if not deleted]
+    params: list[Any] = [live_jobs, live_jobs, str(execution.id)]
     if call_ids is not None:
         params.append([str(uuid.UUID(str(call_id))) for call_id in call_ids])
     with connections[router.db_for_read(CallExecution)].cursor() as cursor:
@@ -836,6 +918,7 @@ def scan_call_values(
                     row_id,
                     harness_status,
                     failure_domain,
+                    hosted,
                     scenario_key,
                     *metadata_goals,
                     metric_latency,
@@ -850,7 +933,7 @@ def scan_call_values(
                 ),
                 scoring_state,
             ) in ((one[:-_SCORING_COLUMNS], one[-_SCORING_COLUMNS:]) for one in calls):
-                scores, failed, errored, passed = (
+                scores, failed, errored, passed, failed_required, errored_required = (
                     judge.judge_entries(_entries(eval_text, keys))
                     if eval_text is not None and eval_text.startswith(_ENTRIES_START)
                     else judge.judge_value(
@@ -859,6 +942,17 @@ def scan_call_values(
                 )
                 turns = _safe_float(metric_turns)
                 csat = _safe_float(metric_csat)
+                outcome = _outcome(
+                    status,
+                    harness_status,
+                    failed,
+                    errored,
+                    passed,
+                    failed_required,
+                    errored_required,
+                    agent_failed=failure_domain == "agent",
+                    by_required=by_required,
+                )
                 row = {
                     "id": str(call_id),
                     "duration_seconds": duration,
@@ -882,13 +976,12 @@ def scan_call_values(
                     "result_age": UNGROUPED,
                     "result_attack": UNGROUPED,
                     "result_task": UNGROUPED,
-                    "result_outcome": _outcome(
-                        status,
-                        harness_status,
-                        failed,
-                        errored,
-                        passed,
-                        agent_failed=failure_domain == "agent",
+                    "result_outcome": outcome,
+                    "result_environment_error": bool(
+                        hosted
+                        and outcome == "error"
+                        and harness_status in _HARNESS_ERROR
+                        and failure_domain != "agent"
                     ),
                     "result_persona_name": UNGROUPED,
                     "result_scenario_name": "",

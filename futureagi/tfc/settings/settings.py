@@ -1364,6 +1364,15 @@ HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
 HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
     "HARNESS_SEED_CONTRACT_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 
@@ -1795,7 +1804,13 @@ IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
+# A folder upload sends one `paths` field per file plus `name`, so the field
+# limit must cover the file limit with a little headroom; Django's default of
+# 1000 refused a 1000-file folder. Raised by a small, fixed margin rather than
+# lifted, so every other endpoint keeps the same protection.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 
 
 init_sentry(component="django")

@@ -49,6 +49,23 @@ describe("BuilderConsole", () => {
     expect(screen.getByText(CONSOLE_COPY.empty)).toBeInTheDocument();
   });
 
+  it("shows the given empty message instead of the default one", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        frozen
+        emptyMessage="The builder takes changes once you approve the design."
+      />,
+    );
+    expect(
+      screen.getByText(
+        "The builder takes changes once you approve the design.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
+  });
+
   it("shows the working header and a disabled Stop with the orbit during a send", () => {
     render(<BuilderConsole turns={[]} running onStop={vi.fn()} />);
     expect(screen.getByText(CONSOLE_COPY.working)).toBeInTheDocument();
@@ -56,6 +73,27 @@ describe("BuilderConsole", () => {
     expect(
       screen.getByTestId("builder-console-stop-orbit"),
     ).toBeInTheDocument();
+  });
+
+  it("says it is checking the environment while the platform's post-build check runs", () => {
+    const line = "Checking the environment against your agent…";
+    render(
+      <BuilderConsole
+        turns={[
+          {
+            id: "b1",
+            role: "builder",
+            steps: [{ id: "c1", kind: "nudge-line", text: line, check: true }],
+          },
+        ]}
+        running
+        onStop={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("status").map((status) => status.textContent),
+    ).toContain(line);
+    expect(screen.queryByText(CONSOLE_COPY.working)).toBeNull();
   });
 
   it("shows the working cue while a turn is in flight (canStop) but keeps the composer usable", () => {
@@ -211,16 +249,33 @@ describe("BuilderConsole", () => {
 
     it("scrolls to a message a card asks for and keeps following the latest", () => {
       const scrollRef = { current: null };
-      const turns = [{ id: "u1", role: "user", text: "Add files" }, toolTurn(1)];
-      const { rerender } = render(<BuilderConsole turns={turns} running={false} canStop scrollRef={scrollRef} />);
+      const turns = [
+        { id: "u1", role: "user", text: "Add files" },
+        toolTurn(1),
+      ];
+      const { rerender } = render(
+        <BuilderConsole
+          turns={turns}
+          running={false}
+          canStop
+          scrollRef={scrollRef}
+        />,
+      );
       scrollList(1500);
       scrollTo.mockClear();
       act(() => scrollRef.current.show("u1"));
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+      expect(scrollTo).toHaveBeenCalledWith(
+        expect.objectContaining({ top: 0 }),
+      );
       // The list on its way up to the message isn't the person scrolling away.
       scrollList(800);
       rerender(
-        <BuilderConsole turns={[turns[0], toolTurn(2)]} running={false} canStop scrollRef={scrollRef} />,
+        <BuilderConsole
+          turns={[turns[0], toolTurn(2)]}
+          running={false}
+          canStop
+          scrollRef={scrollRef}
+        />,
       );
       expect(jump(CONSOLE_COPY.jumpWorking)).not.toBeInTheDocument();
     });
