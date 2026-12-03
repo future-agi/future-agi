@@ -2642,3 +2642,57 @@ def test_a_record_nested_too_deeply_to_walk_makes_its_kind_unreadable_only(
         Cause.UNREADABLE,
     )
     assert read[Kind.SCENARIO].state == State.PRESENT
+
+
+# --- the check does not parse or mask a seed for every call -------------------------
+
+_SEED = {"store.json": b'{"rows": {"orders": [{"id": 7}]}}'}
+
+
+@pytest.mark.django_db
+def test_a_states_only_read_of_a_world_start_neither_parses_nor_masks_the_seed(
+    execution, scenario
+):
+    call = _seeded_call(execution, scenario)
+    with (
+        _hosted(environment_version_id=uuid.uuid4()),
+        patch.object(reader, "_environment_files", return_value=_SEED),
+        patch.object(reader, "_json", side_effect=AssertionError("parsed")),
+        patch.object(reader, "_masked", side_effect=AssertionError("masked")),
+    ):
+        evidence = _one(call, Kind.WORLD_STATE_START, states_only=True)
+
+    assert (evidence.state, evidence.content, evidence.digest) == (
+        State.PRESENT,
+        None,
+        None,
+    )
+
+
+@pytest.mark.django_db
+def test_a_states_only_read_of_a_world_start_with_no_store_is_not_readable_yet(
+    execution, scenario
+):
+    call = _seeded_call(execution, scenario)
+    with (
+        _hosted(environment_version_id=uuid.uuid4()),
+        patch.object(reader, "_environment_files", return_value={}),
+    ):
+        evidence = _one(call, Kind.WORLD_STATE_START, states_only=True)
+
+    assert (evidence.state, evidence.cause) == (
+        State.NOT_CAPTURED,
+        Cause.NOT_READABLE_YET,
+    )
+
+
+@pytest.mark.django_db
+def test_the_full_read_of_a_world_start_still_hands_the_seed_over(execution, scenario):
+    call = _seeded_call(execution, scenario)
+    with (
+        _hosted(environment_version_id=uuid.uuid4()),
+        patch.object(reader, "_environment_files", return_value=_SEED),
+    ):
+        evidence = _one(call, Kind.WORLD_STATE_START)
+
+    assert evidence.content == {"orders": [{"id": 7}]}

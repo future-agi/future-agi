@@ -293,8 +293,8 @@ def read_call_evidence(
     ``shared`` keeps what calls of one run read alike (a saved contract, a seed, the
     job's counts, the run's trace source) for the next call, when one caller reads
     many calls. ``states_only`` answers each kind's state without fetching what is
-    kept elsewhere: an end-of-trial world file is present when its row is, and agent
-    traces when the run has a trace source. Such an answer carries no content, and a
+    kept elsewhere: an end-of-trial world file is present when its row is, a world
+    seed when its store file is, and agent traces when the run has a trace source. Such an answer carries no content, and a
     stored world file that cannot be parsed is found out only when it is read.
     A store that fails is remembered in ``shared`` too, so it is asked once."""
     run = call.test_execution
@@ -649,6 +649,10 @@ def _world_state_start(read: _Read) -> Evidence:
     files = read.once(("seed", version_id), lambda: _environment_files(version_id))
     if files is None:
         return _missing(kind, Cause.NO_LONGER_KEPT)
+    if read.states_only and files.get(_SEED_STORE):
+        # The seed is one file shared by every call of the version: it is present,
+        # and parsing and masking it once for each call is left to the grading.
+        return _present_unread(kind, "environment_seed")
     store = _json(files.get(_SEED_STORE))
     rows = store.get("rows") if isinstance(store, dict) else None
     if not isinstance(rows, dict):
