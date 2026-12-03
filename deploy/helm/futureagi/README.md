@@ -1348,8 +1348,8 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   only).
 - Deployment telemetry (`config.telemetry`) sends an instance id, the
   version, admin emails and usage counts every 6 hours; never traces, prompts
-  or other content. HubSpot, Slack, PostHog and Sentry stay off unless you
-  set their keys. `global.airgap` turns off the calls the platform makes on
+  or other content. Telemetry is on by default. The install sends deployment telemetry to `api.futureagi.com`, and the browser UI and backend send product analytics and session replays to Future AGI's PostHog project (`us.i.posthog.com`), identified by each user's email address and name. Replays and click events mask all page text and typed input. Set `FUTURE_AGI_TELEMETRY_DISABLED=true` (Helm: `config.telemetry=false`) to turn all of it off, or set `POSTHOG_API_KEY` and `POSTHOG_HOST` to send product analytics to your own PostHog project instead. See [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
+  HubSpot, Slack and Sentry stay off unless you set their keys. `global.airgap` turns off the calls the platform makes on
   its own (telemetry, the license heartbeat, price-list and model downloads);
   one minimal registration attempt remains, and offline it fails harmlessly
   and is retried.

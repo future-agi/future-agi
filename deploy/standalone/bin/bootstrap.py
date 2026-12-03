@@ -328,9 +328,26 @@ OUTBOUND_HOOKS = (
     ("Slack", "SLACK_WEBHOOK_CHANNEL"),
     ("Slack error reports", "ERROR_LOGS_WEBHOOK"),
     ("Mixpanel", "MIX_PANEL_TOKEN"),
-    ("PostHog", "POSTHOG_API_KEY"),
     ("Sentry", "SENTRY_DSN"),
 )
+
+
+def analytics_summary() -> str:
+    """Where product analytics (PostHog) go, by the rules of
+    futureagi/analytics/self_hosted.py."""
+    if telemetry_config().telemetry_is_disabled():
+        return "off (FUTURE_AGI_TELEMETRY_DISABLED)"
+    if env_set("POSTHOG_API_KEY"):
+        host = os.environ.get("POSTHOG_HOST", "").strip() or "https://us.i.posthog.com"
+        return f"your project ({host})"
+    from analytics.self_hosted import SELF_HOSTED_POSTHOG_KEY
+
+    if not SELF_HOSTED_POSTHOG_KEY.strip():
+        return "off (no PostHog project key in this release)"
+    return (
+        "on (PostHog, Future AGI project; "
+        "FUTURE_AGI_TELEMETRY_DISABLED=true turns it off)"
+    )
 
 
 def outbound_hooks_summary() -> str:
@@ -392,6 +409,7 @@ def boot_summary() -> list[str]:
         ("Email", email_summary()),
         ("Password reset", password_reset_summary(email_delivery() is not None)),
         ("Telemetry", telemetry_summary()),
+        ("Analytics", analytics_summary()),
         ("Other hooks", outbound_hooks_summary()),
         (
             "Code evals",

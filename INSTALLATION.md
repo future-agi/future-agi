@@ -823,7 +823,9 @@ sends one registration, without email addresses; block `api.futureagi.com` to
 send nothing. The installer shows what telemetry sends before it asks for the
 first account's email.
 
-Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
+Telemetry is on by default. The install sends deployment telemetry to `api.futureagi.com`, and the browser UI and backend send product analytics and session replays to Future AGI's PostHog project (`us.i.posthog.com`), identified by each user's email address and name. Replays and click events mask all page text and typed input. Set `FUTURE_AGI_TELEMETRY_DISABLED=true` (Helm: `config.telemetry=false`) to turn all of it off, or set `POSTHOG_API_KEY` and `POSTHOG_HOST` to send product analytics to your own PostHog project instead. See [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
+
+Every other outside service (HubSpot, Slack, Mixpanel, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 

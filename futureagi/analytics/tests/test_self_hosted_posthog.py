@@ -284,6 +284,48 @@ class TestHelpers:
         assert len(key) == 32
 
 
+DISCLOSURE_FILES = (
+    ".env.example",
+    "futureagi/.env.example",
+    "INSTALLATION.md",
+    "deploy/helm/futureagi/README.md",
+)
+IDENTIFIED = "identified\nby each user's email address and name"
+MASKED_REPLAYS = "Replays and click events mask all page text and typed input."
+
+
+def _prose(path: str) -> str:
+    """The file's text with comment markers and line breaks folded away."""
+    text = (REPO_ROOT / path).read_text()
+    text = re.sub(r"^\s*# ?", "", text, flags=re.M)
+    return re.sub(r"\s+", " ", text)
+
+
+class TestDisclosure:
+    """The install's own files say what the telemetry page says, in the same
+    words, and say only what the code does."""
+
+    @pytest.mark.parametrize("path", DISCLOSURE_FILES)
+    def test_names_the_identification_and_the_switch(self, path):
+        prose = _prose(path)
+
+        assert " ".join(IDENTIFIED.split()) in prose
+        assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in prose
+        assert "your own PostHog project" in prose
+
+    @pytest.mark.parametrize("path", DISCLOSURE_FILES)
+    def test_replay_wording_matches_the_browser_masking(self, path):
+        browser = FRONTEND_SELF_HOSTED.read_text()
+        masks_everything = (
+            'maskTextSelector: "*"' in browser
+            and "maskAllInputs: true" in browser
+            and "mask_all_text: true" in browser
+        )
+
+        assert masks_everything
+        assert MASKED_REPLAYS in _prose(path)
+
+
 class TestScrubMatchesTheBrowser:
     """The cases of frontend/src/utils/__tests__/analytics-scrub.test.js."""
 
