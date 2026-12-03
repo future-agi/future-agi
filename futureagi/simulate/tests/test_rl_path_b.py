@@ -847,3 +847,16 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
     assert not allowed & closed
     assert "gateway.example.test" in allowed  # the simulator's model stays reachable
     assert "platform.example.com" in allowed
+
+
+def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeypatch):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        harness_usage, "check_harness_action", lambda organization_id, action: {"allowed": False, "reason": "used up"}
+    )
+    response = _start(trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]})
+    assert response.status_code == 402
+    assert (response.json()["error"], response.json()["retryable"]) == ("out_of_credits", False)
+    assert not HostedHarnessJob.no_workspace_objects.filter(payload__metadata__has_key="policy_endpoint").exists()

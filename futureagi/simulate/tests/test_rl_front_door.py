@@ -784,6 +784,8 @@ class TestBootLimits:
     def test_a_plan_without_calls_left_starts_no_sandbox(
         self, trainer, lock, provider, monkeypatch
     ):
+        # Credits run out between opening the session and its first episode.
+        sid = _open(trainer)
         monkeypatch.setattr(
             harness_usage,
             "check_harness_action",
@@ -794,7 +796,6 @@ class TestBootLimits:
                 "dimension": action,
             },
         )
-        sid = _open(trainer)
         response = _call(
             trainer, "post", "/create", sid, {"split": "train", "index": 0}
         )

@@ -51,7 +51,7 @@ from simulate.models import (
 from simulate.models.harness_versioning import HashKind, TaskSplit
 from simulate.services import hosted_sandbox
 from simulate.services.harness_provider import request_organization, scope_jobs
-from simulate.services.harness_usage import require_harness_call_usage
+from simulate.services.harness_usage import emit_rl_usage, require_rl_credits
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox import (
@@ -322,8 +322,10 @@ def require_admissions_open() -> None:
 
 
 def open_session(request, playable: Playable) -> RlSession:
-    """A session holds no sandbox until its first episode."""
+    """A session holds no sandbox until its first episode. An organization out of credits is
+    refused here, before anything is made for it."""
     require_admissions_open()
+    require_rl_credits(playable.lock.environment)
     now = timezone.now()
     return RlSession.no_workspace_objects.create(
         organization=playable.lock.environment.organization,
@@ -469,7 +471,7 @@ def ensure_booting(session: RlSession) -> bool:
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
         _require_sandbox_capacity(session)
-        require_harness_call_usage(session.locked_version.environment)
+        require_rl_credits(session.locked_version.environment)
     claimed = RlSession.no_workspace_objects.filter(
         id=session.id, state=RlSession.State.OPEN
     ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
@@ -1111,13 +1113,38 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             moves.append(move)
         fields = {"moves": moves}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
-            grading = (output.get("metadata") or {}).get("futureagi_grading") or {}
+            metadata = output.get("metadata") or {}
+            grading = metadata.get("futureagi_grading") or {}
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,
                 grading=grading,
             )
+            _charge_episode(session, metadata.get("futureagi_usage") or {}, grading)
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
+
+
+def _charge_episode(session: RlSession, usage: Mapping[str, Any], grading: Mapping[str, Any]) -> None:
+    """Bill a finished episode as a chat simulation is billed, once the record is saved. Only the
+    sandbox's own count of the simulated people's tokens is charged; a session that never
+    finished an episode reports none and costs nothing, as a call that never ran."""
+    if usage.get("action") != "text_call":
+        return
+    try:
+        amount = int(usage.get("amount") or 0)
+    except (TypeError, ValueError):
+        return
+    if amount <= 0:
+        return
+    values = {
+        "organization_id": str(session.organization_id),
+        "workspace_id": str(session.workspace_id) if session.workspace_id else None,
+        "session_id": str(session.id),
+        "task": session.task,
+        "amount": amount,
+        "outcome": "completed" if grading.get("graded") else "failed",
+    }
+    transaction.on_commit(lambda: emit_rl_usage(**values))
 
 
 def session_view(session: RlSession) -> dict[str, Any]:
