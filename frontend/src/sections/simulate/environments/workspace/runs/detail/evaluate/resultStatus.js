@@ -6,9 +6,11 @@
 
   The ask API has three statuses: running, finished and stopped (with a
   stop_cause). Stop records the cause "person"; any other cause (credits ran
-  out, usage denied) is the system's. A finished ask whose job died part way
-  has its unclaimed rows closed with a system cause, so a row carrying one of
-  those causes marks it as cut off too.
+  out, usage denied) is the system's. When the system cuts an ask off it
+  closes the unread rows with one of the causes below and stops the ask on
+  that cause; a row carrying one marks the ask as cut off even if only the
+  rows are read. A row whose worker was lost ("worker_died") is that row's
+  error, not a cut-off.
 */
 export const RESULT_STATUS = {
   ANSWERING: "running",
@@ -28,9 +30,13 @@ export const RESULT_STATUS_LABEL = {
 
 export const PERSON_STOP_CAUSE = "person";
 
-// The causes the backend gives rows it closed because the ask's job ended
-// before reaching them (KS-42 plan: settle_ask, a refused queue).
-export const CUT_OFF_CAUSES = new Set(["job_ended", "queue_refused"]);
+// The causes the backend gives rows it closed unread when it cut the ask
+// off: the job ended, the queue refused it, or the job's time ran out.
+export const CUT_OFF_CAUSES = new Set([
+  "job_ended",
+  "queue_refused",
+  "not_run",
+]);
 
 /** Whether any of an ask's rows was closed by the system cutting it off. */
 export const cutOffOf = (rows = []) =>

@@ -9,7 +9,11 @@ import {
 import { formatElapsed } from "src/sections/projects/LLMTracing/InstantEval/page/askFormat";
 import { fDateTime } from "src/utils/format-time";
 
-import { RESULT_STATUS, RESULT_STATUS_LABEL } from "./resultStatus";
+import {
+  CUT_OFF_CAUSES,
+  RESULT_STATUS,
+  RESULT_STATUS_LABEL,
+} from "./resultStatus";
 
 /*
   Words and numbers for one run's asks, worked out from the ask API's
@@ -66,13 +70,21 @@ export const answerItemOf = (question) => ({
   labels: labelsOfQuestion(question),
 });
 
+/** A row the system closed unread when it cut the ask off. */
+export const cutOffRow = (row) =>
+  row?.state === "infrastructure_error" && CUT_OFF_CAUSES.has(row?.cause);
+
+/** A row nobody will read: stopped by the person, or cut off by the system. */
+export const leftUnreadRow = (row) =>
+  row?.state === "cancelled" || cutOffRow(row);
+
 /**
- * One row's mark: its answer, the error marker (the judge or the job didn't
- * answer), the skipped marker (nothing to read), or null while it waits or
- * after Stop left it unread.
+ * One row's mark: its answer, the error marker (the judge or a lost worker
+ * didn't answer), the skipped marker (nothing to read), or null while it
+ * waits or after a Stop or a cut-off left it unread.
  */
 export function markOfRow(row) {
-  if (!row) return null;
+  if (!row || cutOffRow(row)) return null;
   switch (row.state) {
     case "answered":
       return row.answer ?? null;
@@ -98,12 +110,19 @@ export const labelOfMark = (mark) =>
 /**
  * One question's counts, from the ask's own counts: every requested trial is
  * in exactly one of answered, errors, notRead, cancelled, pending or gone.
+ * The server counts rows it closed unread on a cut-off as infrastructure
+ * errors; given the question's rows, those count as left unread, as after a
+ * Stop.
  */
-export function tallyOf(counts = {}) {
+export function tallyOf(counts = {}, rows = []) {
   const n = (key) => Number(counts[key]) || 0;
   const requested = n("requested");
   const answered = n("answered");
-  const errors = n("grading_error") + n("infrastructure_error");
+  const cutOff = Math.min(
+    n("infrastructure_error"),
+    rows.filter(cutOffRow).length,
+  );
+  const errors = n("grading_error") + n("infrastructure_error") - cutOff;
   const notRead = n("unmeasured") + n("not_applicable");
   const gone = n("calls_gone");
   return {
@@ -111,7 +130,7 @@ export function tallyOf(counts = {}) {
     answered,
     errors,
     notRead,
-    cancelled: n("cancelled"),
+    cancelled: n("cancelled") + cutOff,
     pending: n("pending"),
     gone,
     // Trials read so far (an answer or a grading error).

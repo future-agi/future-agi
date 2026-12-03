@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 
-// The limits the run page holds an ask to (KS-42 plan): up to 5 questions, up
+// The limits the run page holds an ask to: up to 5 questions, up
 // to 8 categories a question, up to 500 calls an ask. The backend refuses past
 // its own limits anyway; these let the page say so before sending.
 export const MAX_ASK_CALLS = 500;

@@ -7,7 +7,9 @@ import {
   resultStatusOf,
   statusDotOf,
 } from "../resultStatus";
-import { statusLineOf, tallyOf } from "../askModel";
+import { ERROR_ANSWER } from "src/sections/projects/LLMTracing/InstantEval/instantEvalAnswers";
+
+import { leftUnreadRow, markOfRow, statusLineOf, tallyOf } from "../askModel";
 
 const label = (ask, read) => RESULT_STATUS_LABEL[resultStatusOf(ask, read)];
 
@@ -43,6 +45,21 @@ describe("resultStatusOf", () => {
     };
     expect(cutOffOf(ask.results)).toBe(true);
     expect(label(ask, { read: 2, errors: 1 })).toBe("Interrupted");
+  });
+
+  // The three causes the server closes unread rows with when it cuts an ask
+  // off; a worker lost on one row is that row's error, not a cut-off.
+  it.each(["job_ended", "queue_refused", "not_run"])(
+    "counts a row closed as %s as cut off",
+    (cause) => {
+      expect(cutOffOf([{ state: "infrastructure_error", cause }])).toBe(true);
+    },
+  );
+
+  it("does not count a lost worker's row as cut off", () => {
+    expect(
+      cutOffOf([{ state: "infrastructure_error", cause: "worker_died" }]),
+    ).toBe(false);
   });
 
   it("reads a finished ask whose every read trial errored as Failed", () => {
@@ -89,5 +106,45 @@ describe("statusLineOf", () => {
     expect(statusLineOf(RESULT_STATUS.COMPLETED, tally, 28000)).toBe(
       "Completed · 18 trials read in 28 s",
     );
+  });
+});
+
+describe("rows the system cut off", () => {
+  // 10 requested: 6 answered, 1 judge error, 1 lost worker, 2 closed unread
+  // when the job ended.
+  const counts = {
+    requested: 10,
+    answered: 6,
+    grading_error: 1,
+    infrastructure_error: 3,
+    rate: { answered: 6, labels: {} },
+  };
+  const rows = [
+    ...Array.from({ length: 6 }, () => ({ state: "answered", answer: "Yes" })),
+    { state: "grading_error", cause: "" },
+    { state: "infrastructure_error", cause: "worker_died" },
+    { state: "infrastructure_error", cause: "job_ended" },
+    { state: "infrastructure_error", cause: "job_ended" },
+  ];
+
+  it("counts them as left unread, not as grading errors", () => {
+    const tally = tallyOf(counts, rows);
+    expect(tally.errors).toBe(2);
+    expect(tally.cancelled).toBe(2);
+    expect(tally.done).toBe(8);
+  });
+
+  it("keeps the server's counts when no rows are given", () => {
+    const tally = tallyOf(counts);
+    expect(tally.errors).toBe(4);
+    expect(tally.cancelled).toBe(0);
+  });
+
+  it("marks them as unread squares, and a lost worker's row as an error", () => {
+    expect(markOfRow(rows[8])).toBeNull();
+    expect(leftUnreadRow(rows[8])).toBe(true);
+    expect(markOfRow(rows[7])).toBe(ERROR_ANSWER);
+    expect(leftUnreadRow(rows[7])).toBe(false);
+    expect(leftUnreadRow({ state: "cancelled" })).toBe(true);
   });
 });

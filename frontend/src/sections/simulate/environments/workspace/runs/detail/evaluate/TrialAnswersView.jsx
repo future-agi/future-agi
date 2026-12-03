@@ -38,6 +38,7 @@ import {
   elapsedMsOf,
   labelOfMark,
   labelsOfQuestion,
+  leftUnreadRow,
   markOfRow,
   outcomeOfCall,
   readsLabelOfKinds,
@@ -162,7 +163,10 @@ export default function TrialAnswersView({
   const groups = useMemo(() => byScenario(trials), [trials]);
   if (!q) return null;
 
-  const tally = tallyOf(q.counts);
+  const tally = tallyOf(
+    q.counts,
+    trials.map((one) => one.row),
+  );
   const answering = ask.status === "running";
   const status = resultStatusOf(ask, {
     read: tally.done,
@@ -375,7 +379,7 @@ export default function TrialAnswersView({
                           one.trial,
                           one.call?.persona,
                           label ||
-                            (one.row.state === "cancelled"
+                            (leftUnreadRow(one.row)
                               ? "left unread"
                               : "waiting for an answer"),
                           `task checks ${OUTCOME_LABEL[one.outcome]}`,
@@ -644,9 +648,7 @@ export default function TrialAnswersView({
                           <Typography
                             sx={{ typography: "s1", color: "text.disabled" }}
                           >
-                            {one.row.state === "cancelled"
-                              ? "Left unread"
-                              : "…"}
+                            {leftUnreadRow(one.row) ? "Left unread" : "…"}
                           </Typography>
                         )}
                       </TableCell>
