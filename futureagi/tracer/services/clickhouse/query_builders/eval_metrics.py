@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from tracer.services.clickhouse.eval_logger_table import (
-    EVAL_COMPLETED_PREDICATE,
+    eval_completed_predicate,
     eval_logger_source,
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder, _parse_dt
@@ -305,12 +305,13 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
         raw_table, live_predicate = self._EVAL_LOGGER_SOURCE(
             "raw_eval_logger", include_cdc_tombstone_guard=True
         )
+        completed = eval_completed_predicate(raw_table)
         query = f"""
         SELECT
             {bucket_fn}(created_at) AS time_bucket,
             ifNotFinite(
                 avgIf(if(output_bool = 1, 100.0, 0.0),
-                      output_bool IS NOT NULL AND {EVAL_COMPLETED_PREDICATE}),
+                      output_bool IS NOT NULL AND {completed}),
                 NULL
             )
                 AS value,
