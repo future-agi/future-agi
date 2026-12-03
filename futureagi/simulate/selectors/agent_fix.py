@@ -1849,36 +1849,48 @@ def split_held_back(
     seed: str,
     failing: Mapping[str, list[str]],
     parents: Mapping[str, str] | None = None,
+    *,
+    held: Collection[str] = (),
 ) -> list[str]:
     """The failing cases the worker never sees, so the verdict can prove the fix holds beyond
     the cases it was made on: one in three, picked by a stable hash of ``seed`` and the key,
     and never the last cases left to search on for a failing sub-goal. None below twelve.
 
     A variation (a key of ``parents``) goes with the case it varies: a case and its
-    variations are held back together or not at all."""
+    variations are held back together or not at all.
+
+    ``held`` names cases already held back for another reason (with a case go its
+    variations). They still count towards the floor of twelve and the one in three, so
+    the sample takes only what is left of that share; it never picks them, and they are
+    not left to search on, so a sampled case always leaves another, unheld one for each
+    sub-goal it fails."""
     parents = parents or {}
     cases = [key for key, names in failing.items() if names]
     if len(cases) < HELD_BACK_MIN_CASES:
         return []
+    already = {key for key in cases if key in held or parents.get(key, key) in held}
+    quota = len(cases) // HELD_BACK_SHARE - len(already)
     families: dict[str, list[str]] = {}
     for key in cases:
-        families.setdefault(parents.get(key, key), []).append(key)
-    quota = len(cases) // HELD_BACK_SHARE
-    searched = Counter(name for key in cases for name in failing[key])
-    held: list[str] = []
+        if key not in already:
+            families.setdefault(parents.get(key, key), []).append(key)
+    searched = Counter(
+        name for key in cases if key not in already for name in failing[key]
+    )
+    picked: list[str] = []
     for parent in sorted(
         families, key=lambda key: sha256(f"{seed}:{key}".encode()).hexdigest()
     ):
-        if len(held) == quota:
+        if len(picked) >= quota:
             break
         family = families[parent]
         names = Counter(name for key in family for name in failing[key])
-        if len(held) + len(family) <= quota and all(
+        if len(picked) + len(family) <= quota and all(
             searched[name] > count for name, count in names.items()
         ):
-            held.extend(family)
+            picked.extend(family)
             searched.subtract(names)
-    return held
+    return picked
 
 
 def unlocked_held_back(
@@ -1889,23 +1901,28 @@ def unlocked_held_back(
 ) -> list[str]:
     """Off a locked version: every failing case in ``tested`` (those an earlier lock
     tested, which a later lock tests again), with its variations (keys of ``parents``),
-    however few, then split_held_back's sample of every failing case, sized against all
-    of them so its floor of twelve counts the tested ones too. A case in both is held
-    back once. When the two together would hold back every failing case, only the
-    tested ones are, so something is left to learn from."""
+    however few, then split_held_back's sample of the other failing cases. The sample is
+    sized against every failing case, so its floor of twelve and its one in three count
+    the tested ones too, and it takes only what the tested ones leave of that share. It
+    never takes the last untested case of a failing sub-goal: a tested case is never
+    searched on. With nothing tested, it is split_held_back's sample of every failing
+    case, as before. When the two together would hold back every failing case, only
+    the tested ones are, so something is left to learn from."""
     parents = parents or {}
     held = [
         key
         for key, names in failing.items()
         if names and parents.get(key, key) in tested
     ]
-    sample = (
-        split_held_back(seed, failing, parents)
-        if parents
-        else split_held_back(seed, failing)
-    )
+    if not held:
+        return (
+            split_held_back(seed, failing, parents)
+            if parents
+            else split_held_back(seed, failing)
+        )
+    sample = split_held_back(seed, failing, parents, held=held)
     combined = list(dict.fromkeys([*held, *sample]))
-    if held and all(key in combined for key, names in failing.items() if names):
+    if all(key in combined for key, names in failing.items() if names):
         # The tested cases and the sample together would leave nothing to learn from:
         # the tested cases stay held back and prove the fix; the sample is dropped.
         return held
@@ -1919,8 +1936,8 @@ def held_back_keys(
 ) -> list[str]:
     """The failing cases the worker never sees. On a run of a locked version they are the
     failing cases of its test split, however few. On any other run, the failing cases
-    an earlier lock tested, and split_held_back's sample of every failing case
-    (unlocked_held_back)."""
+    an earlier lock tested, and split_held_back's sample of the rest, sized against
+    every failing case (unlocked_held_back)."""
     if locked_version is None:
         from simulate.services.harness_versioning.locked_versions import (
             earlier_test_keys,

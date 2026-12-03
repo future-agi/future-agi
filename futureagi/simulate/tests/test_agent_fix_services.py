@@ -74,6 +74,7 @@ from simulate.selectors.agent_fix import (
     limited_validation,
     ran_at,
     split_held_back,
+    unlocked_held_back,
     verdict_tiers,
     with_spend,
 )
@@ -547,6 +548,30 @@ class TestHeldBackSplit:
             held = split_held_back(seed, failing, self.PARENTS)
             assert held
             assert "s0" not in {self.PARENTS.get(key, key) for key in held}
+
+    def test_a_tested_case_is_not_left_to_search_on_nor_outside_the_share(self):
+        # Off a lock, "tested" (an earlier lock tested it) is always held back. Only it
+        # and "untested" fail apologised, so "untested" is the last case left to search
+        # on for it; and the tested case takes one of the four a third of 13 holds back.
+        failing = {f"s{i}": ["refunded"] for i in range(11)}
+        failing |= {"tested": ["apologised"], "untested": ["apologised"]}
+
+        for seed in (str(n) for n in range(50)):
+            held = unlocked_held_back(seed, failing, {"tested"})
+            assert "tested" in held
+            assert "untested" not in held
+            assert len(held) == len(failing) // 3
+
+    def test_with_nothing_tested_it_is_the_split_as_before(self):
+        failing = {f"s{i}": ["refunded"] for i in range(15)}
+        varied = {key: ["refunded"] for key in [f"s{i}" for i in range(4)]}
+        varied |= {key: ["refunded"] for key in self.PARENTS}
+
+        for seed in ("a", "b", "c", "d", "e", "f"):
+            plain = unlocked_held_back(seed, failing, ())
+            with_variations = unlocked_held_back(seed, varied, (), self.PARENTS)
+            assert plain == split_held_back(seed, failing)
+            assert with_variations == split_held_back(seed, varied, self.PARENTS)
 
 
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():

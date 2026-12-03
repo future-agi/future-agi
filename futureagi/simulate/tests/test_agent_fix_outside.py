@@ -3969,6 +3969,32 @@ class TestLaunchOptionsHoldBack:
     @pytest.mark.parametrize(
         "client", ["auth_client", "key_client"], ids=["mcp", "key"]
     )
+    def test_a_caller_that_is_not_a_session_still_reads_a_lock_s_failing_test_case(
+        self, request, source_run, client
+    ):
+        # The run's pair is locked with KEYS[0] in test. Only the sample is left out,
+        # none below twelve, so the test case stays listed: a caller that names it
+        # gets it held back, as a launch on a lock holds back each test case named.
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in KEYS
+        ]
+
+        options = self._options(request.getfixturevalue(client), source_run, ran)
+
+        assert {one["key"] for one in options["scenarios"]} == set(KEYS)
+        assert set(options["suggested"]["target_scenario_keys"]) == set(KEYS)
+        assert options["held_back_scenario_keys"] == []
+
+    @pytest.mark.parametrize(
+        "client", ["auth_client", "key_client"], ids=["mcp", "key"]
+    )
     def test_a_run_still_going_names_no_failing_case_to_a_caller_that_is_not_a_session(
         self, request, source_run, browser_client, client
     ):

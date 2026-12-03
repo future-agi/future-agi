@@ -654,8 +654,10 @@ def _settle(
     failing = {**parents, **{key: results[key] for key in kept}}
     if request.locked_version_id is None:
         # What the launch held back (an earlier lock's test cases, however few) stays
-        # held back with its variations; a sample of every failing case joins it. A
-        # lock since the launch changes nothing.
+        # held back with its variations. A sample of the other failing cases joins it,
+        # taking only what those leave of one in three of every failing case, and never
+        # the last case left to search on for a failing sub-goal. A lock since the
+        # launch changes nothing.
         held_back = unlocked_held_back(
             str(fix_run.source_run_id),
             failing,
