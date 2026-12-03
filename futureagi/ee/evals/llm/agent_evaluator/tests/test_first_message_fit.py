@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from ai_tools.base import ToolContext, ToolResult
 from ee.evals.llm.agent_evaluator.context.client import PER_MESSAGE_CHARS_CAP
@@ -184,6 +185,20 @@ def test_an_input_over_the_cap_is_refused_before_any_model_call(grade):
     assert "too large" in str(run.error).lower()
     assert not run.evaluator.token_usage.get("total_tokens")
     assert not run.evaluator.cost.get("total_cost")
+
+
+def test_a_refusal_leaves_one_log_line_with_its_code(grade):
+    # The evaluation boundary re-raises a configuration error before its
+    # GradingError handler logs, so the refusal logs its own code where it
+    # is raised.
+    with capture_logs() as logs:
+        run = grade(answer=answer_of(PER_MESSAGE_CHARS_CAP + 5_000))
+
+    assert run.error.code == "input_too_large_not_sent"
+    coded = [e for e in logs if e.get("error_code") == "input_too_large_not_sent"]
+    assert [(e["event"], e["log_level"]) for e in coded] == [
+        ("agent_eval_input_too_large_not_sent", "warning")
+    ]
 
 
 def test_an_input_over_the_cap_is_refused_even_after_every_example_goes(grade):

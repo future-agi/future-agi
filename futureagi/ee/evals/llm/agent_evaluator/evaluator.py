@@ -28,6 +28,9 @@ from typing import Any, Optional
 import httpx
 import structlog
 
+from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
+from ee.evals.llm.agent_evaluator.context.first_message import fit_first_message
+from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
@@ -248,8 +251,6 @@ SUMMARY_PROMPTS = {
 
 
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
-from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
-from ee.evals.llm.agent_evaluator.context.first_message import fit_first_message
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (
     CONTEXT_REF_BY_ROOT,
@@ -260,7 +261,6 @@ from ee.evals.llm.agent_evaluator.prompts import (
     LARGE_DATA_EXPLORATION_TEMPLATE,
     TRAVERSAL_BY_ROOT,
 )
-from ee.falcon_ai.user_content import join_user_content
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
 
@@ -2340,8 +2340,11 @@ class AgentEvaluator:
             media_blocks=file_images,
         )
         if fitted.refused:
+            # Logged here with its code: the evaluation boundary re-raises a
+            # configuration error before its GradingError handler would log.
             logger.warning(
                 "agent_eval_input_too_large_not_sent",
+                error_code="input_too_large_not_sent",
                 eval_id=self._current_eval_id,
                 prompt_chars=len(fitted.prompt),
                 **(fitted.examples_dropped or {}),
