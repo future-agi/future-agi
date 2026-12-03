@@ -70042,6 +70042,103 @@
                 }
             ]
         },
+        "/simulate/agent-definitions/{agent_id}/tracing-pr/": {
+            "post": {
+                "operationId": "simulate_agent-definitions_tracing-pr_create",
+                "description": "POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires\ntraceAI auto-tracing for a connected GitHub code agent.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentTracingPullRequestForbidden"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentTracingPullRequestResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentTracingPullRequestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/agent-definitions/{agent_id}/versions/": {
             "get": {
                 "operationId": "simulate_agent-definitions_versions_list",
@@ -93402,6 +93499,7 @@
                         "enum": [
                             "escalating",
                             "for_review",
+                            "reopened",
                             "acknowledged",
                             "resolved"
                         ]
@@ -104998,6 +105096,19 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ],
+                        "default": "exclude"
                     }
                 ],
                 "responses": {
@@ -105155,6 +105266,18 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ]
                     },
                     {
                         "name": "cursor",
@@ -183340,6 +183463,148 @@
                 }
             }
         },
+        "AgentTracingPullRequestForbidden": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "enum": [
+                        "viewer_read_only",
+                        "tracing_pr_github_no_write_access"
+                    ]
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string"
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AgentTracingPullRequestResponse": {
+            "required": [
+                "pr_url",
+                "pr_number",
+                "branch",
+                "created",
+                "language",
+                "files_changed"
+            ],
+            "type": "object",
+            "properties": {
+                "pr_url": {
+                    "title": "Pr url",
+                    "description": "GitHub URL of the opened or existing draft pull request.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1
+                },
+                "pr_number": {
+                    "title": "Pr number",
+                    "description": "Pull request number on the agent's GitHub repository.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "branch": {
+                    "title": "Branch",
+                    "description": "Deterministic branch name holding the traceAI setup commit.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created": {
+                    "title": "Created",
+                    "description": "True when a new pull request was opened; false when an existing open PR on the branch was returned.",
+                    "type": "boolean"
+                },
+                "language": {
+                    "title": "Language",
+                    "description": "Detected repository language used to tailor traceAI setup files.",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "node",
+                        "go",
+                        "java",
+                        "dotnet",
+                        "ruby",
+                        "unknown"
+                    ]
+                },
+                "files_changed": {
+                    "description": "Repository-relative file paths included in the draft pull request.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "AgentVersionCheckFailure": {
             "description": "Why a failed check failed, when the version carries a reason.",
             "required": [
@@ -240229,6 +240494,12 @@
                     "title": "Status revision",
                     "type": "integer"
                 },
+                "status_changed_at": {
+                    "title": "Status changed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "escalation": {
                     "$ref": "#/definitions/FeedEscalation"
                 },
@@ -240436,6 +240707,7 @@
                 "total_errors",
                 "escalating",
                 "for_review",
+                "reopened",
                 "acknowledged",
                 "resolved",
                 "affected_users"
@@ -240452,6 +240724,10 @@
                 },
                 "for_review": {
                     "title": "For review",
+                    "type": "integer"
+                },
+                "reopened": {
+                    "title": "Reopened",
                     "type": "integer"
                 },
                 "acknowledged": {
@@ -240687,6 +240963,7 @@
                     "enum": [
                         "escalating",
                         "for_review",
+                        "reopened",
                         "acknowledged",
                         "resolved"
                     ]
@@ -254523,6 +254800,16 @@
                     "description": "Voice graphs only: exclude calls placed by a simulator phone, exactly as list_voice_calls' remove_simulation_calls does.",
                     "type": "boolean",
                     "default": false
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ]
                 }
             }
         },
@@ -254959,6 +255246,17 @@
                 "interval": {
                     "title": "Interval",
                     "type": "string"
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ],
+                    "default": "exclude"
                 }
             }
         },
@@ -255135,6 +255433,16 @@
                     "title": "Remove simulation calls",
                     "type": "boolean",
                     "default": false
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ]
                 },
                 "cursor": {
                     "title": "Cursor",

@@ -3778,6 +3778,16 @@
           },
           "interval": {
             "type": "string"
+          },
+          "simulation_filter": {
+            "type": "string",
+            "enum": [
+              "exclude",
+              "include",
+              "only"
+            ],
+            "default": "exclude",
+            "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both."
           }
         },
         "additionalProperties": false
@@ -3806,7 +3816,8 @@
             "cursor_mode",
             "attribute_keys",
             "allow_sampled",
-            "interval"
+            "interval",
+            "simulation_filter"
           ],
           "body": []
         }
@@ -6289,6 +6300,7 @@
             "enum": [
               "escalating",
               "for_review",
+              "reopened",
               "acknowledged",
               "resolved"
             ]
