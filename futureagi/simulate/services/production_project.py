@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition
+from simulate.services.agent_overview import observability_on
 from simulate.services.agent_setup import agent_summary
 from tracer.models.project import Project
 
@@ -23,7 +24,7 @@ logger = structlog.get_logger(__name__)
 
 
 class ProductionProjectError(Exception):
-    """A link refused: the agent isn't a code agent, or the project isn't one it may use."""
+    """A link refused: the agent uses managed observability, or the project isn't one it may use."""
 
 
 def link_production_project(
@@ -32,11 +33,11 @@ def link_production_project(
     project_id: uuid.UUID | None,
     workspace: Workspace | None,
 ) -> Project | None:
-    """Point a code agent at an Observe project of its workspace, or clear the link."""
-    if agent_summary(agent_definition.id).kind != "source":
+    """Point a code or endpoint agent at an Observe project of its workspace, or clear the link."""
+    kind = agent_summary(agent_definition.id).kind
+    if kind == "hosted" or (kind != "source" and observability_on(agent_definition)):
         raise ProductionProjectError(
-            "Only a code agent links its production Observe project. A hosted "
-            "agent's project is created when observability is turned on."
+            "A hosted agent's project is created when observability is turned on."
         )
     project = None
     if project_id is not None:

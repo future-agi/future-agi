@@ -3709,9 +3709,11 @@ class HostedHarnessProvider:
         labels = scenario_labels(job)
 
         tagged = tags_by_key(job, [one.scenario_key for one in page])
+        from simulate.selectors.evidence_import import scenario_provenance
         from simulate.services.harness_source_citations import visible_citations
 
         citations = visible_citations(request, job, page)
+        origins = scenario_provenance(job, [one.scenario_key for one in page])
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
@@ -3725,6 +3727,7 @@ class HostedHarnessProvider:
                 **row,
                 "tags": tagged.get(one.scenario_key, []),
                 "source_citations": citations.get(one.scenario_key, []),
+                "evidence_origin": origins.get(one.scenario_key),
             }
             return _with_lifecycle(
                 row if drafted is None else {**row, "draft_change": one.draft_change},

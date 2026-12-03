@@ -283,13 +283,31 @@ class TestTraces:
         [call] = found[trace].tool_calls
         assert (call.name, call.failed) == ("issue_refund", True)
 
-    def test_a_call_is_never_read_as_a_trace(self, project):
+    def test_conversation_root_is_reread_heavy_when_read_as_trace(self, project):
         call = _id()
-        roots = [_root(call, kind="conversation", input="hi", output="hello")]
+        transcript = json.dumps(
+            [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"},
+            ]
+        )
+        roots = [
+            _root(
+                call,
+                kind="conversation",
+                attrs={"provider_transcript": transcript},
+            )
+        ]
 
-        found, _ = _read(project, "trace", [call], roots)
+        found, reader = _read(project, "trace", [call], roots)
 
-        assert found == {}
+        assert call in found
+        assert [(t.role, t.text) for t in found[call].turns] == [
+            ("user", "hi"),
+            ("agent", "hello"),
+        ]
+        assert reader.roots_by_trace_ids.call_count == 2
+        assert reader.roots_by_trace_ids.call_args.kwargs["include_heavy"] is True
 
     def test_a_deleted_trace_stays_out(self, observe_project, project):
         deleted = Trace.objects.create(project=observe_project, name="gone")

@@ -131,10 +131,13 @@ class HarnessEnvironmentRenameSerializer(serializers.Serializer):
 class AgentVersionRefSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     version_number = serializers.IntegerField()
+    ref = serializers.CharField(required=False, allow_null=True)
+    commit_sha = serializers.CharField(required=False, allow_null=True)
 
 
-class EnvironmentVersionRefSerializer(AgentVersionRefSerializer):
-    pass
+class EnvironmentVersionRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField()
 
 
 class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
@@ -1210,6 +1213,8 @@ class HarnessEnvironmentSettingsSerializer(serializers.Serializer):
         help_text="Decimal string preserving the full internal integer seed without JavaScript precision loss.",
     )
     enable_tool_evaluation = serializers.BooleanField()
+    allow_production_scenarios = serializers.BooleanField(required=False, default=True)
+    workspace_id = serializers.UUIDField(allow_null=True, required=False)
 
 
 class HarnessCompositionReleaseSerializer(serializers.Serializer):
@@ -1485,11 +1490,26 @@ class HarnessScenarioSourceCitationSerializer(serializers.Serializer):
     row = serializers.IntegerField(required=False)
 
 
+class HarnessScenarioEvidenceOriginSerializer(serializers.Serializer):
+    source_kind = serializers.CharField()
+    import_id = serializers.UUIDField()
+    issue_cluster_id = serializers.CharField(allow_null=True, required=False)
+    issue_project_id = serializers.UUIDField(allow_null=True, required=False)
+    issue_title = serializers.CharField(allow_null=True, required=False)
+    run_id = serializers.UUIDField(allow_null=True, required=False)
+    run_number = serializers.IntegerField(allow_null=True, required=False)
+    parent_scenario_key = serializers.CharField(allow_null=True, required=False)
+    source_ids = serializers.ListField(child=serializers.CharField())
+
+
 class HarnessScenarioRowSerializer(serializers.Serializer):
     """One authored scenario on the Scenarios list."""
 
     source_citations = HarnessScenarioSourceCitationSerializer(
         many=True, required=False
+    )
+    evidence_origin = HarnessScenarioEvidenceOriginSerializer(
+        allow_null=True, required=False
     )
 
     id = serializers.UUIDField()
@@ -3315,6 +3335,9 @@ class HarnessSuiteMemberSerializer(serializers.Serializer):
     # any other scenario.
     issue_cluster_id = serializers.CharField(allow_null=True)
     issue_project_id = serializers.UUIDField(allow_null=True)
+    evidence_origin = HarnessScenarioEvidenceOriginSerializer(
+        allow_null=True, required=False
+    )
 
 
 class HarnessVerifyCreateSerializer(serializers.Serializer):

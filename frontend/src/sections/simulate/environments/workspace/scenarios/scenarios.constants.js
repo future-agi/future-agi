@@ -52,7 +52,8 @@ export const SCENARIOS_COPY = {
   editNamed: (name) => `Edit ${name || "scenario"}`,
   removeNamed: (name) => `Remove ${name || "scenario"} from this environment`,
   // A composition's suite is a sealed release: each change is proved and saved as a new version.
-  compositionEditHint: "Change these scenarios in the chat; each change is saved as a new version of the suite.",
+  compositionEditHint:
+    "Change these scenarios in the chat; each change is saved as a new version of the suite.",
   removeArchived: "Archived scenarios don't run. Restore it to remove it.",
   deleteArchived: "Archived scenarios don't run. Restore them to delete them.",
   filterLabel: "Filter",
@@ -272,10 +273,31 @@ export const scenarioBatch = (suiteVersions) => {
   };
 };
 
-export const rowSourceLabel = (row, batch) =>
-  batch?.only && !isUnsavedAddition(row)
+const evidenceOriginLabel = (origin) => {
+  const kind = origin?.source_kind;
+  if (!kind) return null;
+  if (kind === "error_feed")
+    return origin.issue_cluster_id
+      ? `From ${origin.issue_cluster_id}`
+      : "Error Feed";
+  if (kind === "failing_case")
+    return origin.run_number
+      ? `From Run #${origin.run_number}`
+      : "Failing case";
+  if (kind === "dataset") return "Dataset";
+  if (kind === "transcript") return "Transcript";
+  if (kind === "session" || kind === "trace" || kind === "call")
+    return "Observe";
+  return null;
+};
+
+export const rowSourceLabel = (row, batch) => {
+  const fromEvidence = evidenceOriginLabel(row?.evidenceOrigin);
+  if (fromEvidence) return fromEvidence;
+  return batch?.only && !isUnsavedAddition(row)
     ? SCENARIO_SOURCE_CHIP[batch.version?.origin] || null
     : null;
+};
 
 // The three axes a reader scans scenarios by. The trace table on the run view
 // uses the same three, so a scenarios-tab "Persona" bucket matches the trace
@@ -312,15 +334,24 @@ export const deriveUseCase = (row) => {
   }
   if (id.includes("-rule-")) {
     const short = title.split(/[.:]/)[0].slice(0, 42).trim();
-    return { id: `rule:${short.toLowerCase()}`, label: short || "Rule enforcement" };
+    return {
+      id: `rule:${short.toLowerCase()}`,
+      label: short || "Rule enforcement",
+    };
   }
   if (id.includes("-trap-")) {
     const table = title.split(":")[0].trim();
-    if (table) return { id: `trap:${table.toLowerCase()}`, label: `${humanize(table)} data` };
+    if (table)
+      return {
+        id: `trap:${table.toLowerCase()}`,
+        label: `${humanize(table)} data`,
+      };
     return { id: "trap:other", label: "Data traps" };
   }
-  if (id.includes("-adversarial-")) return { id: `adv:${title.toLowerCase()}`, label: title || "Adversarial" };
-  if (id.includes("-edge-")) return { id: `edge:${title.toLowerCase()}`, label: title || "Edge case" };
+  if (id.includes("-adversarial-"))
+    return { id: `adv:${title.toLowerCase()}`, label: title || "Adversarial" };
+  if (id.includes("-edge-"))
+    return { id: `edge:${title.toLowerCase()}`, label: title || "Edge case" };
   return { id: "other", label: "Other" };
 };
 
@@ -338,7 +369,10 @@ export const groupKeyOf = (row, mode, env) => {
     const subs = subTasksFor(row, env);
     const first = subs?.[0]?.label;
     if (!first) return { id: "subgoal:none", label: "No sub-goals" };
-    const slug = first.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const slug = first
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
     return { id: `subgoal:${slug}`, label: first };
   }
   return deriveUseCase(row);
@@ -348,7 +382,8 @@ export const groupScenarios = (rows, mode = "goal", env) => {
   const buckets = new Map();
   (rows || []).forEach((r) => {
     const key = groupKeyOf(r, mode, env);
-    if (!buckets.has(key.id)) buckets.set(key.id, { id: key.id, label: key.label, rows: [] });
+    if (!buckets.has(key.id))
+      buckets.set(key.id, { id: key.id, label: key.label, rows: [] });
     buckets.get(key.id).rows.push(r);
   });
   // Bigger groups first — the tail of one-off adversarial/edge titles shouldn't

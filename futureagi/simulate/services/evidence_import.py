@@ -25,6 +25,7 @@ from simulate.models import (
     HarnessScenarioLabel,
     HarnessSuiteMember,
     HostedHarnessJob,
+    TestExecution,
 )
 from simulate.pydantic_schemas.evidence_import import FACT_ROLES, DatasetColumns
 from simulate.selectors.dataset_evidence import (
@@ -90,6 +91,65 @@ class ImportSettings:
         }
 
 
+# Default reproduce trials per source kind (0 = no automatic private reproduce run).
+ERROR_FEED_REPRODUCE_TRIALS = 3
+FAILING_CASE_REPRODUCE_TRIALS = 1
+FAILING_CASE_VARIATIONS = 3
+
+
+def require_production_scenarios_allowed(
+    environment: HostedHarnessJob,
+    *,
+    source_kind: str,
+    project: Project | None = None,
+    declared_production: bool = False,
+) -> None:
+    """Enforce the workspace's ``allow_production_scenarios`` setting (E9–E11).
+
+    Refuses production Observe, Error Feed, or declared-production dataset/transcript
+    imports with 403 ``production_scenarios_disabled`` when turned off by an admin.
+    Failing cases, Simulator projects, and non-production datasets/transcripts remain
+    allowed.
+    """
+    workspace = environment.workspace
+    if workspace is None or workspace.allow_production_scenarios:
+        return
+    is_prod_source = (
+        source_kind
+        in (
+            EvidenceImport.SourceKind.SESSION,
+            EvidenceImport.SourceKind.CALL,
+            EvidenceImport.SourceKind.TRACE,
+            EvidenceImport.SourceKind.ERROR_FEED,
+        )
+        and (project is None or project.simulation_agent_id is None)
+    ) or (
+        source_kind
+        in (
+            EvidenceImport.SourceKind.TRANSCRIPT,
+            EvidenceImport.SourceKind.DATASET,
+        )
+        and declared_production
+    )
+    if is_prod_source:
+        raise HostedHarnessError(
+            "production_scenarios_disabled",
+            "Scenarios from production are turned off in this workspace. Ask a "
+            "workspace admin to enable it in Environment settings, or add scenarios "
+            "from failing cases, a dataset, or a synthetic transcript.",
+            status_code=403,
+        )
+
+
+@dataclass(frozen=True)
+class ErrorFeedPick:
+    """One situation or trace selected from an Error Feed issue."""
+
+    cluster_id: str
+    source_id: str
+    unit: SourceKind = "trace"
+
+
 def too_many(source_kind: str) -> HostedHarnessError:
     """The refusal of a pick larger than an import takes, in the words the
     import dialog uses for what was picked."""
@@ -122,6 +182,9 @@ def create_evidence_import(
     run from it. Returns the import and the evidence it was made from, so the
     caller can show it without reading Observe again."""
     first = source_ids[:DRAFT_BATCH]
+    require_production_scenarios_allowed(
+        environment, source_kind=source_kind, project=project
+    )
     if evidence is None:
         evidence = import_evidence(project, source_kind, first)
     with transaction.atomic():
@@ -148,6 +211,195 @@ def create_evidence_import(
             ],
         )
         _add_variants(evidence_import)
+    return evidence_import, evidence
+
+
+def create_error_feed_import(
+    *,
+    environment: HostedHarnessJob,
+    project: Project,
+    picks: list[ErrorFeedPick],
+    user,
+    reproduce: bool = True,
+    settings: ImportSettings | None = None,
+) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
+    """Freeze situations/traces picked from Error Feed issues on ``project``.
+    Stores per-case ``source_issue`` and ``source_unit`` so one import can span
+    multiple issues and mixed session/call/trace units without colliding with
+    ``AgentFixIssueJob`` (which owns ``EvidenceImport.source_issue``)."""
+    from simulate.selectors.agent_fix_issue import requested_issue
+
+    require_production_scenarios_allowed(
+        environment,
+        source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+        project=project,
+    )
+    if not picks:
+        raise HostedHarnessError(
+            "evidence_selection_empty",
+            "Pick at least one Error Feed issue or situation.",
+            status_code=400,
+        )
+    if len(picks) > MAX_IMPORT_SOURCES:
+        raise too_many("trace")
+
+    # Resolve live TraceErrorGroup per distinct cluster_id in one pass.
+    issues_by_cid = {}
+    for cid in dict.fromkeys(p.cluster_id for p in picks):
+        issue = requested_issue(cid, project)
+        if issue is None:
+            raise HostedHarnessError(
+                "issue_not_found",
+                f"Error Feed issue {cid} was not found in this project.",
+                status_code=404,
+            )
+        issues_by_cid[cid] = issue
+
+    # Deduplicate by source_id while keeping pick order.
+    unique_picks: list[ErrorFeedPick] = []
+    seen_ids: set[str] = set()
+    for pick in picks:
+        if pick.source_id not in seen_ids:
+            seen_ids.add(pick.source_id)
+            unique_picks.append(pick)
+
+    first = unique_picks[:DRAFT_BATCH]
+    by_unit: dict[SourceKind, list[str]] = defaultdict(list)
+    for pick in first:
+        by_unit[pick.unit].append(pick.source_id)
+    evidence: dict[str, SourceEvidence] = {}
+    shared_by = max(1, min(len(unique_picks), DRAFT_BATCH))
+    for unit, unit_ids in by_unit.items():
+        evidence.update(import_evidence(project, unit, unit_ids, shared_by=shared_by))
+
+    fields = (settings or ImportSettings()).fields()
+    fields["goal"] = EvidenceImport.Goal.REPRODUCE
+    with transaction.atomic():
+        environment = lock_import_environment(environment.id)
+        evidence_import = EvidenceImport.objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            project=project,
+            source_issue=None,
+            agent_version_id=environment.agent_version_id,
+            source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+            reproduce_trials=ERROR_FEED_REPRODUCE_TRIALS if reproduce else 0,
+            created_by=user,
+            **fields,
+        )
+        cases: list[EvidenceImportCase] = []
+        for position, pick in enumerate(unique_picks):
+            issue = issues_by_cid[pick.cluster_id]
+            if position < DRAFT_BATCH:
+                case = _case(
+                    evidence_import,
+                    position,
+                    pick.source_id,
+                    evidence.get(pick.source_id),
+                )
+            else:
+                case = _unread(evidence_import, position, pick.source_id)
+            case.source_unit = pick.unit
+            case.source_issue = issue
+            case.source_ref = issue.cluster_id[:SOURCE_REF_CHARS]
+            cases.append(case)
+        _store_cases(evidence_import, cases)
+    return evidence_import, evidence
+
+
+def create_failing_case_import(
+    *,
+    environment: HostedHarnessJob,
+    run: TestExecution,
+    scenario_keys: list[str],
+    user,
+    variations_per_case: int = FAILING_CASE_VARIATIONS,
+    reproduce: bool = True,
+    settings: ImportSettings | None = None,
+) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
+    """Freeze failing/flaky cases from one completed run of ``environment`` to
+    draft ``variations_per_case`` variations per picked case, followed by an
+    optional 1-trial private reproduce check per variation."""
+    from simulate.selectors.failing_case_evidence import (
+        failing_case_evidence,
+        failing_case_source_id,
+    )
+    from simulate.selectors.runs import user_environment_runs
+
+    if (
+        not user_environment_runs(environment)
+        .filter(
+            test_execution=run,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
+        .exists()
+    ):
+        raise HostedHarnessError(
+            "run_not_in_environment",
+            "That run does not belong to this environment.",
+            status_code=404,
+        )
+    keys = list(dict.fromkeys(k.strip() for k in scenario_keys if k and k.strip()))
+    if not keys:
+        raise HostedHarnessError(
+            "evidence_selection_empty",
+            "Pick at least one failing or flaky case.",
+            status_code=400,
+        )
+    count = max(1, min(5, int(variations_per_case)))
+    if len(keys) * count > MAX_IMPORT_SOURCES:
+        raise too_many("failing case")
+
+    # Read failing-case transcripts and failure summaries BEFORE acquiring
+    # the environment write lock inside the transaction.
+    probe_cases = [
+        EvidenceImportCase(
+            source_id=failing_case_source_id(run.id, key),
+            source_run=run,
+            source_scenario_key=key,
+        )
+        for key in keys
+    ]
+    evidence = failing_case_evidence(probe_cases)
+
+    fields = (settings or ImportSettings()).fields()
+    fields["goal"] = EvidenceImport.Goal.VARIANTS
+    with transaction.atomic():
+        environment = lock_import_environment(environment.id)
+        evidence_import = EvidenceImport.objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            agent_version_id=environment.agent_version_id,
+            source_kind=EvidenceImport.SourceKind.FAILING_CASE,
+            declared_production=False,
+            reproduce_trials=FAILING_CASE_REPRODUCE_TRIALS if reproduce else 0,
+            created_by=user,
+            **fields,
+        )
+        cases: list[EvidenceImportCase] = []
+        for position, key in enumerate(keys):
+            sid = failing_case_source_id(run.id, key)
+            for variant_num in range(1, count + 1):
+                case = EvidenceImportCase(
+                    evidence_import=evidence_import,
+                    position=position,
+                    source_id=sid,
+                    source_ref=key[:SOURCE_REF_CHARS],
+                    source_run=run,
+                    source_scenario_key=key,
+                    variant=variant_num,
+                )
+                read_into(
+                    evidence_import,
+                    case,
+                    evidence.get(case.source_id),
+                    missing="Failing case transcript could not be read from the run.",
+                )
+                cases.append(case)
+        EvidenceImportCase.objects.bulk_create(cases)
     return evidence_import, evidence
 
 
@@ -297,6 +549,11 @@ def create_dataset_import(
     that is not the dataset's, or holds media, refuses the import. Each row is a request, not a
     recording, so a dataset import drafts no variants."""
     _check_columns(dataset, columns)
+    require_production_scenarios_allowed(
+        environment,
+        source_kind=EvidenceImport.SourceKind.DATASET,
+        declared_production=production,
+    )
     if all_rows:
         row_ids = dataset_row_ids(dataset, exclude=row_ids, cap=MAX_IMPORT_SOURCES)
     if len(row_ids) > MAX_IMPORT_SOURCES:
@@ -393,6 +650,11 @@ def create_transcript_import(
     import, naming it and its line. Each case is known by the transcript's own
     id when its JSON has one, else by its name, redacted."""
     parsed = [_parsed(number, one) for number, one in enumerate(transcripts, 1)]
+    require_production_scenarios_allowed(
+        environment,
+        source_kind=EvidenceImport.SourceKind.TRANSCRIPT,
+        declared_production=production,
+    )
     stored, redaction = stored_transcripts(
         [(one.name, read) for one, read in zip(transcripts, parsed, strict=True)]
     )
@@ -598,17 +860,35 @@ def sources_awaiting_review(
     )
 
 
-def _source_key(evidence_import: EvidenceImport, source_id: str) -> tuple | None:
-    """What names one source across imports: an Observe session or call by its
-    project and id, a dataset row by its dataset and id. A transcript has no source to name."""
-    if evidence_import.source_kind == EvidenceImport.SourceKind.TRANSCRIPT:
+def _source_key(
+    evidence_import: EvidenceImport,
+    source_id: str,
+    *,
+    case: EvidenceImportCase | None = None,
+) -> tuple | None:
+    """What names one source across imports: an Observe session, call, or trace
+    by its project and id (including Error Feed cases via their ``source_unit``),
+    a dataset row by its dataset and id, or a failing case by its run and id.
+    A transcript has no source to name."""
+    kind = evidence_import.source_kind
+    if kind == EvidenceImport.SourceKind.TRANSCRIPT:
         return None
+    if kind == EvidenceImport.SourceKind.FAILING_CASE:
+        run_id = case.source_run_id if case is not None else None
+        return ("failing_case", run_id, source_id)
+    if kind == EvidenceImport.SourceKind.ERROR_FEED:
+        unit = (
+            case.source_unit
+            if case is not None and case.source_unit in ("session", "call", "trace")
+            else "trace"
+        )
+        return (unit, evidence_import.project_id, source_id)
     scope = (
         evidence_import.dataset_id
-        if evidence_import.source_kind == EvidenceImport.SourceKind.DATASET
+        if kind == EvidenceImport.SourceKind.DATASET
         else evidence_import.project_id
     )
-    return (evidence_import.source_kind, scope, source_id)
+    return (kind, scope, source_id)
 
 
 @dataclass
@@ -624,7 +904,7 @@ class _Held:
         self, evidence_import: EvidenceImport, case: EvidenceImportCase
     ) -> list[EvidenceImportCase]:
         """The held cases ``case`` repeats: by its source, else by its content."""
-        key = _source_key(evidence_import, case.source_id)
+        key = _source_key(evidence_import, case.source_id, case=case)
         return (self.by_source.get(key) if key else None) or self.by_digest.get(
             case.content_digest, []
         )
@@ -644,22 +924,38 @@ def _held(
     held = _Held(by_source={}, by_digest={})
     digests = {case.content_digest for case in cases if case.content_digest}
     keyed = {
-        key for case in cases if (key := _source_key(evidence_import, case.source_id))
+        key
+        for case in cases
+        if (key := _source_key(evidence_import, case.source_id, case=case))
     }
     if not digests and not keyed:
         return held
     same_source = Q()
     for kind, scope, source_id in keyed:
-        scope_field = (
-            "evidence_import__dataset_id"
-            if kind == EvidenceImport.SourceKind.DATASET
-            else "evidence_import__project_id"
-        )
-        same_source |= Q(
-            evidence_import__source_kind=kind,
-            source_id=source_id,
-            **{scope_field: scope},
-        )
+        if kind == EvidenceImport.SourceKind.DATASET:
+            same_source |= Q(
+                evidence_import__source_kind=kind,
+                evidence_import__dataset_id=scope,
+                source_id=source_id,
+            )
+        elif kind == EvidenceImport.SourceKind.FAILING_CASE:
+            same_source |= Q(
+                evidence_import__source_kind=kind,
+                source_run_id=scope,
+                source_id=source_id,
+            )
+        else:
+            # Match both direct Observe imports and Error Feed imports of the same Observe source.
+            same_source |= Q(
+                evidence_import__project_id=scope,
+                source_id=source_id,
+            ) & (
+                Q(evidence_import__source_kind=kind)
+                | Q(
+                    evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+                    source_unit=kind,
+                )
+            )
     found = (
         EvidenceImportCase.objects.filter(
             same_source | Q(content_digest__in=digests),
@@ -715,13 +1011,14 @@ def _held(
                     stale.add(original.id)
                     if (
                         original.status == EvidenceImportCase.Status.PENDING
-                        and _source_key(owner, original.source_id) in keyed
+                        and _source_key(owner, original.source_id, case=original)
+                        in keyed
                     ):
                         held.superseded.add(original.id)
     for case in found:
         if case.id in stale:
             continue
-        if key := _source_key(case.evidence_import, case.source_id):
+        if key := _source_key(case.evidence_import, case.source_id, case=case):
             held.by_source.setdefault(key, []).append(case)
         if case.content_digest:
             held.by_digest.setdefault(case.content_digest, []).append(case)
@@ -861,7 +1158,7 @@ def _promotion_candidates(duplicates):
     """Choose one version per source before replacing any departing originals."""
     groups = defaultdict(list)
     for case in duplicates:
-        key = _source_key(case.evidence_import, case.source_id)
+        key = _source_key(case.evidence_import, case.source_id, case=case)
         groups[key or case.id].append(case)
 
     # Only competing fingerprints need a source read. Read each with the mapping
@@ -1023,6 +1320,7 @@ def add_to_suite(
             locked,
             environment_version,
             cases,
+            source_kind=evidence_import.source_kind,
             from_issue=evidence_import.source_issue_id is not None,
         )
         write = drafts.record_draft(
@@ -1159,14 +1457,27 @@ def _record_add(
     locked.save(update_fields=["payload", "updated_at"])
 
 
+_SOURCE_KEYWORDS: dict[str, str] = {
+    EvidenceImport.SourceKind.SESSION: "from:observe",
+    EvidenceImport.SourceKind.CALL: "from:observe",
+    EvidenceImport.SourceKind.TRACE: "from:observe",
+    EvidenceImport.SourceKind.ERROR_FEED: "from:issue",
+    EvidenceImport.SourceKind.FAILING_CASE: "from:failing",
+    EvidenceImport.SourceKind.DATASET: "from:dataset",
+    EvidenceImport.SourceKind.TRANSCRIPT: "from:transcript",
+}
+
+
 def _with_cases(
     environment: HostedHarnessJob,
     environment_version,
     cases: list[EvidenceImportCase],
     *,
+    source_kind: str = "",
     from_issue: bool = False,
 ) -> tuple[bytes, set[str]]:
     """The authoring archive with the cases added, and the pieces it changes.
+    Stamps a filterable ``from:<source>`` keyword on each added scenario.
     ``from_issue``: the import is an Error Feed issue's, reviewed on its epoch."""
     suite = dict(
         drafts.piece_files(
@@ -1176,10 +1487,18 @@ def _with_cases(
         )
     )
     documents = suite_documents(suite)
+    source_keyword = "from:issue" if from_issue else _SOURCE_KEYWORDS.get(source_kind)
     for case in cases:
         files = archives.read_archive(archives.get_archive(case.proposal_object_key))
+        scenario_path = f"scenarios/{case.scenario_key}/scenario.json"
+        document = json.loads(files[scenario_path])
+        if source_keyword:
+            existing_kw = list(document.get("keywords") or [])
+            if source_keyword not in existing_kw:
+                existing_kw.append(source_keyword)
+            document["keywords"] = existing_kw
+            files[scenario_path] = json.dumps(document, indent=2).encode()
         suite.update(files)
-        document = json.loads(files[f"scenarios/{case.scenario_key}/scenario.json"])
         documents.append(
             {
                 **document,
@@ -1288,6 +1607,7 @@ def reject_cases(
     evidence_import: EvidenceImport, case_ids: list[str], *, reason: str
 ) -> None:
     """A person rejects drafted or blocked cases, keeping their reason on each.
+    Preserves ``reason_code`` for blocked cases so Undo restores them losslessly.
     A rejected case holds its source back from no later import."""
     with transaction.atomic():
         cases = _locked_cases(
@@ -1295,11 +1615,39 @@ def reject_cases(
             case_ids,
             (EvidenceImportCase.Status.DRAFTED, EvidenceImportCase.Status.BLOCKED),
         )
-        EvidenceImportCase.objects.filter(id__in=[case.id for case in cases]).update(
-            status=EvidenceImportCase.Status.REJECTED,
-            reason=reason,
-            reason_code="",
-            updated_at=timezone.now(),
+        now = timezone.now()
+        for case in cases:
+            if case.status == EvidenceImportCase.Status.DRAFTED:
+                case.reason_code = ""
+            case.status = EvidenceImportCase.Status.REJECTED
+            case.reason = reason
+            case.updated_at = now
+        EvidenceImportCase.objects.bulk_update(
+            cases, ["status", "reason", "reason_code", "updated_at"]
+        )
+
+
+def unreject_cases(evidence_import: EvidenceImport, case_ids: list[str]) -> None:
+    """Restore previously rejected cases back to drafted (when a draft proposal
+    exists) or blocked (otherwise)."""
+    with transaction.atomic():
+        cases = _locked_cases(
+            evidence_import,
+            case_ids,
+            (EvidenceImportCase.Status.REJECTED,),
+        )
+        now = timezone.now()
+        for case in cases:
+            if case.proposal_object_key and case.scenario_key:
+                case.status = EvidenceImportCase.Status.DRAFTED
+                case.reason = ""
+                case.reason_code = ""
+            else:
+                case.status = EvidenceImportCase.Status.BLOCKED
+                case.reason = ""
+            case.updated_at = now
+        EvidenceImportCase.objects.bulk_update(
+            cases, ["status", "reason", "reason_code", "updated_at"]
         )
 
 

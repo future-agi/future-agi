@@ -40,6 +40,7 @@ from simulate.selectors.call_detail import (
 )
 from simulate.selectors.call_workers import call_workers, scenario_trial_routes
 from simulate.selectors.debug_failures import connected_call_count
+from simulate.selectors.failing_case_evidence import enrich_reliability_rows
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_resume import ResumeState, resume_state
 from simulate.selectors.runs import user_executions
@@ -622,6 +623,22 @@ class ReliabilityIntervalSerializer(serializers.Serializer):
     evaluated = serializers.IntegerField()
 
 
+class ReliabilityFailureCheckSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=("sub_goal", "evaluation"))
+    reason = serializers.CharField(allow_blank=True)
+
+
+class ReliabilityFailureContextSerializer(serializers.Serializer):
+    failed_checks = ReliabilityFailureCheckSerializer(many=True)
+    primary_failure_name = serializers.CharField(allow_blank=True)
+    primary_failure_reason = serializers.CharField(allow_blank=True)
+    quote = serializers.CharField(allow_blank=True)
+    quote_role = serializers.CharField(allow_blank=True)
+    quote_turn = serializers.IntegerField(allow_null=True)
+    sample_call_id = serializers.UUIDField(allow_null=True)
+
+
 class ReliabilityRowSerializer(OutcomeCountsSerializer):
     scenario = serializers.CharField()
     scenario_key = serializers.CharField()
@@ -632,6 +649,19 @@ class ReliabilityRowSerializer(OutcomeCountsSerializer):
         choices=["passed", "failed", "flaky", "not_evaluated"]
     )
     call_ids = serializers.ListField(child=serializers.CharField())
+    failure_context = ReliabilityFailureContextSerializer(required=False)
+    already_added = serializers.BooleanField(required=False)
+    already_drafted = serializers.BooleanField(required=False)
+
+
+class RunReliabilityV3QuerySerializer(serializers.Serializer):
+    failing_only = serializers.BooleanField(required=False, default=False)
+    include = serializers.ChoiceField(
+        choices=("", "failure_context"),
+        required=False,
+        allow_blank=True,
+        default="",
+    )
 
 
 class ReliabilitySerializer(serializers.Serializer):
@@ -1285,17 +1315,27 @@ class RunAnalyticsV3View(APIView):
 
 
 class RunReliabilityV3View(APIView):
-    """The reliability block alone, for the run header."""
+    """The reliability block alone, for the run header and failing-case picker."""
 
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=RunReliabilityV3QuerySerializer,
         responses={200: ReliabilitySerializer},
         operation_id="simulate_v3_test_execution_reliability",
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        return Response(build_run_reliability(execution))
+        reliability = build_run_reliability(execution)
+        query = request.validated_query_data
+        if query.get("failing_only") or query.get("include") == "failure_context":
+            reliability = enrich_reliability_rows(
+                execution,
+                reliability,
+                failing_only=bool(query.get("failing_only")),
+                include_failure_context=query.get("include") == "failure_context",
+            )
+        return Response(reliability)
 
 
 class _CsvEcho:

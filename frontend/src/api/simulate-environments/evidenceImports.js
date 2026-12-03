@@ -61,8 +61,21 @@ export const evidenceImportsKey = (envId) => [
   "harness-evidence-imports",
   envId,
 ];
-const refreshImports = (queryClient, envId) =>
+const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-error-feed", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-error-feed-situations", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-failing-cases", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-imported-sources", envId],
+  });
+};
 // Every import review of the environment: one import's change can move another's
 // cases, as a discard that makes another import's repeat the case to draft. A read
 // still under way is dropped first, since it answers from before the change.
@@ -88,6 +101,11 @@ export const createBody = ({
   selectedAllRows,
   roles,
   transcripts,
+  picks,
+  runId,
+  scenarioKeys,
+  variationsPerCase,
+  reproduce,
   production,
   goal,
   startingData,
@@ -99,6 +117,23 @@ export const createBody = ({
     suite: suite || undefined,
     tags: tags?.length ? tags : undefined,
   };
+  if (sourceKind === "error_feed")
+    return {
+      source_kind: sourceKind,
+      project_id: projectId,
+      picks,
+      reproduce,
+      ...settings,
+    };
+  if (sourceKind === "failing_case")
+    return {
+      source_kind: sourceKind,
+      run_id: runId,
+      scenario_keys: scenarioKeys,
+      variations_per_case: variationsPerCase,
+      reproduce,
+      ...settings,
+    };
   if (sourceKind === "transcript")
     return {
       source_kind: sourceKind,

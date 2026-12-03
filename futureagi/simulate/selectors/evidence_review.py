@@ -114,6 +114,7 @@ def import_review(
 
     cases = list(
         EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
+        .select_related("source_issue")
         .defer("transcript", "new_sub_goals", "parts", "draft_notes")
         .order_by("position", "variant")
     )
@@ -136,6 +137,19 @@ def import_review(
         .order_by("-created_at", "-id")
         .first()
     )
+    repro_counts: Counter[str] = Counter()
+    for case in cases:
+        repro = case.reproduction
+        if isinstance(repro, dict) and repro.get("status"):
+            repro_counts[str(repro["status"])] += 1
+    repro_pending = repro_counts["pending"] + repro_counts["running"]
+    repro_done = (
+        repro_counts["reproduced"]
+        + repro_counts["not_reproduced"]
+        + repro_counts["inconclusive"]
+        + repro_counts["failed"]
+    )
+    repro_total = repro_pending + repro_done
     return {
         "id": evidence_import.id,
         "source_kind": evidence_import.source_kind,
@@ -146,6 +160,16 @@ def import_review(
         "production": is_production(evidence_import),
         "simulated": is_simulated(evidence_import),
         "drafting": evidence_import.drafting_job_id is not None or queued > 0,
+        "reproducing": repro_pending > 0,
+        "reproduce_trials": evidence_import.reproduce_trials,
+        "reproduce_progress": {
+            "total": repro_total,
+            "done": repro_done,
+            "reproduced": repro_counts["reproduced"],
+            "not_reproduced": repro_counts["not_reproduced"],
+            "inconclusive": repro_counts["inconclusive"],
+            "failed": repro_counts["failed"],
+        },
         "goal": evidence_import.goal,
         "starting_data": evidence_import.starting_data,
         "suite": evidence_import.suite,
@@ -179,6 +203,19 @@ def import_review(
                 "id": case.id,
                 "source_id": case.source_id,
                 "source_ref": case.source_ref,
+                "source_unit": case.source_unit,
+                "source_issue": (
+                    {
+                        "cluster_id": case.source_issue.cluster_id,
+                        "project_id": case.source_issue.project_id,
+                        "title": case.source_issue.title,
+                    }
+                    if case.source_issue is not None
+                    else None
+                ),
+                "source_run_id": case.source_run_id,
+                "source_scenario_key": case.source_scenario_key,
+                "reproduction": case.reproduction,
                 "name": names.get(case.id, ""),
                 "status": case.status,
                 "reason_code": case.reason_code,
@@ -211,12 +248,31 @@ def batches(cases: int) -> int:
 def _names(
     evidence_import: EvidenceImport, cases: list[EvidenceImportCase]
 ) -> dict[UUID, str]:
-    """What each case is called: a transcript's name, a dataset row's dataset."""
+    """What each case is called: a transcript's name, a dataset row's dataset,
+    an Error Feed issue tag + short source id, or a failing case's parent key."""
     if is_dataset(evidence_import):
         name = _row_name(evidence_import, cases[0]) if cases else ""
         return {case.id: name for case in cases}
+    if evidence_import.source_kind == EvidenceImport.SourceKind.FAILING_CASE:
+        return {
+            case.id: (
+                f"{case.source_scenario_key} · variation {case.variant}"
+                if case.variant
+                else case.source_scenario_key
+            )
+            for case in cases
+        }
+    if evidence_import.source_kind == EvidenceImport.SourceKind.ERROR_FEED:
+        return {
+            case.id: (
+                f"{case.source_ref} · {case.source_id[:8]}"
+                if case.source_ref
+                else case.source_id[:8]
+            )
+            for case in cases
+        }
     if not is_transcript(evidence_import):
-        return {}
+        return {case.id: case.source_id[:8] for case in cases}
     return dict(
         EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
         .annotate(given=KeyTextTransform("name", "transcript"))
@@ -227,6 +283,8 @@ def _names(
 def _source_name(evidence_import: EvidenceImport) -> str | None:
     if source := evidence_import.project or evidence_import.dataset:
         return source.name
+    if evidence_import.source_kind == EvidenceImport.SourceKind.FAILING_CASE:
+        return "Failing cases"
     return (
         EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
         .order_by("position", "variant")
@@ -277,6 +335,19 @@ def case_detail(
     return {
         **bundle.__dict__,
         "source_ref": case.source_ref,
+        "source_unit": case.source_unit,
+        "source_issue": (
+            {
+                "cluster_id": case.source_issue.cluster_id,
+                "project_id": case.source_issue.project_id,
+                "title": case.source_issue.title,
+            }
+            if case.source_issue is not None
+            else None
+        ),
+        "source_run_id": case.source_run_id,
+        "source_scenario_key": case.source_scenario_key,
+        "reproduction": case.reproduction,
         "reason_code": case.reason_code,
         "reason": case.reason
         if case.status == EvidenceImportCase.Status.REJECTED

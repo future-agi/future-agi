@@ -43,6 +43,8 @@ def user_runs(path: str = "") -> Q:
                 f"{path}verify_of__isnull": True,
                 # An evidence import's drafting job holds a chat turn only, never a run.
                 f"{path}evidence_drafting__isnull": True,
+                # Private reproduce check runs are read only by their evidence import.
+                f"{path}evidence_reproducing__isnull": True,
             }
         )
         & ordinary_simulation_jobs(path)

@@ -16,6 +16,7 @@ import {
   runnableCases,
   useEvidenceReview,
   useMergeCases,
+  useUnrejectCases,
   type EvidenceReview,
   type ReviewCase,
 } from "src/api/simulate-environments/evidenceReview";
@@ -73,7 +74,7 @@ export default function EvidenceReviewDrawer({
   open = false,
   onClose = () => {},
 }: EvidenceReviewDrawerProps) {
-  const { enqueueSnackbar } = useSnackbar();
+  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const epochFeature = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -81,6 +82,7 @@ export default function EvidenceReviewDrawer({
   const { data: drafts } = useDrafts(envId, { enabled: open });
   const add = useAddEvidenceCases(envId, importId);
   const merge = useMergeCases(envId, importId as string);
+  const unreject = useUnrejectCases(envId, importId as string);
   const [openId, setOpenId] = useState<string | null>(null);
   // Every drawn draft is in the add until unticked, new ones included. One the
   // list does not draw joins only through "Select all N drafts".
@@ -119,6 +121,32 @@ export default function EvidenceReviewDrawer({
   const suggestions = useMemo(() => mergeSets(drafted), [drafted]);
   const running = draftingLeft(data) > 0;
   const k = ticked.size;
+  const selectedFailingCount = useMemo(
+    () =>
+      drafted.filter(
+        (one) =>
+          ticked.has(one.id) &&
+          one.shows !== "success" &&
+          one.reproduction?.status !== "not_reproduced",
+      ).length,
+    [drafted, ticked],
+  );
+  const totalFailingDrafts = useMemo(
+    () =>
+      drafted.filter(
+        (one) =>
+          one.shows !== "success" &&
+          one.reproduction?.status !== "not_reproduced",
+      ).length,
+    [drafted],
+  );
+  // Q5 / B4: hide "Add N and run Epoch" when fewer than 3 failing cases are
+  // selected (unless a backend epoch_blocker is active or 3+ drafts exist and
+  // the user simply hasn't ticked any yet).
+  const showEpochButton =
+    Boolean(data?.epoch_blocker) ||
+    (k === 0 ? totalFailingDrafts >= 3 : selectedFailingCount >= 3);
+  const missingForEpoch = Math.max(3 - selectedFailingCount, 0);
   const beside = Boolean((drafts as { any?: boolean } | undefined)?.any);
   const opened = cases.find((one) => one.id === openId) ?? null;
 
@@ -280,6 +308,19 @@ export default function EvidenceReviewDrawer({
           <>
             <Provenance review={data} />
             <EpochStatus envId={envId} review={data} />
+            {data.reproducing ? (
+              <Alert
+                severity="info"
+                sx={{ mx: 2.5, mt: 1.5 }}
+                data-testid="evidence-reproducing-banner"
+              >
+                {REVIEW_COPY.reproducingBanner(
+                  data.reproduce_progress?.done ?? 0,
+                  data.reproduce_progress?.total ?? drafted.length,
+                  data.reproduce_trials ?? 1,
+                )}
+              </Alert>
+            ) : null}
             {data.progress.blocked > 0 ? (
               <Alert
                 severity="warning"
@@ -356,6 +397,41 @@ export default function EvidenceReviewDrawer({
                     review={data}
                     row={opened}
                     canEdit={canEdit}
+                    onRejected={(rejectedRow) =>
+                      enqueueSnackbar(REVIEW_COPY.rejected, {
+                        variant: "info",
+                        action: (snackbarKey) => (
+                          <Button
+                            color="inherit"
+                            size="small"
+                            disabled={unreject.isPending}
+                            onClick={() => {
+                              closeSnackbar(snackbarKey);
+                              unreject.mutate(
+                                { case_ids: [rejectedRow.id] },
+                                {
+                                  onSuccess: () =>
+                                    enqueueSnackbar(REVIEW_COPY.restored, {
+                                      variant: "success",
+                                    }),
+                                  onError: (err) =>
+                                    enqueueSnackbar(errorText(err), {
+                                      variant: "error",
+                                    }),
+                                },
+                              );
+                            }}
+                          >
+                            {REVIEW_COPY.undoRemove}
+                          </Button>
+                        ),
+                      })
+                    }
+                    onRestored={() =>
+                      enqueueSnackbar(REVIEW_COPY.restored, {
+                        variant: "success",
+                      })
+                    }
                   />
                 ) : (
                   <Typography
@@ -384,11 +460,19 @@ export default function EvidenceReviewDrawer({
                 flexShrink: 0,
               }}
             >
-              <Typography
-                sx={{ typography: "s1", color: "text.secondary", flex: 1 }}
-              >
-                {REVIEW_COPY.selected(k, drafted.length)}
-              </Typography>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  {REVIEW_COPY.selected(k, drafted.length)}
+                </Typography>
+                {!showEpochButton && !data.epoch && missingForEpoch > 0 ? (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.tertiary" }}
+                    data-testid="epoch-min-hint"
+                  >
+                    {REVIEW_COPY.epochMinCases(missingForEpoch)}
+                  </Typography>
+                ) : null}
+              </Box>
               {canEdit && hiddenDrafts > 0 ? (
                 <Button
                   size="small"
@@ -404,7 +488,8 @@ export default function EvidenceReviewDrawer({
                 <span>
                   <LoadingButton
                     size="small"
-                    variant="outlined"
+                    variant={showEpochButton ? "outlined" : "contained"}
+                    color="primary"
                     disabled={Boolean(addReason)}
                     loading={add.isPending}
                     onClick={onAdd}
@@ -415,19 +500,21 @@ export default function EvidenceReviewDrawer({
                   </LoadingButton>
                 </span>
               </Tooltip>
-              <Tooltip title={epochReason ?? ""}>
-                <span>
-                  <Button
-                    size="small"
-                    variant="contained"
-                    color="primary"
-                    disabled={Boolean(epochReason)}
-                    onClick={() => setConfirming(true)}
-                  >
-                    {REVIEW_COPY.addAndRun(k)}
-                  </Button>
-                </span>
-              </Tooltip>
+              {showEpochButton ? (
+                <Tooltip title={epochReason ?? ""}>
+                  <span>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      color="primary"
+                      disabled={Boolean(epochReason)}
+                      onClick={() => setConfirming(true)}
+                    >
+                      {REVIEW_COPY.addAndRun(k)}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null}
             </Stack>
           </>
         ) : null}

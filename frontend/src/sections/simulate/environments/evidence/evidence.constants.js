@@ -80,6 +80,10 @@ export const EVIDENCE_COPY = {
     const plural = count === 1 ? "" : "s";
     if (kind === "transcript") return `${count} transcript${plural} you added`;
     if (kind === "dataset") return `${count} row${plural} from a dataset`;
+    if (kind === "error_feed")
+      return `${count} situation${plural} from Error Feed`;
+    if (kind === "failing_case")
+      return `${count} variation${plural} from failing cases`;
     return `${count} ${kind}${plural} from Observe`;
   },
   // A transcript is the person's, never a recording Observe made.
@@ -230,6 +234,8 @@ export const EVIDENCE_COPY = {
       "Chat is still working on this environment; add when it finishes.",
     evidence_import_not_found:
       "This import was discarded, so nothing was added.",
+    production_scenarios_disabled:
+      "Scenarios from production are turned off in this workspace.",
   },
   genericError: "Something went wrong. Try again in a moment.",
   // The environment's imports a person can still finish (the Scenarios tab).
@@ -246,6 +252,10 @@ export const EVIDENCE_COPY = {
     }
     if (item.source_kind === "dataset")
       return `${n} row${plural} from ${item.source_name}${gone}`;
+    if (item.source_kind === "error_feed")
+      return `${n} situation${plural} from ${item.source_name || "Error Feed"}${gone}`;
+    if (item.source_kind === "failing_case")
+      return `${n} variation${plural} from ${item.source_name || "failing cases"}`;
     return `${n} ${item.source_kind}${plural} from ${item.source_name}${gone}`;
   },
   importStatus: {
@@ -268,6 +278,10 @@ export const EVIDENCE_COPY = {
       return "Its cases are removed, and nothing joins the suite. The transcripts' stored text is deleted with it.";
     if (item.source_kind === "dataset")
       return `Its cases are removed, and nothing joins the suite. The rows stay in ${item.source_name}.`;
+    if (item.source_kind === "error_feed")
+      return "Its cases are removed, and nothing joins the suite. The Error Feed issues stay unchanged.";
+    if (item.source_kind === "failing_case")
+      return "Its variations are removed, and nothing joins the suite. The original run stays unchanged.";
     return "Its cases are removed, and nothing joins the suite. The sources stay in Observe.";
   },
 };

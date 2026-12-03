@@ -78,6 +78,7 @@ def _resumable_jobs(execution_ids: list[Any]) -> QuerySet[HostedHarnessJob]:
             test_execution_id__in=execution_ids,
             environment__isnull=False,
             fix_run__isnull=True,
+            evidence_reproducing__isnull=True,
         )
         .select_related(
             "agent_version", "environment_version", "suite_version", "assembled_bundle"

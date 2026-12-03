@@ -167,6 +167,11 @@ def annotate_agent_rows(
             ),
             When(_agent_kind="source", then=Value(False)),
             When(_OBSERVE_LINKED, then=Value(True)),
+            When(
+                ~Q(_agent_kind="hosted"),
+                production_project__deleted=False,
+                then=Value(True),
+            ),
             default=Value(False),
             output_field=BooleanField(),
         ),
@@ -214,17 +219,24 @@ def observability_on(agent: AgentDefinition) -> bool:
 def observe_project(agent: AgentDefinition, kind: str | None) -> dict[str, str] | None:
     """The Observe project the agent's production traces or calls land in.
 
-    A code agent's is the one the user linked; a hosted agent's is the one its
-    calls are pulled into while observability is on.
+    Managed observability wins when enabled; otherwise a code, endpoint, or
+    unsetup agent uses the production project the user linked.
     """
-    if kind == "source":
+    if kind == "hosted":
+        if observability_on(agent) and agent.observability_provider is not None:
+            project = agent.observability_provider.project
+            return {"id": str(project.id), "name": project.name}
+        return None
+    if (
+        kind != "source"
+        and observability_on(agent)
+        and agent.observability_provider is not None
+    ):
+        project = agent.observability_provider.project
+    else:
         project = agent.production_project
         if project is None or project.deleted:
             return None
-    elif observability_on(agent) and agent.observability_provider is not None:
-        project = agent.observability_provider.project
-    else:
-        return None
     return {"id": str(project.id), "name": project.name}
 
 

@@ -29,7 +29,7 @@ const UI_READY = 60_000;
 // Bulk action, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js.
 const ACTION = 'Create environment test';
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/reviewCopy.ts and importCopy.ts.
-const CREATE = 'Create 2 drafts · reproduce the failure';
+const CREATE = 'Create 2 drafts';
 const READY = '2 drafts ready';
 // The import route, pinned from simulate/views/harness_environment.py (`evidence-imports/`).
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;

@@ -105,14 +105,7 @@ const mockImportPosts = () =>
     );
 const SUBTITLE = /Add the ones it couldn't work out from your agent/;
 // The design's sources that have no working path yet.
-const HIDDEN = [
-  "Generate",
-  "From chat",
-  "Write one",
-  "From a script",
-  "From an Error Feed issue",
-  "From failing cases",
-];
+const HIDDEN = ["Generate", "From chat", "Write one", "From a script"];
 
 const renderAt = (search, env = TEST_ENV) => {
   window.history.pushState({}, "", `/environments/${TEST_ENV.id}${search}`);
@@ -190,7 +183,13 @@ describe("ScenariosStep — Add scenarios panel", () => {
 
     expect(screen.getByText("From what already happened")).toBeInTheDocument();
     expect(card("From production")).toHaveTextContent(
-      "Traces or sessions from Observe",
+      "Traces, sessions or calls",
+    );
+    expect(card("From an Error Feed issue")).toHaveTextContent(
+      "Grouped production failures",
+    );
+    expect(card("From failing cases")).toHaveTextContent(
+      "Variations of failed runs",
     );
     expect(card("From a dataset")).toHaveTextContent(
       "Each row becomes a draft",
@@ -265,7 +264,7 @@ describe("ScenariosStep — Add scenarios panel", () => {
     );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Create 1 draft · reproduce the failure",
+        name: "Create 1 draft",
       }),
     );
 
@@ -417,9 +416,7 @@ describe("hard rule: dataset and upload", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Continue with 1 transcript" }),
     );
-    expect(
-      await screen.findByText("What should the new scenarios be?"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("1 transcript")).toBeInTheDocument();
     stayedInDrawer();
 
     fireEvent.click(screen.getByRole("button", { name: /^Create 1 draft/ }));

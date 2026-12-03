@@ -33,6 +33,8 @@ class VersionOrigin(models.TextChoices):
     BACKFILL = "backfill", "Backfill"
     EXTEND = "extend", "Extend"
     FIX = "fix", "Fix"
+    # Private unnumbered version built to reproduce evidence-import drafts.
+    EVIDENCE_CHECK = "evidence_check", "Evidence check"
     # Indexes a sealed release of an environment started from a prebuilt one.
     RELEASE = "release", "Release"
 
@@ -150,6 +152,15 @@ class HarnessEnvironmentVersion(_HarnessPieceVersion):
     # The per-tool and per-action certification a combined archive holds, kept once
     # read so the archive is not opened for it again.
     certification_files = models.JSONField(null=True, blank=True)
+    # Set on an environment version private to an evidence import's reproduce run
+    # (when drafts introduce new sub-goals). Never becomes the default or is listed.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_harness_environment_version"
@@ -166,7 +177,9 @@ class HarnessEnvironmentVersion(_HarnessPieceVersion):
             ),
             models.UniqueConstraint(
                 fields=["job", "hash", "hash_kind"],
-                condition=Q(status="active", deleted=False),
+                condition=Q(
+                    status="active", deleted=False, evidence_import__isnull=True
+                ),
                 name="uniq_harness_env_version_hash",
             ),
         ]
@@ -203,6 +216,14 @@ class HarnessSuiteVersion(_HarnessPieceVersion):
         blank=True,
         related_name="+",
     )
+    # Set on a suite version private to an evidence import's reproduce run.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_harness_suite_version"
@@ -219,7 +240,9 @@ class HarnessSuiteVersion(_HarnessPieceVersion):
             ),
             models.UniqueConstraint(
                 fields=["job", "hash", "hash_kind"],
-                condition=Q(status="active", deleted=False),
+                condition=Q(
+                    status="active", deleted=False, evidence_import__isnull=True
+                ),
                 name="uniq_harness_suite_version_hash",
             ),
         ]

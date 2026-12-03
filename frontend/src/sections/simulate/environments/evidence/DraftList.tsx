@@ -11,7 +11,12 @@ import ContentSkeleton from "src/components/content-skeleton";
 import StatusBadge from "src/components/status-badge";
 import type { ReviewCase } from "src/api/simulate-environments/evidenceReview";
 import { REVIEW_COPY } from "./reviewCopy";
-import { PAGE_ROWS, caseTitle } from "./draftGroups";
+import {
+  PAGE_ROWS,
+  caseTitle,
+  reproBadgeOf,
+  shortSourceId,
+} from "./draftGroups";
 
 const BADGE_ROLE: Record<string, "danger" | "neutral" | "success"> = {
   blocked: "danger",
@@ -95,6 +100,25 @@ export default function DraftList({
         const title = caseTitle(one);
         const canTick = tickable.has(one.id);
         const badge = REVIEW_COPY.badge[one.status];
+        const reproBadge =
+          one.status === "drafted" ? reproBadgeOf(one, kind) : null;
+        let subline: string;
+        if (kind === "error_feed") {
+          const unit = one.source_unit || "trace";
+          const unitPart = REVIEW_COPY.source(unit, one.source_id);
+          subline = one.source_issue?.cluster_id
+            ? `${one.source_issue.cluster_id} · ${unitPart}`
+            : unitPart;
+        } else if (kind === "failing_case") {
+          subline =
+            one.source_scenario_key ||
+            one.source_ref ||
+            shortSourceId(one.source_id);
+        } else if (kind === "transcript" || kind === "dataset") {
+          subline = one.source_ref || shortSourceId(one.source_id);
+        } else {
+          subline = REVIEW_COPY.source(kind, one.source_id);
+        }
         return (
           <Stack
             key={one.id}
@@ -144,16 +168,24 @@ export default function DraftList({
                     fontFamily: "monospace",
                   }}
                 >
-                  {kind === "transcript" || kind === "dataset"
-                    ? one.source_ref || one.source_id
-                    : REVIEW_COPY.source(kind, one.source_id)}
-                  {one.variant ? ` ${REVIEW_COPY.variant}` : ""}
+                  {subline}
+                  {one.variant
+                    ? kind === "failing_case"
+                      ? ` · variation ${one.variant}`
+                      : ` ${REVIEW_COPY.variant}`
+                    : ""}
                 </Typography>
               </Box>
               {badge ? (
                 <StatusBadge
                   role={BADGE_ROLE[one.status]}
                   label={badge}
+                  size="sm"
+                />
+              ) : reproBadge ? (
+                <StatusBadge
+                  role={reproBadge.role}
+                  label={reproBadge.label}
                   size="sm"
                 />
               ) : null}

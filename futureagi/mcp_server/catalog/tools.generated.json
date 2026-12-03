@@ -14703,7 +14703,9 @@
               "call",
               "trace",
               "transcript",
-              "dataset"
+              "dataset",
+              "error_feed",
+              "failing_case"
             ]
           },
           "project_id": {
@@ -14752,6 +14754,44 @@
             "title": "Production",
             "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
             "type": "boolean"
+          },
+          "picks": {
+            "description": "Error Feed imports: situations or traces picked across issues.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvidenceErrorFeedPick"
+            }
+          },
+          "run_id": {
+            "title": "Run id",
+            "description": "Failing-case imports: the completed run's test execution id.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "scenario_keys": {
+            "description": "Failing-case imports: failing or flaky scenario keys to generate variations from.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 2000,
+            "minItems": 1
+          },
+          "variations_per_case": {
+            "title": "Variations per case",
+            "description": "Failing-case imports: generated variations per failing case (default 3).",
+            "type": "integer",
+            "default": 3,
+            "maximum": 5,
+            "minimum": 1
+          },
+          "reproduce": {
+            "title": "Reproduce",
+            "description": "Error Feed and failing-case imports: run a private reproduce check on the current agent version once drafting finishes.",
+            "type": "boolean",
+            "default": true
           },
           "goal": {
             "title": "Goal",
@@ -14847,6 +14887,38 @@
                     "type": "null"
                   }
                 ]
+              }
+            }
+          },
+          "EvidenceErrorFeedPick": {
+            "description": "Error Feed imports: situations or traces picked across issues.",
+            "required": [
+              "cluster_id",
+              "source_id"
+            ],
+            "type": "object",
+            "properties": {
+              "cluster_id": {
+                "title": "Cluster id",
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "source_id": {
+                "title": "Source id",
+                "type": "string",
+                "maxLength": 320,
+                "minLength": 1
+              },
+              "unit": {
+                "title": "Unit",
+                "type": "string",
+                "enum": [
+                  "session",
+                  "call",
+                  "trace"
+                ],
+                "default": "trace"
               }
             }
           },
@@ -15052,6 +15124,11 @@
             "columns",
             "transcripts",
             "production",
+            "picks",
+            "run_id",
+            "scenario_keys",
+            "variations_per_case",
+            "reproduce",
             "goal",
             "starting_data",
             "suite",

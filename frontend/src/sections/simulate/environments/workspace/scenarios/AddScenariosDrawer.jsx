@@ -1,30 +1,46 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
 import SideDrawer from "../../components/SideDrawer";
 import DatasetPanel from "../../evidence/DatasetPanel";
 import DraftingProgress from "../../evidence/DraftingProgress";
+import ErrorFeedPanel from "../../evidence/ErrorFeedPanel";
+import FailingCasesPanel from "../../evidence/FailingCasesPanel";
 import ObservePanel from "../../evidence/ObservePanel";
 import UploadPanel from "../../evidence/UploadPanel";
 import { readHandoff } from "../../evidence/sourcePanel";
 import { focusRing } from "../../buildDrawer/drawerStyles";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
-// The sources that work today. The design also has Generate, From chat, Write
-// one, From a script, From an Error Feed issue and From failing cases; each
-// joins this list once it has a working path. A source's `Panel` opens below
+// The five "From what already happened" sources. A source's `Panel` opens below
 // the tiles: every pick, the draft settings and the drafting stay in this
 // drawer, and nothing here navigates away.
 const SOURCES = [
   {
     id: "observe",
     label: "From production",
-    blurb: "Traces or sessions from Observe",
+    blurb: "Traces, sessions or calls",
     icon: "solar:server-linear",
     Panel: ObservePanel,
+  },
+  {
+    id: "error-feed",
+    label: "From an Error Feed issue",
+    blurb: "Grouped production failures",
+    icon: "solar:bug-linear",
+    Panel: ErrorFeedPanel,
+  },
+  {
+    id: "failing",
+    label: "From failing cases",
+    blurb: "Variations of failed runs",
+    icon: "solar:danger-circle-linear",
+    Panel: FailingCasesPanel,
   },
   {
     id: "dataset",
@@ -57,6 +73,13 @@ export default function AddScenariosDrawer({
 }) {
   const [searchParams] = useSearchParams();
   const location = useLocation();
+  const detailQuery = useQuery(
+    harnessEnvironmentQuery(env.id, { enabled: Boolean(open && env?.id) }),
+  );
+  const allowProductionScenarios =
+    detailQuery.data?.settings?.allow_production_scenarios ??
+    env?.allowProductionScenarios ??
+    true;
   // The pinned footer's slot, where the open panel puts its primary action.
   const [footer, setFooter] = useState(null);
   // The open panel: its source, what it starts with, and a key that remounts
@@ -169,6 +192,7 @@ export default function AddScenariosDrawer({
                   key={`${panel.source}:${panel.key}`}
                   env={env}
                   preselected={panel.preselected}
+                  allowProductionScenarios={allowProductionScenarios}
                   onCreated={setDraftingId}
                   onSelectSource={selectSource}
                   onClose={onClose}
@@ -216,6 +240,7 @@ AddScenariosDrawer.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
+    allowProductionScenarios: PropTypes.bool,
   }).isRequired,
   // Closes this drawer and opens the review of an import: (importId).
   onImported: PropTypes.func.isRequired,

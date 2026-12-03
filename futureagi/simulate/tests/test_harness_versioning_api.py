@@ -705,10 +705,16 @@ class TestSuiteMembers:
             "use_case",
             "issue_cluster_id",
             "issue_project_id",
+            "evidence_origin",
         }
         assert members[0]["name"] == NAMES[0]
-        # No Error Feed issue drafted these scenarios.
-        assert (members[0]["issue_cluster_id"], members[0]["issue_project_id"]) == (
+        # No Error Feed issue or evidence import drafted these scenarios.
+        assert (
+            members[0]["issue_cluster_id"],
+            members[0]["issue_project_id"],
+            members[0]["evidence_origin"],
+        ) == (
+            None,
             None,
             None,
         )

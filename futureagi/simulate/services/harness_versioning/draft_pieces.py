@@ -216,7 +216,11 @@ def active_twin(
     """The newest active version of the piece with this content, to reuse rather than make another. A suite
     version private to a fix's check runs is never reused for the environment."""
     versions = model.no_workspace_objects.filter(
-        job=locked, hash=content_hash, hash_kind=hash_kind, status=VersionStatus.ACTIVE
+        job=locked,
+        hash=content_hash,
+        hash_kind=hash_kind,
+        status=VersionStatus.ACTIVE,
+        evidence_import__isnull=True,
     )
     if model is HarnessSuiteVersion:
         versions = versions.filter(fix_run__isnull=True)

@@ -24,6 +24,8 @@ class EvidenceImport(BaseModel):
         TRACE = "trace", "Trace"
         TRANSCRIPT = "transcript", "Transcript"
         DATASET = "dataset", "Dataset rows"
+        ERROR_FEED = "error_feed", "Error Feed issue"
+        FAILING_CASE = "failing_case", "Failing case"
 
     class Goal(models.TextChoices):
         """What the person asks the drafted scenarios to be."""
@@ -143,6 +145,24 @@ class EvidenceImport(BaseModel):
         blank=True,
         related_name="evidence_drafting",
     )
+    # Trials per drafted scenario in the private reproduce run (0 = skip).
+    reproduce_trials = models.PositiveSmallIntegerField(default=0, db_default=0)
+    # Private unnumbered suite and environment versions built to reproduce drafts
+    # before the person adds them to the environment's suite.
+    check_suite_version = models.ForeignKey(
+        "simulate.HarnessSuiteVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    check_environment_version = models.ForeignKey(
+        "simulate.HarnessEnvironmentVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -160,12 +180,12 @@ class EvidenceImport(BaseModel):
             ),
         ]
         constraints = [
-            # An Observe import has its project, a dataset import its dataset,
-            # and a transcript import neither.
+            # An Observe or Error Feed import has its project, a dataset import
+            # its dataset, and a transcript or failing-case import neither.
             models.CheckConstraint(
                 condition=(
                     models.Q(
-                        source_kind="transcript",
+                        source_kind__in=("transcript", "failing_case"),
                         project__isnull=True,
                         dataset__isnull=True,
                     )
@@ -175,7 +195,9 @@ class EvidenceImport(BaseModel):
                         dataset__isnull=False,
                     )
                     | (
-                        ~models.Q(source_kind__in=("transcript", "dataset"))
+                        ~models.Q(
+                            source_kind__in=("transcript", "dataset", "failing_case")
+                        )
                         & models.Q(project__isnull=False, dataset__isnull=True)
                     )
                 ),
@@ -246,9 +268,32 @@ class EvidenceImportCase(BaseModel):
 
     # Where the person put it in the selection.
     position = models.PositiveSmallIntegerField()
-    source_id = models.CharField(max_length=64)
-    # 0 for the source itself; 1 and 2 for the generated variants of a
-    # ``variants`` import, each with ``variant_of`` its source's case.
+    source_id = models.CharField(max_length=320)
+    # Per-case Observe unit ("session", "call", "trace") for mixed Error Feed imports.
+    source_unit = models.CharField(max_length=16, blank=True, default="", db_default="")
+    # Per-case Error Feed issue (keeps EvidenceImport.source_issue exclusive to AgentFixIssueJob).
+    source_issue = models.ForeignKey(
+        "tracer.TraceErrorGroup",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Per-case failing run and scenario key for failing-case imports.
+    source_run = models.ForeignKey(
+        "simulate.TestExecution",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    source_scenario_key = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    # Private reproduce check outcome (pydantic_schemas.evidence_import.CaseReproduction).
+    reproduction = models.JSONField(null=True, blank=True)
+    # 0 for the source itself; 1..N for generated variants/variations, each with
+    # ``variant_of`` pointing at its parent case.
     variant = models.PositiveSmallIntegerField(default=0, db_default=0)
     variant_of = models.ForeignKey(
         "self",
@@ -332,6 +377,30 @@ class EvidenceImportCase(BaseModel):
                 name="uniq_evidence_import_case_source_variant",
             ),
         ]
+
+
+class EvidenceReproduceRun(BaseModel):
+    """One private check run launched to reproduce drafted scenarios of an
+    evidence import before they join the suite. Excluded from user-facing run
+    lists via ``evidence_reproducing__isnull=True``."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    evidence_import = models.ForeignKey(
+        EvidenceImport,
+        on_delete=models.CASCADE,
+        related_name="reproduce_runs",
+    )
+    run = models.OneToOneField(
+        "simulate.HostedHarnessJob",
+        on_delete=models.CASCADE,
+        related_name="evidence_reproducing",
+    )
+    chunk_index = models.PositiveSmallIntegerField(default=0, db_default=0)
+    case_ids = models.JSONField(default=list, db_default=[], blank=True)
+
+    class Meta:
+        db_table = "simulate_evidence_reproduce_run"
+        ordering = ("chunk_index", "created_at")
 
 
 class HarnessScenarioLabel(BaseModel):

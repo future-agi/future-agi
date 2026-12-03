@@ -695,7 +695,7 @@
             "get": {
                 "operationId": "accounts_accept-invitation_read",
                 "summary": "Accept an invitation link.",
-                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
+                "description": "GET  \u2014 validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST \u2014 set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -748,7 +748,7 @@
             "post": {
                 "operationId": "accounts_accept-invitation_create",
                 "summary": "Accept an invitation link.",
-                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
+                "description": "GET  \u2014 validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST \u2014 set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
                 "parameters": [
                     {
                         "name": "data",
@@ -7239,7 +7239,7 @@
             "get": {
                 "operationId": "agent-playground_graphs_read",
                 "summary": "Get graph detail with the active version expanded (or latest draft if no active).",
-                "description": "Returns full nested structure: nodes→ports, edges.",
+                "description": "Returns full nested structure: nodes\u2192ports, edges.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -7614,7 +7614,7 @@
         "/agent-playground/graphs/{id}/versions/{version_id}/": {
             "get": {
                 "operationId": "agent-playground_graphs_versions_read",
-                "description": "Get a specific version with full nested structure (nodes→ports, edges).",
+                "description": "Get a specific version with full nested structure (nodes\u2192ports, edges).",
                 "parameters": [
                     {
                         "name": "page",
@@ -7695,7 +7695,7 @@
             "put": {
                 "operationId": "agent-playground_graphs_versions_update",
                 "summary": "Metadata-only update endpoint (PUT/PATCH).",
-                "description": "Updates commit_message and/or promotes draft → active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
+                "description": "Updates commit_message and/or promotes draft \u2192 active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
                 "parameters": [
                     {
                         "name": "data",
@@ -7745,7 +7745,7 @@
             "patch": {
                 "operationId": "agent-playground_graphs_versions_partial_update",
                 "summary": "Metadata-only update endpoint (PUT/PATCH).",
-                "description": "Updates commit_message and/or promotes draft → active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
+                "description": "Updates commit_message and/or promotes draft \u2192 active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10254,7 +10254,7 @@
         "/agentcc/gateways/": {
             "get": {
                 "operationId": "agentcc_gateways_list",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10316,7 +10316,7 @@
         "/agentcc/gateways/{id}/": {
             "get": {
                 "operationId": "agentcc_gateways_read",
-                "description": "Accept any pk and ignore it — there is only one gateway.",
+                "description": "Accept any pk and ignore it \u2014 there is only one gateway.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10354,7 +10354,7 @@
         "/agentcc/gateways/{id}/cancel-batch/": {
             "post": {
                 "operationId": "agentcc_gateways_cancel_batch",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10409,7 +10409,7 @@
         "/agentcc/gateways/{id}/config/": {
             "get": {
                 "operationId": "agentcc_gateways_config",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10447,7 +10447,7 @@
         "/agentcc/gateways/{id}/get-batch/": {
             "get": {
                 "operationId": "agentcc_gateways_get_batch",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10491,7 +10491,7 @@
         "/agentcc/gateways/{id}/health_check/": {
             "post": {
                 "operationId": "agentcc_gateways_health_check",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10540,7 +10540,7 @@
         "/agentcc/gateways/{id}/mcp-prompts/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_prompts",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10572,7 +10572,7 @@
         "/agentcc/gateways/{id}/mcp-resources/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_resources",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10604,7 +10604,7 @@
         "/agentcc/gateways/{id}/mcp-status/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_status",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10642,7 +10642,7 @@
         "/agentcc/gateways/{id}/mcp-tools/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_tools",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10674,7 +10674,7 @@
         "/agentcc/gateways/{id}/providers/": {
             "get": {
                 "operationId": "agentcc_gateways_providers",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10761,7 +10761,7 @@
         "/agentcc/gateways/{id}/remove-budget/": {
             "post": {
                 "operationId": "agentcc_gateways_remove_budget",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10810,7 +10810,7 @@
         "/agentcc/gateways/{id}/remove-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_remove_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10920,7 +10920,7 @@
         "/agentcc/gateways/{id}/set-budget/": {
             "post": {
                 "operationId": "agentcc_gateways_set_budget",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10969,7 +10969,7 @@
         "/agentcc/gateways/{id}/submit-batch/": {
             "post": {
                 "operationId": "agentcc_gateways_submit_batch",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11018,7 +11018,7 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11116,7 +11116,7 @@
         "/agentcc/gateways/{id}/toggle-guardrail/": {
             "post": {
                 "operationId": "agentcc_gateways_toggle_guardrail",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11214,7 +11214,7 @@
         "/agentcc/gateways/{id}/update-guardrail/": {
             "post": {
                 "operationId": "agentcc_gateways_update_guardrail",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11263,7 +11263,7 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11312,7 +11312,7 @@
         "/agentcc/gateways/{id}/update-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -12310,7 +12310,7 @@
             },
             "put": {
                 "operationId": "agentcc_org-configs_update",
-                "description": "Disabled — configs are immutable versions. Create a new one instead.",
+                "description": "Disabled \u2014 configs are immutable versions. Create a new one instead.",
                 "parameters": [
                     {
                         "name": "data",
@@ -12726,7 +12726,7 @@
         "/agentcc/provider-credentials/{id}/rotate/": {
             "post": {
                 "operationId": "agentcc_provider-credentials_rotate",
-                "description": "Rotate credentials — accepts new credentials, encrypts, and updates.",
+                "description": "Rotate credentials \u2014 accepts new credentials, encrypts, and updates.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13481,7 +13481,7 @@
             },
             "put": {
                 "operationId": "agentcc_routing-policies_update",
-                "description": "Updates are disabled — create a new version instead.",
+                "description": "Updates are disabled \u2014 create a new version instead.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13617,7 +13617,7 @@
         "/agentcc/sessions/": {
             "get": {
                 "operationId": "agentcc_sessions_list",
-                "description": "Session management — create, list, retrieve sessions with stats.",
+                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "page",
@@ -13679,7 +13679,7 @@
             },
             "post": {
                 "operationId": "agentcc_sessions_create",
-                "description": "Session management — create, list, retrieve sessions with stats.",
+                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13713,7 +13713,7 @@
         "/agentcc/sessions/{id}/": {
             "get": {
                 "operationId": "agentcc_sessions_read",
-                "description": "Session management — create, list, retrieve sessions with stats.",
+                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -13735,7 +13735,7 @@
             },
             "put": {
                 "operationId": "agentcc_sessions_update",
-                "description": "Session management — create, list, retrieve sessions with stats.",
+                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13766,7 +13766,7 @@
             },
             "patch": {
                 "operationId": "agentcc_sessions_partial_update",
-                "description": "Session management — create, list, retrieve sessions with stats.",
+                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13797,7 +13797,7 @@
             },
             "delete": {
                 "operationId": "agentcc_sessions_delete",
-                "description": "Session management — create, list, retrieve sessions with stats.",
+                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -15226,7 +15226,7 @@
             "get": {
                 "operationId": "api_setup-checks_list",
                 "summary": "Public infrastructure probe for the OSS first-run setup screen.",
-                "description": "Returns ``{\"status\": \"ok\"|\"issues\", \"mode\": ..., \"setup\":\n\"standalone\"|\"distributed\"|\"helm\", \"collector_http_url\": ...,\n\"account_exists\": true|false, \"checks\": [...]}``. No auth — it runs\nbefore anyone can sign in. Self-hosted only:\non cloud and EE the route answers 404, so neither the internal service\ntopology nor the outbound probes it triggers are reachable by an\nanonymous caller.",
+                "description": "Returns ``{\"status\": \"ok\"|\"issues\", \"mode\": ..., \"setup\":\n\"standalone\"|\"distributed\"|\"helm\", \"collector_http_url\": ...,\n\"account_exists\": true|false, \"checks\": [...]}``. No auth \u2014 it runs\nbefore anyone can sign in. Self-hosted only:\non cloud and EE the route answers 404, so neither the internal service\ntopology nor the outbound probes it triggers are reachable by an\nanonymous caller.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -18331,7 +18331,7 @@
         "/mcp/oauth/authorize/": {
             "get": {
                 "operationId": "mcp_oauth_authorize_list",
-                "description": "GET /mcp/oauth/authorize/ — Return consent screen data.",
+                "description": "GET /mcp/oauth/authorize/ \u2014 Return consent screen data.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -18362,7 +18362,7 @@
         "/mcp/oauth/consent/": {
             "post": {
                 "operationId": "mcp_oauth_consent_create",
-                "description": "POST /mcp/oauth/consent/ — Process user consent decision.",
+                "description": "POST /mcp/oauth/consent/ \u2014 Process user consent decision.",
                 "parameters": [
                     {
                         "name": "data",
@@ -18410,7 +18410,7 @@
         "/mcp/oauth/token/": {
             "post": {
                 "operationId": "mcp_oauth_token_create",
-                "description": "POST /mcp/oauth/token/ — Exchange code or refresh token for access token.",
+                "description": "POST /mcp/oauth/token/ \u2014 Exchange code or refresh token for access token.",
                 "parameters": [
                     {
                         "name": "data",
@@ -19528,7 +19528,7 @@
             "post": {
                 "operationId": "model-hub_annotation-queues_hard_delete",
                 "summary": "Permanently remove a queue + everything attached.",
-                "description": "Hard delete cascades through the FK graph (rules, items,\nassignments, scores) via ``on_delete=CASCADE``. There is no\nrecovery — callers must pass ``force=true`` AND the queue's\nexact name as ``confirm_name`` so the action can't fire from\na typo'd request.",
+                "description": "Hard delete cascades through the FK graph (rules, items,\nassignments, scores) via ``on_delete=CASCADE``. There is no\nrecovery \u2014 callers must pass ``force=true`` AND the queue's\nexact name as ``confirm_name`` so the action can't fire from\na typo'd request.",
                 "parameters": [
                     {
                         "name": "data",
@@ -20117,7 +20117,7 @@
             "post": {
                 "operationId": "model-hub_annotation-queues_automation-rules_evaluate",
                 "summary": "Trigger a manual rule run with a sync-or-async branch.",
-                "description": "Small runs (filter resolves to ≤ ``RULE_RUN_SYNC_THRESHOLD``) finish\nin the HTTP request and return 200 with the result — fast feedback\nfor the common case. Large runs (mostly first-ever runs on backlogs\nor rules with wide filters) hand the work to a Temporal activity and\nreturn 202 immediately. The activity emails creator + queue managers\non completion.\n\nThe peek is a cheap dry-run (``[:cap+1]`` LIMIT, no COUNT(*)) — sub-\n100ms even on 10M+ row trace tables — so this branch costs little\neven when it ends up taking the sync path.",
+                "description": "Small runs (filter resolves to \u2264 ``RULE_RUN_SYNC_THRESHOLD``) finish\nin the HTTP request and return 200 with the result \u2014 fast feedback\nfor the common case. Large runs (mostly first-ever runs on backlogs\nor rules with wide filters) hand the work to a Temporal activity and\nreturn 202 immediately. The activity emails creator + queue managers\non completion.\n\nThe peek is a cheap dry-run (``[:cap+1]`` LIMIT, no COUNT(*)) \u2014 sub-\n100ms even on 10M+ row trace tables \u2014 so this branch costs little\neven when it ends up taking the sync path.",
                 "parameters": [
                     {
                         "name": "data",
@@ -20713,7 +20713,7 @@
             "get": {
                 "operationId": "model-hub_annotation-queues_items_next_item",
                 "summary": "Get the next or previous item in the queue.",
-                "description": "Query params:\n  exclude: comma-separated item IDs to skip\n  before:  item ID — returns the item immediately before this one in order\n  review_status: optional review status filter (for reviewer queues)\n  exclude_review_status: optional review status to omit (for annotator queues)\n  include_completed: when true, navigation can visit completed items too",
+                "description": "Query params:\n  exclude: comma-separated item IDs to skip\n  before:  item ID \u2014 returns the item immediately before this one in order\n  review_status: optional review status filter (for reviewer queues)\n  exclude_review_status: optional review status to omit (for annotator queues)\n  include_completed: when true, navigation can visit completed items too",
                 "parameters": [
                     {
                         "name": "page",
@@ -23586,7 +23586,7 @@
         "/model-hub/cells/{cell_id}/run-error-localizer/": {
             "get": {
                 "operationId": "model-hub_cells_run-error-localizer_list",
-                "description": "Poll endpoint — returns the current state of the localizer task\nfor a given cell, including the analysis once completed.",
+                "description": "Poll endpoint \u2014 returns the current state of the localizer task\nfor a given cell, including the analysis once completed.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -23639,7 +23639,7 @@
             "post": {
                 "operationId": "model-hub_cells_run-error-localizer_create",
                 "summary": "On-demand error localization for a single dataset cell.",
-                "description": "Use case: in the dataset detail drawer, the user opens an eval cell\nthat doesn't have an `error_analysis` block (because the eval was\nrun before error_localization was enabled, or the user wants a\nfresh run). They click \"Run error localization\" and we:\n\n  1. Look up the cell + its UserEvalMetric (column.source_id) +\n     the EvalTemplate.\n  2. Resolve the metric's `mapping` (template_var → column UUID)\n     against the row's other cells to build `input_data`.\n  3. Pull the eval verdict + reason from `cell.value` /\n     `cell.value_infos`.\n  4. Upsert an `ErrorLocalizerTask(source=DATASET, source_id=cell.id,\n     status=PENDING)` so the existing 30s Temporal schedule picks it\n     up and processes it via `process_single_error_localization`.\n\nReturns the task id + status. The frontend then polls the cell\ndetail / task status endpoint until `error_analysis` lands in\n`cell.value_infos`.\n\nPOST /model-hub/cells/{cell_id}/run-error-localizer/",
+                "description": "Use case: in the dataset detail drawer, the user opens an eval cell\nthat doesn't have an `error_analysis` block (because the eval was\nrun before error_localization was enabled, or the user wants a\nfresh run). They click \"Run error localization\" and we:\n\n  1. Look up the cell + its UserEvalMetric (column.source_id) +\n     the EvalTemplate.\n  2. Resolve the metric's `mapping` (template_var \u2192 column UUID)\n     against the row's other cells to build `input_data`.\n  3. Pull the eval verdict + reason from `cell.value` /\n     `cell.value_infos`.\n  4. Upsert an `ErrorLocalizerTask(source=DATASET, source_id=cell.id,\n     status=PENDING)` so the existing 30s Temporal schedule picks it\n     up and processes it via `process_single_error_localization`.\n\nReturns the task id + status. The frontend then polls the cell\ndetail / task status endpoint until `error_analysis` lands in\n`cell.value_infos`.\n\nPOST /model-hub/cells/{cell_id}/run-error-localizer/",
                 "parameters": [
                     {
                         "name": "data",
@@ -33040,7 +33040,7 @@
             },
             "patch": {
                 "operationId": "model-hub_eval-templates_composite_partial_update",
-                "summary": "PATCH — partial update of a composite eval.",
+                "summary": "PATCH \u2014 partial update of a composite eval.",
                 "description": "Supported fields (all optional):\n  name, description, tags,\n  aggregation_enabled, aggregation_function,\n  child_template_ids (replaces the child list),\n  child_weights (map of child_id -> weight).",
                 "parameters": [
                     {
@@ -33115,7 +33115,7 @@
             "post": {
                 "operationId": "model-hub_eval-templates_composite_execute_create",
                 "summary": "POST /model-hub/eval-templates/<template_id>/composite/execute/",
-                "description": "Execute all child evals in a composite and optionally aggregate results.\nThin wrapper around `execute_composite_children_sync` — the same helper\nthe dataset/experiment `CompositeEvaluationRunner` uses, so aggregation\nsemantics stay consistent across surfaces.",
+                "description": "Execute all child evals in a composite and optionally aggregate results.\nThin wrapper around `execute_composite_children_sync` \u2014 the same helper\nthe dataset/experiment `CompositeEvaluationRunner` uses, so aggregation\nsemantics stay consistent across surfaces.",
                 "parameters": [
                     {
                         "name": "data",
@@ -33525,7 +33525,7 @@
             "get": {
                 "operationId": "model-hub_eval-templates_usage_list",
                 "summary": "GET /model-hub/eval-templates/<id>/usage/",
-                "description": "Returns usage stats, chart data, and the paginated usage table.\nQuery params: page (0-based), page_size, period\n(30m|6h|1d|7d|30d|90d|180d|365d), optional start_date/end_date pair\n(overrides period — sent by the FE for Today / Yesterday / Custom).\n\nThe response is rendered through\n``EvalUsageStatsResponseResultSerializer(instance=...).data`` at the\nboundary so shape drift surfaces here instead of shipping silently.\n\nCounts and lists only successful runs from the usage ledger\n(``APICallLog`` rows with status ``success``), from every source: tasks,\nplayground, composites, datasets and experiments. Errored and skipped runs\nare not usage but stay in the eval logs (task logs, template eval logs);\nan in-flight run counts once it succeeds. ``error_count`` is therefore 0\nand ``pass_rate`` 100 whenever there are runs; both remain for\ncompatibility.",
+                "description": "Returns usage stats, chart data, and the paginated usage table.\nQuery params: page (0-based), page_size, period\n(30m|6h|1d|7d|30d|90d|180d|365d), optional start_date/end_date pair\n(overrides period \u2014 sent by the FE for Today / Yesterday / Custom).\n\nThe response is rendered through\n``EvalUsageStatsResponseResultSerializer(instance=...).data`` at the\nboundary so shape drift surfaces here instead of shipping silently.\n\nCounts and lists only successful runs from the usage ledger\n(``APICallLog`` rows with status ``success``), from every source: tasks,\nplayground, composites, datasets and experiments. Errored and skipped runs\nare not usage but stay in the eval logs (task logs, template eval logs);\nan in-flight run counts once it succeeds. ``error_count`` is therefore 0\nand ``pass_rate`` 100 whenever there are runs; both remain for\ncompatibility.",
                 "parameters": [
                     {
                         "name": "page",
@@ -33786,7 +33786,7 @@
             "post": {
                 "operationId": "model-hub_eval-templates_versions_restore_create",
                 "summary": "POST /model-hub/eval-templates/<id>/versions/<version_id>/restore/",
-                "description": "Restore a version by creating a new version with the old version's config.\nDoes NOT modify the old version — creates a new one on top.",
+                "description": "Restore a version by creating a new version with the old version's config.\nDoes NOT modify the old version \u2014 creates a new one on top.",
                 "parameters": [
                     {
                         "name": "data",
@@ -34707,7 +34707,7 @@
             "post": {
                 "operationId": "model-hub_experiments_v2_re-run_create",
                 "summary": "V2 re-run: org-scoped, uses V2 Temporal workflow.",
-                "description": "No manual workflow cancel needed — Temporal's TERMINATE_IF_RUNNING ID\nreuse policy automatically cancels any running workflow with the same ID.\nCell reset is handled by the workflow itself (cleanup + setup activities).",
+                "description": "No manual workflow cancel needed \u2014 Temporal's TERMINATE_IF_RUNNING ID\nreuse policy automatically cancels any running workflow with the same ID.\nCell reset is handled by the workflow itself (cleanup + setup activities).",
                 "parameters": [
                     {
                         "name": "data",
@@ -35009,7 +35009,7 @@
             "put": {
                 "operationId": "model-hub_experiments_v2_update",
                 "summary": "Update a V2 experiment with diff-based selective re-run.",
-                "description": "Editable fields: column_id, prompt_config, user_eval_metrics.\nRe-run triggers (determined by fingerprint diffs, not field presence):\n- prompt_config has new/modified entries → re-run those configs + ALL dependent evals\n- user_eval_metrics has new/modified entries → re-run only those evals\n- column_id changed → delete old base eval columns, re-run base evals\n- If FE sends unchanged data, diffs return empty → no re-run",
+                "description": "Editable fields: column_id, prompt_config, user_eval_metrics.\nRe-run triggers (determined by fingerprint diffs, not field presence):\n- prompt_config has new/modified entries \u2192 re-run those configs + ALL dependent evals\n- user_eval_metrics has new/modified entries \u2192 re-run only those evals\n- column_id changed \u2192 delete old base eval columns, re-run base evals\n- If FE sends unchanged data, diffs return empty \u2192 no re-run",
                 "parameters": [
                     {
                         "name": "data",
@@ -35607,7 +35607,7 @@
         "/model-hub/experiments/v2/{experiment_id}/feedback/submit-feedback/": {
             "post": {
                 "operationId": "model-hub_experiments_v2_feedback_submit-feedback_create",
-                "description": "Submit feedback action — triggers temporal eval rerun for experiments.",
+                "description": "Submit feedback action \u2014 triggers temporal eval rerun for experiments.",
                 "parameters": [
                     {
                         "name": "data",
@@ -38190,7 +38190,7 @@
         "/model-hub/ground-truth/{ground_truth_id}/embed/": {
             "post": {
                 "operationId": "model-hub_ground-truth_embed_create",
-                "description": "POST /model-hub/ground-truth/<id>/embed/ — trigger embedding generation.",
+                "description": "POST /model-hub/ground-truth/<id>/embed/ \u2014 trigger embedding generation.",
                 "parameters": [
                     {
                         "name": "data",
@@ -60186,7 +60186,7 @@
                     {
                         "name": "file_limit",
                         "in": "query",
-                        "description": "Files per manifest page (1–25). REST defaults to all files; MCP defaults to 25.",
+                        "description": "Files per manifest page (1\u201325). REST defaults to all files; MCP defaults to 25.",
                         "required": false,
                         "type": "integer",
                         "maximum": 25,
@@ -72571,7 +72571,7 @@
                     {
                         "name": "budget_credits",
                         "in": "formData",
-                        "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                        "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
                         "required": false,
                         "type": "integer",
                         "maximum": 50000,
@@ -73738,7 +73738,7 @@
         "/simulate/api/alk-simulate/call-executions/{call_execution_id}/status/": {
             "patch": {
                 "operationId": "simulate_api_alk-simulate_call-executions_status",
-                "description": "Non-terminal per-call status ping (currently only ``ongoing``): the\nSDK marks a pre-created PENDING row ONGOING the moment its call starts,\nso the UI shows progress instead of PENDING → terminal. PENDING-gated in\nthe service, so a late ping never clobbers a result that already landed.",
+                "description": "Non-terminal per-call status ping (currently only ``ongoing``): the\nSDK marks a pre-created PENDING row ONGOING the moment its call starts,\nso the UI shows progress instead of PENDING \u2192 terminal. PENDING-gated in\nthe service, so a late ping never clobbers a result that already landed.",
                 "parameters": [
                     {
                         "name": "data",
@@ -73799,7 +73799,7 @@
         "/simulate/api/alk-simulate/run-tests/provision/": {
             "post": {
                 "operationId": "simulate_api_alk-simulate_run-tests_provision_run_test",
-                "description": "Stand up a chat RunTest + scenario-of-record from SDK personas so an\nSDK-first run has somewhere to post — without the native UI's async\nscenario generation. See ``provision_alk_sim_run_test``.",
+                "description": "Stand up a chat RunTest + scenario-of-record from SDK personas so an\nSDK-first run has somewhere to post \u2014 without the native UI's async\nscenario generation. See ``provision_alk_sim_run_test``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -77310,6 +77310,286 @@
                 },
                 {
                     "name": "import_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_unreject_evidence_cases",
+                "description": "Restore rejected cases back to drafted (or blocked) so Remove is reversible.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceCaseIds"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceImportReview"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "import_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_error_feed_evidence_sources",
+                "description": "Open Error Feed issues on the environment's agent's linked Observe project.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "severity",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "urgent",
+                            "high",
+                            "medium",
+                            "low"
+                        ],
+                        "default": ""
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "resolved",
+                            "ignored",
+                            "all"
+                        ],
+                        "default": "open"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorFeedIssuesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_error_feed_issue_situations",
+                "description": "Expand one Error Feed issue into distinct failing situations (0 LLM calls).",
+                "parameters": [
+                    {
+                        "name": "cluster_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorFeedSituationsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_failing_case_evidence_sources",
+                "description": "Completed runs and failing/flaky cases of this environment for variation generation.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
+                        "maximum": 50,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FailingCasesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/imported/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_imported_evidence_sources",
+                "description": "Which Observe source IDs are already added or drafted in this environment.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "ids",
+                        "in": "query",
+                        "description": "Comma-separated Observe session, call, or trace IDs (max 100).",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ImportedSourcesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -82599,7 +82879,7 @@
             "post": {
                 "operationId": "simulate_api_livekit_webhook_create",
                 "summary": "Receive and process LiveKit server webhooks.",
-                "description": "Handles lifecycle events (room start/finish, participant join/leave,\negress completion). This is the **reliable** path for updating call\nlifecycle and signaling Temporal — it fires even if the agent worker\ncrashes mid-call.",
+                "description": "Handles lifecycle events (room start/finish, participant join/leave,\negress completion). This is the **reliable** path for updating call\nlifecycle and signaling Temporal \u2014 it fires even if the agent worker\ncrashes mid-call.",
                 "parameters": [
                     {
                         "name": "data",
@@ -87923,8 +88203,27 @@
         "/simulate/v3/test-executions/{test_execution_id}/reliability/": {
             "get": {
                 "operationId": "simulate_v3_test_execution_reliability",
-                "description": "The reliability block alone, for the run header.",
-                "parameters": [],
+                "description": "The reliability block alone, for the run header and failing-case picker.",
+                "parameters": [
+                    {
+                        "name": "failing_only",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "include",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "failure_context"
+                        ],
+                        "default": ""
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -87941,7 +88240,9 @@
                 },
                 "tags": [
                     "simulate"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -93054,7 +93355,7 @@
         "/tracer/feed/issues/": {
             "get": {
                 "operationId": "tracer_feed_issues_list",
-                "description": "GET /tracer/feed/issues/ — paginated cluster list with filters/sort.",
+                "description": "GET /tracer/feed/issues/ \u2014 paginated cluster list with filters/sort.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -93214,7 +93515,7 @@
         "/tracer/feed/issues/stats/": {
             "get": {
                 "operationId": "tracer_feed_issues_stats_list",
-                "description": "GET /tracer/feed/issues/stats/ — top stats bar totals.",
+                "description": "GET /tracer/feed/issues/stats/ \u2014 top stats bar totals.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -102953,7 +103254,7 @@
             "post": {
                 "operationId": "tracer_trace-session_get_session_graph_data",
                 "summary": "Fetch time-series session metrics for the observe graph.",
-                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration, avg_traces_per_session — all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
+                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration, avg_traces_per_session \u2014 all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
                 "parameters": [
                     {
                         "name": "data",
@@ -103476,7 +103777,7 @@
             "get": {
                 "operationId": "tracer_trace-session_eval_logs",
                 "summary": "Session-scoped eval log feed for TracesDrawer's \"Evals\" tab.",
-                "description": "Session-level eval results are walled off from span/trace surfaces\nby ``target_type='session'`` — this endpoint is the only place\nthey appear.\n\nQuery params:\n    page (int, 0-indexed, default 0)\n    page_size (int, default 25, max 100)",
+                "description": "Session-level eval results are walled off from span/trace surfaces\nby ``target_type='session'`` \u2014 this endpoint is the only place\nthey appear.\n\nQuery params:\n    page (int, 0-indexed, default 0)\n    page_size (int, default 25, max 100)",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -105071,7 +105372,7 @@
             "get": {
                 "operationId": "tracer_trace_voice_call_detail",
                 "summary": "Return the heavy / detail-only fields for a single voice call.",
-                "description": "Query params:\n- trace_id or legacy traceId (required) — UUID of the voice call trace.\n- project_id (optional) — the project the call was opened from.\n- test_execution_id or call_execution_id (optional) — a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
+                "description": "Query params:\n- trace_id or legacy traceId (required) \u2014 UUID of the voice call trace.\n- project_id (optional) \u2014 the project the call was opened from.\n- test_execution_id or call_execution_id (optional) \u2014 a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
                 "parameters": [
                     {
                         "name": "test_execution_id",
@@ -105179,7 +105480,7 @@
             "get": {
                 "operationId": "tracer_trace_read",
                 "summary": "Retrieve a trace by its ID.",
-                "description": "Query params:\n- project_id (optional) — the project the trace was opened from.\n- test_execution_id or call_execution_id (optional) — a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
+                "description": "Query params:\n- project_id (optional) \u2014 the project the trace was opened from.\n- test_execution_id or call_execution_id (optional) \u2014 a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
                 "parameters": [
                     {
                         "name": "test_execution_id",
@@ -110879,7 +111180,7 @@
             "post": {
                 "operationId": "usage_v2_stripe-webhook_create",
                 "summary": "Handle Stripe webhook events.",
-                "description": "No auth — Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
+                "description": "No auth \u2014 Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
                 "parameters": [
                     {
                         "name": "data",
@@ -111351,7 +111652,7 @@
             "post": {
                 "operationId": "usage_webhook_create",
                 "summary": "Handle Stripe webhook events.",
-                "description": "No auth — Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
+                "description": "No auth \u2014 Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
                 "parameters": [
                     {
                         "name": "data",
@@ -114198,6 +114499,10 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
+                    "type": "boolean"
                 }
             }
         },
@@ -116433,6 +116738,7 @@
                 "display_name",
                 "description",
                 "is_default",
+                "allow_production_scenarios",
                 "member_count",
                 "created_at",
                 "created_by"
@@ -116459,6 +116765,10 @@
                 },
                 "is_default": {
                     "title": "Is default",
+                    "type": "boolean"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
                     "type": "boolean"
                 },
                 "member_count": {
@@ -116661,6 +116971,10 @@
                 "description": {
                     "title": "Description",
                     "type": "string"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
+                    "type": "boolean"
                 }
             }
         },
@@ -121338,7 +121652,7 @@
                 },
                 "sample_rate": {
                     "title": "Sample rate",
-                    "description": "Fraction of traffic to mirror (0.0–1.0)",
+                    "description": "Fraction of traffic to mirror (0.0\u20131.0)",
                     "type": "number"
                 },
                 "status": {
@@ -182612,6 +182926,18 @@
                 "version_number": {
                     "title": "Version number",
                     "type": "integer"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "commit_sha": {
+                    "title": "Commit sha",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -187295,7 +187621,7 @@
                 },
                 "name": {
                     "title": "Name",
-                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
+                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 \u00b7 Support evals'); blank for an Observe source.",
                     "type": "string"
                 },
                 "status": {
@@ -187562,7 +187888,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "created_at": {
@@ -188820,7 +189148,7 @@
                 },
                 "budget_credits": {
                     "title": "Budget credits",
-                    "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                    "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
                     "type": "integer",
                     "maximum": 50000,
                     "minimum": 1
@@ -195964,6 +196292,17 @@
                 "enable_tool_evaluation": {
                     "title": "Enable tool evaluation",
                     "type": "boolean"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
+                    "type": "boolean",
+                    "default": true
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -205933,7 +206272,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "source_name": {
@@ -206210,6 +206551,38 @@
                 }
             }
         },
+        "EvidenceErrorFeedPick": {
+            "description": "Error Feed imports: situations or traces picked across issues.",
+            "required": [
+                "cluster_id",
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 320,
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "call",
+                        "trace"
+                    ],
+                    "default": "trace"
+                }
+            }
+        },
         "EvidenceImportCreate": {
             "required": [
                 "source_kind"
@@ -206224,7 +206597,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "project_id": {
@@ -206273,6 +206648,44 @@
                     "title": "Production",
                     "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
                     "type": "boolean"
+                },
+                "picks": {
+                    "description": "Error Feed imports: situations or traces picked across issues.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvidenceErrorFeedPick"
+                    }
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "description": "Failing-case imports: the completed run's test execution id.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_keys": {
+                    "description": "Failing-case imports: failing or flaky scenario keys to generate variations from.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 2000,
+                    "minItems": 1
+                },
+                "variations_per_case": {
+                    "title": "Variations per case",
+                    "description": "Failing-case imports: generated variations per failing case (default 3).",
+                    "type": "integer",
+                    "default": 3,
+                    "maximum": 5,
+                    "minimum": 1
+                },
+                "reproduce": {
+                    "title": "Reproduce",
+                    "description": "Error Feed and failing-case imports: run a private reproduce check on the current agent version once drafting finishes.",
+                    "type": "boolean",
+                    "default": true
                 },
                 "goal": {
                     "title": "Goal",
@@ -206395,6 +206808,88 @@
                     "$ref": "#/definitions/EvidenceImport"
                 }
             }
+        },
+        "EvidenceSourceIssue": {
+            "required": [
+                "cluster_id",
+                "project_id",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "CaseReproduction": {
+            "required": [
+                "status",
+                "trials",
+                "passed",
+                "failed",
+                "errored"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "reproduced",
+                        "not_reproduced",
+                        "inconclusive",
+                        "failed"
+                    ]
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "errored": {
+                    "title": "Errored",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
         },
         "EvidenceDraftCheck": {
             "required": [
@@ -206657,7 +207152,7 @@
                 },
                 "name": {
                     "title": "Name",
-                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
+                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 \u00b7 Support evals'); blank for an Observe source.",
                     "type": "string"
                 },
                 "status": {
@@ -206761,6 +207256,26 @@
                     "title": "Source ref",
                     "type": "string"
                 },
+                "source_unit": {
+                    "title": "Source unit",
+                    "type": "string"
+                },
+                "source_issue": {
+                    "$ref": "#/definitions/EvidenceSourceIssue"
+                },
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_scenario_key": {
+                    "title": "Source scenario key",
+                    "type": "string"
+                },
+                "reproduction": {
+                    "$ref": "#/definitions/CaseReproduction"
+                },
                 "reason_code": {
                     "title": "Reason code",
                     "type": "string",
@@ -206847,6 +207362,49 @@
                         ]
                     },
                     "default": {}
+                }
+            }
+        },
+        "EvidenceReproduceProgress": {
+            "required": [
+                "total",
+                "done",
+                "reproduced",
+                "not_reproduced",
+                "inconclusive",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "done": {
+                    "title": "Done",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reproduced": {
+                    "title": "Reproduced",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "not_reproduced": {
+                    "title": "Not reproduced",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "inconclusive": {
+                    "title": "Inconclusive",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -207065,6 +207623,26 @@
                     "description": "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
                     "type": "string"
                 },
+                "source_unit": {
+                    "title": "Source unit",
+                    "type": "string"
+                },
+                "source_issue": {
+                    "$ref": "#/definitions/EvidenceSourceIssue"
+                },
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_scenario_key": {
+                    "title": "Source scenario key",
+                    "type": "string"
+                },
+                "reproduction": {
+                    "$ref": "#/definitions/CaseReproduction"
+                },
                 "name": {
                     "title": "Name",
                     "description": "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
@@ -207183,7 +207761,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "source_name": {
@@ -207222,6 +207802,21 @@
                     "title": "Drafting",
                     "description": "True while a batch drafts or more wait for theirs.",
                     "type": "boolean"
+                },
+                "reproducing": {
+                    "title": "Reproducing",
+                    "description": "True while private reproduce check runs are in progress.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "reproduce_trials": {
+                    "title": "Reproduce trials",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "reproduce_progress": {
+                    "$ref": "#/definitions/EvidenceReproduceProgress"
                 },
                 "goal": {
                     "title": "Goal",
@@ -207398,6 +207993,601 @@
                     },
                     "maxItems": 6000,
                     "minItems": 1
+                }
+            }
+        },
+        "EvidenceCaseIds": {
+            "required": [
+                "case_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "case_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 6000,
+                    "minItems": 1
+                }
+            }
+        },
+        "ErrorFeedProjectRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ErrorFeedIssueItem": {
+            "required": [
+                "id",
+                "cluster_id",
+                "project_id",
+                "title",
+                "description",
+                "severity",
+                "status",
+                "error_count",
+                "unique_traces",
+                "sessions",
+                "first_seen",
+                "last_seen",
+                "modality",
+                "situations_count",
+                "added_count",
+                "drafted_count",
+                "reproduced_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
+                "unique_traces": {
+                    "title": "Unique traces",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "first_seen": {
+                    "title": "First seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_seen": {
+                    "title": "Last seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "situations_count": {
+                    "title": "Situations count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "added_count": {
+                    "title": "Added count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "drafted_count": {
+                    "title": "Drafted count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reproduced_count": {
+                    "title": "Reproduced count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "ErrorFeedIssuesResponse": {
+            "required": [
+                "linked",
+                "project",
+                "total",
+                "limit",
+                "offset",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "linked": {
+                    "title": "Linked",
+                    "type": "boolean"
+                },
+                "project": {
+                    "$ref": "#/definitions/ErrorFeedProjectRef"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ErrorFeedIssueItem"
+                    }
+                }
+            }
+        },
+        "ErrorFeedSituation": {
+            "required": [
+                "id",
+                "source_id",
+                "unit",
+                "trace_id",
+                "summary",
+                "reason",
+                "started_at",
+                "already_added",
+                "already_drafted"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "call",
+                        "trace"
+                    ]
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "already_added": {
+                    "title": "Already added",
+                    "type": "boolean"
+                },
+                "already_drafted": {
+                    "title": "Already drafted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ErrorFeedSituationsResponse": {
+            "required": [
+                "issue_id",
+                "cluster_id",
+                "title",
+                "description",
+                "severity",
+                "error_count",
+                "unique_traces",
+                "situations"
+            ],
+            "type": "object",
+            "properties": {
+                "issue_id": {
+                    "title": "Issue id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
+                "unique_traces": {
+                    "title": "Unique traces",
+                    "type": "integer"
+                },
+                "situations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ErrorFeedSituation"
+                    }
+                }
+            }
+        },
+        "FailingCaseRunAgentVersion": {
+            "required": [
+                "id",
+                "version_number"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "FailingCaseRun": {
+            "required": [
+                "test_execution_id",
+                "run_test_id",
+                "run_number",
+                "status",
+                "agent_version",
+                "trials",
+                "total_scenarios",
+                "outcome_passed",
+                "outcome_failed",
+                "pass_rate",
+                "started_at",
+                "completed_at"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_version": {
+                    "$ref": "#/definitions/FailingCaseRunAgentVersion"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "total_scenarios": {
+                    "title": "Total scenarios",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "outcome_passed": {
+                    "title": "Outcome passed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "outcome_failed": {
+                    "title": "Outcome failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "FailingCaseCheck": {
+            "required": [
+                "name",
+                "kind",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "sub_goal",
+                        "evaluation"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                }
+            }
+        },
+        "FailingCaseContext": {
+            "required": [
+                "failed_checks",
+                "primary_failure_name",
+                "primary_failure_reason",
+                "quote",
+                "quote_role",
+                "quote_turn",
+                "sample_call_id"
+            ],
+            "type": "object",
+            "properties": {
+                "failed_checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FailingCaseCheck"
+                    }
+                },
+                "primary_failure_name": {
+                    "title": "Primary failure name",
+                    "type": "string"
+                },
+                "primary_failure_reason": {
+                    "title": "Primary failure reason",
+                    "type": "string"
+                },
+                "quote": {
+                    "title": "Quote",
+                    "type": "string"
+                },
+                "quote_role": {
+                    "title": "Quote role",
+                    "type": "string"
+                },
+                "quote_turn": {
+                    "title": "Quote turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "sample_call_id": {
+                    "title": "Sample call id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "FailingCaseRow": {
+            "required": [
+                "scenario",
+                "scenario_key",
+                "runs",
+                "evaluated",
+                "passed",
+                "failed",
+                "pass_rate",
+                "verdict",
+                "call_ids",
+                "failure_context",
+                "already_added",
+                "already_drafted"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario": {
+                    "title": "Scenario",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "runs": {
+                    "title": "Runs",
+                    "type": "integer"
+                },
+                "evaluated": {
+                    "title": "Evaluated",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "flaky",
+                        "not_evaluated"
+                    ]
+                },
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failure_context": {
+                    "$ref": "#/definitions/FailingCaseContext"
+                },
+                "already_added": {
+                    "title": "Already added",
+                    "type": "boolean"
+                },
+                "already_drafted": {
+                    "title": "Already drafted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FailingCasesResponse": {
+            "required": [
+                "runs",
+                "selected_run_id",
+                "cases"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FailingCaseRun"
+                    }
+                },
+                "selected_run_id": {
+                    "title": "Selected run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "cases": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FailingCaseRow"
+                    }
+                }
+            }
+        },
+        "ImportedSourcesResponse": {
+            "required": [
+                "statuses"
+            ],
+            "type": "object",
+            "properties": {
+                "statuses": {
+                    "title": "Statuses",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                            "added",
+                            "drafted"
+                        ]
+                    }
                 }
             }
         },
@@ -210385,6 +211575,69 @@
             },
             "additionalProperties": false
         },
+        "HarnessScenarioEvidenceOrigin": {
+            "required": [
+                "source_kind",
+                "import_id",
+                "source_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "import_id": {
+                    "title": "Import id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "issue_cluster_id": {
+                    "title": "Issue cluster id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "issue_project_id": {
+                    "title": "Issue project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "issue_title": {
+                    "title": "Issue title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "parent_scenario_key": {
+                    "title": "Parent scenario key",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessSuiteMember": {
             "required": [
                 "scenario_key",
@@ -210424,6 +211677,9 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "evidence_origin": {
+                    "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
                 }
             }
         },
@@ -211776,6 +213032,9 @@
                     "items": {
                         "$ref": "#/definitions/HarnessScenarioSourceCitation"
                     }
+                },
+                "evidence_origin": {
+                    "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
                 },
                 "id": {
                     "title": "Id",
@@ -226663,6 +227922,80 @@
             },
             "x-nullable": true
         },
+        "ReliabilityFailureCheck": {
+            "required": [
+                "name",
+                "kind",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "sub_goal",
+                        "evaluation"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                }
+            }
+        },
+        "ReliabilityFailureContext": {
+            "required": [
+                "failed_checks",
+                "primary_failure_name",
+                "primary_failure_reason",
+                "quote",
+                "quote_role",
+                "quote_turn",
+                "sample_call_id"
+            ],
+            "type": "object",
+            "properties": {
+                "failed_checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ReliabilityFailureCheck"
+                    }
+                },
+                "primary_failure_name": {
+                    "title": "Primary failure name",
+                    "type": "string"
+                },
+                "primary_failure_reason": {
+                    "title": "Primary failure reason",
+                    "type": "string"
+                },
+                "quote": {
+                    "title": "Quote",
+                    "type": "string"
+                },
+                "quote_role": {
+                    "title": "Quote role",
+                    "type": "string"
+                },
+                "quote_turn": {
+                    "title": "Quote turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "sample_call_id": {
+                    "title": "Sample call id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
         "ReliabilityRow": {
             "required": [
                 "queued",
@@ -226754,6 +228087,17 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "failure_context": {
+                    "$ref": "#/definitions/ReliabilityFailureContext"
+                },
+                "already_added": {
+                    "title": "Already added",
+                    "type": "boolean"
+                },
+                "already_drafted": {
+                    "title": "Already drafted",
+                    "type": "boolean"
                 }
             }
         },
@@ -235731,7 +237075,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -236331,7 +237675,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -237787,7 +239131,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -238243,7 +239587,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",

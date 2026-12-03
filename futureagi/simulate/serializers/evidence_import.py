@@ -13,6 +13,7 @@ from simulate.pydantic_schemas.evidence_import import (
     ColumnRole,
     DatasetColumns,
     RedactedEntity,
+    ReproductionStatus,
     columns_from_roles,
 )
 from simulate.selectors.dataset_evidence import MAX_LABEL_COLUMNS
@@ -142,10 +143,27 @@ class EvidenceSelectionSerializer(SelectionSerializer):
     is_voice_call."""
 
 
+class EvidenceErrorFeedPickSerializer(serializers.Serializer):
+    """One situation or trace selected from an Error Feed issue."""
+
+    cluster_id = serializers.CharField(max_length=128)
+    source_id = serializers.CharField(max_length=320)
+    unit = serializers.ChoiceField(
+        choices=(
+            EvidenceImport.SourceKind.SESSION,
+            EvidenceImport.SourceKind.CALL,
+            EvidenceImport.SourceKind.TRACE,
+        ),
+        default=EvidenceImport.SourceKind.TRACE,
+    )
+
+
 class EvidenceImportCreateSerializer(serializers.Serializer):
     """An Observe import (session, call or trace) names its project and either
     its ids or a select-all ``selection``; a dataset import its dataset, row ids
-    and columns; a transcript import carries its transcripts instead."""
+    and columns; a transcript import carries its transcripts; an Error Feed
+    import names its project and picked issue situations; a failing-case import
+    names its run and failing scenario keys."""
 
     OBSERVE = (
         EvidenceImport.SourceKind.SESSION,
@@ -159,6 +177,8 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         EvidenceImport.SourceKind.TRACE: ("project_id",),
         EvidenceImport.SourceKind.TRANSCRIPT: ("transcripts",),
         EvidenceImport.SourceKind.DATASET: ("dataset_id", "columns"),
+        EvidenceImport.SourceKind.ERROR_FEED: ("project_id", "picks"),
+        EvidenceImport.SourceKind.FAILING_CASE: ("run_id", "scenario_keys"),
     }
     TAKES = {
         EvidenceImport.SourceKind.SESSION: ("ids", "selection", "goal"),
@@ -166,6 +186,8 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         EvidenceImport.SourceKind.TRACE: ("ids", "selection", "goal"),
         EvidenceImport.SourceKind.TRANSCRIPT: ("production", "goal"),
         EvidenceImport.SourceKind.DATASET: ("ids", "selected_all_rows", "production"),
+        EvidenceImport.SourceKind.ERROR_FEED: ("reproduce",),
+        EvidenceImport.SourceKind.FAILING_CASE: ("variations_per_case", "reproduce"),
     }
     SOURCE_FIELDS = (
         "project_id",
@@ -177,6 +199,11 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         "selected_all_rows",
         "columns",
         "goal",
+        "picks",
+        "run_id",
+        "scenario_keys",
+        "variations_per_case",
+        "reproduce",
     )
     # The resolver each Observe kind selects through (model_hub bulk_selection).
     SELECTION_SOURCE = {
@@ -225,6 +252,35 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         required=False,
         help_text="Transcript and dataset imports: the person says they come from "
         "production. Unsaid, they are not called production evidence.",
+    )
+    picks = EvidenceErrorFeedPickSerializer(
+        many=True,
+        required=False,
+        help_text="Error Feed imports: situations or traces picked across issues.",
+    )
+    run_id = serializers.UUIDField(
+        required=False,
+        help_text="Failing-case imports: the completed run's test execution id.",
+    )
+    scenario_keys = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        min_length=1,
+        max_length=MAX_IMPORT_SOURCES,
+        required=False,
+        help_text="Failing-case imports: failing or flaky scenario keys to generate variations from.",
+    )
+    variations_per_case = serializers.IntegerField(
+        min_value=1,
+        max_value=5,
+        required=False,
+        default=3,
+        help_text="Failing-case imports: generated variations per failing case (default 3).",
+    )
+    reproduce = serializers.BooleanField(
+        required=False,
+        default=True,
+        help_text="Error Feed and failing-case imports: run a private reproduce check "
+        "on the current agent version once drafting finishes.",
     )
     goal = serializers.ChoiceField(
         choices=EvidenceImport.Goal.choices,
@@ -286,6 +342,12 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         elif kind == EvidenceImport.SourceKind.DATASET:
             if not attrs.get("selected_all_rows") and not attrs.get("ids"):
                 errors["ids"] = ["Pick at least one row."]
+        elif kind == EvidenceImport.SourceKind.ERROR_FEED:
+            if not attrs.get("picks"):
+                errors["picks"] = ["Pick at least one situation or trace."]
+        elif kind == EvidenceImport.SourceKind.FAILING_CASE:
+            if not attrs.get("scenario_keys"):
+                errors["scenario_keys"] = ["Pick at least one failing case."]
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
@@ -708,6 +770,31 @@ class EvidenceSourceRefSerializer(serializers.Serializer):
     source_ref = serializers.CharField(allow_blank=True)
 
 
+class EvidenceSourceIssueSerializer(serializers.Serializer):
+    cluster_id = serializers.CharField()
+    project_id = serializers.UUIDField()
+    title = serializers.CharField(allow_blank=True)
+
+
+class CaseReproductionSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=get_args(ReproductionStatus))
+    trials = serializers.IntegerField(min_value=0)
+    passed = serializers.IntegerField(min_value=0)
+    failed = serializers.IntegerField(min_value=0)
+    errored = serializers.IntegerField(min_value=0)
+    run_id = serializers.UUIDField(allow_null=True, required=False)
+    completed_at = serializers.DateTimeField(allow_null=True, required=False)
+
+
+class EvidenceReproduceProgressSerializer(serializers.Serializer):
+    total = serializers.IntegerField(min_value=0)
+    done = serializers.IntegerField(min_value=0)
+    reproduced = serializers.IntegerField(min_value=0)
+    not_reproduced = serializers.IntegerField(min_value=0)
+    inconclusive = serializers.IntegerField(min_value=0)
+    failed = serializers.IntegerField(min_value=0)
+
+
 class EvidenceReviewCaseSerializer(serializers.Serializer):
     """One case as the review lists it, read from the database only."""
 
@@ -719,6 +806,11 @@ class EvidenceReviewCaseSerializer(serializers.Serializer):
         "its name. Blank for Observe and dataset sources, whose source_id is "
         "their real id.",
     )
+    source_unit = serializers.CharField(allow_blank=True, required=False)
+    source_issue = EvidenceSourceIssueSerializer(allow_null=True, required=False)
+    source_run_id = serializers.UUIDField(allow_null=True, required=False)
+    source_scenario_key = serializers.CharField(allow_blank=True, required=False)
+    reproduction = CaseReproductionSerializer(allow_null=True, required=False)
     name = serializers.CharField(
         allow_blank=True,
         help_text="A transcript's name, or a dataset row's dataset; blank for "
@@ -768,6 +860,13 @@ class EvidenceImportReviewSerializer(serializers.Serializer):
     drafting = serializers.BooleanField(
         help_text="True while a batch drafts or more wait for theirs."
     )
+    reproducing = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="True while private reproduce check runs are in progress.",
+    )
+    reproduce_trials = serializers.IntegerField(min_value=0, required=False, default=0)
+    reproduce_progress = EvidenceReproduceProgressSerializer(required=False)
     goal = serializers.ChoiceField(choices=EvidenceImport.Goal.choices)
     starting_data = serializers.ChoiceField(choices=EvidenceImport.StartingData.choices)
     suite = serializers.CharField(allow_blank=True)
@@ -848,6 +947,11 @@ class EvidenceImportCaseDetailSerializer(EvidenceImportCaseSerializer):
     """One case of the review with its source read now, and its draft."""
 
     source_ref = serializers.CharField(allow_blank=True)
+    source_unit = serializers.CharField(allow_blank=True, required=False)
+    source_issue = EvidenceSourceIssueSerializer(allow_null=True, required=False)
+    source_run_id = serializers.UUIDField(allow_null=True, required=False)
+    source_scenario_key = serializers.CharField(allow_blank=True, required=False)
+    reproduction = CaseReproductionSerializer(allow_null=True, required=False)
     reason_code = serializers.ChoiceField(
         choices=EvidenceImportCase.ReasonCode.choices, allow_blank=True
     )
@@ -896,3 +1000,167 @@ class EvidencePeekSerializer(serializers.Serializer):
     tool_calls = EvidencePeekToolCallSerializer(many=True)
     starting_state = serializers.ChoiceField(choices=("recorded", "not_recorded"))
     outcome = serializers.ChoiceField(choices=("failed", "passed", "unknown"))
+
+
+class ErrorFeedIssuesQuerySerializer(serializers.Serializer):
+    search = serializers.CharField(
+        max_length=200, allow_blank=True, required=False, default=""
+    )
+    severity = serializers.ChoiceField(
+        choices=("urgent", "high", "medium", "low"),
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    status = serializers.ChoiceField(
+        choices=("open", "resolved", "ignored", "all"),
+        required=False,
+        default="open",
+    )
+    limit = serializers.IntegerField(
+        min_value=1, max_value=100, required=False, default=25
+    )
+    offset = serializers.IntegerField(min_value=0, required=False, default=0)
+
+
+class ErrorFeedProjectRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class ErrorFeedIssueItemSerializer(serializers.Serializer):
+    id = serializers.CharField(allow_blank=True)
+    cluster_id = serializers.CharField()
+    project_id = serializers.UUIDField()
+    title = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    severity = serializers.CharField()
+    status = serializers.CharField()
+    error_count = serializers.IntegerField()
+    unique_traces = serializers.IntegerField()
+    sessions = serializers.IntegerField()
+    first_seen = serializers.DateTimeField(allow_null=True)
+    last_seen = serializers.DateTimeField(allow_null=True)
+    modality = serializers.CharField()
+    situations_count = serializers.IntegerField(min_value=0)
+    added_count = serializers.IntegerField(min_value=0)
+    drafted_count = serializers.IntegerField(min_value=0)
+    reproduced_count = serializers.IntegerField(min_value=0)
+
+
+class ErrorFeedIssuesResponseSerializer(serializers.Serializer):
+    linked = serializers.BooleanField()
+    project = ErrorFeedProjectRefSerializer(allow_null=True)
+    total = serializers.IntegerField(min_value=0)
+    limit = serializers.IntegerField(min_value=1)
+    offset = serializers.IntegerField(min_value=0)
+    items = ErrorFeedIssueItemSerializer(many=True)
+
+
+class ErrorFeedSituationsQuerySerializer(serializers.Serializer):
+    cluster_id = serializers.CharField(max_length=128)
+
+
+class ErrorFeedSituationSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    source_id = serializers.CharField()
+    unit = serializers.ChoiceField(choices=("session", "call", "trace"))
+    trace_id = serializers.CharField()
+    summary = serializers.CharField(allow_blank=True)
+    reason = serializers.CharField()
+    started_at = serializers.DateTimeField(allow_null=True)
+    already_added = serializers.BooleanField()
+    already_drafted = serializers.BooleanField()
+
+
+class ErrorFeedSituationsResponseSerializer(serializers.Serializer):
+    issue_id = serializers.UUIDField()
+    cluster_id = serializers.CharField()
+    title = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    severity = serializers.CharField()
+    error_count = serializers.IntegerField()
+    unique_traces = serializers.IntegerField()
+    situations = ErrorFeedSituationSerializer(many=True)
+
+
+class FailingCasesQuerySerializer(serializers.Serializer):
+    run_id = serializers.UUIDField(required=False, allow_null=True)
+    limit = serializers.IntegerField(
+        min_value=1, max_value=50, required=False, default=20
+    )
+
+
+class FailingCaseCheckSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=("sub_goal", "evaluation"))
+    reason = serializers.CharField(allow_blank=True)
+
+
+class FailingCaseContextSerializer(serializers.Serializer):
+    failed_checks = FailingCaseCheckSerializer(many=True)
+    primary_failure_name = serializers.CharField(allow_blank=True)
+    primary_failure_reason = serializers.CharField(allow_blank=True)
+    quote = serializers.CharField(allow_blank=True)
+    quote_role = serializers.CharField(allow_blank=True)
+    quote_turn = serializers.IntegerField(allow_null=True)
+    sample_call_id = serializers.UUIDField(allow_null=True)
+
+
+class FailingCaseRunAgentVersionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField()
+
+
+class FailingCaseRunSerializer(serializers.Serializer):
+    test_execution_id = serializers.UUIDField()
+    run_test_id = serializers.UUIDField()
+    run_number = serializers.IntegerField(allow_null=True)
+    status = serializers.CharField()
+    agent_version = FailingCaseRunAgentVersionSerializer(allow_null=True)
+    trials = serializers.IntegerField(min_value=1)
+    total_scenarios = serializers.IntegerField(min_value=0)
+    outcome_passed = serializers.IntegerField(min_value=0)
+    outcome_failed = serializers.IntegerField(min_value=0)
+    pass_rate = serializers.IntegerField(allow_null=True)
+    started_at = serializers.DateTimeField(allow_null=True)
+    completed_at = serializers.DateTimeField(allow_null=True)
+
+
+class FailingCaseRowSerializer(serializers.Serializer):
+    scenario = serializers.CharField()
+    scenario_key = serializers.CharField()
+    runs = serializers.IntegerField()
+    evaluated = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    verdict = serializers.ChoiceField(
+        choices=["passed", "failed", "flaky", "not_evaluated"]
+    )
+    call_ids = serializers.ListField(child=serializers.CharField())
+    failure_context = FailingCaseContextSerializer()
+    already_added = serializers.BooleanField()
+    already_drafted = serializers.BooleanField()
+
+
+class FailingCasesResponseSerializer(serializers.Serializer):
+    runs = FailingCaseRunSerializer(many=True)
+    selected_run_id = serializers.UUIDField(allow_null=True)
+    cases = FailingCaseRowSerializer(many=True)
+
+
+class ImportedSourcesQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    ids = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        default="",
+        help_text="Comma-separated Observe session, call, or trace IDs (max 100).",
+    )
+
+
+class ImportedSourcesResponseSerializer(serializers.Serializer):
+    statuses = serializers.DictField(
+        child=serializers.ChoiceField(choices=("added", "drafted"))
+    )

@@ -122,6 +122,7 @@ export const toScenarioRow = (row) => ({
   callActors: Array.isArray(row?.actors) ? row.actors : [],
   // {code, message} when the scenario cannot work as set, else null.
   doorProblem: row?.door_problem,
+  evidenceOrigin: row?.evidence_origin ?? null,
 });
 
 // evaluations.selected[] → the applied-eval rows useAppliedEvals/EvalRow read.
@@ -223,6 +224,8 @@ export function harnessDetailToEnvironment(detail) {
     source: settings.source ?? null,
     agentMode: settings.agent?.mode ?? null,
     connector: settings.agent?.connector ?? null,
+    allowProductionScenarios: settings.allow_production_scenarios ?? true,
+    workspaceId: settings.workspace_id ?? null,
     // Real per-table field types, when ALK read them from source. Empty for
     // provider agents, which have none.
     dataSchema: withoutTables(contract?.data_schema, internalTables),
