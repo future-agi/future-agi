@@ -8,6 +8,19 @@ vi.mock("../../components/ChatSplitPane", () => ({
   default: ({ children }) => children,
 }));
 
+vi.mock("src/api/simulate-environments/designEdits", () => ({
+  useDesignEdits: () => ({ data: undefined }),
+  useAddDesignEditLine: () => ({ mutate: vi.fn(), isPending: false }),
+  useUndoDesignEditLine: () => ({ mutate: vi.fn(), isPending: false }),
+  useApproveDesignWithEdits: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+    isSuccess: false,
+  }),
+  getDesignEditImpact: vi.fn(),
+  isDesignEditsClosed: () => false,
+}));
+
 const sourceReview = vi.hoisted(() => vi.fn(() => ({ data: null })));
 vi.mock("src/api/simulate-environments/sourceImports", () => ({
   useEnvironmentSourceReview: sourceReview,
@@ -15,6 +28,14 @@ vi.mock("src/api/simulate-environments/sourceImports", () => ({
 
 const question = {
   message_id: "approval-1",
+  options: [
+    {
+      id: "approve",
+      label: "Build this",
+      description: "Approve the design and start building",
+    },
+    { id: "change", label: "Change something", description: "Say what" },
+  ],
   design_proposal: {
     one_liner: "Returns desk",
     summary: "A customer requests a refund.",

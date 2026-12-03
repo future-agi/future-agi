@@ -497,6 +497,74 @@ class CandidateScope(unittest.TestCase):
                 all(flags[k] for k in (*scope["SUITES"], "update_safety")), path
             )
 
+    def test_error_feed_is_independent_of_the_ordinary_queue_plan(self):
+        for path, needed in (
+            ("docs/unrelated.md", False),
+            ("frontend/src/api/errorFeed/error-feed.js", True),
+            ("frontend/src/components/ComplexFilter/numeric-input.ts", True),
+            ("frontend/src/api/project/observe-project-list.js", True),
+            ("futureagi/tracer/services/feed_alerts/events.py", True),
+            ("futureagi/tracer/services/grouping/publish.py", True),
+            ("futureagi/tracer/queries/eval_clustering.py", True),
+            ("futureagi/tracer/models/observation_span.py", True),
+            ("futureagi/model_hub/models/evals_metric.py", True),
+            ("futureagi/tracer/services/feed_escalation_settings.py", True),
+            ("futureagi/tracer/apps.py", True),
+            ("futureagi/tfc/permissions/utils.py", True),
+            ("futureagi/tfc/constants/levels.py", True),
+            ("futureagi/tfc/utils/api_contracts.py", True),
+            ("futureagi/accounts/models/organization_membership.py", True),
+            ("futureagi/accounts/views/rbac_views.py", True),
+            ("e2e/drivers/error_feed_driver.py", True),
+            ("e2e/lib/error-feed-settings.ts", True),
+            ("e2e/harness/new-entitled.spec.ts", True),
+            ("futureagi/tfc/temporal/drop_in/workflow.py", True),
+            ("futureagi/ee/usage/models/usage.py", True),
+            ("futureagi/tfc/licensing/types.py", True),
+            ("e2e/lib/scope-actors.ts", True),
+            ("e2e/flows/observe/unrelated.spec.ts", False),
+        ):
+            self.base = self.git("rev-parse", "HEAD")
+            self.write(path)
+            self.commit()
+            self.assertEqual(self.group()["flags"]["error_feed_needed"], needed, path)
+
+    def test_error_feed_scope_covers_first_party_imports_at_the_suite_boundaries(self):
+        backend = ROOT / "futureagi"
+        roots = [
+            ROOT / "e2e/drivers/error_feed_driver.py",
+            *sorted((backend / "tracer/services").glob("feed_escalation*.py")),
+            backend / "tracer/services/feed_alerts/events.py",
+            backend / "tracer/services/grouping/publish.py",
+            backend / "tracer/views/feed/escalation_settings.py",
+            backend / "tfc/permissions/utils.py",
+        ]
+        for entry in roots:
+            # Include function-local imports and `from package import module`;
+            # neither application imports nor a Django environment are needed.
+            for node in ast.walk(ast.parse(entry.read_text())):
+                if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    names = [
+                        node.module,
+                        *(f"{node.module}.{n.name}" for n in node.names),
+                    ]
+                elif isinstance(node, ast.Import):
+                    names = [n.name for n in node.names]
+                else:
+                    continue
+                for name in names:
+                    module = backend.joinpath(*name.split("."))
+                    for path in (module.with_suffix(".py"), module / "__init__.py"):
+                        if path.is_file():
+                            relative = path.relative_to(ROOT).as_posix()
+                            self.assertTrue(
+                                any(
+                                    scope["glob_match"](pattern, relative)
+                                    for pattern in scope["ERROR_FEED_PATHS"]
+                                ),
+                                f"{entry.name} imports {relative}",
+                            )
+
     def test_report_only_and_group_labels(self):
         self.write(".git-blame-ignore-revs")
         self.commit()
@@ -512,6 +580,7 @@ class CandidateScope(unittest.TestCase):
             head = self.git("rev-parse", "HEAD")
             flags = plan(event, head, head, head, "qualified")["flags"]
             self.assertTrue(all(flags[k] for k in scope["SUITES"]))
+            self.assertTrue(flags["error_feed_needed"])
             self.assertFalse(flags["executor_base"])
 
     def test_event_identities_required_but_unknown_impact_widens(self):

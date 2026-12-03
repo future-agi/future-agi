@@ -81,6 +81,16 @@ def test_actual_success_and_error_payloads_match_schema(client, make_skill_files
     assert created["latest"] is None
     path = BASE + created["id"] + "/"
     assert_contract(client.get(BASE))
+    assert_contract(
+        client.get(
+            BASE,
+            {
+                "frontmatter_key": "metadata.owner",
+                "frontmatter_op": "equals",
+                "frontmatter_value": "x",
+            },
+        )
+    )
     assert_contract(client.get(BASE + "templates/"))
     assert_contract(client.get(path + "draft/"))
     assert_contract(
