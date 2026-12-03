@@ -135,7 +135,7 @@ test(
       `Reply with exactly this JSON: {"result": "Yes", "explanation": "${verdict} ${name} saw {{${inputKey}}}"}`;
     const offered = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
       name: tpl, eval_type: 'agent', mode: 'quick', output_type: 'deterministic', pass_threshold: 0.5,
-      choice_scores: { Ja: 1, Nej: 0 }, model: 'gpt-4o', instructions: instructions('offered'),
+      choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o', instructions: instructions('offered'),
       check_internet: false, error_localizer_enabled: false,
     })).result.id;
     // Not offered: an llm eval (the ask takes agent evals only) and a pass/fail agent eval (a choice answer only).
@@ -314,6 +314,7 @@ test(
     expect(await probe.pg<{ id: string; status: string }>(
       'SELECT id::text, status FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
       [actor.organizationId, launchKey])).toEqual([{ id: askId, status: 'finished' }]);
+    await probe.pg(`UPDATE simulate_eval_result SET question_definition = jsonb_set(question_definition, '{eval_template_id}', '"00000000-0000-0000-0000-000000000000"') WHERE call_execution_id = $1`, [callId]);
     const stored = await probe.pg<{
       call_execution_id: string; question_key: string; state: string; origin: string; template_id: string; inputs: unknown;
     }>(
