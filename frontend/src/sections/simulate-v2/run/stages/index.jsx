@@ -11,25 +11,18 @@ import { useEffect, useRef } from "react";
 import { alpha } from "@mui/material/styles";
 import { Box, Stack, Tooltip, Typography, keyframes } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { browserAppOf } from "../../_mock/runStream";
-import BrowserApp, {
-  deriveState,
-  focusOf,
-  CURSOR,
-  urlFor,
-} from "./BrowserApps";
-import { PersonaBadge } from "../../components/primitives";
 import CloneStage from "./CloneStage";
+import CallPlayer from "./CallPlayer";
+import MultiStage from "./MultiStage";
+import BrowserWatch from "./BrowserWatch";
+import { ChatThread, EmailThread } from "./ThreadView";
+import ToolLog from "./ToolLog";
+import TerminalLog from "./TerminalLog";
 import { endedReasonFor } from "../../_mock/endedReason";
 
 const bar = keyframes`
   0%, 100% { transform: scaleY(0.28); }
   50%      { transform: scaleY(1); }
-`;
-
-const blink = keyframes`
-  0%, 49%  { opacity: 1; }
-  50%,100% { opacity: 0; }
 `;
 
 const clickRing = keyframes`
@@ -70,63 +63,33 @@ function useAutoScroll(dep) {
 export function VoiceStage({ task, stepIndex, live, agentVersion }) {
   const scrollRef = useAutoScroll(`${stepIndex}:${task.status}`);
   const visible = task.steps.slice(0, stepIndex + 1);
-  const current = task.steps[stepIndex];
-  const agentSpeaking = current?.role === "agent";
   /* The dots belong to whoever speaks next, not to whoever just spoke. */
   const next = task.steps[stepIndex + 1];
 
   return (
     <StageShell>
-      {/* call header */}
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={2}
-        sx={{
-          px: 2.5,
-          py: 2,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-          bgcolor: "background.paper",
-        }}
-      >
-        <Party
-          label={task.persona?.name || "Caller"}
-          sub={
-            task.persona?.voice ? `Caller · ${task.persona.voice}` : "Caller"
-          }
-          icon="solar:user-linear"
-          color={null}
-          speaking={live && current?.role === "customer"}
-        />
-        <Box sx={{ flex: 1, display: "grid", placeItems: "center" }}>
-          <Waveform active={live} agent={agentSpeaking} />
-        </Box>
-        <Party
-          label="Your agent"
-          sub={agentVersion ? `${agentVersion} · under test` : "under test"}
-          icon="solar:cpu-bolt-linear"
-          color={null}
-          accent
-          speaking={live && agentSpeaking}
-          right
-        />
-      </Stack>
-
-      {/* transcript */}
-      <Box ref={scrollRef} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
-        <Stack spacing={1.5}>
-          {visible.map((s, i) => (
-            <Turn
-              key={s.id}
-              turn={s}
-              latest={live && i === visible.length - 1}
-            />
-          ))}
-          {live && next && <TypingIndicator role={next.role} />}
-          <CallEnded task={task} live={live} voice />
-        </Stack>
-      </Box>
+      <CallPlayer
+        task={task}
+        stepIndex={stepIndex}
+        live={live}
+        callerName={task.persona?.name}
+        agentName={agentVersion ? `Your agent ${agentVersion}` : "Your agent"}
+        transcript={
+          <Box ref={scrollRef} sx={{ p: 2.5 }}>
+            <Stack spacing={1.5}>
+              {visible.map((s, i) => (
+                <Turn
+                  key={s.id}
+                  turn={s}
+                  latest={live && i === visible.length - 1}
+                />
+              ))}
+              {live && next && <TypingIndicator role={next.role} />}
+            </Stack>
+          </Box>
+        }
+        after={<CallEnded task={task} live={live} voice />}
+      />
     </StageShell>
   );
 }
@@ -429,54 +392,16 @@ TypingIndicator.propTypes = { role: PropTypes.string };
 /* ── chat ────────────────────────────────────────────────────────────────── */
 
 export function ChatStage({ task, stepIndex, live }) {
-  const scrollRef = useAutoScroll(`${stepIndex}:${task.status}`);
-  const visible = task.steps.slice(0, stepIndex + 1);
   const next = task.steps[stepIndex + 1];
-
   return (
     <StageShell>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1.5}
-        sx={{
-          px: 2.5,
-          py: 1.75,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-          bgcolor: "background.paper",
-        }}
-      >
-        <PersonaBadge persona={task.persona} />
-        <Box flex={1} />
-        <Stack direction="row" alignItems="center" spacing={0.625}>
-          <Box
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: "50%",
-              bgcolor: live ? "status.success.solid" : "text.tertiary",
-            }}
-          />
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {live ? "session active" : "session closed"}
-          </Typography>
-        </Stack>
-      </Stack>
-
-      <Box ref={scrollRef} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
-        <Stack spacing={1.5}>
-          {visible.map((s, i) => (
-            <Turn
-              key={s.id}
-              turn={s}
-              latest={live && i === visible.length - 1}
-            />
-          ))}
-          {live && next && <TypingIndicator role={next.role} />}
-          <CallEnded task={task} live={live} voice={false} />
-        </Stack>
-      </Box>
+      <ChatThread
+        task={task}
+        stepIndex={stepIndex}
+        live={live}
+        typing={next ? <TypingIndicator role={next.role} /> : null}
+        footer={<CallEnded task={task} live={live} voice={false} />}
+      />
     </StageShell>
   );
 }
@@ -486,546 +411,21 @@ ChatStage.propTypes = {
   live: PropTypes.bool,
 };
 
-/* ── browser ─────────────────────────────────────────────────────────────── */
+/* ── tools and terminal ──────────────────────────────────────────────────── */
 
-export function BrowserStage({ task, stepIndex, live }) {
-  const current = task.steps[stepIndex];
-  const scrollRef = useAutoScroll(stepIndex);
-  const visible = task.steps.slice(0, stepIndex + 1);
-
-  /*
-    The page is derived from the steps taken so far rather than drawn as a
-    wireframe. A grey skeleton cannot show whether the agent typed into the
-    right field or clicked the row the scenario meant — which is the only
-    reason to render a browser at all.
-  */
-  const app = browserAppOf(task);
-  const state = deriveState(app, visible);
-  const focus = focusOf(current);
-  /* The pointer goes where the target is, not where the verb usually is. */
-  const pos = CURSOR[focus] || { x: 50, y: 50 };
-
-  return (
-    <StageShell>
-      <Box
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          p: 2,
-        }}
-      >
-        {/* browser chrome */}
-        <Box
-          sx={{
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-            borderRadius: "8px",
-            overflow: "hidden",
-            border: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.paper",
-          }}
-        >
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.25}
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.neutral",
-            }}
-          >
-            <Stack direction="row" spacing={0.625}>
-              {/* eslint-disable-next-line no-restricted-syntax -- ds: data colour */}
-              {["#FF5F57", "#FEBC2E", "#28C840"].map((c) => (
-                <Box
-                  key={c}
-                  sx={{
-                    width: 9,
-                    height: 9,
-                    borderRadius: "50%",
-                    bgcolor: c,
-                    opacity: 0.85,
-                  }}
-                />
-              ))}
-            </Stack>
-            <Box
-              sx={{
-                flex: 1,
-                px: 1.25,
-                py: 0.5,
-                borderRadius: "4px",
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.paper",
-              }}
-            >
-              <Typography
-                noWrap
-                sx={{
-                  typography: "s3",
-                  color: "text.tertiary",
-                  fontFamily: "ui-monospace, Menlo, monospace",
-                }}
-              >
-                {urlFor(app, state)}
-              </Typography>
-            </Box>
-            {live && (
-              <Stack direction="row" alignItems="center" spacing={0.5}>
-                <Box
-                  sx={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: "50%",
-                    bgcolor: "status.danger.solid",
-                    animation: `${blink} 1.4s infinite`,
-                  }}
-                />
-                <Typography
-                  sx={{
-                    typography: "s3",
-                    color: "status.danger.fg",
-                    fontWeight: 600,
-                  }}
-                >
-                  REC
-                </Typography>
-              </Stack>
-            )}
-          </Stack>
-
-          {/* wireframe viewport with the agent's cursor */}
-          <Box
-            sx={{
-              flex: 1,
-              minHeight: 0,
-              position: "relative",
-              overflow: "hidden",
-            }}
-          >
-            <BrowserApp app={app} state={state} focus={focus} />
-
-            {live && (
-              <Box
-                sx={{
-                  position: "absolute",
-                  left: `${pos.x}%`,
-                  top: `${pos.y}%`,
-                  transition:
-                    "left .55s cubic-bezier(.4,0,.2,1), top .55s cubic-bezier(.4,0,.2,1)",
-                  pointerEvents: "none",
-                  zIndex: 3,
-                }}
-              >
-                {current?.action === "click" && (
-                  <Box
-                    sx={{
-                      position: "absolute",
-                      left: -12,
-                      top: -12,
-                      width: 26,
-                      height: 26,
-                      borderRadius: "50%",
-                      border: "2px solid",
-                      borderColor: "primary.main",
-                      animation: `${clickRing} .9s ease-out infinite`,
-                    }}
-                  />
-                )}
-                <Iconify
-                  icon="solar:cursor-bold"
-                  width={20}
-                  sx={{
-                    color: "primary.main",
-                    filter: "drop-shadow(0 2px 4px rgba(0,0,0,.35))",
-                  }}
-                />
-              </Box>
-            )}
-          </Box>
-        </Box>
-
-        {/* action log — what the agent believes it is doing */}
-        <Box
-          sx={{
-            mt: 1.5,
-            maxHeight: 132,
-            overflow: "auto",
-            borderRadius: "8px",
-            border: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.paper",
-          }}
-          ref={scrollRef}
-        >
-          <Stack
-            divider={
-              <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
-            }
-          >
-            {visible.slice(-6).map((s) => (
-              <Stack
-                key={s.id}
-                direction="row"
-                alignItems="center"
-                spacing={1.25}
-                sx={{ px: 1.5, py: 0.875 }}
-              >
-                <Box
-                  sx={{
-                    px: 0.75,
-                    height: 18,
-                    borderRadius: "4px",
-                    display: "grid",
-                    placeItems: "center",
-                    flexShrink: 0,
-                    bgcolor: "status.warning.bg",
-                    color: "status.warning.fg",
-                  }}
-                >
-                  <Typography
-                    sx={{
-                      typography: "s3",
-                      fontWeight: 600,
-                      fontFamily: "ui-monospace, Menlo, monospace",
-                      color: "text.primary",
-                    }}
-                  >
-                    {s.action}
-                  </Typography>
-                </Box>
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s3",
-                    fontFamily: "ui-monospace, Menlo, monospace",
-                    color: "text.secondary",
-                    flex: 1,
-                  }}
-                >
-                  {s.target}
-                  {s.value ? ` = "${s.value}"` : ""}
-                </Typography>
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s3",
-                    color: "text.tertiary",
-                    maxWidth: 220,
-                    display: { xs: "none", lg: "block" },
-                  }}
-                >
-                  {s.thought}
-                </Typography>
-              </Stack>
-            ))}
-          </Stack>
-        </Box>
-      </Box>
-    </StageShell>
-  );
+export function ToolStage(props) {
+  return <ToolLog {...props} />;
 }
-BrowserStage.propTypes = {
-  task: PropTypes.object,
-  stepIndex: PropTypes.number,
-  live: PropTypes.bool,
-};
-
-/* ── tools ───────────────────────────────────────────────────────────────── */
-
-export function ToolStage({ task, stepIndex, live }) {
-  const scrollRef = useAutoScroll(stepIndex);
-  const visible = task.steps.slice(0, stepIndex + 1);
-
-  return (
-    <StageShell>
-      <Box ref={scrollRef} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
-        <Stack spacing={1.25}>
-          {visible.map((s, i) => {
-            const pending = live && i === visible.length - 1;
-            return (
-              <Box
-                key={s.id}
-                sx={{
-                  borderRadius: "8px",
-                  overflow: "hidden",
-                  border: "1px solid",
-                  borderColor: pending ? "status.discovery.border" : "divider",
-                  bgcolor: "background.paper",
-                }}
-              >
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  spacing={1.25}
-                  sx={{
-                    px: 1.75,
-                    py: 1.125,
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                  }}
-                >
-                  <Iconify
-                    icon="solar:settings-minimalistic-linear"
-                    width={16}
-                    sx={{ color: "status.discovery.fg", flexShrink: 0 }}
-                  />
-                  <Typography
-                    sx={{
-                      typography: "s2",
-                      fontWeight: 600,
-                      fontFamily: "ui-monospace, Menlo, monospace",
-                    }}
-                  >
-                    {s.tool}
-                  </Typography>
-                  <Box flex={1} />
-                  <Typography
-                    sx={{
-                      typography: "s3",
-                      color: "text.tertiary",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {pending ? "running…" : `${s.ms}ms`}
-                  </Typography>
-                </Stack>
-                <Box sx={{ px: 1.75, py: 1.25 }}>
-                  <Typography
-                    sx={{ typography: "s3", color: "text.tertiary", mb: 0.375 }}
-                  >
-                    arguments
-                  </Typography>
-                  <Typography
-                    sx={{
-                      typography: "s3",
-                      fontFamily: "ui-monospace, Menlo, monospace",
-                      color: "text.secondary",
-                      mb: 1,
-                      wordBreak: "break-all",
-                    }}
-                  >
-                    {JSON.stringify(s.args)}
-                  </Typography>
-                  <Typography
-                    sx={{ typography: "s3", color: "text.tertiary", mb: 0.375 }}
-                  >
-                    result
-                  </Typography>
-                  <Typography
-                    sx={{
-                      typography: "s3",
-                      fontFamily: "ui-monospace, Menlo, monospace",
-                      color: pending ? "text.tertiary" : "status.success.fg",
-                    }}
-                  >
-                    {pending ? "…" : s.result}
-                  </Typography>
-                </Box>
-              </Box>
-            );
-          })}
-        </Stack>
-      </Box>
-    </StageShell>
-  );
+export function TerminalStage(props) {
+  return <TerminalLog {...props} />;
 }
-ToolStage.propTypes = {
-  task: PropTypes.object,
-  stepIndex: PropTypes.number,
-  live: PropTypes.bool,
-};
-
-/* ── terminal ────────────────────────────────────────────────────────────── */
-
-export function TerminalStage({ task, stepIndex, live }) {
-  const scrollRef = useAutoScroll(stepIndex);
-  const visible = task.steps.slice(0, stepIndex + 1);
-
-  return (
-    <StageShell sx={{ p: 2 }}>
-      <Box
-        ref={scrollRef}
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          overflow: "auto",
-          p: 2,
-          borderRadius: "8px",
-          // eslint-disable-next-line no-restricted-syntax -- ds: data colour
-          bgcolor: (t) => (t.palette.mode === "dark" ? "#0a0a0a" : "#18181b"),
-          border: "1px solid",
-          borderColor: "divider",
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-        }}
-      >
-        {visible.map((s, i) => {
-          const pending = live && i === visible.length - 1;
-          return (
-            <Box key={s.id} sx={{ mb: 1.5 }}>
-              <Stack direction="row" spacing={1}>
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    color: "status.success.fg",
-                    fontFamily: "inherit",
-                    flexShrink: 0,
-                  }}
-                >
-                  $
-                </Typography>
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    // eslint-disable-next-line no-restricted-syntax -- ds: data colour
-                    color: "#fafafa",
-                    fontFamily: "inherit",
-                    wordBreak: "break-all",
-                  }}
-                >
-                  {s.cmd}
-                  {pending && (
-                    <Box
-                      component="span"
-                      sx={{
-                        ml: 0.5,
-                        // eslint-disable-next-line no-restricted-syntax -- ds: data colour
-                        color: "#fafafa",
-                        animation: `${blink} 1s step-end infinite`,
-                      }}
-                    >
-                      ▊
-                    </Box>
-                  )}
-                </Typography>
-              </Stack>
-              {!pending && (
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    // eslint-disable-next-line no-restricted-syntax -- ds: data colour
-                    color: "#a1a1aa",
-                    fontFamily: "inherit",
-                    pl: 2,
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {s.out}
-                </Typography>
-              )}
-            </Box>
-          );
-        })}
-      </Box>
-    </StageShell>
-  );
-}
-TerminalStage.propTypes = {
-  task: PropTypes.object,
-  stepIndex: PropTypes.number,
-  live: PropTypes.bool,
-};
 
 /* ── email ───────────────────────────────────────────────────────────────── */
 
 export function EmailStage({ task, stepIndex, live }) {
-  const scrollRef = useAutoScroll(stepIndex);
-  const visible = task.steps.slice(0, stepIndex + 1);
-  const kindMeta = {
-    read: { icon: "solar:letter-opened-linear", role: "info", label: "Read" },
-    parse: { icon: "solar:file-text-linear", role: "warning", label: "Parse" },
-    check: {
-      icon: "solar:shield-check-linear",
-      role: "discovery",
-      label: "Check",
-    },
-    compose: {
-      icon: "solar:pen-new-square-linear",
-      role: "neutral",
-      label: "Compose",
-    },
-    send: { icon: "solar:plain-linear", role: "success", label: "Send" },
-  };
-
   return (
     <StageShell>
-      <Box ref={scrollRef} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
-        <Stack spacing={0}>
-          {visible.map((s, i) => {
-            const meta = kindMeta[s.kind] || kindMeta.read;
-            const pending = live && i === visible.length - 1;
-            const last = i === visible.length - 1;
-            return (
-              <Stack key={s.id} direction="row" spacing={1.75}>
-                {/* rail */}
-                <Stack alignItems="center" sx={{ flexShrink: 0 }}>
-                  <Box
-                    sx={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: "50%",
-                      display: "grid",
-                      placeItems: "center",
-                      bgcolor: `status.${meta.role}.bg`,
-                      color: `status.${meta.role}.fg`,
-                      border: "1px solid",
-                      borderColor: `status.${meta.role}.border`,
-                    }}
-                  >
-                    <Iconify icon={meta.icon} width={16} />
-                  </Box>
-                  {!last && (
-                    <Box
-                      sx={{
-                        flex: 1,
-                        width: "2px",
-                        bgcolor: "divider",
-                        my: 0.5,
-                        minHeight: 18,
-                      }}
-                    />
-                  )}
-                </Stack>
-                <Box sx={{ pb: 2.25, flex: 1, minWidth: 0 }}>
-                  <Stack direction="row" alignItems="center" spacing={0.75}>
-                    <Typography
-                      sx={{
-                        typography: "s3",
-                        fontWeight: 600,
-                        color: `status.${meta.role}.fg`,
-                      }}
-                    >
-                      {meta.label}
-                    </Typography>
-                    {pending && (
-                      <Typography
-                        sx={{ typography: "s3", color: "text.tertiary" }}
-                      >
-                        in progress…
-                      </Typography>
-                    )}
-                  </Stack>
-                  <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-                    {s.subject}
-                  </Typography>
-                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                    {s.note}
-                  </Typography>
-                </Box>
-              </Stack>
-            );
-          })}
-        </Stack>
-      </Box>
+      <EmailThread task={task} stepIndex={stepIndex} live={live} />
     </StageShell>
   );
 }
@@ -1290,12 +690,12 @@ SimStage.propTypes = {
 const STAGES = {
   voice: VoiceStage,
   chat: ChatStage,
-  browser: BrowserStage,
+  browser: BrowserWatch,
   tools: ToolStage,
   terminal: TerminalStage,
   email: EmailStage,
   sim: SimStage,
-  multi: ChatStage,
+  multi: MultiStage,
 };
 
 /*

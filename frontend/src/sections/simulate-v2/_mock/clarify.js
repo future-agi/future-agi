@@ -110,8 +110,12 @@ export const withAskSkipped = (tasks = [], seed) => {
           ...t,
           verdict: "unmeasured",
           failStep: null,
-          fault: { ...(t.fault || {}), grading: SKIPPED_ASK },
+          fault: {
+            ...(t.fault || {}),
+            grading: `Not enough evidence — it needed a fact nobody wrote down (“${plan.question}”). A run never stops to ask, so this scenario is left unmeasured rather than graded on a guess.`,
+          },
           askSkipped: true,
+          needsFact: plan.question,
         }
       : t,
   );

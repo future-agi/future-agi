@@ -4,7 +4,6 @@ import { atOnceOf } from "./atOnce";
 import { comparisonOf } from "../_mock/pairs";
 import { snapshotLabelOf } from "../_mock/envSnapshot";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSnackbar } from "notistack";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -35,7 +34,6 @@ import { runSummaries } from "../_mock/comparison";
 import { runReportOf } from "../_mock/runReport";
 import { digestDestinationsOf } from "../_mock/runDigest";
 import SharedReport from "./SharedReport";
-import ClarifyCard from "./ClarifyCard";
 import SpendCard from "./SpendCard";
 import {
   RATE_PLAN,
@@ -522,8 +520,7 @@ function LiveRun() {
   })();
   const playerArgs = {
     /* A replay never stops to ask — the candidate's results are already in. */
-    ...(watchTrial && { clarify: false }),
-    ...(!watchTrial && fixFirstRun && { clarify: "skip" }),
+    ...(watchTrial ? { clarify: false } : { clarify: "skip" }),
     budget: runBudget,
     seed: replaySeed || runId,
     scenarios,
@@ -556,7 +553,6 @@ function LiveRun() {
     sinceLastEvent,
     stalled,
     blocked,
-    answer,
     clarifications,
     spend,
     dismissAlert,
@@ -584,57 +580,6 @@ function LiveRun() {
   /* The run's Stop: requested, then confirmed (or not) by the agent's side. */
   const [stop, setStop] = useState(null);
   const stopAgent = withAgent?.values ? withAgent : envState?.agent;
-
-  /*
-    A scenario paused on a clarifying question (AC-15.13). Long runs are left
-    unattended, so the question comes to the person: an in-app notice, and a
-    browser notification if they've already allowed them — never a permission
-    prompt out of nowhere. The inline card below is where it's answered.
-  */
-  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
-  useEffect(() => {
-    if (!blocked) return;
-    const sc = tasks.find((t) => t.id === blocked.taskId);
-    const name = sc?.name || sc?.title || "A scenario";
-    const n = envState.runs.find((r) => r.id === runId)?.ordinal;
-    const title = `${n ? `Run ${n}` : "Your run"} needs an answer`;
-    enqueueSnackbar(`${title} — ${name}: ${blocked.question}`, {
-      variant: "info",
-      autoHideDuration: 9000,
-      action: (key) => (
-        <Button
-          variant="outlined"
-          size="small"
-          color="inherit"
-          onClick={() => {
-            setFocusId(blocked.taskId);
-            closeSnackbar(key);
-          }}
-        >
-          Answer
-        </Button>
-      ),
-    });
-    try {
-      if (
-        typeof window !== "undefined" &&
-        "Notification" in window &&
-        window.Notification.permission === "granted"
-      ) {
-        const note = new window.Notification(title, {
-          body: `${name}: ${blocked.question}`,
-          tag: `clarify-${runId}`,
-        });
-        note.onclick = () => {
-          window.focus();
-          setFocusId(blocked.taskId);
-          note.close();
-        };
-      }
-    } catch {
-      /* notifications unavailable */
-    }
-  }, [blocked?.askedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /*
     A run that is already in history is being read, not run. Replaying it —
@@ -1520,9 +1465,7 @@ function LiveRun() {
     ? approvalOf({ env, envState, task: waitingApproval[0] })
     : null;
 
-  /* Pulled scenarios settle into their own group in the left column. */
-  const pulledDone = tasks.filter((t) => t.pulled && t.status === "unmeasured");
-  const listed = tasks.filter((t) => !pulledDone.includes(t));
+  const listed = tasks;
   const shownTasks = listed.filter((t) =>
     matchesTrialFilters(
       t,
@@ -1731,7 +1674,7 @@ function LiveRun() {
                   >
                     {stats.failed}
                   </Box>
-                  {` failed · ${formatMs(elapsed)}`}
+                  {` failed${stats.unmeasured ? ` · ${stats.unmeasured} not scored` : ""} · ${formatMs(elapsed)}`}
                   {spend?.cap ? (
                     <Box
                       component="span"
@@ -1769,9 +1712,12 @@ function LiveRun() {
             }
             arrow
           >
-            <IconButton
+            <Button
               size="small"
+              color="error"
+              variant="outlined"
               aria-label="Stop run"
+              startIcon={<Iconify icon="solar:stop-circle-linear" width={18} />}
               onClick={() => {
                 /* Stop requested until the trials in progress have cleaned
                    up (runs.md) — a platform's calls end on its side, ours
@@ -1805,17 +1751,15 @@ function LiveRun() {
                   return undefined;
                 }
                 setTimeout(settle, 2500);
-                return spend?.cap && spend.reached !== "stopped"
+                /* Our own runner: finished trials are kept, nothing new
+                   starts, and what never began is interrupted. */
+                return spend?.reached !== "stopped"
                   ? stopAtLimit()
                   : finishNow();
               }}
             >
-              <Iconify
-                icon="solar:stop-circle-linear"
-                width={20}
-                sx={{ color: "status.danger.fg" }}
-              />
-            </IconButton>
+              Stop run
+            </Button>
           </Tooltip>
         </Stack>
 
@@ -1833,8 +1777,6 @@ function LiveRun() {
         blockers.length > 0 ||
         toolGap.length > 0 ||
         skipped.length > 0 ||
-        stats.retried > 0 ||
-        stats.pulled > 0 ||
         staleCount > 0) && (
         <Stack
           direction="row"
@@ -1967,40 +1909,6 @@ function LiveRun() {
               </Tooltip>
             </Stack>
           )}
-          {stats.retried > 0 && (
-            <Tooltip
-              arrow
-              title="A conversation that ends test invalid or error runs once more. Neither counts against the agent."
-            >
-              <Stack direction="row" alignItems="center" spacing={0.625}>
-                <Iconify
-                  icon="solar:restart-linear"
-                  width={14}
-                  sx={{ color: "text.tertiary" }}
-                />
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {`${stats.retried} retried once`}
-                </Typography>
-              </Stack>
-            </Tooltip>
-          )}
-          {stats.pulled > 0 && (
-            <Tooltip
-              arrow
-              title="Test invalid twice — taken out of this run and flagged for review. Left out of every count."
-            >
-              <Stack direction="row" alignItems="center" spacing={0.625}>
-                <Iconify
-                  icon="solar:flag-linear"
-                  width={14}
-                  sx={{ color: "text.tertiary" }}
-                />
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {`${stats.pulled} pulled for review`}
-                </Typography>
-              </Stack>
-            </Tooltip>
-          )}
           {staleCount > 0 && (
             <Stack direction="row" alignItems="center" spacing={0.625}>
               <Iconify
@@ -2043,14 +1951,6 @@ function LiveRun() {
         onLowerLimit={setCap}
         onStop={stopAtLimit}
         providerName={runBudget?.providerName}
-      />
-
-      {/* ── a scenario waiting on a clarifying question ── */}
-      <ClarifyCard
-        blocked={blocked}
-        scenario={blocked ? tasks.find((t) => t.id === blocked.taskId) : null}
-        onAnswer={answer}
-        onOpen={() => blocked && setFocusId(blocked.taskId)}
       />
 
       {/* A platform agent's call limit and rate-limit pause; any run's Stop until it's confirmed. */}
@@ -2164,27 +2064,6 @@ function LiveRun() {
               />
             ))}
           </Stack>
-          {pulledDone.length > 0 && (
-            <>
-              <ColumnLabel>Pulled for review ({pulledDone.length})</ColumnLabel>
-              <Stack
-                divider={
-                  <Box
-                    sx={{ borderBottom: "1px solid", borderColor: "divider" }}
-                  />
-                }
-              >
-                {pulledDone.map((t) => (
-                  <TaskRow
-                    key={t.id}
-                    task={t}
-                    active={t.id === focusId}
-                    onClick={() => setFocusId(t.id)}
-                  />
-                ))}
-              </Stack>
-            </>
-          )}
           {skipped.length > 0 && (
             <>
               <ColumnLabel>Skipped ({skipped.length})</ColumnLabel>
@@ -2399,8 +2278,6 @@ function OutcomeBar({ stats }) {
 
 /* How a finished scenario came out, across its repeats. */
 const resultText = (task) => {
-  if (task.pulled && task.status === "unmeasured")
-    return { text: "Pulled", color: UNMEASURED };
   /* Inconclusive, test invalid or error — none counts for or against the agent. */
   if (task.status === "unmeasured")
     return {
@@ -2480,13 +2357,6 @@ function TaskRow({ task, active, stale = null, onClick }) {
           </Stack>
           <Typography noWrap sx={{ typography: "s3", color: "text.tertiary" }}>
             {[
-              task.pulled && task.status === "unmeasured"
-                ? "Test invalid twice"
-                : null,
-              task.retried &&
-              ["passed", "failed", "flaky", "unmeasured"].includes(task.status)
-                ? "retried once"
-                : null,
               stale
                 ? `${stale === "outdated" ? "Outdated" : "Re-check"} · not counted`
                 : null,

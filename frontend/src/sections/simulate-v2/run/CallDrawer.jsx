@@ -50,6 +50,7 @@ import TrialSwitcher from "./TrialSwitcher";
 import HandoffTimeline from "./HandoffTimeline";
 import { ExtraEvalsHeading, VerdictHeading } from "./ScoreHeadings";
 import SharedState from "./SharedState";
+import CallPlayer from "./stages/CallPlayer";
 import ApprovalTimeline from "./ApprovalTimeline";
 import ActorEventRow from "./ActorEventRow";
 import { OnTheCall, SubActorTurn } from "./SubActorRows";
@@ -510,7 +511,15 @@ export default function CallDrawer({
 
             {pane === "transcript" && conversational && (
               <>
-                {voice && <Recording turns={turns.length} />}
+                {voice && (
+                  <CallPlayer
+                    embedded
+                    task={task}
+                    live={false}
+                    callerName={task.persona?.name}
+                    agentName="Your agent"
+                  />
+                )}
                 {voice && <TalkRatio agent={talk} />}
                 {subActors?.planned.length > 0 && (
                   <OnTheCall
@@ -1482,74 +1491,6 @@ VerdictCauseChip.propTypes = {
   verdict: PropTypes.object,
   task: PropTypes.object,
 };
-
-/**
- * The recording, stated as absent.
- *
- * A simulated call has no audio to play, and a player that looks live but does
- * nothing is worse than one that says so.
- */
-function Recording({ turns }) {
-  return (
-    <Box sx={{ px: 2, pt: 1.5 }}>
-      <Typography
-        sx={{
-          typography: "s3",
-          fontWeight: 600,
-          color: "text.tertiary",
-          letterSpacing: 0.4,
-          textTransform: "none",
-          mb: 0.75,
-        }}
-      >
-        Recording
-      </Typography>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1.25}
-        sx={{ opacity: 0.45 }}
-      >
-        <Iconify
-          icon="solar:play-bold"
-          width={20}
-          sx={{ color: "text.tertiary" }}
-        />
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={0.25}
-          sx={{ flex: 1, height: 22 }}
-        >
-          {Array.from({ length: 64 }, (_, i) => (
-            <Box
-              key={i}
-              sx={{
-                flex: 1,
-                height: 2,
-                borderRadius: 1,
-                bgcolor: "text.disabled",
-              }}
-            />
-          ))}
-        </Stack>
-        <Typography
-          sx={{
-            typography: "s3",
-            color: "text.tertiary",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          0:00 / 0:{String(turns * 4).padStart(2, "0")}
-        </Typography>
-      </Stack>
-      <Typography sx={{ typography: "s3", color: "text.disabled", mt: 0.5 }}>
-        No audio — this call was simulated, so the transcript is the recording.
-      </Typography>
-    </Box>
-  );
-}
-Recording.propTypes = { turns: PropTypes.number };
 
 function TalkRatio({ agent }) {
   return (

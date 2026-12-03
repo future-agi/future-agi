@@ -133,9 +133,8 @@ export const rebuildRun = (env, envState, run) => {
     repeats: run.repeats || 1,
     ...inputs,
   }).tasks;
-  /* A fix's first run skipped its one clarifying question (useRunPlayer). */
-  const tasks =
-    run.measuredFor?.kind === "fix" ? withAskSkipped(built, seed) : built;
+  /* A run never stops to ask: the scenario that needed a fact is left unmeasured (useRunPlayer). */
+  const tasks = withAskSkipped(built, seed);
   return withRegrade(
     tasks /* Scenarios the run's spending limit kept from starting never ran. */
       .filter((t) => !notStartedOf(run).has(t.id))

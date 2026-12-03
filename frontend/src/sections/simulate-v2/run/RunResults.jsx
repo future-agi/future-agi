@@ -1413,7 +1413,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
 
   /* ── Insights → the rest of the page ── */
   /* A claim on Insights filters the Scenarios tab to the scenarios behind it. */
-  const pulledIds = tasks.filter((t) => t.pulled).map((t) => t.id);
   const filterTo = (label, ids) => {
     const idSet = new Set(ids || []);
     setBucketFilter({ label, match: (t) => idSet.has(t.id) });
@@ -1862,7 +1861,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               const c = (envState.runs || []).find(
                 (r) => r.id === runId,
               )?.compat;
-              return c && c.requested > c.evaluated
+              return c && !c.rows && c.requested > c.evaluated
                 ? ` · ${c.evaluated} evaluated / ${c.requested} requested`
                 : "";
             })()}
@@ -1878,6 +1877,9 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 (k) => open.some((r) => r.status === k),
               );
               const v = c.validation?.state;
+              const unpinned = (envState.runs || []).find(
+                (r) => r.id === runId,
+              )?.unpinned;
               return (
                 <>
                   {" · "}
@@ -1896,6 +1898,12 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                               : v === "stale"
                                 ? `Stale: ${c.staleWhy}.`
                                 : null,
+                          c.requested > c.evaluated
+                            ? `${c.evaluated} of ${c.requested} requested scenarios evaluated`
+                            : null,
+                          unpinned
+                            ? `Unpinned on ${unpinned.charAt(0).toUpperCase() + unpinned.slice(1)}: the platform config can change between runs`
+                            : null,
                           ...open.map(
                             (r) =>
                               `${r.label} — ${COMPAT_STATUS[r.status]?.label || r.status}${r.affected ? ` · ${r.affected} affected` : ""}`,
@@ -1931,7 +1939,10 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               const u = (envState.runs || []).find(
                 (r) => r.id === runId,
               )?.unpinned;
-              return u
+              const hasReadiness = !!(envState.runs || []).find(
+                (r) => r.id === runId,
+              )?.compat?.rows;
+              return u && !hasReadiness
                 ? ` · unpinned on ${u.charAt(0).toUpperCase() + u.slice(1)}`
                 : "";
             })()}
@@ -1974,37 +1985,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               })()}
             {/* Not scored is in the status chips (Unmeasured · Test invalid
                 · Error); the header doesn't repeat it. */}
-            {/* Tested invalid twice: out of every count; the rows are a click away. */}
-            {pulledIds.length > 0 && (
-              <>
-                {" · "}
-                <Tooltip
-                  arrow
-                  placement="bottom-start"
-                  title="Tested invalid twice, so left out of every count. Click to see them."
-                >
-                  <Box
-                    component="span"
-                    {...clickable(
-                      () => filterTo("Pulled for review", pulledIds),
-                      {
-                        role: "link",
-                      },
-                    )}
-                    sx={{
-                      ...focusRing,
-                      cursor: "pointer",
-                      "&:hover": {
-                        color: "text.primary",
-                        textDecoration: "underline",
-                      },
-                    }}
-                  >
-                    {`${pulledIds.length} pulled for review`}
-                  </Box>
-                </Tooltip>
-              </>
-            )}
             {/* Epochs started from this run are on the Epochs tab, each with
                 the run it started from (24 Nov review: not in the header). */}
             {/* What the agent could do here when the run started; the report on click. */}
