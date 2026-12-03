@@ -88,7 +88,9 @@ def preview(
     could not be read is not previewed."""
     loaded = load_units(unit, project_id, unit_ids[:3], **(read_options or {}))
     loaded = {
-        key: text for key, text in loaded.items() if not text.metrics.get("unreadable")
+        key: text
+        for key, text in loaded.items()
+        if not (getattr(text, "metrics", None) or {}).get("unreadable")
     }
     attributes = clean_attributes(attributes)
     spend = spend if spend is not None else Spend()
