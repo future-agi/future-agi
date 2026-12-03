@@ -392,21 +392,6 @@ def test_a_call_that_ended_before_any_turn_has_no_transcript(voice_call):
     assert evidence.content is None
 
 
-@pytest.mark.django_db
-def test_a_cut_is_made_by_the_reader_and_said(voice_call):
-    _turn(voice_call, "assistant", "a" * 300, 0)
-    _turn(voice_call, "user", "b" * 300, 600)
-
-    evidence = _one(voice_call, Kind.TRANSCRIPT, max_chars=200)
-
-    text = json.dumps(evidence.content)
-    assert len(evidence.content) <= 2
-    assert "cut by the reader" in text
-    assert evidence.cut["kept_chars"] <= 200
-    assert evidence.cut["total_chars"] > 200
-    assert evidence.digest == canonical_digest(evidence.content)
-
-
 # --- instructions: whole sources only, never cut ----------------------------
 
 
@@ -572,14 +557,6 @@ def test_a_contract_without_the_mark_holds_only_an_excerpt(voice_call):
         evidence = _one(voice_call, Kind.AGENT_INSTRUCTIONS)
 
     assert evidence.cause == Cause.NO_WHOLE_INSTRUCTIONS
-
-
-@pytest.mark.django_db
-def test_instructions_that_would_not_reach_the_model_whole_are_not_cut(voice_call):
-    evidence = _one(voice_call, Kind.AGENT_INSTRUCTIONS, max_chars=10)
-
-    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.TOO_LARGE)
-    assert evidence.content is None
 
 
 # --- scenario ----------------------------------------------------------------
@@ -1301,7 +1278,6 @@ def test_an_artifact_is_read_only_from_the_calls_job_and_tenant(
             run_kind=RunKind.HOSTED_VOICE,
             organization_id=organization.id,
             workspace_id=workspace.id,
-            max_chars=None,
         )
         return reader.stored_artifact(read, f"sha256:{TRACE}", kind)
 
@@ -1636,7 +1612,7 @@ def test_every_answer_carries_the_readers_version(voice_call):
         assert evidence.reader_version == reader.READER_VERSION
 
 
-# --- sizes are checked before anything is fetched or masked -------------------------
+# --- sizes are checked before anything is fetched ----------------------------------
 
 
 def _artifact_call(organization, workspace, execution, scenario, *, size):
@@ -1701,44 +1677,6 @@ def test_a_world_file_larger_than_its_row_says_is_read_only_to_the_cap(
 
     assert asked == [reader._ARTIFACT_MAX_BYTES + 1]
     assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.TOO_LARGE)
-
-
-@pytest.mark.django_db
-def test_a_record_over_the_limit_is_refused_before_it_is_masked(execution, scenario):
-    call = _call(
-        execution,
-        scenario,
-        call_metadata={"harness_trial_state": {"end_state_artifact": END}},
-    )
-    body = {"schema": "futureagi.world-state.v1", "tables": {"t": ["x" * 500]}}
-    with (
-        _hosted(),
-        patch.object(reader, "stored_artifact", return_value=json.dumps(body).encode()),
-        patch.object(reader, "_masked", side_effect=AssertionError("masked")),
-    ):
-        evidence = _one(call, Kind.WORLD_STATE_END, max_chars=100)
-
-    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.TOO_LARGE)
-
-
-@pytest.mark.django_db
-def test_entries_past_the_limit_are_never_masked(execution, scenario):
-    trace = [{"name": f"tool-{index}", "note": "n" * 40} for index in range(50)]
-    call = _call(
-        execution, scenario, provider_call_data={"livekit": {"tool_calls": trace}}
-    )
-    masked = []
-    real = reader._masked
-
-    def counting(value):
-        masked.append(value)
-        return real(value)
-
-    with _hosted(), patch.object(reader, "_masked", side_effect=counting):
-        evidence = _one(call, Kind.TOOL_CALLS, max_chars=200)
-
-    assert evidence.cut["entries_total"] == 50
-    assert len(masked) < 5
 
 
 # --- the seed is streamed, and a bad read sinks one kind only -----------------------
@@ -2133,26 +2071,6 @@ def test_a_pgp_private_key_block_is_masked(voice_call):
 
     assert FAKE_PGP_BODY not in text
     assert "bye" in text
-
-
-@pytest.mark.django_db
-def test_an_entry_that_cannot_fit_is_cut_before_it_is_masked(execution, scenario):
-    trace = [{"name": "big", "note": "n" * 500}, {"name": "small"}]
-    call = _call(
-        execution, scenario, provider_call_data={"livekit": {"tool_calls": trace}}
-    )
-    masked = []
-    real = reader._masked
-
-    def counting(value):
-        masked.append(value)
-        return real(value)
-
-    with _hosted(), patch.object(reader, "_masked", side_effect=counting):
-        evidence = _one(call, Kind.TOOL_CALLS, max_chars=200)
-
-    assert evidence.cut["entries_total"] == 2
-    assert masked == []
 
 
 def _unreadable_traces(voice_call, error):
@@ -2696,3 +2614,15 @@ def test_the_full_read_of_a_world_start_still_hands_the_seed_over(execution, sce
         evidence = _one(call, Kind.WORLD_STATE_START)
 
     assert evidence.content == {"orders": [{"id": 7}]}
+
+
+# --- no cut that no caller asks for -------------------------------------------------
+
+
+def test_the_reader_has_no_cut_that_no_caller_asks_for():
+    import inspect
+
+    assert "max_chars" not in inspect.signature(reader.read_call_evidence).parameters
+    assert not hasattr(reader, "_cut_turns")
+    assert not hasattr(reader, "_cut_list")
+    assert not hasattr(reader, "_instructions_too_large")

@@ -1945,9 +1945,7 @@ def test_a_note_quoting_the_runs_own_notice_is_not_kept_on_the_answer_row(
     "note",
     [
         "It could not be read just now.",
-        "812 characters; instructions are never cut.",
         "33554433 bytes stored.",
-        "9100 characters.",
     ],
 )
 @pytest.mark.django_db
@@ -2018,4 +2016,5 @@ def test_only_the_notes_the_reader_writes_itself_are_storable():
     assert call_evidence.storable_note(None) is None
     assert call_evidence.storable_note(_QUOTED_NOTICE) is None
     assert call_evidence.storable_note("2 pieces of evidence were not uploaded") is None
-    assert call_evidence.storable_note("812 characters.") == "812 characters."
+    assert call_evidence.storable_note("812 bytes stored.") == "812 bytes stored."
+    assert call_evidence.storable_note("812 characters.") is None

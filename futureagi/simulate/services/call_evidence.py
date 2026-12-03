@@ -8,14 +8,14 @@ read just then), or ``not_applicable``.
 Its rules:
 
 - Nothing is filled in. A kind the run did not keep is said to be missing, with why.
-- Instructions are never cut. If they would not fit they are not handed over.
-- Any other cut is made here, and said, in the content and in ``cut``.
+- Nothing is cut: a record is handed over whole, and the caller decides whether it
+  fits what it sends it to.
 - An empty record is present, sent as a plain statement, never as an empty value.
 - World changes always say they were cut when they were taken in.
 - Who spoke each turn is decided here, once.
 - Secrets are masked, and masked content carries the ``secrets_masked`` mark; a
   recording link loses only a password written in it. The digest is of the masked
-  content. Nothing is masked past the point where it would be cut.
+  content.
 - A call outside the caller's organisation and workspace, or deleted, is refused.
   Below the run test, a deleted agent version and a deleted job's files are not read;
   the scenario is read as the call ran it.
@@ -167,13 +167,11 @@ class Evidence:
 
 
 # The notes the reader writes itself: a fixed sentence or a count of what was too
-# large. Any other note quotes the run's own notice, which is text from the uploaded
+# large to fetch. Any other note quotes the run's own notice, which is text from the uploaded
 # record and may hold a signed link, a key or a word of the call.
 _OWN_NOTE = re.compile(
     r"It could not be read just now\."
-    r"|\d+ characters; instructions are never cut\."
     r"|\d+ bytes stored\."
-    r"|\d+ characters\."
 )
 
 
@@ -209,7 +207,6 @@ class _Read:
     run_kind: RunKind
     organization_id: Any
     workspace_id: Any
-    max_chars: int | None
     shared: dict[Any, Any] = field(default_factory=dict)
     states_only: bool = False
     _cache: dict[str, Any] = field(default_factory=dict)
@@ -283,7 +280,6 @@ def read_call_evidence(
     *,
     organization_id: Any,
     workspace_id: Any,
-    max_chars: int | None = None,
     shared: dict[Any, Any] | None = None,
     states_only: bool = False,
 ) -> dict[Kind, Evidence]:
@@ -315,7 +311,6 @@ def read_call_evidence(
         run_kind=_run_kind(call, trial),
         organization_id=organization_id,
         workspace_id=workspace_id,
-        max_chars=max_chars,
         shared=shared,
         states_only=states_only,
     )
@@ -544,8 +539,8 @@ def _transcript(read: _Read) -> Evidence:
         source = "call_transcript"
     if not turns:
         return _missing(Kind.TRANSCRIPT, Cause.NO_RECORD)
-    kept, cut, marks = _cut_turns(turns, read.max_chars)
-    return _present(Kind.TRANSCRIPT, source, kept, cut=cut, marks=marks)
+    kept, marks = _masked(turns)
+    return _present(Kind.TRANSCRIPT, source, kept, marks=marks)
 
 
 def _agent_instructions(read: _Read) -> Evidence:
@@ -553,23 +548,8 @@ def _agent_instructions(read: _Read) -> Evidence:
     if whole is None:
         return _missing(Kind.AGENT_INSTRUCTIONS, Cause.NO_WHOLE_INSTRUCTIONS)
     text, source = whole
-    # Checked before masking too, so text that will not be sent is not masked.
-    if (refused := _instructions_too_large(text, read.max_chars)) is not None:
-        return refused
     content, marks = _masked(text)
-    if (refused := _instructions_too_large(content, read.max_chars)) is not None:
-        return refused
     return _present(Kind.AGENT_INSTRUCTIONS, source, content, marks=marks)
-
-
-def _instructions_too_large(text: str, max_chars: int | None) -> Evidence | None:
-    if max_chars is None or len(text) <= max_chars:
-        return None
-    return _missing(
-        Kind.AGENT_INSTRUCTIONS,
-        Cause.TOO_LARGE,
-        note=f"{len(text)} characters; instructions are never cut.",
-    )
 
 
 def _scenario(read: _Read) -> Evidence:
@@ -582,7 +562,7 @@ def _scenario(read: _Read) -> Evidence:
     }
     if read.call.row_id:
         content["row_id"] = str(read.call.row_id)
-    return _sized(Kind.SCENARIO, "scenario", content, read.max_chars)
+    return _masked_record(Kind.SCENARIO, "scenario", content)
 
 
 def _tool_calls(read: _Read) -> Evidence:
@@ -600,7 +580,7 @@ def _tool_calls(read: _Read) -> Evidence:
             for row in rows
             if row.speaker_role in _VOICE_TOOL_ROLES
         ]
-        return _tool_record(kind, "call_transcript_tool_rows", tools, read.max_chars)
+        return _tool_record(kind, "call_transcript_tool_rows", tools)
     if read.run_kind == RunKind.PROVIDER_VOICE_RETELL:
         retell = _mapping(read.provider_data.get("retell"))
         items = retell.get("transcript_with_tool_calls")
@@ -611,9 +591,7 @@ def _tool_calls(read: _Read) -> Evidence:
             for item in items
             if isinstance(item, dict) and item.get("role") in _RETELL_TOOL_ROLES
         ]
-        return _tool_record(
-            kind, "retell_transcript_with_tool_calls", tools, read.max_chars
-        )
+        return _tool_record(kind, "retell_transcript_with_tool_calls", tools)
     if read.run_kind == RunKind.PROVIDER_VOICE_OTHER:
         return _missing(kind, Cause.NO_RECORD)
     if read.run_kind in (RunKind.HOSTED_VOICE, RunKind.HOSTED_CHAT):
@@ -624,18 +602,17 @@ def _tool_calls(read: _Read) -> Evidence:
                 kind,
                 "hosted_tool_trace",
                 trace,
-                read.max_chars,
                 marks=_tool_record_marks(read),
             )
         if read.run_kind == RunKind.HOSTED_CHAT and read.chat_messages():
             return _tool_record(
-                kind, "chat_messages", _chat_tools(read.chat_messages()), read.max_chars
+                kind, "chat_messages", _chat_tools(read.chat_messages())
             )
         return _missing(kind, _hosted_cause(read.trial, "tool_trace"))
     messages = read.chat_messages()
     if not messages:
         return _missing(kind, Cause.NO_RECORD)
-    return _tool_record(kind, "chat_messages", _chat_tools(messages), read.max_chars)
+    return _tool_record(kind, "chat_messages", _chat_tools(messages))
 
 
 def _world_state_start(read: _Read) -> Evidence:
@@ -660,7 +637,7 @@ def _world_state_start(read: _Read) -> Evidence:
         return _missing(kind, Cause.NOT_READABLE_YET)
     tables = [one for one in start.get("tables") or [] if isinstance(one, str)]
     content = {name: rows[name] for name in tables if name in rows} if tables else rows
-    return _sized(kind, "environment_seed", content, read.max_chars)
+    return _masked_record(kind, "environment_seed", content)
 
 
 def _world_state_end(read: _Read) -> Evidence:
@@ -696,7 +673,7 @@ def _world_state_end(read: _Read) -> Evidence:
     state = _json(body)
     if not (isinstance(state, dict) and state.get("schema") == WORLD_STATE_SCHEMA):
         return _missing(kind, Cause.NOT_READABLE_YET)
-    return _sized(kind, "hosted_world_state", state, read.max_chars)
+    return _masked_record(kind, "hosted_world_state", state)
 
 
 def _world_changes(read: _Read) -> Evidence:
@@ -716,8 +693,8 @@ def _world_changes(read: _Read) -> Evidence:
         "truncated": records.get("truncated") or 0,
         "actions": actions if isinstance(actions, list) else [],
     }
-    return _sized(
-        kind, "harness_trial_state", content, read.max_chars, marks=(CUT_AT_INGESTION,)
+    return _masked_record(
+        kind, "harness_trial_state", content, marks=(CUT_AT_INGESTION,)
     )
 
 
@@ -725,9 +702,7 @@ def _check_results(read: _Read) -> Evidence:
     verdicts = read.call.eval_outputs
     if not isinstance(verdicts, dict) or not verdicts:
         return _missing(Kind.CHECK_RESULTS, Cause.NO_RECORD)
-    return _sized(
-        Kind.CHECK_RESULTS, "eval_outputs", {"verdicts": verdicts}, read.max_chars
-    )
+    return _masked_record(Kind.CHECK_RESULTS, "eval_outputs", {"verdicts": verdicts})
 
 
 def _audio(read: _Read) -> Evidence:
@@ -761,10 +736,8 @@ def _agent_traces(read: _Read) -> Evidence:
     traces = read_run_traces(source, call_execution_id=str(read.call.id))
     if not traces:
         return _present(kind, "agent_traces", EMPTY_TRACE_RECORD)
-    kept, cut, marks = _cut_list(
-        [_trace_row(trace) for trace in traces], read.max_chars
-    )
-    return _present(kind, "agent_traces", kept, cut=cut, marks=marks)
+    kept, marks = _masked([_trace_row(trace) for trace in traces])
+    return _present(kind, "agent_traces", kept, marks=marks)
 
 
 _READERS = {
@@ -962,14 +935,13 @@ def _tool_record(
     kind: Kind,
     source: str,
     tools: list[Any],
-    max_chars: int | None,
     *,
     marks: tuple[str, ...] = (),
 ) -> Evidence:
     if not tools:
         return _present(kind, source, EMPTY_TOOL_RECORD, marks=marks)
-    kept, cut, masked = _cut_list(tools, max_chars)
-    return _present(kind, source, kept, cut=cut, marks=marks + masked)
+    kept, masked = _masked(tools)
+    return _present(kind, source, kept, marks=marks + masked)
 
 
 def _hosted_cause(trial: HostedTrial | None, artifact_kind: str) -> Cause:
@@ -993,108 +965,15 @@ def _trace_row(trace: Any) -> dict[str, Any]:
     return row
 
 
-def _cut_turns(
-    turns: list[dict[str, str]], max_chars: int | None
-) -> tuple[list[dict[str, str]], dict[str, int] | None, tuple[str, ...]]:
-    """The turns masked, then cut at ``max_chars``. Turns past the cut are not masked,
-    and are counted at their stored length."""
-    if max_chars is None:
-        whole, whole_marks = _masked(turns)
-        return whole, None, whole_marks
-    kept: list[dict[str, str]] = []
-    marks: tuple[str, ...] = ()
-    left = max_chars
-    total = 0
-    for turn in turns:
-        if left <= 0:
-            total += len(turn["text"])
-            continue
-        masked_turn, turn_marks = _masked(turn)
-        text = masked_turn["text"]
-        total += len(text)
-        kept.append({**masked_turn, "text": text[:left]})
-        left -= len(kept[-1]["text"])
-        marks = marks or turn_marks
-    if total <= max_chars:
-        return kept, None, marks
-    shown = max_chars - left
-    kept.append(
-        {
-            "speaker": "reader",
-            "text": f"[The rest of the transcript was cut by the reader: "
-            f"{shown} of {total} characters shown.]",
-        }
-    )
-    return (
-        kept,
-        {"kept_chars": shown, "total_chars": total, "turns_total": len(turns)},
-        marks,
-    )
-
-
-def _cut_list(
-    items: list[Any], max_chars: int | None
-) -> tuple[list[Any], dict[str, int] | None, tuple[str, ...]]:
-    """The entries masked, then cut at the first that does not fit in ``max_chars``.
-    An entry whose stored size does not fit is cut before it is masked, even where
-    masking would have made it fit. Entries past the cut are not masked, and are
-    counted at their stored size."""
-    if max_chars is None:
-        whole, whole_marks = _masked(items)
-        return whole, None, whole_marks
-    kept: list[Any] = []
-    marks: tuple[str, ...] = ()
-    used = 0
-    total = 0
-    full = True
-    for item in items:
-        if not full:
-            total += len(json.dumps(item, default=str))
-            continue
-        stored = len(json.dumps(item, default=str))
-        if used + stored > max_chars:
-            total += stored
-            full = False
-            continue
-        masked_item, item_marks = _masked(item)
-        size = len(json.dumps(masked_item, default=str))
-        total += size
-        if used + size > max_chars:
-            full = False
-            continue
-        kept.append(masked_item)
-        used += size
-        marks = marks or item_marks
-    if full:
-        return kept, None, marks
-    kept.append(
-        f"[{len(items) - len(kept)} of {len(items)} entries were cut by the reader.]"
-    )
-    return (
-        kept,
-        {"kept_chars": used, "total_chars": total, "entries_total": len(items)},
-        marks,
-    )
-
-
-def _sized(
+def _masked_record(
     kind: Kind,
     source: str,
     content: Any,
-    max_chars: int | None,
     *,
     marks: tuple[str, ...] = (),
 ) -> Evidence:
-    """A record the reader hands over whole or not at all. Its size is checked before
-    masking too, so a record that will not be sent is not masked."""
-    if max_chars is not None:
-        size = len(json.dumps(content, default=str))
-        if size > max_chars:
-            return _missing(kind, Cause.TOO_LARGE, note=f"{size} characters.")
+    """A record the reader hands over whole, with its secrets masked."""
     content, masked = _masked(content)
-    size = len(json.dumps(content, default=str))
-    if max_chars is not None and size > max_chars:
-        return _missing(kind, Cause.TOO_LARGE, note=f"{size} characters.")
     return _present(kind, source, content, marks=marks + masked)
 
 
@@ -1518,7 +1397,6 @@ def _present(
     source: str,
     content: Any,
     *,
-    cut: dict[str, int] | None = None,
     marks: tuple[str, ...] = (),
 ) -> Evidence:
     return Evidence(
@@ -1527,7 +1405,6 @@ def _present(
         source=source,
         content=content,
         digest=canonical_digest(content),
-        cut=cut,
         marks=marks,
     )
 
