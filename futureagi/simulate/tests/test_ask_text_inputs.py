@@ -486,7 +486,9 @@ def test_caller_the_error_localizer_does_not_read_the_switch():
     block_builder = inspect.getsource(AgentEvaluator.build_eval_input_blocks)
     assert "read_inputs_as_text" not in block_builder
     localizer = pathlib.Path(
-        inspect.getsourcefile(__import__("ee.evals.localizer.error_localizer", fromlist=["x"]))
+        inspect.getsourcefile(
+            __import__("ee.evals.localizer.error_localizer", fromlist=["x"])
+        )
     ).read_text()
     assert "read_inputs_as_text" not in localizer
 

@@ -9,6 +9,8 @@ reaches the criteria: only the eval's own keys do.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from simulate.models import SimulateEvalResult
@@ -41,6 +43,8 @@ _settle_not_queued = typed._settle_not_queued
 _grade_on_one_thread = typed._grade_on_one_thread
 _launch = typed._launch
 _agent_template = configured._agent_template
+agent_model = configured.agent_model
+_sent_text = configured._sent_text
 
 # Criteria that name every input, so no block naming the rest is added after them and
 # the question's text is the same whatever the mapping reads.
@@ -106,10 +110,21 @@ def test_a_value_that_is_not_a_kind_the_step_can_send_is_refused(value):
     assert refused.value.code == "mapping_kind_invalid"
 
 
-def test_every_kind_but_the_recording_can_be_read_by_an_input():
-    assert set(SENDABLE_KINDS) == set(Kind) - {Kind.AUDIO}
-    for kind in SENDABLE_KINDS:
-        assert validate_mapping(["k"], {"k": kind.value}) == (("k", kind),)
+# The kinds an input cannot read, each with the reason it is left out. Every kind is
+# either sendable in a mapping or named here, so a new kind has to be put on one side.
+LEFT_OUT = {Kind.AUDIO: "the step sends text only"}
+
+
+def test_every_kind_is_sendable_in_a_mapping_or_named_as_left_out():
+    assert set(Kind) == set(SENDABLE_KINDS) | set(LEFT_OUT)
+    assert not set(SENDABLE_KINDS) & set(LEFT_OUT)
+    for kind in Kind:
+        if kind in LEFT_OUT:
+            with pytest.raises(LaunchRefused) as refused:
+                validate_mapping(["k"], {"k": kind.value})
+            assert refused.value.code == "mapping_kind_invalid"
+        else:
+            assert validate_mapping(["k"], {"k": kind.value}) == (("k", kind),)
 
 
 @pytest.mark.parametrize(
@@ -424,3 +439,95 @@ def test_a_typed_question_does_not_ask_for_the_agent_evaluators_code(
         )
 
     present.assert_not_called()
+
+
+# --- the kinds read from a hosted run's own records are graded like the others -------
+
+MARKER = "REFUND-LIMIT-MARKER-250"
+READ_FROM_THE_RUN = {
+    Kind.WORLD_STATE_START: {
+        "schema": "futureagi.world-state.v1",
+        "tables": {"orders": [{"id": 1, "note": MARKER}]},
+    },
+    Kind.CHECK_RESULTS: [{"check": "refund_limit", "passed": False, "why": MARKER}],
+    Kind.AGENT_TRACES: "span: lookup_order -> refund(250) " + MARKER,
+}
+
+
+def _present(kind, content):
+    from simulate.services.call_evidence import Evidence, State
+    from simulate.services.canonical_json import canonical_digest
+
+    return Evidence(
+        kind=kind,
+        state=State.PRESENT,
+        source="test",
+        content=content,
+        digest=canonical_digest(content),
+    )
+
+
+def _reading(kind, content):
+    """The reader's answer for the one kind an input is mapped to."""
+
+    def read(call, kinds, **_scope):
+        return {one: _present(one, content) for one in kinds}
+
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    for module in ("ask_engine", "ask_selection"):
+        stack.enter_context(
+            patch(f"simulate.services.{module}.read_call_evidence", side_effect=read)
+        )
+    return stack
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", list(READ_FROM_THE_RUN), ids=lambda kind: kind.value)
+def test_a_kind_read_from_the_runs_own_records_is_sent_as_text_to_the_evaluator(
+    organization, workspace, user, selection, gate_passes, queued, agent_model, kind
+):
+    template = _agent_template(organization, workspace, user)
+    with _reading(kind, READ_FROM_THE_RUN[kind]):
+        ask = _launch(
+            selection,
+            organization,
+            workspace,
+            user,
+            configured_eval(
+                "c1", template, modality="voice", mapping={"agent_prompt": kind}
+            ),
+        )
+        assert ask.questions[0]["inputs"] == [["agent_prompt", kind.value]]
+        ask_engine.grade_row(str(typed._rows(ask)[0].id))
+
+    row = typed._rows(ask)[0]
+    assert row.state == SimulateEvalResult.State.ANSWERED, row.reason
+    assert MARKER in _sent_text(agent_model)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", list(READ_FROM_THE_RUN), ids=lambda kind: kind.value)
+def test_a_kind_read_from_the_runs_own_records_is_size_checked_before_it_is_sent(
+    organization, workspace, user, selection, gate_passes, queued, agent_model, kind
+):
+    template = _agent_template(organization, workspace, user)
+    with _reading(kind, "x" * 200_001):
+        ask = _launch(
+            selection,
+            organization,
+            workspace,
+            user,
+            configured_eval(
+                "c1", template, modality="voice", mapping={"agent_prompt": kind}
+            ),
+        )
+        ask_engine.grade_row(str(typed._rows(ask)[0].id))
+
+    row = typed._rows(ask)[0]
+    assert (row.state, row.cause) == (
+        SimulateEvalResult.State.UNMEASURED,
+        "too_large",
+    )
+    assert agent_model.requests == []
