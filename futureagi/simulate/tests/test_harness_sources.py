@@ -1151,6 +1151,223 @@ def test_scenario_edit_without_a_bundle_fails_before_the_paid_generation(
     )
 
 
+def test_scenario_edits_refuse_a_new_source_review(
+    user, workspace, request, source_processor
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-review-after-edit")
+    _edit_scenarios(environment, user, source_processor)
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Support docs",
+        organization=user.organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+    )
+    http = SimpleNamespace(
+        user=user, organization=user.organization, workspace=workspace, headers={}
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        reviews.create_review(
+            http,
+            scope={"kind": "environment", "id": str(environment.id)},
+            document_ids=[],
+            knowledge_base=[{"kb_id": str(kb.id), "whole_collection": True}],
+            idempotency_key="review-after-edit",
+        )
+
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+    # Nothing was read, staged or spent.
+    assert not reviews.HarnessSourceReview.objects.filter(owner=environment).exists()
+    assert source_processor.calls == []
+
+
+def _refused_before_generation(
+    monkeypatch, storage, processor, environment, user, workspace
+):
+    """Scenario edits, then an import let past the up-front refusal: its generation is
+    refused for the edits before any paid call, and marked so."""
+    _edit_scenarios(environment, user, processor)
+    with monkeypatch.context() as bypass:
+        bypass.setattr(
+            harness_source_generation,
+            "require_no_unsaved_scenario_edits",
+            lambda owner: None,
+        )
+        generation = _import_reference(
+            storage, processor, environment, user, workspace, "guide.txt"
+        )
+    failed = harness_source_generation.process(generation.id)
+    assert failed[harness_source_generation.BEFORE_GENERATION] is True
+    generation.refresh_from_db()
+    return generation
+
+
+def test_scenario_edits_refuse_a_generation_retry(
+    user,
+    workspace,
+    request,
+    source_processor,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-retry-after-edit")
+    generation = _refused_before_generation(
+        monkeypatch, storage, source_processor, environment, user, workspace
+    )
+    before = (generation.state, generation.error, generation.result)
+    calls = list(source_processor.calls)
+    dispatch = mock.Mock()
+    monkeypatch.setattr(harness_source_generation, "dispatch", dispatch)
+    http = SimpleNamespace(
+        user=user, organization=user.organization, workspace=workspace, headers={}
+    )
+
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        pytest.raises(HostedHarnessError) as refused,
+    ):
+        harness_source_generation.state_for_request(
+            http, generation.review_id, retry=True
+        )
+
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+    # Not queued again, dispatched or spent: the row keeps its mark.
+    generation.refresh_from_db()
+    assert (generation.state, generation.error, generation.result) == before
+    dispatch.assert_not_called()
+    assert source_processor.calls == calls
+
+
+def test_scenario_edits_refuse_a_repeated_accept_that_would_queue_again(
+    user,
+    workspace,
+    request,
+    source_processor,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-reaccept-after-edit")
+    _edit_scenarios(environment, user, source_processor)
+    with monkeypatch.context() as bypass:
+        bypass.setattr(
+            harness_source_generation,
+            "require_no_unsaved_scenario_edits",
+            lambda owner: None,
+        )
+        http, prepared, accept_args = _prepare_reference(
+            storage, source_processor, environment, user, workspace, "guide.txt"
+        )
+        harness_sources.accept_source_import(http, environment, **accept_args)
+    rows = reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review_id=prepared["import_ref"]
+    )
+    # Its dispatch failed, so a repeated accept would queue it again.
+    rows.update(state="failed", error="source_generation_dispatch_failed")
+    calls = list(source_processor.calls)
+    dispatch = mock.Mock()
+    monkeypatch.setattr(harness_source_generation, "dispatch", dispatch)
+
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        pytest.raises(HostedHarnessError) as refused,
+    ):
+        harness_sources.accept_source_import(http, environment, **accept_args)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+    generation = rows.get()
+    assert (generation.state, generation.error) == (
+        "failed",
+        "source_generation_dispatch_failed",
+    )
+    dispatch.assert_not_called()
+    assert source_processor.calls == calls
+
+
+def test_pre_spend_refusal_alone_does_not_hold_an_environment_save(
+    user, workspace, request, auth_client, source_processor, monkeypatch
+):
+    from django.test import override_settings
+
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-environment-save")
+    generation = _refused_before_generation(
+        monkeypatch, storage, source_processor, environment, user, workspace
+    )
+    rows = reviews.HarnessSourceScenarioGeneration.objects.filter(pk=generation.pk)
+    drafts_path = f"/simulate/api/harness-environments/{environment.id}/drafts/"
+    versions_path = "simulate.services.harness_versioning.versions"
+
+    def save_environment(key):
+        piece = auth_client.get(drafts_path).json()["environment"]
+        body = {
+            "drafts": [
+                {
+                    "piece": "environment",
+                    "expected_parent_id": piece["parent_id"],
+                    "expected_revision": piece["revision"],
+                }
+            ],
+            "idempotency_key": key,
+        }
+        # As _save_scenario_edits saves: the new pair is left for a run to certify.
+        with (
+            override_settings(
+                HARNESS_BUNDLE_CERTIFY_ENABLED=True,
+                HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE=False,
+            ),
+            mock.patch(f"{versions_path}._default_runtime", return_value=object()),
+            mock.patch(f"{versions_path}._cached_sealed", return_value=(None, "")),
+        ):
+            return auth_client.post(drafts_path + "save/", body, format="json")
+
+    # The same failure without the mark holds Save of the Environment alone.
+    rows.update(result={})
+    held = save_environment("save-environment-held")
+    assert held.status_code == 409, held.json()
+    assert held.json()["error"] == "source_generation_not_ready"
+
+    # Refused before any paid call, the only generation does not hold it.
+    rows.update(result={harness_source_generation.BEFORE_GENERATION: True})
+    saved = save_environment("save-environment-only")
+    assert saved.status_code == 200, saved.json()
+    assert set(saved.json()["saved"]) == {"environment"}
+
+
+def test_scenario_edit_after_the_accept_leaves_the_generation_stale(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-edit-after-accept")
+    generation = _import_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    # Past the up-front refusal: the edit lands while the generation is queued.
+    _edit_scenarios(environment, user, source_processor)
+
+    stale = harness_source_generation.process(generation.id)
+
+    assert (stale["state"], stale["error"]) == ("stale", "source_generation_stale")
+    # The basis moved, so it is not a refusal before generation.
+    assert stale[harness_source_generation.BEFORE_GENERATION] is False
+    assert not _PAID & set(source_processor.calls)
+    # And Save is held for it, as for any stale generation.
+    with pytest.raises(HostedHarnessError) as held:
+        _save_scenario_edits(environment, user, key="held-after-accept")
+    assert held.value.code == "source_generation_not_ready"
+
+
 def test_upload_prepare_keeps_csv_and_json_in_one_review(
     user, workspace, request, monkeypatch
 ):

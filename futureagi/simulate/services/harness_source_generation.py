@@ -107,7 +107,16 @@ def dispatch(identifier, *, attempt=None):
     return True
 
 
-def reserve(row, user):
+def reserve(row, user, *, refuse_unsaved_edits=False):
+    """Queue the review's generation once. With ``refuse_unsaved_edits`` (a repeated
+    accept), queueing it again is refused for unsaved scenario edits, as an import is.
+    """
+    if refuse_unsaved_edits:
+        held = Generation.objects.filter(review=row).first()
+        if held is None or (
+            held.state == Generation.State.FAILED and held.error == _DISPATCH_ERROR
+        ):
+            require_no_unsaved_scenario_edits(row.owner)
     _snapshot, receipt = sources.read_accepted_snapshot(
         row.owner, row.accepted_artifact_digest
     )
@@ -165,6 +174,8 @@ def state_for_request(request, review_id, *, retry=False):
                     raise missing_snapshot_error()
                 if _basis(row.owner) != item.basis:
                     raise _conflict()
+                # Refused as an import is, so the retry is not queued only to fail.
+                require_no_unsaved_scenario_edits(row.owner)
                 item.state = Generation.State.QUEUED
                 item.error = ""
                 item.result = {}

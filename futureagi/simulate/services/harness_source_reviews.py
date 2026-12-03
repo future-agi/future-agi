@@ -1391,7 +1391,7 @@ def _accept(
             if row.owner_kind == Owner.ENVIRONMENT:
                 from simulate.services.harness_source_generation import reserve
 
-                reserve(row, request.user)
+                reserve(row, request.user, refuse_unsaved_edits=True)
             if _build_selection(row.owner, row.owner_kind):
                 from simulate.services.harness_designs import schedule_reviewed_design
 
