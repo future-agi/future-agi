@@ -16,8 +16,20 @@ as the key's identity and permissions after authentication:
   guardrail policy overrides (guardrails/plugin.go).
 
 Names starting with ``auth_`` or ``key_`` are reserved as well, so a later
-slot cannot be reached the same way.
+slot cannot be reached the same way. One of them is the platform's speech
+marker, ``auth_platform_speech`` -> ``key_auth_platform_speech``: whether a
+key limited to its organization's providers may use the platform's speech
+credentials (server/handlers_speech.go). The platform stores it on its own
+keys (the hosted harness's simulated caller) as a value bound to the key and
+to this deployment's secret, and sends the gateway ``"true"`` only when the
+stored value matches, so neither a value a caller stored before the prefix
+was reserved nor a guessed one is ever sent.
 """
+
+import hashlib
+import hmac
+
+from django.conf import settings
 
 RESERVED_KEY_METADATA_NAMES = frozenset(
     {"org_id", "type", "access_groups", "team", "role", "allow_policy_override"}
@@ -28,6 +40,32 @@ RESERVED_KEY_METADATA_MESSAGE = (
     "allow_policy_override, and names starting with auth_ or key_, are "
     "reserved for the platform."
 )
+
+PLATFORM_SPEECH_RELAY = "auth_platform_speech"
+
+
+def platform_speech_marker(gateway_key_id):
+    """The value the platform stores to mark a key for its speech relay.
+
+    Bound to the key and to this deployment's secret, so it cannot be copied
+    to another key or guessed.
+    """
+    message = f"platform-speech:{gateway_key_id}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
+
+
+def platform_speech_relay(metadata, gateway_key_id):
+    """Whether a key's stored metadata carries the platform's speech marker
+    for that key."""
+    if not gateway_key_id or not isinstance(metadata, dict):
+        return False
+    value = metadata.get(PLATFORM_SPEECH_RELAY)
+    # Compared as bytes: a stored value is caller data, and compare_digest on
+    # str raises on any non-ASCII character, which would fail every key's sync.
+    return isinstance(value, str) and hmac.compare_digest(
+        value.encode("utf-8", "surrogatepass"),
+        platform_speech_marker(gateway_key_id).encode(),
+    )
 
 
 def reserved_key_metadata_names(metadata):
@@ -42,16 +80,20 @@ def reserved_key_metadata_names(metadata):
     )
 
 
-def platform_key_metadata(metadata, organization_id):
+def platform_key_metadata(metadata, organization_id, *, speech_relay=False):
     """Key metadata as the platform sends it to the gateway.
 
     Reserved names are dropped and ``org_id`` is always the key's own
     organization, so a stored value can never point a key at another
-    organization or change what kind of key it is.
+    organization or change what kind of key it is. The platform's speech
+    marker is sent only when ``speech_relay`` says the platform marked the
+    key, never from the metadata passed in.
     """
     metadata = metadata if isinstance(metadata, dict) else {}
     reserved = set(reserved_key_metadata_names(metadata))
     cleaned = {name: value for name, value in metadata.items() if name not in reserved}
     if organization_id:
         cleaned["org_id"] = str(organization_id)
+    if speech_relay:
+        cleaned[PLATFORM_SPEECH_RELAY] = "true"
     return cleaned

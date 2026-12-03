@@ -88,6 +88,12 @@ export const modalityIcon = ({ modality, direction }) => {
 export const sourceLabel = (source) =>
   source ? SOURCE_LABELS[source] || humanize(source) : EMPTY;
 
+export const isProviderSource = (source) =>
+  source === "vapi" || source === "retell";
+
+export const isPlatformSource = (source) =>
+  isProviderSource(source) || source === "phone" || source === "livekit";
+
 // `environments` holds at most five; `environmentCount` is the true total.
 export const usedInLabel = ({ environments, environmentCount }) => {
   if (!environmentCount) return { text: "No environments yet", empty: true };

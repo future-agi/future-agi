@@ -769,6 +769,24 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
 
     [[part.section.row]]
+    keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` stops a build from a GitHub or upload agent at its design: the rules, use cases and tools it proposes wait on the environment page until someone edits and approves them, and nothing is built before that. Takes effect only while `HARNESS_SEED_CONTRACT_ENABLED` is `true`. Turn it on once the sandbox template carries an agent-learning-kit release that takes `design_edits`."
+
+    [[part.section.row]]
+    keys = ["HARNESS_HOSTED_DESIGN_REVIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` also stops builds from Vapi, Retell, LiveKit and phone agents at their design for review and approval. Takes effect only while `HARNESS_DESIGN_REVIEW_ENABLED` is `true`."
+
+    [[part.section.row]]
+    keys = ["HARNESS_EVAL_SUGGESTIONS_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
     default = "`2400`"
     setups = ["S", "D", "H"]
@@ -1090,12 +1108,6 @@ matters in an image built with a PostHog key.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Slack incoming webhook for selected error reports. Never used with `ENV_TYPE=local`."
-
-    [[part.section.row]]
-    keys = ["MIX_PANEL_TOKEN"]
-    default = "empty: off"
-    setups = ["S", "D", "H"]
-    text = "Server-side Mixpanel product analytics."
 
     [[part.section.row]]
     keys = ["POSTHOG_API_KEY"]
