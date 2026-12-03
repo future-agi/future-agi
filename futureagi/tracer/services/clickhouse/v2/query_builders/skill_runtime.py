@@ -314,6 +314,9 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         # B7: a stamped skill.load with a denied via leaves the cohort, as in
         # skill_live_rows_sql, which judges skill.load rows only. Other rows
         # are judged on '' (never denied). "" when the denylist denies nothing.
+        # Intended: membership is per span, so a trace that also has a stamped
+        # context.load stays in the cohort, and build_usage_spans then counts
+        # every live span of it, including the denied skill.load's cost.
         denied_via = self.compiler._skill_load_via_predicate(
             "if(state.1 = 'skill.load', state.4['fi.skill.load.via'], '')"
         )

@@ -624,21 +624,18 @@ class RuntimeFacts:
             filters.extend(
                 [item("skill.service", agent[1]), item("skill.agent", agent[2])]
             )
-        if self.query.get("_context_comparison"):
-            assert self.resource is not None
-            filters = [
-                {
-                    "column_id": "fi.context.id",
-                    "filter_config": {
-                        "col_type": "SPAN_ATTRIBUTE",
-                        "filter_type": "text",
-                        "filter_op": "equals",
-                        "filter_value": str(self.resource.pk),
-                    },
-                }
-            ]
         projects = {str(row["project_id"]) for row in loads}
         project = next(iter(projects)) if len(projects) == 1 else None
+        slowest_filters = filters
+        if self.query.get("_context_comparison"):
+            assert self.resource is not None
+            # Only the fallback links keep these filters: per-project cohorts
+            # replace them below. A raw fi.context.id filter is not judged by
+            # the B7 denylist, so it would match traces whose only stamped
+            # span is a denied skill.load. An empty cohort matches nothing.
+            latency = (_unix_microseconds(self.start), _unix_microseconds(self.end))
+            filters = [cohort_filter(project, ())]
+            slowest_filters = [cohort_filter(project, (), latency_window=latency)]
         base = {
             "project_id": project,
             "from": self.start,
@@ -702,7 +699,7 @@ class RuntimeFacts:
             },
             "slowest": {
                 **base,
-                "filters": filters,
+                "filters": slowest_filters,
                 "sort": {"column_id": "latency", "direction": "desc"},
                 "source": {**base["source"], "metric": "latency_p95"},
             },

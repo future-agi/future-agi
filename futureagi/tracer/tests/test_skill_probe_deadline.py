@@ -344,7 +344,8 @@ def test_denylist_read_error_degrades_probe_fail_closed(monkeypatch, settings):
     # The optional hint degrades; the trace page itself still succeeds.
     assert response[0] == "ok"
     assert [row["trace_id"] for row in response[1]["table"]] == ["kept"]
-    assert response[1]["metadata"]["skill_links_exist"] is False
+    # Denying every workspace's vias proves no negative: publish nothing.
+    assert "skill_links_exist" not in response[1]["metadata"]
     logger.warning.assert_any_call(
         "trace_list_skill_links_denylist_degraded",
         error_type="OperationalError",
@@ -364,6 +365,61 @@ def test_denylist_read_error_degrades_probe_fail_closed(monkeypatch, settings):
         in sql
         for sql in discovery
     )
+
+
+def test_degraded_probe_still_publishes_a_surviving_link(monkeypatch, settings):
+    from django.db import OperationalError
+
+    from tracer.services import skill_load_via_projects
+    from tracer.services.clickhouse.query_builders.filters import (
+        SkillLoadViaExclusions,
+    )
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {
+        "11111111-1111-4111-8111-111111111111": ["host.claude-code"],
+    }
+
+    def unavailable(identifiers):
+        raise OperationalError("postgres unavailable")
+
+    monkeypatch.setattr(skill_load_via_projects, "project_workspace_rows", unavailable)
+    logger = Mock()
+    monkeypatch.setattr(trace, "logger", logger)
+    sent = []
+
+    def send(sql, params, server_cap_seconds):
+        sent.append(params)
+        if "skill_page_size" in params:
+            return [{"project_id": PROJECT_ID, "trace_id": "trace", "id": "load"}]
+        assert "skill_replay_keys" in params
+        return [{"1": 1}]
+
+    analytics = _record_native_probe(monkeypatch, send)
+    compilers = []
+    submit = ThreadPoolExecutor.submit
+
+    def submitted(pool, fn, *args, **kwargs):
+        if fn.__name__ == "_probe_skill_links":
+            compilers.append(args[1])
+        return submit(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", submitted)
+    response = _page_zero(analytics)
+    assert response[0] == "ok"
+    logger.warning.assert_any_call(
+        "trace_list_skill_links_denylist_degraded",
+        error_type="OperationalError",
+        project_id=PROJECT_ID,
+        page_number=0,
+        exc_info=True,
+    )
+    (compiler,) = compilers
+    assert compiler._skill_load_via_exclusions == SkillLoadViaExclusions(
+        (), (((PROJECT_ID,), ("host.claude-code",)),)
+    )
+    # A winner that survives every workspace's denials survives the real list.
+    assert ["skill_replay_keys" in params for params in sent] == [False, True]
+    assert response[1]["metadata"]["skill_links_exist"] is True
 
 
 def test_query_settings_without_guarded_native_dispatch_does_not_enable_probe():
