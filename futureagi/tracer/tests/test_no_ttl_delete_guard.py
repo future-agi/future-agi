@@ -6,19 +6,32 @@ table TTL or by a hard-delete statement. This test fails on any NEW occurrence o
 * a table or column ``TTL`` rule whose action is ``DELETE`` or that names no
   action (``DELETE`` is the default) in a v2 schema file or a Python DDL string;
 * ``ttl_only_drop_parts = 1`` in the same places;
-* ``ALTER TABLE <t> [ON CLUSTER c] DELETE``, lightweight ``DELETE FROM [db.]t
-  [ON CLUSTER c] [IN PARTITION p]`` (any letter case, templated and f-string
-  tables included), ``DROP PARTITION`` / ``DROP PART`` / ``DETACH PARTITION``
-  and ``APPLY DELETED MASK`` in non-test Python (docstrings excluded), SQL
-  (anywhere under ``futureagi/``), Go (``fi-collector/``), shell scripts
-  (``*.sh`` anywhere in the repository) and YAML / Helm files under ``deploy/``,
-  beyond the per-occurrence allowlist below. The same shell and deploy files are
-  scanned for TTL DELETE and ``ttl_only_drop_parts = 1``.
+* ``ALTER TABLE <t> [ON CLUSTER c] DELETE`` (templated tables, a templated
+  ``{on_cluster}`` and ``+`` / implicit string concatenation included),
+  lightweight ``DELETE FROM [db.]t [ON CLUSTER c] [IN PARTITION p]`` (any letter
+  case, templated and f-string tables included), ``DROP TABLE`` / ``DROP
+  DATABASE``, ``TRUNCATE``, ``CREATE OR REPLACE TABLE`` / ``REPLACE TABLE``,
+  ``DROP PARTITION`` / ``DROP PART`` / ``DETACH PARTITION`` / ``DROP DETACHED
+  PARTITION`` and ``APPLY DELETED MASK`` in non-test Python (docstrings
+  excluded), SQL (anywhere under ``futureagi/``), Go (``fi-collector/``), shell
+  scripts (``*.sh`` anywhere in the repository) and YAML / Helm files under
+  ``deploy/``, beyond the per-occurrence allowlist below. The same shell and
+  deploy files are scanned for TTL DELETE and ``ttl_only_drop_parts = 1``.
+
+Known blind spot: a keyword pair split across two string literals
+(``"DELETE " "FROM t"``, ``f"DROP " f"TABLE {t}"``, ``"ALTER " "TABLE t
+DELETE"``) is not detected; review catches that shape. Between the table and
+DELETE of an ALTER, literal joins, ``+`` concatenation and backslash line
+continuations are followed; before a TRUNCATE clause, only whitespace and a
+backslash line continuation are.
 
 The mutation allowlist is per occurrence: each grandfathered file lists how many
 statements of each kind it may hold, so a NEW delete inside a grandfathered file
-fails too. Test files (``tests``/``test``/``testdata`` directories, ``test_*.py``,
-``*_test.py``, ``*_test.go``, ``conftest.py``) are the only exclusion.
+fails too. Test files (anything under a ``tests``/``test``/``testdata``
+directory, ``*_test.go``, ``conftest.py``) are the only exclusion. A
+``test_*.py`` or ``*_test.py`` name outside those directories is scanned: real
+modules carry such names (``simulate/services/test_executor.py``,
+``model_hub/management/commands/gt_roundtrip_test.py``).
 
 The v2 schema files 002-016 are hash-tracked by ``apply_schema`` (an edit makes
 every cluster report drift and exit 2), so their old TTL clauses cannot be edited
@@ -104,8 +117,18 @@ ERASURE_EXEMPT_FILES = {
 _ALTER_DELETE = "ALTER TABLE ... DELETE"
 _DELETE_FROM = "DELETE FROM"
 _APPLY_MASK = "APPLY DELETED MASK"
+_DROP_PARTITION = "DROP/DETACH PARTITION"
+_DROP_TABLE = "DROP TABLE / DATABASE"
+_TRUNCATE = "TRUNCATE"
+_REPLACE_TABLE = "CREATE OR REPLACE / REPLACE TABLE"
 
-# Grandfathered hard-delete statements, per occurrence: path from the repo root
+_MIGRATE_LEGACY_CMD = (
+    "futureagi/model_hub/management/commands/"
+    "migrate_legacy_default_tables_to_replicated.py"
+)
+
+# Grandfathered hard-delete statements (every kind in _MUTATIONS, table and
+# database drops and TRUNCATE included), per occurrence: path from the repo root
 # -> ({statement kind: exact count}, reason). A new delete inside one of these
 # files raises the count and fails; removing one also fails until the entry is
 # lowered. Test files are exempt by location, see _is_test_file.
@@ -142,13 +165,83 @@ MUTATION_ALLOWLIST = {
         "the existing soft_delete_vectors path (plan batch B4)",
     ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
-    "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py": (
-        {_DELETE_FROM: 2},
-        "PostgreSQL: deletes delivered outbox and dead-letter scratch rows",
-    ),
     "futureagi/tracer/services/instant_eval_answers.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
+    ),
+    # Mixed stores: PostgreSQL deletes and drops plus one ClickHouse drop.
+    "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py": (
+        {_DELETE_FROM: 2, _DROP_TABLE: 2},
+        "PostgreSQL: deletes delivered outbox and dead-letter scratch rows. "
+        "DROP TABLE :523 (PostgreSQL, uninstall_capture) drops the CDC capture "
+        "tables fi_cdc_outbox / fi_cdc_state / fi_cdc_deadletter. "
+        "PENDING OWNER REVIEW: DROP TABLE :1509 (ClickHouse, "
+        "take_over_from_peerdb) drops an inactive PeerDB's _peerdb_raw_* staging "
+        "tables",
+    ),
+    # Table / database drops and TRUNCATE found once the guard counted those
+    # kinds. Present before the guard; not on the owner's lists.
+    "futureagi/agentic_eval/core/database/ch_vector.py": (
+        {_DROP_TABLE: 1},
+        "PENDING OWNER REVIEW: ClickHouse; drop_table drops a knowledge-base "
+        "vector table (embedding rows). Its only caller in this repository, "
+        "EmbeddingManager.delete_table, has no caller here",
+    ),
+    _MIGRATE_LEGACY_CMD: (
+        {_TRUNCATE: 2},
+        "PENDING OWNER REVIEW (text only, not executed): ClickHouse; the "
+        "command prints operator advice to TRUNCATE TABLE the replicated "
+        "target (:393 dry-run, :444 append-only refusal) before a re-run",
+    ),
+    "futureagi/scripts/sql_workbench/capability_check.py": (
+        {_DROP_TABLE: 1},
+        "ClickHouse SQL workbench capability corpus: 'DROP TABLE spans' is a "
+        "negative case expected REJECTED before it reaches ClickHouse",
+    ),
+    "futureagi/tracer/management/commands/drop_legacy_observation_span.py": (
+        {_DROP_TABLE: 2},
+        "PostgreSQL: retires the legacy tracer_observation_span table (:158 "
+        "confirmation prompt text, :166 the drop); gated on "
+        "CH25_DROP_LEGACY_CDC_CHAIN, a clean reader audit and confirmation",
+    ),
+    "futureagi/tracer/migrations/0078_ch25_apply_schema.py": (
+        {_DROP_TABLE: 4},
+        "PENDING OWNER REVIEW (text only, not executed): ClickHouse; backwards() "
+        "refuses and its error text lists manual DROP TABLE commands for "
+        "spans, spans_v2_dead_letter, backfill_checkpoints and schema_versions",
+    ),
+    "futureagi/tracer/services/clickhouse/schema.py": (
+        {_DROP_TABLE: 2},
+        "PENDING OWNER REVIEW: ClickHouse. :2103 "
+        "get_legacy_chain_drop_statements drops the legacy CDC chain tables "
+        "(tracer_observation_span, tracer_trace, trace_session, tracer_enduser, "
+        "span_metrics_hourly, eval_metrics_hourly), run by ch25_remove_pg. "
+        ":2184 get_drop_statements tears down every schema table; its callers "
+        "in this repository are tests",
+    ),
+    # ClickHouse DROP TEMPORARY TABLE of session-scoped ENGINE=Memory scratch
+    # copies. No persistent table loses rows; counted because leaving
+    # temporary tables out of the kind needs an owner ruling.
+    "futureagi/tracer/services/derived_metrics/frozen_relations.py": (
+        {_DROP_TABLE: 3},
+        "ClickHouse scratch: drops the session's metric_capture_* temporary "
+        "table on a failed build (:85) and on exit (:103), and a frozen "
+        "relation's temporary tables on exit (:448)",
+    ),
+    "futureagi/tracer/services/derived_metrics/service.py": (
+        {_DROP_TABLE: 1},
+        "ClickHouse scratch: drops the metric preview temporary table after the "
+        "preview query",
+    ),
+    "futureagi/tracer/services/derived_metrics/span_evidence.py": (
+        {_DROP_TABLE: 1},
+        "ClickHouse scratch: drops the span-capture temporary table when the "
+        "capture context exits",
+    ),
+    "futureagi/tracer/services/derived_metrics/span_sampling.py": (
+        {_DROP_TABLE: 1},
+        "ClickHouse scratch: drops the span-sampling context temporary table "
+        "on exit",
     ),
 }
 
@@ -169,6 +262,26 @@ EE_MUTATION_CEILINGS = {
         "TEMPORARY (conflicts with the soft-delete ruling): PostgreSQL batched "
         "delete in hard_delete_expired_data. future-agi/ee#287 turns it into a "
         "no-op; once it lands this ceiling drops to 0 in a follow-up",
+    ),
+    "futureagi/ee/cloud/internal/scripts/migrate-to-replicated.sh": (
+        {_DROP_TABLE: 2},
+        "PENDING OWNER REVIEW: ClickHouse manual engine migration. :101 drops "
+        "a leftover <table>_replicated copy before re-creating it; :113 drops "
+        "the original data table (renamed <table>_old) after INSERT ... SELECT "
+        "and RENAME, with no row-count comparison first",
+    ),
+    "futureagi/ee/cloud/internal/scripts/test_cdc_e2e.py": (
+        {_DELETE_FROM: 3},
+        "PostgreSQL: CDC end-to-end script cleanup deletes the rows it seeded "
+        "(tracer_observation_span / tracer_trace by an _e2e_ metadata marker, "
+        "trace_session by test session name)",
+    ),
+    "futureagi/ee/cloud/internal/scripts/test_simulation_analytics.py": (
+        {_DROP_TABLE: 2},
+        "PENDING OWNER REVIEW: ClickHouse; the simulation analytics script "
+        "drops every simulate_* table in the futureagi database before "
+        "creating it (:192) and in cleanup (:886), on whatever server "
+        "get_clickhouse_client is configured for",
     ),
 }
 
@@ -208,9 +321,12 @@ _TTL_ONLY_DROP_PARTS = re.compile(r"\bttl_only_drop_parts\s*=\s*1\b", re.IGNOREC
 # an f-string table or a table followed by a closing quote or parenthesis.
 # The table is any whitespace-free token, so the match does not depend on what
 # follows it, except for English prose: the token must not be a determiner or
-# pronoun ("delete from the cache"), must not be followed by a prose word
-# ("delete from t and ..."), and ``on`` / ``in`` after it must introduce
+# pronoun ("delete from the cache"), a bare word must not be followed by a prose
+# word ("delete from t and ..."), and ``on`` / ``in`` after it must introduce
 # ``ON CLUSTER`` / ``IN PARTITION`` ("delete from cache on startup" is prose).
+# The prose-word filter skips a token that holds a table character, because
+# Python may follow a quoted statement (``[f"DELETE FROM {t}" for t in ts]``,
+# ``"DELETE FROM x" if c else y``).
 # Prose that this still catches is a failure on purpose: allowlist it with its
 # exact count or reword it. Docstrings are removed before matching.
 _PROSE_FIRST = (
@@ -229,26 +345,143 @@ _PROSE_AFTER = (
 _DELETE_FROM_RE = re.compile(
     r"\bDELETE\s+FROM\s+"
     rf"(?!(?:{_PROSE_FIRST})\b(?!\S*{_TABLE_CHARS}))"
-    r"\S+(?=\s|\Z)"
-    rf"(?!\s+(?:{_PROSE_AFTER})\b)"
+    # A token with a table character or a ``;`` (the statement ends there, so
+    # the next word is not prose: ``DELETE FROM t;\nWITH ...``), whatever word
+    # follows it.
+    rf"(?:(?=\S*(?:{_TABLE_CHARS}|;))\S+(?=\s|\Z)"
+    # A bare word, unless a prose word follows it.
+    rf"|(?!\S*(?:{_TABLE_CHARS}|;))\S+(?=\s|\Z)(?!\s+(?:{_PROSE_AFTER})\b))"
     r"(?!\s+(?:ON|IN)\s+(?!CLUSTER\b|PARTITION\b)\w)",
     re.IGNORECASE,
 )
 
+# The fragments below hold literal braces and {m,n} quantifiers, so they are
+# plain raw strings joined with ``+`` (never f-strings).
+#
+# A balanced ``{...}`` template placeholder; it may hold spaces and one level of
+# parentheses or brackets (``{_qualified(T, database)}``, ``{x['t']}``).
+_BRACED = r"\{[^{}\n]{0,120}\}"
+# A SQL token: no whitespace or semicolon outside balanced placeholders
+# (``db.t``, ``{db}.{t}``, ``'{c}'``, ``{_qualified(T, db)}``). A ``{`` that opens
+# no balanced placeholder (Helm ``{{``, an escaped f-string brace) is an ordinary
+# character. The branches start on different characters (the two ``{`` ones are
+# exclusive by lookahead), and no unbounded quantifier nests over the same
+# characters, so backtracking stays polynomial.
+# A comma ends the token: table names hold none, and ``("ALTER TABLE t",
+# "DELETE FROM t")`` is a list of two strings, not one statement.
+_SQL_TOKEN = r"(?:[^\s;{,]|" + _BRACED + r"|\{(?![^{}\n]{0,120}\}))+"
+# A Python operand joined into SQL with ``+``: a name or dotted name, with at
+# most one call or subscript (``t``, ``self.table``, ``_qualified(T, db)``).
+_PY_OPERAND = r"[\w.]+(?:\([^()\n]{0,80}\)|\[[^\[\]\n]{0,80}\])?"
+# A closing quote, one or more ``+ <operand>`` / ``+ "<name piece>"`` parts and
+# ``+`` plus the opening quote of the next literal: ``" + t + "``,
+# ``" + db + "." + t + "``, ``" + t + on_cluster + f"``. A name piece holds no
+# whitespace. It always starts and ends on a quote, so ``ts + INTERVAL 1 DAY``
+# (no quote before the ``+``) never matches it.
+_PY_CONCAT = (
+    r"""["'](?:\s*\+\s*(?:"""
+    + _PY_OPERAND
+    + r"""|[rRbBuUfF]{0,2}["'][\w.`{}$]{0,120}["']))+\s*\+\s*[rRbBuUfF]{0,2}["']"""
+)
+# What may sit between two SQL words split across Python string literals:
+# whitespace, quotes, parentheses, a string prefix (``f``, ``rf``, ``fr``, ``r``,
+# ``b``) right before a quote, a ``+`` right before a quote (literal +
+# literal), a backslash line continuation and a quoted ``+`` concatenation
+# (_PY_CONCAT). A bare ``+`` is not part of it, so a TTL rule such as
+# ``ts + INTERVAL 1 DAY DELETE`` never joins up.
+_STR_JOIN = (
+    r"""(?:[\s"'()]|[rRbBuUfF]{1,2}(?=["'])"""
+    + r"""|\+(?=\s*[rRbBuUfF]{0,2}["'])|\\(?=\r?\n)|"""
+    + _PY_CONCAT
+    + r")*"
+)
+
+# ALTER TABLE <t> [ON CLUSTER c | {on_cluster}] DELETE ...; <t> and the cluster
+# are a SQL token or a quoted ``+`` concatenation (_PY_CONCAT). Only
+# string-literal joins (_STR_JOIN) may sit between the parts, never a free
+# identifier, so ``MODIFY TTL ... DELETE`` and ``UPDATE`` mutations do not match.
+_ALTER_DELETE_RE = re.compile(
+    r"\bALTER\s+TABLE\b"
+    + r"(?:\s+(?:IF\s+EXISTS\s+)?"
+    + _SQL_TOKEN
+    + r"|\s*(?:IF\s+EXISTS\s*)?"
+    + _PY_CONCAT
+    + r")"
+    + r"(?:"
+    + _STR_JOIN
+    + r"(?:ON\s+CLUSTER(?:\s+"
+    + _SQL_TOKEN
+    + r"|\s*"
+    + _PY_CONCAT
+    + r")|"
+    + _BRACED
+    + r"))?"
+    + _STR_JOIN
+    + r"\bDELETE\b",
+    re.IGNORECASE,
+)
+
+# DROP [TEMPORARY] TABLE | DATABASE [IF EXISTS] ...
+# DROP VIEW / DROP DICTIONARY are left out: a view or dictionary holds no rows
+# of its own. Exception: a materialized view created without TO keeps its rows
+# in an inner table, and DROP VIEW drops that table; this kind does not see it.
+# DROP TEMPORARY TABLE (session-scoped ENGINE=Memory scratch tables) still
+# counts: leaving it out is a scope change that needs an owner ruling.
+_DROP_TABLE_RE = re.compile(
+    r"\bDROP\s+(?:TEMPORARY\s+)?(?:TABLE|DATABASE)\b", re.IGNORECASE
+)
+
+# TRUNCATE. Python's ``.truncate(`` and prose ("truncate the text") share the
+# word, so a bare ``\bTRUNCATE\b`` is not used. Any letter case when a keyword
+# follows (TABLE, DATABASE, ALL TABLES, TEMPORARY TABLE; "truncate temporary
+# files" is English). ClickHouse also accepts ``TRUNCATE [IF EXISTS] t``
+# without TABLE (and PostgreSQL ``TRUNCATE [ONLY] t``), so that form is caught
+# too, in upper case only (SQL here is written upper case) and only when the
+# name ends the statement (``;``, ``,``, a quote, a backtick, ``)``, end of
+# line) or is followed (across whitespace or a backslash line continuation) by
+# ON CLUSTER / SYNC / SETTINGS, a PostgreSQL option or a ``{...}`` placeholder.
+# The name may hold shell (``$T``, ``${T}``) and ``%s`` substitutions, template
+# placeholders and quoted identifiers without whitespace (``"public"."t"``).
+# ``TRUNCATE leaves no keys`` is prose; ``ON`` / ``OR`` are never the name
+# (``AFTER TRUNCATE ON t`` in trigger DDL). ``"TRUNCATE " + t`` and
+# ``"TRUNCATE IF EXISTS " + t`` (upper case, closing quote, ``+``) and the
+# implicit join ``"TRUNCATE " f"{t}"`` (a space before the closing quote; a
+# third quote, as in ``TRUNCATE """``, is the end of a triple-quoted string)
+# count too.
+_SQL_NAME = r"""(?=[\w`{$%"])(?:[\w.`$%]|""" + _BRACED + r"""|"[^"\s]{1,120}")+"""
+_TRUNCATE_RE = re.compile(
+    r"\bTRUNCATE\s+(?:TABLE|DATABASE|ALL\s+TABLES|TEMPORARY\s+TABLE)\b"
+    + r"""|(?-i:\bTRUNCATE)(?:\s+IF\s+EXISTS)?(?:[ \t]*["']\s*\+"""
+    + r"""|[ \t]+["']\s*[rRbBuUfF]{0,2}["'](?!["']))"""
+    + r"|(?-i:\bTRUNCATE)\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?!(?:ON|OR)\b)"
+    + _SQL_NAME
+    + r"""(?=[ \t]*(?:[;,"'`)\n]|\Z)|(?:\s|\\(?=\r?\n))+(?:(?:ON\s+CLUSTER|SYNC"""
+    + r"|SETTINGS|CASCADE|RESTRICT|RESTART|CONTINUE)\b|\{))",
+    re.IGNORECASE,
+)
+
+# CREATE OR REPLACE [TEMPORARY] TABLE (any letter case) and ClickHouse's
+# standalone REPLACE [TEMPORARY] TABLE: both drop the old table's rows. The
+# standalone form is upper case only, because lower-case "replace table names"
+# is English (``.replace(`` never matches: TABLE must follow). One alternation,
+# so ``CREATE OR REPLACE TABLE`` counts once.
+_REPLACE_TABLE_RE = re.compile(
+    r"\bCREATE\s+OR\s+REPLACE\s+(?:TEMPORARY\s+)?TABLE\b"
+    r"|(?-i:\bREPLACE\s+(?:TEMPORARY\s+)?TABLE\b)",
+    re.IGNORECASE,
+)
+
 _MUTATIONS = {
-    # ALTER TABLE <t> [ON CLUSTER c] DELETE ...; <t> is any whitespace-free token
-    # (``db.t``, ``{db}.{t}``, ``{x['t']}``); quotes, ``f`` and parentheses of
-    # string concatenation may sit between the parts.
-    _ALTER_DELETE: re.compile(
-        r"""\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[^\s;]+"""
-        r"""(?:[\s"'f()]*ON\s+CLUSTER\s+[^\s;]+)?[\s"'f()]*DELETE\b""",
-        re.IGNORECASE,
-    ),
+    _ALTER_DELETE: _ALTER_DELETE_RE,
     _DELETE_FROM: _DELETE_FROM_RE,
-    "DROP/DETACH PARTITION": re.compile(
-        r"\b(?:DROP|DETACH)\s+(?:PARTITION|PART)\b", re.IGNORECASE
+    # DROP / DETACH [DETACHED] PARTITION | PART.
+    _DROP_PARTITION: re.compile(
+        r"\b(?:DROP|DETACH)\s+(?:DETACHED\s+)?(?:PARTITION|PART)\b", re.IGNORECASE
     ),
-    "APPLY DELETED MASK": re.compile(r"\bAPPLY\s+DELETED\s+MASK\b", re.IGNORECASE),
+    _APPLY_MASK: re.compile(r"\bAPPLY\s+DELETED\s+MASK\b", re.IGNORECASE),
+    _DROP_TABLE: _DROP_TABLE_RE,
+    _TRUNCATE: _TRUNCATE_RE,
+    _REPLACE_TABLE: _REPLACE_TABLE_RE,
 }
 
 
@@ -410,11 +643,15 @@ def mutation_kinds(text: str) -> list[str]:
 
 
 def _is_test_file(rel: Path) -> bool:
+    """A test by location (a ``tests`` / ``test`` / ``testdata`` directory) or
+    by a name only tests can carry (``*_test.go`` is compiled into tests only;
+    ``conftest.py`` is pytest's). ``test_*.py`` and ``*_test.py`` names are not
+    enough on their own: real modules use them
+    (``simulate/services/test_executor.py``, ``gt_roundtrip_test.py``)."""
     name = rel.name
     return (
         bool({"tests", "test", "testdata"} & set(rel.parts[:-1]))
-        or name.startswith("test_")
-        or name.endswith(("_test.py", "_test.go"))
+        or name.endswith("_test.go")
         or name == "conftest.py"
     )
 
@@ -522,6 +759,12 @@ def test_scanner_flags_mutation_statements():
     assert mutation_kinds("ALTER TABLE t UPDATE deleted = 1 WHERE x = 1") == []
     assert mutation_kinds("rows are delete from the cache") == []
     assert mutation_kinds("table_name (str): the table to delete from") == []
+    assert mutation_kinds("DROP TABLE t") == [_DROP_TABLE]
+    assert mutation_kinds("TRUNCATE TABLE t") == [_TRUNCATE]
+    assert mutation_kinds("CREATE OR REPLACE TABLE t (a UInt8)") == [_REPLACE_TABLE]
+    assert mutation_kinds("ALTER TABLE t DROP DETACHED PARTITION 1") == [
+        _DROP_PARTITION
+    ]
 
 
 def test_scanner_flags_lightweight_delete_forms():
@@ -549,6 +792,14 @@ def test_scanner_flags_lightweight_delete_forms():
         "DELETE FROM the{suffix} WHERE x = 1",
         "DELETE FROM it`x` WHERE x = 1",
         "DELETE FROM an'x' WHERE x = 1",
+        # A token with a table character is a table even when Python that reads
+        # like prose follows it.
+        '[f"DELETE FROM {t}" for t in tables]',
+        '"DELETE FROM x" if cond else None',
+        "q = f\"DELETE FROM {t}\" if t else ''",
+        'run("DELETE FROM db.t") or retry()',
+        # ``;`` ends the statement, so a following WITH / DO is not prose.
+        "DELETE FROM t;\nWITH x AS (SELECT 1) SELECT * FROM x",
     ]
     for form in forms:
         assert mutation_counts(form) == {_DELETE_FROM: 1}, form
@@ -570,6 +821,10 @@ def test_scanner_rejects_delete_from_prose():
         "delete from the cache",
         "delete from the cache. Then stop",
         "Never delete from it.",
+        # A bare word followed by a prose word is still prose.
+        "delete from cache and rebuild",
+        "delete from cache if it is stale",
+        "delete from cache for a while",
     ]
     for text in prose:
         assert mutation_counts(text) == {}, text
@@ -588,6 +843,35 @@ def test_scanner_flags_alter_delete_forms():
         'f"ALTER TABLE {name}\n            DELETE WHERE x = 1"',
         'f"ALTER TABLE {db}.{t} " f"DELETE WHERE x = 1"',
         "ALTER TABLE IF EXISTS t DELETE WHERE x = 1",
+        # Balanced placeholders with spaces, brackets or a call inside.
+        'f"ALTER TABLE {_qualified(T, database)} DELETE WHERE x = 1"',
+        "f\"ALTER TABLE {tables['spans']} {on_cluster} DELETE WHERE 1\"",
+        "ALTER TABLE {{ .Values.db }}.t DELETE WHERE 1",
+        # One templated placeholder between the table and DELETE.
+        'f"ALTER TABLE {t} {on_cluster} DELETE WHERE x = 1"',
+        'f"ALTER TABLE {t}{on_cluster} DELETE WHERE x = 1"',
+        # ``+`` concatenation.
+        '"ALTER TABLE " + t + " DELETE WHERE x = 1"',
+        '"ALTER TABLE "+t+" DELETE WHERE x = 1"',
+        '"ALTER TABLE " + self.table + " DELETE WHERE x = 1"',
+        '"ALTER TABLE " + _qualified(T, db) + " DELETE WHERE x = 1"',
+        '"ALTER TABLE IF EXISTS " + t + " ON CLUSTER c DELETE WHERE 1"',
+        '"ALTER TABLE t " + "DELETE WHERE x = 1"',
+        # Several ``+`` operands, a ``+``-joined cluster and name pieces.
+        '"ALTER TABLE " + t + " ON CLUSTER " + c + " DELETE WHERE 1"',
+        '"ALTER TABLE " + t + " " + on_cluster + " DELETE WHERE 1"',
+        '"ALTER TABLE " + db + "." + t + " DELETE WHERE 1"',
+        'f"ALTER TABLE {t} " + on_cluster + " DELETE WHERE 1"',
+        '"ALTER TABLE t ON CLUSTER " + c + " DELETE WHERE 1"',
+        '"ALTER TABLE " + t + on_cluster + " DELETE WHERE 1"',
+        # A backslash line continuation (shell, Python string).
+        'clickhouse-client --query "ALTER TABLE spans \\\n  DELETE WHERE 1"',
+        # String prefixes at the joins of an implicit concatenation.
+        '"ALTER TABLE {t} " rf"DELETE WHERE x = 1"',
+        '"ALTER TABLE {t} " fr"DELETE WHERE x = 1"',
+        '"ALTER TABLE {t} " r"DELETE WHERE x = 1"',
+        "f'ALTER TABLE {t} ' f'DELETE WHERE x = 1'",
+        'rf"ALTER TABLE {t} ON CLUSTER {c} " rf"DELETE WHERE x = 1"',
     ]
     for form in forms:
         assert mutation_counts(form) == {_ALTER_DELETE: 1}, form
@@ -596,6 +880,132 @@ def test_scanner_flags_alter_delete_forms():
         "ALTER TABLE t DROP COLUMN deleted_flag",
         "ALTER TABLE t ADD COLUMN is_deleted UInt8",
         "ALTER TABLE t REMOVE TTL",
+        "ALTER TABLE t MODIFY TTL ts + INTERVAL 1 DAY DELETE",
+        '"ALTER TABLE " + t + " MODIFY TTL ts + INTERVAL 1 DAY DELETE"',
+        "ALTER TABLE t UPDATE deleted = 1 WHERE x = 1",
+        'f"ALTER TABLE {t} {on_cluster} UPDATE deleted = 1 WHERE x = 1"',
+        '"ALTER TABLE " + t + " UPDATE deleted = 1 WHERE x = 1"',
+        '"ALTER TABLE " + t + " " + on_cluster + " UPDATE deleted = 1 WHERE 1"',
+        "alter table settings, then delete the stale rows",
+    ):
+        assert mutation_counts(text) == {}, text
+    # Two separate strings: a keyword list, not one ALTER ... DELETE statement.
+    keywords = '("ALTER TABLE spans", "DELETE FROM spans")'
+    assert mutation_counts(keywords) == {_DELETE_FROM: 1}
+
+
+def test_scanner_flags_drop_table_and_database():
+    forms = [
+        "DROP TABLE t",
+        "DROP TABLE IF EXISTS db.t SYNC",
+        "drop table if exists t",
+        "DROP TEMPORARY TABLE IF EXISTS {name}",
+        "DROP DATABASE IF EXISTS {database} SYNC",
+        'pg.execute(f"DROP TABLE IF EXISTS public.{table}")',
+        'ch.command(f"DROP TABLE IF EXISTS `{table}`")',
+        "DROP\n    TABLE t",
+    ]
+    for form in forms:
+        assert mutation_counts(form) == {_DROP_TABLE: 1}, form
+    for text in (
+        "DROP VIEW IF EXISTS v",
+        "DROP DICTIONARY d",
+        "client.drop_table(name)",
+        "DROP TABLESPACE ts",
+        "we drop the table later",
+        "ALTER TABLE t DROP COLUMN c",
+    ):
+        assert mutation_counts(text) == {}, text
+
+
+def test_scanner_flags_truncate_forms():
+    forms = [
+        "TRUNCATE TABLE t",
+        "truncate table if exists db.t on cluster c",
+        "TRUNCATE TEMPORARY TABLE t",
+        "TRUNCATE ALL TABLES FROM db",
+        "TRUNCATE DATABASE db",
+        # migrate_legacy_default_tables_to_replicated.py prints these.
+        'f"TRUNCATE TABLE {target_qualified}{truncate_on_cluster}, "',
+        '"refusing to stay non-duplicating. TRUNCATE TABLE "',
+        # Without TABLE: upper case and a statement end or a clause after it.
+        "TRUNCATE spans",
+        "TRUNCATE spans SYNC",
+        "TRUNCATE IF EXISTS default.spans ON CLUSTER analytics SYNC",
+        'pg.execute("TRUNCATE tracer_trace")',
+        'client.command("TRUNCATE `db`.`t`")',
+        'f"TRUNCATE {table};"',
+        'f"TRUNCATE {t} {on_cluster}"',
+        "TRUNCATE cold_events, hot_events;",
+        '"TRUNCATE " + table',
+        '"TRUNCATE IF EXISTS " + t',
+        '"TRUNCATE " f"{t}"',
+        # Shell and %s substitutions, quoted identifiers, PostgreSQL ONLY.
+        'clickhouse-client -q "TRUNCATE ${TABLE}"',
+        "TRUNCATE $TABLE;",
+        '"TRUNCATE %s" % t',
+        'TRUNCATE "public"."t";',
+        "TRUNCATE ONLY tracer_trace CASCADE",
+        # A backslash line continuation before the clause.
+        "TRUNCATE spans \\\nSYNC",
+    ]
+    for form in forms:
+        assert mutation_counts(form) == {_TRUNCATE: 1}, form
+    for text in (
+        "buf.truncate()",
+        "truncate the text to 80 chars",
+        "Truncate a datetime to the start of its bucket.",
+        '"WITH", "EXPLAIN", "MERGE", "REPLACE", "TRUNCATE", "GRANT"',
+        "A TRUNCATE leaves no keys; tombstone by id parity",
+        "truncate spans",
+        "_CH_TABLES_TO_TRUNCATE = [",
+        "TruncatedSVD(n_components=2)",
+        "TRUNCATE ... CASCADE",
+        'f"CREATE TRIGGER t AFTER TRUNCATE ON {table} FOR EACH STATEMENT"',
+        'AFTER INSERT OR TRUNCATE ON public."t"',
+        "AFTER TRUNCATE OR UPDATE ON t",
+        "truncate temporary files before upload",
+        'msg = """Never TRUNCATE """',
+        '"Never TRUNCATE ", "spans"',
+    ):
+        assert mutation_counts(text) == {}, text
+
+
+def test_scanner_flags_replace_table_forms():
+    forms = [
+        "CREATE OR REPLACE TABLE t (a UInt8) ENGINE = MergeTree",
+        "create or replace table t as src",
+        "CREATE OR REPLACE TEMPORARY TABLE t (a UInt8)",
+        "CREATE OR\n    REPLACE TABLE t (a UInt8)",
+        "REPLACE TABLE db.t ENGINE = MergeTree AS SELECT 1",
+        'f"REPLACE TABLE {t} AS SELECT * FROM {src}"',
+    ]
+    for form in forms:
+        assert mutation_counts(form) == {_REPLACE_TABLE: 1}, form
+    for text in (
+        "replace table names with ids",
+        "CREATE OR REPLACE VIEW v AS SELECT 1",
+        "CREATE OR REPLACE DICTIONARY d",
+        "sql.replace('TABLE', 'VIEW')",
+    ):
+        assert mutation_counts(text) == {}, text
+
+
+def test_scanner_flags_partition_forms():
+    forms = [
+        "ALTER TABLE t DROP PARTITION 202401",
+        "ALTER TABLE t DROP PART 'all_1_1_0'",
+        "ALTER TABLE t DETACH PARTITION 202401",
+        "ALTER TABLE t DROP DETACHED PARTITION 202401",
+        "alter table t drop detached part 'all_1_1_0'",
+        'f"ALTER TABLE {t} {on_cluster} DROP DETACHED PARTITION {p}"',
+    ]
+    for form in forms:
+        assert mutation_counts(form) == {_DROP_PARTITION: 1}, form
+    for text in (
+        "ALTER TABLE t ATTACH PARTITION 202401",
+        "detached partitions are kept",
+        "drop partitioned tables first",
     ):
         assert mutation_counts(text) == {}, text
 
@@ -702,11 +1112,23 @@ def test_scanner_reads_go_and_sql_ddl():
 
 def test_test_file_exclusion_is_narrow():
     assert _is_test_file(Path("futureagi/tracer/tests/test_x.py"))
+    assert _is_test_file(Path("futureagi/tracer/tests/_ch_seed.py"))
+    assert _is_test_file(Path("futureagi/tracer/test/helpers.py"))
+    assert _is_test_file(Path("futureagi/tests/stress/conftest.py"))
+    assert _is_test_file(Path("futureagi/conftest.py"))
     assert _is_test_file(Path("fi-collector/pkg/a/b_test.go"))
     assert _is_test_file(Path("fi-collector/pkg/a/testdata/x.go"))
     assert not _is_test_file(Path("futureagi/tracer/services/tests_helper.py"))
     assert not _is_test_file(Path("futureagi/bin/test-db-init.sql"))
     assert not _is_test_file(Path("fi-collector/pkg/a/b.go"))
+    # A test-like name outside a test directory is a real module and is scanned.
+    assert not _is_test_file(Path("futureagi/simulate/services/test_executor.py"))
+    assert not _is_test_file(Path("futureagi/simulate/models/test_execution.py"))
+    assert not _is_test_file(Path("futureagi/.ci/test_db_dump.py"))
+    assert not _is_test_file(
+        Path("futureagi/model_hub/management/commands/gt_roundtrip_test.py")
+    )
+    assert not _is_test_file(Path("futureagi/testing/x.py"))
 
 
 # --------------------------------------------------------------------------
