@@ -592,6 +592,142 @@ class TestScrubPiiInSpanBatch:
 
 
 # ---------------------------------------------------------------------------
+# bulk_create_observation_span_task — a project name that is not a string
+# ---------------------------------------------------------------------------
+def test_a_non_string_project_name_is_scrubbed_and_stored_as_a_string():
+    from tracer.utils import trace_ingestion
+
+    spans = [{"project_name": 123, "project_type": "observe", "attributes": {}}]
+    with (
+        mock.patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=True),
+        mock.patch.object(
+            trace_ingestion.transaction, "atomic", contextlib.nullcontext
+        ),
+        mock.patch.object(
+            trace_ingestion.payload_storage, "retrieve", return_value=b"x"
+        ),
+        mock.patch.object(trace_ingestion, "deserialize_trace_payload"),
+        mock.patch.object(trace_ingestion, "_parse_otel_request", return_value=spans),
+        mock.patch.object(trace_ingestion, "normalize_span_attributes"),
+        mock.patch.object(
+            trace_ingestion,
+            "get_pii_settings_for_projects",
+            return_value={"123": True},
+        ) as settings,
+        mock.patch.object(trace_ingestion, "scrub_pii_in_span_batch") as scrub,
+        mock.patch.object(
+            trace_ingestion,
+            "bulk_convert_otel_spans_to_observation_spans",
+            return_value=[],
+        ) as converted,
+    ):
+        trace_ingestion.bulk_create_observation_span_task._original_func(
+            "payload:in", "org", "user", "ws", "protobuf"
+        )
+
+    settings.assert_called_once_with({("123", "observe")}, "org", "ws")
+    scrub.assert_called_once_with(spans, {"123": True})
+    assert spans[0]["project_name"] == "123"
+    converted.assert_called_once_with(spans, "org", "user", "ws")
+
+
+# ---------------------------------------------------------------------------
+# Resource attributes as the OTLP request parser writes them
+# ---------------------------------------------------------------------------
+class TestParsedResourceAttributes:
+    """The parser keeps resource attributes under ``resource.attributes``; the
+    batch scrub must reach them there, so the converted span stores no raw value."""
+
+    RAW = "Escalations go to jane.doe@example.com"
+
+    @staticmethod
+    def _kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(string_value=value))
+
+    def _parsed(self):
+        """A protobuf OTLP export, read the way the ingestion task reads one."""
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+        from opentelemetry.proto.resource.v1.resource_pb2 import Resource
+        from opentelemetry.proto.trace.v1.trace_pb2 import (
+            ResourceSpans,
+            ScopeSpans,
+            Span,
+        )
+
+        from tracer.utils.parsers import deserialize_trace_payload
+        from tracer.utils.trace_ingestion import _parse_otel_request
+
+        span = Span(
+            trace_id=b"\x01" * 16,
+            span_id=b"\x02" * 8,
+            name="chat",
+            start_time_unix_nano=1792024600000000000,
+            end_time_unix_nano=1792024601000000000,
+            attributes=[self._kv("fi.span.kind", "LLM")],
+        )
+        resource = Resource(
+            attributes=[
+                self._kv("project_name", "proj"),
+                self._kv("project_type", "observe"),
+                self._kv("service.name", "support-bot"),
+                self._kv("app.support.message", self.RAW),
+            ],
+        )
+        scope_spans = [ScopeSpans(spans=[span])]
+        request = ExportTraceServiceRequest(
+            resource_spans=[ResourceSpans(resource=resource, scope_spans=scope_spans)],
+        )
+        payload = request.SerializeToString()
+        return _parse_otel_request(deserialize_trace_payload(payload, "protobuf"))
+
+    def test_the_batch_scrub_reaches_parsed_resource_attributes(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = self._parsed()
+        assert spans[0]["resource"]["attributes"]["app.support.message"] == self.RAW
+
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        resource = spans[0]["resource"]["attributes"]
+        assert resource["app.support.message"] == "Escalations go to <EMAIL_ADDRESS>"
+        assert resource["service.name"] == "support-bot"
+        assert resource["project_name"] == "proj"
+        assert "jane.doe@example.com" not in json.dumps(spans, default=str)
+
+    def test_a_disabled_project_keeps_its_parsed_resource_attributes(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = self._parsed()
+        scrub_pii_in_span_batch(spans, {"proj": False})
+
+        assert spans[0]["resource"]["attributes"]["app.support.message"] == self.RAW
+
+    def test_the_converted_span_stores_the_scrubbed_resource_attributes(self):
+        from types import SimpleNamespace
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = self._parsed()
+        # The ingestion task's order: parse, normalize, scrub, convert.
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+
+        stored = converted["observation_span"]["resource_attributes"]
+        assert stored["app.support.message"] == "Escalations go to <EMAIL_ADDRESS>"
+        assert stored["service.name"] == "support-bot"
+
+
+# ---------------------------------------------------------------------------
 # bulk_create_observation_span_task — a batch whose scrub failed
 # ---------------------------------------------------------------------------
 class TestUnscrubbedBatchRetry:
