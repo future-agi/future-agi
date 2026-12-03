@@ -125,3 +125,12 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
 
 class HarnessImageWorldListResponseSerializer(serializers.Serializer):
     results = HarnessImageWorldResponseSerializer(many=True)
+
+
+class HarnessReleaseContainerImageSerializer(serializers.Serializer):
+    """Pinned container image provenance when a release was built from a container image."""
+
+    image_ref = serializers.CharField(allow_null=True)
+    resolved_image_digest = serializers.CharField(allow_null=True)
+    runtime = serializers.CharField(allow_null=True)
+    inspected_at = serializers.CharField(allow_null=True)

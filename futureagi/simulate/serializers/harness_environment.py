@@ -28,6 +28,9 @@ from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -36,9 +39,6 @@ from simulate.serializers.harness_job import (
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
-)
-from simulate.serializers.harness_release import (
-    HarnessReleaseContainerImageSerializer,
 )
 from simulate.serializers.harness_source_selection import (
     HarnessSourceSelectionSerializer,

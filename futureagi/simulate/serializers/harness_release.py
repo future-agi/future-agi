@@ -2,6 +2,9 @@
 
 from rest_framework import serializers
 
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
@@ -94,15 +97,6 @@ class HarnessReleaseSourceSerializer(serializers.Serializer):
     digest = serializers.CharField()
     name = serializers.CharField()
     title = serializers.CharField(allow_null=True)
-
-
-class HarnessReleaseContainerImageSerializer(serializers.Serializer):
-    """Pinned container image provenance when a release was built from a container image."""
-
-    image_ref = serializers.CharField(allow_null=True)
-    resolved_image_digest = serializers.CharField(allow_null=True)
-    runtime = serializers.CharField(allow_null=True)
-    inspected_at = serializers.CharField(allow_null=True)
 
 
 class HarnessReleaseSerializer(serializers.Serializer):
