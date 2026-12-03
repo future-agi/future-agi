@@ -577,7 +577,7 @@ def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:
     requested = {_uuid_or_none(dataset_id) for dataset_id in dataset_ids}
     if None in requested:
         return False
-    found = _request_dataset_queryset(request).filter(id__in=requested).count()
+    found: int = _request_dataset_queryset(request).filter(id__in=requested).count()
     return found == len(requested)
 
 
