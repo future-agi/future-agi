@@ -163,11 +163,12 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
 class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
     """
     Response serializer for POST /agent-definitions/create/.
-    Shape: {"message": "...", "agent": {...}}
+    Shape: {"message": "...", "agent": {...}, "exists": bool}
     """
 
     message = serializers.CharField(read_only=True)
     agent = AgentDefinitionResponseSerializer(read_only=True)
+    exists = serializers.BooleanField(read_only=True)
 
 
 class AgentDefinitionEditResponseSerializer(serializers.Serializer):

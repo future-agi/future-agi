@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any, get_args
 
 from django.conf import settings
+from drf_yasg import openapi
 from rest_framework import serializers
 
 from simulate.models.harness_versioning import TaskSplit
@@ -23,6 +24,14 @@ from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
+
+HARNESS_OPERATION_KEY = openapi.Parameter(
+    "Idempotency-Key",
+    openapi.IN_HEADER,
+    description="One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+    type=openapi.TYPE_STRING,
+    required=True,
+)
 
 # Port-generic loopback pattern for the C4 §7 Channel-1 literal-endpoint scan.
 # The declared fixed port is unknowable platform-side (the bundle is authored
@@ -758,6 +767,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "source_review_documents",
             "source_review",
             "source_review_id",
+            "design_review",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -1391,6 +1401,11 @@ class HarnessJobStatusSerializer(serializers.Serializer):
     stage = serializers.CharField()
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
+    attempt_started_at = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text="When the current attempt was created; null before the first one.",
+    )
     completed_scenarios = serializers.IntegerField()
     failed_scenarios = serializers.IntegerField()
     active_scenarios = serializers.IntegerField(required=False)
@@ -1410,6 +1425,12 @@ class HarnessJobStatusSerializer(serializers.Serializer):
         required=False,
     )
     failure = serializers.JSONField(allow_null=True)
+    retry_from = serializers.ChoiceField(
+        choices=("start", "checks"),
+        allow_null=True,
+        required=False,
+        help_text="Where trying a stopped build again starts; null when it cannot be tried again.",
+    )
 
 
 class HarnessJobEventSerializer(serializers.Serializer):
@@ -1511,7 +1532,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
 
 class HarnessScenarioSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
-    scenario_id = serializers.UUIDField()
+    scenario_id = serializers.UUIDField(allow_null=True)
     name = serializers.CharField(allow_blank=True)
     instruction = serializers.CharField(
         allow_null=True, allow_blank=True, required=False
