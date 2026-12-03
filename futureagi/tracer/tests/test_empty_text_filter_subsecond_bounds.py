@@ -25,6 +25,8 @@ from tracer.services.clickhouse.query_builders.base import (
     exact_datetime_bounds_in_sql,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    compile_exact_graph_filter_predicates,
+    filters_compare_empty_text,
     latest_span_membership_source_sql,
 )
 from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
@@ -280,6 +282,113 @@ def test_fractional_annotation_scalar_replay_is_scoped_to_score_batch():
     assert "winner.1 AS trace_id" in predicate
     assert "AND trace_id IN %(candidate_trace_ids)s" in predicate
     assert "prod" in predicate_params.values()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"filter_type": "text", "filter_op": "equals", "filter_value": ""}, True),
+        (
+            {"filter_type": "string", "filter_op": "not_equals", "filter_value": ""},
+            True,
+        ),
+        ({"filter_type": "text", "filter_op": "in", "filter_value": ["a", ""]}, True),
+        ({"filterType": "text", "filterOp": "not_in", "filterValue": [""]}, True),
+        ({"filter_type": "text", "filter_op": "equals", "filter_value": "prod"}, False),
+        # The compiler rejects "" for these, so they keep the historical SQL.
+        ({"filter_type": "text", "filter_op": "contains", "filter_value": ""}, False),
+        ({"filter_type": "number", "filter_op": "equals", "filter_value": ""}, False),
+        ({"filter_type": "boolean", "filter_op": "in", "filter_value": [""]}, False),
+    ],
+)
+def test_empty_text_detection_follows_the_compiler_rule(config, expected):
+    filters = [{"column_id": "stage", "filter_config": config}]
+    assert filters_compare_empty_text(filters) is expected
+
+
+@pytest.mark.unit
+def test_trace_compiler_defaults_to_the_historical_subquery():
+    predicate, _ = compile_exact_graph_filter_predicates(
+        [_stage_filter()], project_id=PROJECT, observe_type="trace"
+    )
+    assert "winner.1 AS trace_id" not in predicate
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("window", "filters", "expected"),
+    [
+        ((WHOLE_START, WHOLE_END), [_stage_filter()], False),
+        ((FRACTIONAL_START, FRACTIONAL_END), [_stage_filter()], True),
+        ((WHOLE_START, WHOLE_END), [_empty_text_filter()], True),
+    ],
+    ids=["whole-second", "subsecond", "empty-text"],
+)
+def test_annotation_graph_routes_trace_membership_by_request(
+    monkeypatch, window, filters, expected
+):
+    from tracer.tests.test_exact_aggregation_contract import _ScoreListManager
+
+    compiled = []
+    original = exact_graph_reads._compile_membership_filter
+
+    def capture(**kwargs):
+        if kwargs["observe_type"] == "trace":
+            compiled.append(kwargs["exact_trace_membership"])
+        return original(**kwargs)
+
+    monkeypatch.setattr(exact_graph_reads, "_compile_membership_filter", capture)
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "Score",
+        SimpleNamespace(no_workspace_objects=_ScoreListManager([])),
+    )
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "get_annotation_labels_for_project",
+        lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
+    )
+    exact_graph_reads.read_exact_annotation_graph(
+        analytics=_CapturingAnalytics(),
+        project_id=PROJECT,
+        filters=[_window_filter(*window), *filters],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "float"},
+        observe_type="trace",
+    )
+    # The Score-batch trace predicate and the span-attached Score predicate
+    # take the same route.
+    assert compiled == [expected, expected]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("window", "filters", "expected"),
+    [
+        ((WHOLE_START, WHOLE_END), [_stage_filter()], False),
+        ((FRACTIONAL_START, FRACTIONAL_END), [_stage_filter()], True),
+        ((WHOLE_START, WHOLE_END), [_empty_text_filter()], True),
+    ],
+    ids=["whole-second", "subsecond", "empty-text"],
+)
+def test_session_trace_leaves_route_by_request(monkeypatch, window, filters, expected):
+    routes = []
+    original = exact_graph_reads._session_membership_plan
+
+    def capture(**kwargs):
+        routes.append(kwargs.get("exact_trace_membership", False))
+        return original(**kwargs)
+
+    monkeypatch.setattr(exact_graph_reads, "_session_membership_plan", capture)
+    exact_graph_reads._session_aggregate_source_sql(
+        project_id=PROJECT,
+        filters=filters,
+        start_date=window[0],
+        end_date=window[1],
+        include_trace_ids=False,
+    )
+    assert routes == [expected]
 
 
 @pytest.mark.unit
@@ -670,6 +779,73 @@ def test_trace_annotation_counts_only_the_empty_winner(
     )
     assert graph["query_status"] == "complete"
     assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == [(1, 4)]
+
+
+def _stage_op_filter(op: str, value: str) -> dict:
+    return {
+        "column_id": "stage",
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("stage_filter", "window", "expected"),
+    [
+        # The new empty-text operand in a one-microsecond window.
+        (_stage_op_filter("equals", ""), (E, E + US), [(1, 4)]),
+        # An ordinary non-empty filter dev already served, made sub-second.
+        (_stage_op_filter("equals", "prod"), (E, E + US), [(1, 1)]),
+        # A negated leaf: it must be decided on the span's own trace, not
+        # pass vacuously because that trace fell outside the replay scope.
+        (_stage_op_filter("not_equals", ""), (E, E + US), [(1, 1)]),
+        # Whole-second control on the historical builder.
+        (_stage_op_filter("equals", "prod"), (T, T + timedelta(seconds=1)), [(1, 1)]),
+    ],
+    ids=["empty-text-subsecond", "non-empty-subsecond", "negated", "whole-second"],
+)
+def test_trace_annotation_counts_span_attached_scores(
+    unmerged_stage_rows, monkeypatch, stage_filter, window, expected
+):
+    from tracer.tests.test_exact_aggregation_contract import _ScoreListManager
+
+    # Scores attached to a span of each trace. In a trace graph the span's
+    # membership is its owning trace's: b's winner is "", x's winner is
+    # "prod" (its obsolete "" version is still unmerged).
+    scores = [
+        {
+            "trace_id": _trace(span),
+            "observation_span_id": span,
+            "created_at": E.replace(tzinfo=None),
+            "value": {"rating": rating},
+        }
+        for span, rating in [("b", 4), ("x", 1)]
+    ]
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "Score",
+        SimpleNamespace(no_workspace_objects=_ScoreListManager(scores)),
+    )
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "get_annotation_labels_for_project",
+        lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
+    )
+    graph = exact_graph_reads.read_exact_annotation_graph(
+        analytics=NativeAnalytics(unmerged_stage_rows),
+        project_id=PROJECT,
+        filters=[_window_filter(*window), stage_filter],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "float"},
+        observe_type="trace",
+    )
+    assert graph["query_status"] == "complete"
+    assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == expected
 
 
 def _setup_eval_logger(client, settings, monkeypatch, output_type):

@@ -2506,7 +2506,7 @@ def _compile_membership_filter(
     filters: list[dict[str, Any]],
     observe_type: str,
     annotation_label_ids: tuple[str, ...] | None = None,
-    exact_trace_membership: bool = True,
+    exact_trace_membership: bool = False,
     trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     return compile_exact_graph_filter_predicates(
@@ -2728,6 +2728,7 @@ def read_exact_annotation_graph(
         )
         span_predicate = f"trace_id IN ({session_span_sql})"
         span_params = session_span_params
+        span_trace_predicate, span_trace_params = span_predicate, span_params
     elif aggregation_context == "user":
         user_trace_sql, user_trace_params, needs_eval = _user_trace_membership_sql(
             project_id=str(project_id),
@@ -2754,17 +2755,14 @@ def read_exact_annotation_graph(
             raise ExactGraphReadError("user annotation membership plan is inconsistent")
         span_predicate = f"trace_id IN ({user_span_sql})"
         span_params = user_span_params
+        span_trace_predicate, span_trace_params = span_predicate, span_params
     else:
         annotation_label_ids = _annotation_label_ids_for_filters(project_id, filters)
-        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-            filters_compare_empty_text,
-        )
-
         # Winner replay for sub-second windows and for any empty-text operand;
         # other whole-second requests keep the historical scalar subquery.
-        fractional_request = any(
-            getattr(bound, "microsecond", 0) for bound in (start_date, end_date)
-        ) or filters_compare_empty_text(filters)
+        fractional_request = _needs_exact_trace_membership(
+            filters, start_date, end_date
+        )
         trace_predicate, trace_params = _compile_membership_filter(
             project_id=project_id,
             filters=filters,
@@ -2775,6 +2773,21 @@ def read_exact_annotation_graph(
             # winner read inside the current batch instead of replaying the
             # whole padded project window for each batch.
             trace_membership_identity_scope="AND trace_id IN %(candidate_trace_ids)s",
+        )
+        # A span-attached Score in a trace graph asks whether the span's
+        # owning trace matches. Its membership statement binds only the span
+        # batch, so scope the same replay to the traces owning those spans.
+        # Every candidate span's trace stays inside the scope, so a negated
+        # leaf cannot pass vacuously for a trace the replay never read.
+        span_trace_predicate, span_trace_params = _compile_membership_filter(
+            project_id=project_id,
+            filters=filters,
+            observe_type="trace",
+            annotation_label_ids=annotation_label_ids,
+            exact_trace_membership=fractional_request,
+            trace_membership_identity_scope=(
+                f"AND toString(trace_id) IN ({_span_batch_trace_ids_sql()})"
+            ),
         )
         span_predicate, span_params = _compile_membership_filter(
             project_id=project_id,
@@ -2853,12 +2866,12 @@ def read_exact_annotation_graph(
                 span_membership_predicate = (
                     span_predicate
                     if use_span_scope or observe_type == "span"
-                    else trace_predicate
+                    else span_trace_predicate
                 )
                 span_membership_params = (
                     span_params
                     if use_span_scope or observe_type == "span"
-                    else trace_params
+                    else span_trace_params
                 )
                 matched_spans = (
                     _matching_span_ids(
@@ -3189,10 +3202,28 @@ def _membership_plan_is_lean(plan: _SessionMembershipPlan) -> bool:
     return not (plan.scalar_predicates or plan.relational_predicates)
 
 
+def _needs_exact_trace_membership(
+    filters: list[dict[str, Any]], start_date: datetime, end_date: datetime
+) -> bool:
+    """Whether trace leaves need the latest-winner replay for this request.
+
+    Sub-second bounds and empty-text operands have no historical statement
+    to preserve; every other request keeps dev's direct trace subquery.
+    """
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        filters_compare_empty_text,
+    )
+
+    return any(
+        getattr(bound, "microsecond", 0) for bound in (start_date, end_date)
+    ) or filters_compare_empty_text(filters)
+
+
 def _session_membership_plan(
     *,
     project_id: str,
     filters: list[dict[str, Any]],
+    exact_trace_membership: bool = False,
 ) -> _SessionMembershipPlan:
     """Compile independent trace leaves for session-level intersection.
 
@@ -3353,6 +3384,10 @@ def _session_membership_plan(
             project_id=project_id,
             observe_type="trace",
             annotation_label_ids=annotation_label_ids,
+            # Whole-second requests keep the historical trace subquery; the
+            # caller opts in to the winner replay for fractional bounds or an
+            # empty-text operand.
+            exact_trace_membership=exact_trace_membership,
         )
         if not predicate:
             continue
@@ -3485,6 +3520,9 @@ def _session_aggregate_source_sql(
     membership_plan = _session_membership_plan(
         project_id=project_id,
         filters=span_filters,
+        exact_trace_membership=_needs_exact_trace_membership(
+            span_filters, start_date, end_date
+        ),
     )
     resolved_session_id = (
         "if(ts_remap.survivor_id IS NULL OR "
@@ -4944,7 +4982,13 @@ def _session_numeric_absence_probe_sql(
     config = leaves[0].get("filter_config") or leaves[0].get("filterConfig") or {}
     if (config.get("filter_type") or config.get("filterType")) != "number":
         return None
-    plan = _session_membership_plan(project_id=project_id, filters=filters)
+    plan = _session_membership_plan(
+        project_id=project_id,
+        filters=filters,
+        exact_trace_membership=_needs_exact_trace_membership(
+            filters, start_date, end_date
+        ),
+    )
     if not plan.scalar_witness_predicate:
         return None
     scan_start = start_date.replace(minute=0, second=0, microsecond=0)

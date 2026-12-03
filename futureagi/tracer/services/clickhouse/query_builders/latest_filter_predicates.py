@@ -1552,18 +1552,28 @@ def compile_span_attribute_row_predicate(
 
 
 def filters_compare_empty_text(filters: list[Any] | None) -> bool:
-    """True when any filter compares against stored empty text.
+    """True when any filter compares a text value against stored empty text.
 
     Empty-text operands are newly accepted, so they have no historical statement
     shape to preserve: they always take the latest-winner replay, which keeps a
-    superseded empty value from matching. Filters without one keep the
-    historical whole-second SQL byte for byte.
+    superseded empty value from matching. This mirrors the compiler's own
+    acceptance rule (``empty_is_value`` in ``_normalize_value``): a text or
+    string leaf whose operator is equals, not_equals, in or not_in. Every other
+    filter keeps the historical whole-second SQL byte for byte.
     """
     for item in filters or []:
         if not isinstance(item, dict):
             continue
         config = item.get("filter_config", item.get("filterConfig")) or {}
         if not isinstance(config, dict):
+            continue
+        filter_type = config.get("filter_type", config.get("filterType"))
+        if filter_type not in (None, "text", "string"):
+            continue
+        operation = normalize_filter_op(
+            str(config.get("filter_op") or config.get("filterOp") or "")
+        )
+        if operation not in {"equals", "not_equals", "in", "not_in"}:
             continue
         value = config.get("filter_value", config.get("filterValue"))
         if value == "" or (isinstance(value, list | tuple) and "" in value):
@@ -1577,7 +1587,7 @@ def compile_exact_graph_filter_predicates(
     project_id: str,
     observe_type: str,
     annotation_label_ids: list[str] | tuple[str, ...] | None = None,
-    exact_trace_membership: bool = True,
+    exact_trace_membership: bool = False,
     trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Compile exact graph filters, including overflow JSON arrays/maps.
@@ -1591,9 +1601,10 @@ def compile_exact_graph_filter_predicates(
     row. Trace graphs can wrap each predicate in its own latest-live
     full-window trace-membership selector, matching the scalar any-span
     contract even when separate filters are satisfied by different sibling
-    spans. ``exact_trace_membership=False`` retains the historical direct
-    scalar subquery for whole-second graph requests; callers enable the replay
-    only when fractional bounds need the corrected winner semantics.
+    spans. The default ``exact_trace_membership=False`` retains the historical
+    direct scalar subquery, so whole-second requests keep dev's statement.
+    Callers opt in to the replay only for fractional bounds or an empty-text
+    operand (``filters_compare_empty_text``).
     """
 
     normalized_observe_type = str(observe_type or "trace").strip().lower()
