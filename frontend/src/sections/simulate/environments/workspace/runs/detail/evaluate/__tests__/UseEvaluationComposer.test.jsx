@@ -218,6 +218,21 @@ describe("UseEvaluationComposer", () => {
     expect(evaluateButton()).toBeDisabled();
   });
 
+  it("checks again from the error when a check fails", async () => {
+    checkAsk.mockRejectedValueOnce({ message: "Network Error" });
+    const user = userEvent.setup();
+    renderComposer();
+
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      "Network Error",
+    );
+    expect(evaluateButton()).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
   it("calls Cancel without checking or launching anything more", async () => {
     const user = userEvent.setup();
     const { onCancel, onLaunched } = renderComposer();

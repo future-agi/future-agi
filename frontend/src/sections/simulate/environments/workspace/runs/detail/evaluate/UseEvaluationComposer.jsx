@@ -144,17 +144,21 @@ export default function UseEvaluationComposer({
   const requested = options.find((one) => one.value === scope)?.n ?? 0;
   const overLimit = requested > MAX_ASK_CALLS;
 
-  const body = useMemo(() => {
-    if (!mapped) return null;
-    const label = SCOPES.find((one) => one.value === scope)?.label;
-    const selection =
-      scope === "all"
-        ? { kind: "runs" }
-        : { kind: "calls", callIds: scopeIds[scope], note: label };
-    return evaluationAskBody(selection, evaluation, mapping);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapped, evaluation?.key, JSON.stringify(mapping), scope, calls]);
-  const bodyKey = JSON.stringify(body);
+  const label = SCOPES.find((one) => one.value === scope)?.label;
+  const bodyKey = JSON.stringify(
+    mapped
+      ? evaluationAskBody(
+          scope === "all"
+            ? { kind: "runs" }
+            : { kind: "calls", callIds: scopeIds[scope], note: label },
+          evaluation,
+          mapping,
+        )
+      : null,
+  );
+  // The same request object for as long as its contents stay the same, so a
+  // check is sent only when what would be asked changes.
+  const body = useMemo(() => JSON.parse(bodyKey), [bodyKey]);
   const canCheck =
     !!executionId && !!body && requested > 0 && !overLimit && !disabledReason;
 
@@ -184,8 +188,7 @@ export default function UseEvaluationComposer({
       }
     }, CHECK_DELAY_MS);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bodyKey, canCheck, executionId, recheck]);
+  }, [body, canCheck, executionId, recheck]);
 
   const pick = (input, read) => {
     setNotice(null);
@@ -410,7 +413,21 @@ export default function UseEvaluationComposer({
             </Alert>
           )}
           {(notice || error) && (
-            <Alert severity="error" data-testid="eval-error">
+            <Alert
+              severity="error"
+              data-testid="eval-error"
+              action={
+                error && !notice ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => setRecheck((n) => n + 1)}
+                  >
+                    Check again
+                  </Button>
+                ) : undefined
+              }
+            >
               {notice || error}
             </Alert>
           )}
