@@ -157,11 +157,21 @@ class TestPlansSection:
 class TestDimensionsSection:
     def test_has_eight_dimensions(self):
         raw = load_raw_yaml()
-        assert len(raw["dimensions"]) == len(DIMENSIONS) == 8
+        assert len(raw["dimensions"]) == 8
 
     def test_expected_dimensions(self):
         raw = load_raw_yaml()
-        assert set(raw["dimensions"].keys()) == DIMENSIONS
+        expected = {
+            "storage",
+            "ai_credits",
+            "gateway_requests",
+            "gateway_cache_hits",
+            "text_sim_tokens",
+            "voice_sim_minutes",
+            "tracing_events",
+            "sandbox_minutes",
+        }
+        assert set(raw["dimensions"].keys()) == expected
 
     def test_every_dimension_has_required_fields(self):
         raw = load_raw_yaml()

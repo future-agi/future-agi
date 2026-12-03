@@ -413,6 +413,10 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
+{{- /* The backend's own BASE_URL: the control plane names it in each
+       organization's Future AGI check, so the gateway connects to it the way
+       it connects for its own checks. */ -}}
+{{- $_ := set $plain "AGENTCC_PLATFORM_EVAL_ORIGINS" ((include "futureagi.url.api" $root) | default "http://localhost:8000") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}

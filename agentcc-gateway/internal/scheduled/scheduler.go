@@ -6,7 +6,10 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // ExecuteFunc is called by the scheduler to execute a scheduled job.
@@ -22,10 +25,17 @@ type Scheduler struct {
 	workerCh     chan *ScheduledJob
 	stopCh       chan struct{}
 	wg           sync.WaitGroup
+
+	// client posts job outcomes to the job's webhook_url, which the API
+	// caller chose.
+	client atomic.Pointer[http.Client]
 }
 
-// NewScheduler creates and starts a scheduler.
-func NewScheduler(store Store, executeFunc ExecuteFunc, resultTTL, retryBackoff time.Duration, workerCount int) *Scheduler {
+// NewScheduler creates and starts a scheduler. Job webhooks go through
+// netguard: a webhook_url that is or resolves to a loopback, link-local or
+// metadata address (or a private one, unless allowPrivateWebhooks) is refused
+// before anything is sent, redirects included.
+func NewScheduler(store Store, executeFunc ExecuteFunc, resultTTL, retryBackoff time.Duration, workerCount int, allowPrivateWebhooks bool) *Scheduler {
 	if resultTTL <= 0 {
 		resultTTL = 24 * time.Hour
 	}
@@ -44,6 +54,10 @@ func NewScheduler(store Store, executeFunc ExecuteFunc, resultTTL, retryBackoff 
 		workerCh:     make(chan *ScheduledJob, workerCount*2),
 		stopCh:       make(chan struct{}),
 	}
+	s.client.Store(&http.Client{
+		Timeout:   5 * time.Second,
+		Transport: netguard.SharedTransport(allowPrivateWebhooks),
+	})
 
 	// Start workers.
 	for i := 0; i < workerCount; i++ {
@@ -170,14 +184,19 @@ func (s *Scheduler) fireWebhook(job *ScheduledJob) {
 		return
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Post(job.WebhookURL, "application/json", bytes.NewReader(body))
+	resp, err := s.client.Load().Post(job.WebhookURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		slog.Warn("scheduler: webhook delivery failed",
 			"job_id", job.ID, "url", job.WebhookURL, "error", err)
 		return
 	}
 	resp.Body.Close()
+}
+
+// SetWebhookClient replaces the client that posts job outcomes. It is safe to
+// call while the scheduler runs; tests use it to reach a local server.
+func (s *Scheduler) SetWebhookClient(c *http.Client) {
+	s.client.Store(c)
 }
 
 func (s *Scheduler) gc() {

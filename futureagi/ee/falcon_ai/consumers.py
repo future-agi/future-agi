@@ -415,6 +415,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             return
 
+        # Only the conversation's owner may see its buffered stream. Anyone
+        # else gets the same not-found reply as for an unknown id, and the
+        # buffer is not read at all.
+        if not await self._owns_conversation(conversation_id):
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": "Conversation not found",
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
+
         stream_buffer = StreamBuffer(conversation_id)
         status = await database_sync_to_async(stream_buffer.get_status)()
 
@@ -758,6 +773,27 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
         except Workspace.DoesNotExist:
             return None
+
+    @database_sync_to_async
+    def _owns_conversation(self, conversation_id):
+        """Whether this socket's user owns the conversation.
+
+        Matches the stream-status endpoint: same user and organization, and
+        the socket's workspace when one was resolved.
+        """
+        from ee.falcon_ai.models import Conversation
+
+        filters = {
+            "id": conversation_id,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        try:
+            return Conversation.no_workspace_objects.filter(**filters).exists()
+        except (ValueError, ValidationError):
+            return False
 
     @database_sync_to_async
     def _save_user_message(self, conversation_id, content, files_metadata=None):

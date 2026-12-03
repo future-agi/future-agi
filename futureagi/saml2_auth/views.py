@@ -807,7 +807,7 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
             properties = get_mixpanel_properties(user=user_model, mode=mode)
             track_mixpanel_event(MixpanelEvents.SSO_SIGNUP.value, properties)
         else:
-            # first_signup emits its own Mixpanel event.
+            # first_signup emits its own product-analytics event.
             data = {"full_name": name, "email": user_email}
             user_model = first_signup(data, mode=mode)
         return user_model, get_started_url, "true"
