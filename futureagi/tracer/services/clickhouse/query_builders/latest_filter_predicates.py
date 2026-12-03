@@ -1551,6 +1551,26 @@ def compile_span_attribute_row_predicate(
     return f"({source_exists}) AND ({core})", params
 
 
+def filters_compare_empty_text(filters: list[dict[str, Any]] | None) -> bool:
+    """True when any filter compares against stored empty text.
+
+    Empty-text operands are newly accepted, so they have no historical statement
+    shape to preserve: they always take the latest-winner replay, which keeps a
+    superseded empty value from matching. Filters without one keep the
+    historical whole-second SQL byte for byte.
+    """
+    for item in filters or []:
+        if not isinstance(item, dict):
+            continue
+        config = item.get("filter_config", item.get("filterConfig")) or {}
+        if not isinstance(config, dict):
+            continue
+        value = config.get("filter_value", config.get("filterValue"))
+        if value == "" or (isinstance(value, list | tuple) and "" in value):
+            return True
+    return False
+
+
 def compile_exact_graph_filter_predicates(
     filters: list[dict[str, Any]],
     *,

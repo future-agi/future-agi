@@ -2756,9 +2756,15 @@ def read_exact_annotation_graph(
         span_params = user_span_params
     else:
         annotation_label_ids = _annotation_label_ids_for_filters(project_id, filters)
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            filters_compare_empty_text,
+        )
+
+        # Winner replay for sub-second windows and for any empty-text operand;
+        # other whole-second requests keep the historical scalar subquery.
         fractional_request = any(
             getattr(bound, "microsecond", 0) for bound in (start_date, end_date)
-        )
+        ) or filters_compare_empty_text(filters)
         trace_predicate, trace_params = _compile_membership_filter(
             project_id=project_id,
             filters=filters,

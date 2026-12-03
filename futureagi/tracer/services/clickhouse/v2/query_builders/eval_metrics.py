@@ -116,20 +116,22 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
             return ""
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
             compile_exact_graph_filter_predicates,
+            filters_compare_empty_text,
         )
 
         fractional_request = any(
             getattr(bound, "microsecond", 0)
             for bound in (self.start_date, self.end_date)
-        )
+        ) or filters_compare_empty_text(self.filters)
         extra_where, extra_params = compile_exact_graph_filter_predicates(
             self.filters,
             project_id=str(self.project_id),
             observe_type=self.observe_type,
             annotation_label_ids=self.annotation_label_ids,
-            # Whole-second requests retain the historical scalar subquery.
-            # Fractional requests need the winner replay that prevents an
-            # obsolete empty value from passing an exact one-microsecond read.
+            # Whole-second requests without an empty-text operand retain the
+            # historical scalar subquery. Fractional requests and empty-text
+            # operands use the winner replay, so an obsolete empty value never
+            # passes.
             exact_trace_membership=fractional_request,
             trace_membership_identity_scope=(
                 self.trace_membership_identity_scope
