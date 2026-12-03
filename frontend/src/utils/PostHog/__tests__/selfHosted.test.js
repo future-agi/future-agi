@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  SELF_HOSTED_POSTHOG_HOST,
-  SELF_HOSTED_POSTHOG_KEY,
   cleanSelfHostedEvent,
+  maskReplayRequest,
+  replayPathGuard,
   resolveSelfHostedPostHog,
   selfHostedPostHogOptions,
-  telemetryDisabled,
 } from "../selfHosted";
 
 const mocks = vi.hoisted(() => ({
@@ -15,7 +14,12 @@ const mocks = vi.hoisted(() => ({
     identify: vi.fn(),
     group: vi.fn(),
     register: vi.fn(),
+    on: vi.fn(),
+    startSessionRecording: vi.fn(),
+    stopSessionRecording: vi.fn(),
+    sessionRecordingStarted: vi.fn(),
   },
+  get: vi.fn(),
   logger: { debug: vi.fn(), error: vi.fn() },
 }));
 
@@ -27,69 +31,76 @@ vi.mock("src/config-global", () => ({
   POSTHOG_HOST: undefined,
 }));
 vi.mock("src/utils/sessionReplayPolicy", () => ({
-  SESSION_REPLAY_URL_BLOCKLIST: [{ url: "/dashboard/observe" }],
+  SESSION_REPLAY_URL_BLOCKLIST: [],
+  isSessionReplayBlockedPath: (pathname) =>
+    pathname.startsWith("/dashboard/observe"),
+}));
+vi.mock("src/utils/axios", () => ({
+  default: { get: mocks.get },
+  endpoints: { settings: { v2: { deploymentInfo: "/api/deployment-info/" } } },
 }));
 vi.mock("src/utils/logger", () => ({ default: mocks.logger }));
 
-const OWN_KEY = "phc_own_project";
+const KEY = "phc_project_synthetic";
+const HOST = "https://us.i.posthog.com";
+const ON = { enabled: true, key: KEY, host: HOST };
+const answer = (analytics) => ({ data: { result: { mode: "oss", analytics } } });
 
 describe("resolveSelfHostedPostHog", () => {
-  it("uses the self-hosted project, which sends nothing while its key is empty", () => {
-    expect(resolveSelfHostedPostHog({})).toEqual({
-      key: SELF_HOSTED_POSTHOG_KEY.trim() || null,
-      host: SELF_HOSTED_POSTHOG_HOST,
-    });
+  it("sends to the project the server names", () => {
+    expect(resolveSelfHostedPostHog(ON)).toEqual({ key: KEY, host: HOST });
   });
 
-  it.each(["1", "true", "TRUE", " yes ", "on"])(
-    "sends nothing when FUTURE_AGI_TELEMETRY_DISABLED is %s, own key or not",
-    (value) => {
-      const config = {
-        FUTURE_AGI_TELEMETRY_DISABLED: value,
-        POSTHOG_API_KEY: OWN_KEY,
-      };
-      expect(telemetryDisabled(config)).toBe(true);
-      expect(resolveSelfHostedPostHog(config).key).toBeNull();
-    },
-  );
-
-  it.each(["", "false", "0", "no"])(
-    "stays on when FUTURE_AGI_TELEMETRY_DISABLED is %j",
-    (value) => {
-      expect(telemetryDisabled({ FUTURE_AGI_TELEMETRY_DISABLED: value })).toBe(
-        false,
-      );
-    },
-  );
-
-  it("uses the install's own project key and host", () => {
-    expect(
-      resolveSelfHostedPostHog({
-        POSTHOG_API_KEY: OWN_KEY,
-        POSTHOG_HOST: "https://eu.i.posthog.com",
-      }),
-    ).toEqual({ key: OWN_KEY, host: "https://eu.i.posthog.com" });
-  });
-
-  it("ignores a key that is not a public project key", () => {
-    const resolved = resolveSelfHostedPostHog({ POSTHOG_API_KEY: "phx_personal" });
-    expect(resolved.key).not.toBe("phx_personal");
+  it.each([
+    ["switched off", { enabled: false, key: KEY, host: HOST }],
+    ["no project key", { enabled: true, key: "", host: HOST }],
+    ["not a project key", { enabled: true, key: "phx_personal", host: HOST }],
+    ["no host", { enabled: true, key: KEY, host: "" }],
+    ["enabled as text", { enabled: "true", key: KEY, host: HOST }],
+    ["no answer", undefined],
+    ["an empty answer", {}],
+  ])("sends nothing when %s", (_, analytics) => {
+    expect(resolveSelfHostedPostHog(analytics).key).toBeNull();
   });
 });
 
 describe("selfHostedPostHogOptions", () => {
-  const options = selfHostedPostHogOptions({
-    host: "https://us.i.posthog.com",
-    urlBlocklist: [{ url: "/dashboard/observe" }],
-  });
+  const options = selfHostedPostHogOptions({ host: HOST });
 
   it("masks every input and all page text in session replay", () => {
-    expect(options.disable_session_recording).toBe(false);
     expect(options.session_recording).toMatchObject({
       maskAllInputs: true,
       maskTextSelector: "*",
       blockClass: "ph-no-capture",
-      urlBlocklist: [{ url: "/dashboard/observe" }],
+    });
+    expect(options.session_recording.blockSelector).toContain(
+      "img[src^='data:']",
+    );
+  });
+
+  it("never records request headers, bodies, timings, canvas or the console", () => {
+    expect(options.session_recording).toMatchObject({
+      recordHeaders: false,
+      recordBody: false,
+      captureCanvas: { recordCanvas: false },
+    });
+    expect(options.session_recording.maskCapturedNetworkRequestFn).toBe(
+      maskReplayRequest,
+    );
+    expect(options.capture_performance).toEqual({
+      web_vitals: true,
+      network_timing: false,
+    });
+    expect(options.enable_recording_console_log).toBe(false);
+  });
+
+  it("pins off what a PostHog project could switch on remotely", () => {
+    expect(options).toMatchObject({
+      capture_heatmaps: false,
+      capture_dead_clicks: false,
+      capture_exceptions: false,
+      disable_surveys: true,
+      disable_web_experiments: true,
     });
   });
 
@@ -99,13 +110,14 @@ describe("selfHostedPostHogOptions", () => {
     expect(options.mask_all_element_attributes).toBe(true);
   });
 
-  it("sets no futureagi.com cookie domain and honours Do Not Track", () => {
+  it("cleans every event before it is sent", () => {
+    expect(options.before_send).toBe(cleanSelfHostedEvent);
+  });
+
+  it("sets no futureagi.com cookie domain, honours Do Not Track, no debug", () => {
     expect(options).not.toHaveProperty("cookie_domain");
     expect(options).not.toHaveProperty("cross_subdomain_cookie");
     expect(options.respect_dnt).toBe(true);
-  });
-
-  it("tags every event as self-hosted and never turns on debug output", () => {
     const ph = { register: vi.fn(), debug: vi.fn() };
     options.loaded(ph);
     expect(ph.register).toHaveBeenCalledWith({ deploy: "oss" });
@@ -114,41 +126,70 @@ describe("selfHostedPostHogOptions", () => {
 });
 
 describe("cleanSelfHostedEvent", () => {
-  it("reports addresses without link codes or sign-in parameters", () => {
-    const event = {
-      event: "$pageview",
-      properties: {
-        $current_url:
-          "https://ai.example.test/auth/jwt/verify/11111111-2222-3333-4444-555555555555/synthetic-code",
-        $pathname: "/auth/jwt/verify/11111111-2222-3333-4444-555555555555/synthetic-code",
-        $referrer: "https://ai.example.test/dashboard?sso_token=synthetic-token",
-        kept: 1,
-      },
-      $set: { $current_url: "https://ai.example.test/shared/synthetic-share" },
-      $set_once: {
-        $initial_current_url:
-          "https://ai.example.test/auth/jwt/invitation/accept/11111111-2222-3333-4444-555555555555/synthetic-invite",
-        $initial_pathname: "/shared/synthetic-first",
-        $initial_referrer: "https://ai.example.test/sos?access=synthetic-access",
-      },
-    };
+  const UID = "11111111-2222-3333-4444-555555555555";
+  const SECRETS = [
+    "secret-verify",
+    "secret-invite",
+    "secret-share",
+    "secret-sso",
+    "secret-access",
+    "secret-entry",
+    "secret-prev",
+    "secret-vitals",
+    "secret-href",
+    "secret-chain",
+    "secret-external",
+    "Synthetic Dataset Title",
+  ];
 
-    const cleaned = cleanSelfHostedEvent(event);
+  // Shaped as posthog-js 1.360.2 builds a $pageview / $autocapture event.
+  const event = {
+    uuid: "e-1",
+    event: "$autocapture",
+    properties: {
+      $current_url: `https://ai.example.test/auth/jwt/verify/${UID}/secret-verify`,
+      $pathname: `/auth/jwt/verify/${UID}/secret-verify`,
+      $referrer: "https://ai.example.test/dashboard?sso_token=secret-sso",
+      $session_entry_url: "https://ai.example.test/shared/secret-entry",
+      $session_entry_pathname: "/shared/secret-entry",
+      $session_entry_referrer: "https://ai.example.test/sos?access=secret-access",
+      $prev_pageview_pathname: "/shared/secret-prev",
+      $external_click_url: "https://ai.example.test/shared/secret-external",
+      $web_vitals_LCP_event: {
+        $current_url: "https://ai.example.test/shared/secret-vitals",
+      },
+      $elements: [{ tag_name: "a", attr__href: "/shared/secret-href" }],
+      $elements_chain: 'a:attr__href="/shared/secret-chain"href="/shared/secret-chain"',
+      title: "Synthetic Dataset Title",
+      kept: 1,
+    },
+    $set: { $current_url: "https://ai.example.test/shared/secret-share" },
+    $set_once: {
+      $initial_current_url: `https://ai.example.test/auth/jwt/invitation/accept/${UID}/secret-invite`,
+      $initial_pathname: "/shared/secret-share",
+      $initial_referrer: "https://ai.example.test/sos?access=secret-access",
+      $current_url: "https://ai.example.test/shared/secret-share",
+      $pathname: "/shared/secret-share",
+    },
+  };
 
-    const sent = JSON.stringify(cleaned);
-    [
-      "synthetic-code",
-      "synthetic-token",
-      "synthetic-share",
-      "synthetic-invite",
-      "synthetic-first",
-      "synthetic-access",
-    ].forEach((secret) => expect(sent).not.toContain(secret));
-    expect(cleaned.properties.kept).toBe(1);
-    expect(event.properties.$current_url).toContain("synthetic-code");
+  it("sends no link code, sign-in parameter or page title anywhere", () => {
+    const sent = JSON.stringify(cleanSelfHostedEvent(event));
+
+    SECRETS.forEach((secret) => expect(sent).not.toContain(secret));
   });
 
-  it("passes other events through", () => {
+  it("keeps the route pattern, other properties and the input as they were", () => {
+    const cleaned = cleanSelfHostedEvent(event);
+
+    expect(cleaned.properties.$pathname).toBe("/auth/jwt/verify/:uuid/:token");
+    expect(cleaned.properties.$session_entry_pathname).toBe("/shared/:token");
+    expect(cleaned.properties.kept).toBe(1);
+    expect(cleaned.uuid).toBe("e-1");
+    expect(event.properties.$pathname).toContain("secret-verify");
+  });
+
+  it("passes events with nothing to clean through", () => {
     expect(cleanSelfHostedEvent(null)).toBeNull();
     expect(cleanSelfHostedEvent({ event: "x" })).toEqual({
       event: "x",
@@ -157,33 +198,66 @@ describe("cleanSelfHostedEvent", () => {
   });
 });
 
+describe("maskReplayRequest", () => {
+  it("drops the query string and link codes from a recorded request", () => {
+    expect(
+      maskReplayRequest({
+        name: "https://api.example.test/shared/secret-req?token=secret-q",
+        duration: 3,
+      }),
+    ).toEqual({ name: "https://api.example.test/shared/:token", duration: 3 });
+  });
+});
+
+describe("replayPathGuard", () => {
+  it("pauses replay on blocked pages and resumes it elsewhere", () => {
+    let recording = true;
+    const ph = {
+      sessionRecordingStarted: () => recording,
+      stopSessionRecording: vi.fn(() => (recording = false)),
+      startSessionRecording: vi.fn(() => (recording = true)),
+    };
+    const guard = replayPathGuard(ph, (path) => path.startsWith("/blocked"));
+
+    guard("/blocked/page");
+    guard("/blocked/other");
+    guard("/open");
+
+    expect(ph.stopSessionRecording).toHaveBeenCalledTimes(1);
+    expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("initPostHog on a self-hosted install", () => {
   beforeEach(() => {
     vi.resetModules();
     Object.values(mocks.posthog).forEach((fn) => fn.mockReset());
+    mocks.get.mockReset();
+    window.history.replaceState({}, "", "/dashboard/home");
   });
 
   afterEach(() => {
-    delete window.__FUTURE_AGI_CONFIG__;
+    window.history.replaceState({}, "", "/");
   });
 
-  const init = async () => {
-    const { initPostHog, identifyPostHogUser } = await import("../posthog");
-    initPostHog();
-    return identifyPostHogUser;
+  const start = async () => {
+    const module = await import("../posthog");
+    return { module, started: await module.initPostHog() };
   };
 
-  it("starts with the install's settings from config.js", async () => {
-    window.__FUTURE_AGI_CONFIG__ = { POSTHOG_API_KEY: OWN_KEY };
+  it("starts with the project the server names and identifies the user", async () => {
+    mocks.get.mockResolvedValue(answer(ON));
 
-    const identify = await init();
-    identify({ id: "user-1", email: "lead@example.com", name: "Ada" });
+    const { module, started } = await start();
+    module.identifyPostHogUser({ id: "user-1", email: "lead@example.com", name: "Ada" });
 
-    expect(mocks.posthog.init).toHaveBeenCalledTimes(1);
+    expect(started).toBe(true);
+    expect(mocks.get).toHaveBeenCalledWith("/api/deployment-info/");
     const [key, options] = mocks.posthog.init.mock.calls[0];
-    expect(key).toBe(OWN_KEY);
-    expect(options.session_recording.maskAllInputs).toBe(true);
+    expect(key).toBe(KEY);
+    expect(options.api_host).toBe(HOST);
     expect(options.session_recording.maskTextSelector).toBe("*");
+    expect(mocks.posthog.startSessionRecording).toHaveBeenCalled();
     expect(mocks.posthog.identify).toHaveBeenCalledWith(
       "user-1",
       expect.objectContaining({ email: "lead@example.com", name: "Ada" }),
@@ -191,16 +265,48 @@ describe("initPostHog on a self-hosted install", () => {
     );
   });
 
-  it("does not start, record or identify when telemetry is off", async () => {
-    window.__FUTURE_AGI_CONFIG__ = {
-      FUTURE_AGI_TELEMETRY_DISABLED: "true",
-      POSTHOG_API_KEY: OWN_KEY,
-    };
+  it("identifies a user who signed in while the settings were loading", async () => {
+    let respond;
+    mocks.get.mockReturnValue(new Promise((resolve) => (respond = resolve)));
+    const module = await import("../posthog");
 
-    const identify = await init();
-    identify({ id: "user-1", email: "lead@example.com" });
+    const started = module.initPostHog();
+    module.identifyPostHogUser({ id: "user-2", email: "early@example.com" });
+    respond(answer(ON));
+    await started;
 
+    expect(mocks.posthog.identify).toHaveBeenCalledWith(
+      "user-2",
+      expect.objectContaining({ email: "early@example.com" }),
+      undefined,
+    );
+  });
+
+  it("does not start replay on a blocked first page", async () => {
+    window.history.replaceState({}, "", "/dashboard/observe/x");
+    mocks.get.mockResolvedValue(answer(ON));
+
+    await start();
+
+    expect(mocks.posthog.init.mock.calls[0][1].disable_session_recording).toBe(
+      true,
+    );
+    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the server switches it off", () => mocks.get.mockResolvedValue(answer({ enabled: false, key: "", host: "" }))],
+    ["the answer has no analytics", () => mocks.get.mockResolvedValue(answer(undefined))],
+    ["the request fails", () => mocks.get.mockRejectedValue(new Error("offline"))],
+  ])("sends, records and identifies nothing when %s", async (_, arrange) => {
+    arrange();
+
+    const { module, started } = await start();
+    module.identifyPostHogUser({ id: "user-1", email: "lead@example.com" });
+
+    expect(started).toBe(false);
     expect(mocks.posthog.init).not.toHaveBeenCalled();
     expect(mocks.posthog.identify).not.toHaveBeenCalled();
+    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
   });
 });

@@ -139,7 +139,8 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
             Set up authenticator app
           </Typography>
         </DialogTitle>
-        <DialogContent>
+        {/* ph-no-capture: session replay never records the QR code or secret. */}
+        <DialogContent className="ph-no-capture">
           {isSettingUp || !setupData ? (
             <LoadingScreen variant="orbit" sx={{ minHeight: "240px" }} />
           ) : (

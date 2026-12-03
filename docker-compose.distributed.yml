@@ -351,11 +351,6 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
-      # Product analytics in the browser follow the same settings as the
-      # backend: FUTURE_AGI_TELEMETRY_DISABLED=true turns them off.
-      FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
-      POSTHOG_API_KEY: ${POSTHOG_API_KEY:-}
-      POSTHOG_HOST: ${POSTHOG_HOST:-}
     depends_on:
       - backend
     restart: unless-stopped

@@ -282,7 +282,9 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
 
         <Box sx={{ px: 2.5, pb: 2.5 }}>
           {/* ── Copy Link ─────────────────────── */}
+          {/* ph-no-capture: session replay never records the share link. */}
           <Box
+            className="ph-no-capture"
             sx={{
               display: "flex",
               alignItems: "center",

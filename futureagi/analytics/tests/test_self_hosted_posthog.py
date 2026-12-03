@@ -132,16 +132,6 @@ class TestWhichProject:
 
         assert resolve_posthog_settings().api_key is None
 
-    def test_the_browser_uses_the_same_project_key_and_host(self):
-        """frontend/src/utils/PostHog/selfHosted.js carries the same values."""
-        source = FRONTEND_SELF_HOSTED.read_text()
-        key = re.search(r'SELF_HOSTED_POSTHOG_KEY = "([^"]*)"', source)
-        host = re.search(r'SELF_HOSTED_POSTHOG_HOST = "([^"]*)"', source)
-
-        assert key is not None and host is not None
-        assert key.group(1) == self_hosted.SELF_HOSTED_POSTHOG_KEY
-        assert host.group(1) == self_hosted.SELF_HOSTED_POSTHOG_HOST
-
 
 class TestTracker:
     def test_switched_off_no_client_and_no_request(
@@ -193,21 +183,45 @@ class TestTracker:
             "install_key": "install-1",
         }
 
-    def test_identification_matches_the_hosted_service(self, self_hosted_mode):
-        """Same person properties as the hosted service (email and name)."""
+    def _signup(self, monkeypatch):
+        """ProductEventTracker.set_details, the identification path signup and
+        login take (accounts/utils.py), for one user in one organization."""
         from analytics.posthog_util import PostHogTracker
+        from analytics.product_events import ProductEventTracker
 
         user = MagicMock(id=uuid.uuid4(), email="lead@example.com")
         user.name = "Ada Lovelace"
+        org = MagicMock(id=uuid.uuid4(), display_name="Analytical Engines")
+        monkeypatch.setattr(
+            "analytics.product_events.get_current_organization", lambda: org
+        )
+        monkeypatch.setattr("analytics.product_events.OrganizationSubscription", None)
         with patch("analytics.posthog_util.Posthog") as client:
-            PostHogTracker().identify_user(user)
+            ProductEventTracker(posthog=PostHogTracker()).set_details(user)
+        return client, user, org
 
-        kwargs = client.return_value.set.call_args.kwargs
-        assert kwargs["distinct_id"] == str(user.id)
-        assert kwargs["properties"] == {
-            "email": "lead@example.com",
-            "name": "Ada Lovelace",
-        }
+    def test_identification_matches_the_hosted_service(
+        self, self_hosted_mode, monkeypatch
+    ):
+        """Same person and organization properties as the hosted service."""
+        client, user, org = self._signup(monkeypatch)
+
+        person = client.return_value.set_once.call_args.kwargs
+        assert person["distinct_id"] == str(user.id)
+        assert person["properties"]["email"] == "lead@example.com"
+        assert person["properties"]["name"] == "Ada Lovelace"
+        group = client.return_value.group_identify.call_args.kwargs
+        assert group["group_key"] == str(org.id)
+        assert group["properties"]["name"] == "Analytical Engines"
+
+    def test_no_identification_when_switched_off(self, self_hosted_mode, monkeypatch):
+        monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+
+        client, _, _ = self._signup(monkeypatch)
+
+        client.assert_not_called()
+        client.return_value.set_once.assert_not_called()
+        client.return_value.group_identify.assert_not_called()
 
 
 class TestApiRequestEvent:

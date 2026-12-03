@@ -5,8 +5,6 @@
 {{- /* Empty VITE_HOST_API: the UI calls http://localhost:8000 (a port-forward). */ -}}
 {{- if $apiUrl }}{{ $_ := set $env "VITE_HOST_API" $apiUrl }}{{ end -}}
 {{- with $f.helpLink }}{{ $_ := set $env "VITE_HELP_LINK" . }}{{ end -}}
-{{- /* Browser product analytics follow the backend's telemetry setting (_env.tpl). */ -}}
-{{- $_ := set $env "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" (and .Values.config.telemetry (ne (toString .Values.global.airgap) "true"))) -}}
 {{- $env = mergeOverwrite $env (include "futureagi.env.platform" (dict "root" . "kind" "frontend") | fromYaml) ($f.extraEnv | default dict) -}}
 {{- if $f.tls.enabled -}}
 {{- $_ := set $env "FRONTEND_HTTP_ENABLED" (toString $f.tls.httpEnabled) -}}

@@ -5,44 +5,76 @@ import {
   POSTHOG_KEY,
   POSTHOG_HOST,
 } from "src/config-global";
-import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
 import {
+  SESSION_REPLAY_URL_BLOCKLIST,
+  isSessionReplayBlockedPath,
+} from "src/utils/sessionReplayPolicy";
+import {
+  replayPathGuard,
   resolveSelfHostedPostHog,
   selfHostedPostHogOptions,
 } from "./selfHosted";
 
 let initialized = false;
+let selfHostedStart = null;
+// A user identified while the self-hosted settings are still being read.
+let pendingIdentify = null;
 
-const runtimeConfig = () =>
-  (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+const currentPath = () =>
+  typeof window === "undefined" ? "/" : window.location.pathname;
 
-// A self-hosted image is built without VITE_POSTHOG_KEY and takes its
-// settings from config.js at runtime (see ./selfHosted.js).
-const initSelfHostedPostHog = () => {
-  const { key, host } = resolveSelfHostedPostHog(runtimeConfig());
+// A self-hosted image is built without VITE_POSTHOG_KEY: the server decides
+// (see ./selfHosted.js). Nothing is sent unless it answers that analytics are
+// on; a failed request means off.
+const initSelfHostedPostHog = async () => {
+  let analytics;
+  try {
+    // Loaded here: src/utils/axios imports this module.
+    const { default: axios, endpoints } = await import("src/utils/axios");
+    const response = await axios.get(endpoints.settings.v2.deploymentInfo);
+    analytics = response?.data?.result?.analytics;
+  } catch (error) {
+    logger.debug("PostHog: off, deployment settings unavailable", error);
+    return false;
+  }
+  const { key, host } = resolveSelfHostedPostHog(analytics);
   if (!key) {
     logger.debug("PostHog: off on this install");
-    return;
+    return false;
   }
   try {
-    posthog.init(
-      key,
-      selfHostedPostHogOptions({
-        host,
-        urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
-      }),
-    );
+    posthog.init(key, {
+      ...selfHostedPostHogOptions({ host }),
+      // Started below, once the first page is known not to be blocked.
+      disable_session_recording: true,
+    });
     initialized = true;
   } catch (error) {
     logger.error("Failed to initialize PostHog:", error);
+    return false;
   }
+  const guardReplay = replayPathGuard(posthog, isSessionReplayBlockedPath);
+  guardReplay(currentPath());
+  posthog.on("eventCaptured", (event) => {
+    if (event?.event === "$pageview") guardReplay(currentPath());
+  });
+  if (pendingIdentify) {
+    const userData = pendingIdentify;
+    pendingIdentify = null;
+    identifyPostHogUser(userData);
+  }
+  return true;
 };
 
 export const initPostHog = () => {
-  if (initialized) return;
+  if (initialized) return Promise.resolve(true);
   if (!POSTHOG_KEY) {
-    initSelfHostedPostHog();
-    return;
+    if (!selfHostedStart) {
+      selfHostedStart = initSelfHostedPostHog().finally(() => {
+        if (!initialized) pendingIdentify = null;
+      });
+    }
+    return selfHostedStart;
   }
 
   try {
@@ -89,13 +121,18 @@ export const initPostHog = () => {
   } catch (error) {
     logger.error("Failed to initialize PostHog:", error);
   }
+  return Promise.resolve(initialized);
 };
 
 /**
  * Identify user + set org & workspace as groups
  */
 export const identifyPostHogUser = (userData = {}) => {
-  if (!initialized) return;
+  if (!initialized) {
+    // Self-hosted settings still loading: identify once PostHog starts.
+    if (selfHostedStart) pendingIdentify = userData;
+    return;
+  }
 
   const {
     id,

@@ -122243,10 +122243,33 @@
                 }
             }
         },
+        "DeploymentInfoAnalytics": {
+            "required": [
+                "enabled",
+                "key",
+                "host"
+            ],
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string"
+                },
+                "host": {
+                    "title": "Host",
+                    "type": "string"
+                }
+            }
+        },
         "DeploymentInfoResult": {
             "required": [
                 "mode",
-                "host_update_status"
+                "host_update_status",
+                "analytics"
             ],
             "type": "object",
             "properties": {
@@ -122262,6 +122285,9 @@
                 "host_update_status": {
                     "title": "Host update status",
                     "type": "boolean"
+                },
+                "analytics": {
+                    "$ref": "#/definitions/DeploymentInfoAnalytics"
                 }
             }
         },

@@ -17,8 +17,10 @@ On a self-hosted install, where the key comes from:
 
 On the hosted service nothing changes: ``POSTHOG_API_KEY`` alone decides.
 
-Self-hosted events carry ``deploy``, ``install_key``, ``version`` and
-``deployment_type``. ``install_key`` is derived one way from the deployment
+Self-hosted events sent through ``PostHogTracker.capture`` carry ``deploy``,
+``install_key``, ``version`` and ``deployment_type``; person and group
+profile writes (``product_events.set_details``) are sent as on the hosted
+service. ``install_key`` is derived one way from the deployment
 telemetry instance id. The instance id itself is shown only to admins
 (``tfc/capabilities/views.py``), so it is not sent. API request events name the
 route pattern (``/tracer/project/{pk}/``), not the requested path, and event
@@ -42,8 +44,8 @@ logger = structlog.get_logger(__name__)
 # The Future AGI project for self-hosted installs. A PostHog project key is
 # public by design (browsers send it with every event); it is not the hosted
 # service's key. Empty: nothing is sent until it is filled in. The browser
-# reads the same value (frontend/src/utils/PostHog/selfHosted.js), and
-# analytics/tests/test_self_hosted_posthog.py checks that the two agree.
+# gets it from the server (browser_analytics_settings, served by
+# /api/deployment-info/), so this is the only copy.
 SELF_HOSTED_POSTHOG_KEY = ""
 SELF_HOSTED_POSTHOG_HOST = "https://us.i.posthog.com"
 DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com"
@@ -95,14 +97,15 @@ def install_key(instance_id: Any) -> str:
 
 
 _install_key_lock = threading.Lock()
-_install_key_cache: str | None = None
+# The computed key, once the instance id is known; a missing row is not cached.
+_install_key_cache: dict[str, str] = {}
 
 
 def current_install_key() -> str | None:
     """This install's key, or None while the database cannot say."""
-    global _install_key_cache
-    if _install_key_cache is not None:
-        return _install_key_cache
+    cached = _install_key_cache.get("key")
+    if cached is not None:
+        return cached
     try:
         from tfc.deployment_telemetry.models import DeploymentTelemetryState
 
@@ -119,8 +122,23 @@ def current_install_key() -> str | None:
     if instance_id is None:
         return None
     with _install_key_lock:
-        _install_key_cache = install_key(instance_id)
-    return _install_key_cache
+        return _install_key_cache.setdefault("key", install_key(instance_id))
+
+
+def browser_analytics_settings() -> dict[str, Any]:
+    """What a self-hosted browser may send to: ``enabled``, ``key``, ``host``.
+
+    Served by the public ``/api/deployment-info/`` so the server's settings
+    decide for the browser; the browser sends nothing unless this says so.
+    Only a ``phc_`` project key is returned: it is public by design, while
+    any other PostHog key (a personal API key) must not reach a browser. The
+    hosted service builds its key into the app and gets nothing here.
+    """
+    settings = resolve_posthog_settings()
+    key = settings.api_key or ""
+    if not settings.self_hosted or not key.startswith("phc_"):
+        return {"enabled": False, "key": "", "host": ""}
+    return {"enabled": True, "key": key, "host": settings.host}
 
 
 def self_hosted_properties() -> dict[str, Any]:
