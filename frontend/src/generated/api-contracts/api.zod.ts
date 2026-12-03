@@ -54811,6 +54811,11 @@ export const SimulateAgentDefinitionsDeleteResponse = zod.object({
 assistant, or a LiveKit agent name and URL, already connected in the
 workspace answers its agent instead.
  */
+export const simulateAgentDefinitionsCreateCreateBodyProductionProjectNameMax = 255;
+
+export const simulateAgentDefinitionsCreateCreateBodyReserveProjectDefault =
+  false;
+export const simulateAgentDefinitionsCreateCreateBodyConfirmMoveDefault = false;
 export const simulateAgentDefinitionsCreateCreateBodyAgentNameMax = 255;
 
 export const simulateAgentDefinitionsCreateCreateBodyInboundDefault = true;
@@ -54822,6 +54827,18 @@ export const simulateAgentDefinitionsCreateCreateBodyLivekitUrlMax = 500;
 export const simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
+  production_project_id: zod.string().uuid().optional(),
+  production_project_name: zod
+    .string()
+    .min(1)
+    .max(simulateAgentDefinitionsCreateCreateBodyProductionProjectNameMax)
+    .optional(),
+  reserve_project: zod
+    .boolean()
+    .default(simulateAgentDefinitionsCreateCreateBodyReserveProjectDefault),
+  confirm_move: zod
+    .boolean()
+    .default(simulateAgentDefinitionsCreateCreateBodyConfirmMoveDefault),
   agent_name: zod
     .string()
     .min(1)
@@ -55179,6 +55196,7 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
     .object({
       id: zod.string().uuid(),
       name: zod.string().min(1),
+      has_traces: zod.boolean().optional(),
     })
     .optional(),
   connected: zod.boolean().optional(),
@@ -55244,6 +55262,11 @@ export const SimulateAgentDefinitionsEditUpdateParams = zod.object({
   agent_id: zod.string(),
 });
 
+export const simulateAgentDefinitionsEditUpdateBodyProductionProjectNameMax = 255;
+
+export const simulateAgentDefinitionsEditUpdateBodyReserveProjectDefault =
+  false;
+export const simulateAgentDefinitionsEditUpdateBodyConfirmMoveDefault = false;
 export const simulateAgentDefinitionsEditUpdateBodyAgentNameMax = 255;
 
 export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
@@ -55251,9 +55274,20 @@ export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
 export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateAgentDefinitionsEditUpdateBody = zod.object({
+  production_project_id: zod.string().uuid().optional(),
+  production_project_name: zod
+    .string()
+    .min(1)
+    .max(simulateAgentDefinitionsEditUpdateBodyProductionProjectNameMax)
+    .optional(),
+  reserve_project: zod
+    .boolean()
+    .default(simulateAgentDefinitionsEditUpdateBodyReserveProjectDefault),
+  confirm_move: zod
+    .boolean()
+    .default(simulateAgentDefinitionsEditUpdateBodyConfirmMoveDefault),
   source_version_id: zod.string().uuid().optional(),
   observability_enabled: zod.boolean().optional(),
-  production_project_id: zod.string().uuid().optional(),
   agent_name: zod
     .string()
     .min(1)
@@ -55577,6 +55611,47 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
       }),
     )
     .optional(),
+});
+
+/**
+ * POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
+traceAI auto-tracing for a connected GitHub code agent.
+ */
+export const SimulateAgentDefinitionsTracingPrCreateParams = zod.object({
+  agent_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsTracingPrCreateBody = zod.object({});
+
+export const SimulateAgentDefinitionsTracingPrCreateResponse = zod.object({
+  pr_url: zod
+    .string()
+    .url()
+    .min(1)
+    .describe("GitHub URL of the opened or existing draft pull request."),
+  pr_number: zod
+    .number()
+    .min(1)
+    .describe("Pull request number on the agent's GitHub repository."),
+  branch: zod
+    .string()
+    .min(1)
+    .describe("Deterministic branch name holding the traceAI setup commit."),
+  created: zod
+    .boolean()
+    .describe(
+      "True when a new pull request was opened; false when an existing open PR on the branch was returned.",
+    ),
+  language: zod
+    .enum(["python", "node", "go", "java", "dotnet", "ruby", "unknown"])
+    .describe(
+      "Detected repository language used to tailor traceAI setup files.",
+    ),
+  files_changed: zod
+    .array(zod.string().min(1))
+    .describe(
+      "Repository-relative file paths included in the draft pull request.",
+    ),
 });
 
 /**
@@ -57284,6 +57359,10 @@ export const SimulateAgentDefinitionsVersionsValuesListResponse = zod.object({
 /**
  * POST /agents/connect/: the agent and its first version, read on their own.
  */
+export const simulateAgentsConnectCreateBodyProductionProjectNameMax = 255;
+
+export const simulateAgentsConnectCreateBodyReserveProjectDefault = false;
+export const simulateAgentsConnectCreateBodyConfirmMoveDefault = false;
 
 export const simulateAgentsConnectCreateBodyRepositoryRegExp = new RegExp(
   "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
@@ -57313,6 +57392,18 @@ export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
 
 export const SimulateAgentsConnectCreateBody = zod.object({
+  production_project_id: zod.string().uuid().optional(),
+  production_project_name: zod
+    .string()
+    .min(1)
+    .max(simulateAgentsConnectCreateBodyProductionProjectNameMax)
+    .optional(),
+  reserve_project: zod
+    .boolean()
+    .default(simulateAgentsConnectCreateBodyReserveProjectDefault),
+  confirm_move: zod
+    .boolean()
+    .default(simulateAgentsConnectCreateBodyConfirmMoveDefault),
   kind: zod.enum(["github", "archive"]),
   repository: zod
     .string()
@@ -127458,7 +127549,7 @@ export const TracerFeedIssuesListQueryParams = zod.object({
   project_id: zod.string().uuid().optional(),
   search: zod.string().optional(),
   status: zod
-    .enum(["escalating", "for_review", "acknowledged", "resolved"])
+    .enum(["escalating", "for_review", "reopened", "acknowledged", "resolved"])
     .optional(),
   severity: zod.enum(["critical", "high", "medium", "low"]).optional(),
   fix_layer: zod.string().optional(),
@@ -127499,6 +127590,7 @@ export const TracerFeedIssuesListResponse = zod.object({
           .enum(["system", "manual", "legacy_unknown"])
           .optional(),
         status_revision: zod.number().optional(),
+        status_changed_at: zod.string().datetime({ offset: true }).optional(),
         escalation: zod
           .object({
             current_count: zod.number(),
@@ -127584,6 +127676,7 @@ export const TracerFeedIssuesStatsListResponse = zod.object({
     total_errors: zod.number(),
     escalating: zod.number(),
     for_review: zod.number(),
+    reopened: zod.number(),
     acknowledged: zod.number(),
     resolved: zod.number(),
     affected_users: zod.number(),
@@ -127611,6 +127704,7 @@ export const TracerFeedIssuesReadResponse = zod.object({
         .enum(["system", "manual", "legacy_unknown"])
         .optional(),
       status_revision: zod.number().optional(),
+      status_changed_at: zod.string().datetime({ offset: true }).optional(),
       escalation: zod
         .object({
           current_count: zod.number(),
@@ -127723,7 +127817,7 @@ export const TracerFeedIssuesPartialUpdateParams = zod.object({
 export const TracerFeedIssuesPartialUpdateBody = zod.object({
   project_id: zod.string().uuid().optional(),
   status: zod
-    .enum(["escalating", "for_review", "acknowledged", "resolved"])
+    .enum(["escalating", "for_review", "reopened", "acknowledged", "resolved"])
     .optional(),
   severity: zod.enum(["critical", "high", "medium", "low"]).optional(),
   assignee: zod.string().email().min(1).optional(),
@@ -127741,6 +127835,7 @@ export const TracerFeedIssuesPartialUpdateResponse = zod.object({
         .enum(["system", "manual", "legacy_unknown"])
         .optional(),
       status_revision: zod.number().optional(),
+      status_changed_at: zod.string().datetime({ offset: true }).optional(),
       escalation: zod
         .object({
           current_count: zod.number(),
@@ -138483,6 +138578,7 @@ export const TracerSharedReadResponse = zod.object({
             .enum(["system", "manual", "legacy_unknown"])
             .optional(),
           status_revision: zod.number().optional(),
+          status_changed_at: zod.string().datetime({ offset: true }).optional(),
           escalation: zod
             .object({
               current_count: zod.number(),
@@ -141215,6 +141311,12 @@ export const TracerTraceGetGraphMethodsBody = zod.object({
     .describe(
       "Voice graphs only: exclude calls placed by a simulator phone, exactly as list_voice_calls' remove_simulation_calls does.",
     ),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.",
+    ),
 });
 
 export const tracerTraceGetGraphMethodsResponseStatusDefault = true;
@@ -141797,6 +141899,7 @@ export const tracerTraceListTracesOfSessionQueryPageSizeMax = 500;
 export const tracerTraceListTracesOfSessionQueryCursorMax = 4096;
 
 export const tracerTraceListTracesOfSessionQueryCursorModeDefault = false;
+export const tracerTraceListTracesOfSessionQuerySimulationFilterDefault = `exclude`;
 
 export const TracerTraceListTracesOfSessionQueryParams = zod.object({
   include_skill_links: zod.boolean().optional(),
@@ -141847,6 +141950,12 @@ export const TracerTraceListTracesOfSessionQueryParams = zod.object({
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
     ),
   interval: zod.string().optional(),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .default(tracerTraceListTracesOfSessionQuerySimulationFilterDefault)
+    .describe(
+      "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+    ),
 });
 
 export const tracerTraceListTracesOfSessionResponseResultTraceCaptureCoverageRequestCountMin = 0;
@@ -142003,6 +142112,7 @@ export const tracerTraceListTracesOfSessionCreateBodyPageSizeMax = 500;
 export const tracerTraceListTracesOfSessionCreateBodyCursorMax = 4096;
 
 export const tracerTraceListTracesOfSessionCreateBodyCursorModeDefault = false;
+export const tracerTraceListTracesOfSessionCreateBodySimulationFilterDefault = `exclude`;
 
 export const TracerTraceListTracesOfSessionCreateBody = zod.object({
   include_skill_links: zod.boolean().optional(),
@@ -142057,6 +142167,12 @@ export const TracerTraceListTracesOfSessionCreateBody = zod.object({
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
     ),
   interval: zod.string().optional(),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .default(tracerTraceListTracesOfSessionCreateBodySimulationFilterDefault)
+    .describe(
+      "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+    ),
 });
 
 export const tracerTraceListTracesOfSessionCreateResponseResultTraceCaptureCoverageRequestCountMin = 0;
@@ -142116,6 +142232,12 @@ export const TracerTraceListVoiceCallsQueryParams = zod.object({
   remove_simulation_calls: zod
     .boolean()
     .default(tracerTraceListVoiceCallsQueryRemoveSimulationCallsDefault),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+    ),
   cursor: zod
     .string()
     .min(1)
@@ -142260,6 +142382,12 @@ export const TracerTraceListVoiceCallsCreateBody = zod.object({
   remove_simulation_calls: zod
     .boolean()
     .default(tracerTraceListVoiceCallsCreateBodyRemoveSimulationCallsDefault),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+    ),
   cursor: zod
     .string()
     .min(1)

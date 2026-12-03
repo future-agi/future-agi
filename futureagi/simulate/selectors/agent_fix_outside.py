@@ -50,6 +50,7 @@ from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     base_commit,
     default_max_minutes,
+    environment_split_history,
     fix_step,
     held_back_keys,
     launch_options,
@@ -60,6 +61,7 @@ from simulate.selectors.agent_fix import (
     source_failures,
     source_run_usage,
     split_held_back,
+    split_seed,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -72,6 +74,7 @@ from simulate.services.agent_fix_engine import (
 )
 from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.harness_verify import read_held_back, require_held_back
+from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
 
 HELD_BACK_RULE = (
@@ -308,27 +311,25 @@ def _failing_cases(ran: list[LaunchScenario], seed: str) -> dict[str, list[str]]
 def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> set[str]:
     """Every case an Epoch on a run holds back, or might: of the run's failing cases
     ``ran`` (its scenario_results), split_held_back's sample (off any locked version,
-    what a launch holds back there, held_back_keys: an earlier lock's test cases and a
-    sample of the rest), and the held-back cases of each Epoch and outside attempt on
-    it already, whoever started it. While the run is still going, every failing case:
-    the split changes as more cases fail.
+    what a launch holds back there, held_back_keys: an earlier lock's test cases, cases
+    earlier Epochs on this environment held back, and an environment-seeded sample of
+    the rest), and the held-back cases of each Epoch and outside attempt on it already,
+    whoever started it. While the run is still going, every failing case: the split
+    changes as more cases fail.
 
     A run of a locked version reads as it did before earlier locks counted: only the
     sample is left out, so its failing test-split cases stay listed for a caller to
     name, and a launch holds back each one it names."""
-    # Imported here, as agent_fix does.
-    from simulate.services.harness_versioning.locked_versions import (
-        run_locked_version,
-    )
-
     if source_run.state not in FINISHED_RUN_STATES:
         return {one.key for one in ran if one.failing_sub_goals}
-    seed = str(source_run.id)
-    failing = _failing_cases(ran, seed)
+    failing = _failing_cases(ran, str(source_run.id))
+    seed = split_seed(source_run)
     if run_locked_version(source_run) is not None:
         held = set(split_held_back(seed, failing))
     else:
-        held = set(held_back_keys(source_run, failing, None))
+        history = environment_split_history(source_run.environment_id)
+        held = set(held_back_keys(source_run, failing, None, history=history))
+        held.update(history.carried)
     for request in AgentFixRun.no_workspace_objects.filter(
         source_run=source_run
     ).values_list("request", flat=True):
