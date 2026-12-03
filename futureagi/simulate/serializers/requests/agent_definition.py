@@ -297,6 +297,7 @@ class AgentDefinitionEditRequestSerializer(serializers.Serializer):
     All fields are optional to support partial updates.
     """
 
+    source_version_id = serializers.UUIDField(required=False)
     observability_enabled = serializers.BooleanField(required=False)
     # The Observe project a code agent's production traces land in; null
     # clears it. Leaves the observability switch as it is.

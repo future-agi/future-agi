@@ -273,21 +273,59 @@ def _connected_build_runtime(
     version_id = metadata.get("agent_version_id") or getattr(
         definition.active_version or definition.latest_version, "id", None
     )
-    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition_id=definition.id, agent_version_id=version_id
-    ).first()
-    if runtime is None or runtime.source_kind not in (
-        HarnessAgentVersionRuntime.SourceKind.GITHUB,
-        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
-    ):
-        return None
-    return runtime
+    return _when_buildable(
+        definition.id,
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id, agent_version_id=version_id
+        ).first(),
+    )
+
+
+def _when_buildable(definition_id: Any, runtime: Any) -> Any:
+    from simulate.services.harness_agent_versions import version_build_refusal
+
+    return runtime if version_build_refusal(definition_id, runtime) is None else None
 
 
 def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_reading_sandbox import version_source
+    from simulate.services.harness_agent_versions import apply_agent_version
 
+    if runtime.source_kind not in (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    ):
+        refs = (payload.get("agent") or {}).get("secret_refs") or {}
+        apply_agent_version(payload, runtime)
+        payload["agent"]["secret_refs"] = refs
+        return dict(payload.get("source") or {})
     return {**(payload.get("source") or {}), **version_source(runtime)}
+
+
+def _with_reused_agent_names(
+    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """A preflight of a creation that builds an agent connected already reads the
+    names that agent's version holds as given: its keys are the ones built with."""
+    from simulate.services.harness_agent_versions import (
+        agent_version_secret_ref,
+        reused_agent_runtime,
+        version_credential_names,
+    )
+
+    runtime = reused_agent_runtime(organization_id, workspace_id, payload)
+    if runtime is None:
+        return payload
+    agent = payload["agent"]
+    refs = {
+        **{
+            name: agent_version_secret_ref(name)
+            for name in version_credential_names(runtime)
+        },
+        **(agent.get("secret_refs") or {}),
+    }
+    return {**payload, "agent": {**agent, "secret_refs": refs}}
 
 
 def _environment_build_runtime(
@@ -304,14 +342,17 @@ def _environment_build_runtime(
         return None
     if not environment_owned(definition_id):
         return None
-    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition_id=definition_id,
-        agent_version_id=version_id,
-        agent_version__deleted=False,
-        agent_definition__organization_id=organization_id,
-        agent_definition__workspace_id=workspace_id,
-        agent_definition__deleted=False,
-    ).first()
+    return _when_buildable(
+        definition_id,
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition_id,
+            agent_version_id=version_id,
+            agent_version__deleted=False,
+            agent_definition__organization_id=organization_id,
+            agent_definition__workspace_id=workspace_id,
+            agent_definition__deleted=False,
+        ).first(),
+    )
 
 
 def get_harness_provider():
@@ -510,6 +551,9 @@ def _validate_known_hosted_egress(payload: dict[str, Any], callback_url: str) ->
         ) from exc
 
 
+_DESIGN_REVIEW_READ_KEYS = ("status", "created_at", "approved_at")
+
+
 def _public_metadata(value):
     if isinstance(value, dict):
         public = {
@@ -574,6 +618,18 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
                 "draft_digest": summary["draft_digest"],
                 "schema_digest": summary["basis__schema_digest"],
             }
+    if isinstance(metadata, dict) and isinstance(metadata.get("design_review"), dict):
+        from simulate.services.harness_design_review import has_review_sources
+
+        if has_review_sources(job):
+            from simulate.services.harness_design_review_sources import source_items
+
+            metadata["review_sources"] = source_items(job)
+        review = metadata["design_review"]
+        metadata = {
+            **metadata,
+            "design_review": {key: review.get(key) for key in _DESIGN_REVIEW_READ_KEYS},
+        }
     renamed = str(job.name or "").strip()
     if isinstance(metadata, dict) and renamed:
         # A name set through the rename endpoint wins, as on the environments list.
@@ -595,6 +651,12 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
     if enabled is not True:
         return metadata
     return {k: v for k, v in metadata.items() if k != "observability_refusal"}
+
+
+def _retry_from(job: HostedHarnessJob) -> str | None:
+    from simulate.services.harness_build_retry import resume_point, retryable
+
+    return resume_point(job) if retryable(job) else None
 
 
 def serialize_job(
@@ -789,6 +851,7 @@ def serialize_job(
             "stage": design_phase(job) or job.current_stage,
             "updated_at": job.updated_at.isoformat(),
             "attempt": attempt.attempt_number if attempt else 0,
+            "attempt_started_at": attempt.created_at.isoformat() if attempt else None,
             "completed_scenarios": job.completed_count,
             "failed_scenarios": job.failed_count,
             "active_scenarios": active,
@@ -804,6 +867,7 @@ def serialize_job(
             "cancel_confirmed_by": job.cancel_confirmed_by or None,
             "cancel_status": cancel_status(job),
             "failure": job.failure,
+            "retry_from": _retry_from(job),
         },
         "events": events,
         "stage_outputs": stage_outputs,
@@ -1682,11 +1746,13 @@ def _environment_agent_maker(
     repository_id=None,
     workspace=None,
     version_bound=False,
+    agent_reused=False,
     source_fingerprint=None,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
-    composition reads the same stored secrets: it is checked, but gets no agent of its own."""
+    composition reads the same stored secrets: it is checked, but gets no agent of its own.
+    A creation ``agent_reused`` builds an agent connected already, on its keys: unchecked."""
     from simulate.services.harness_agent_versions import (
         CreationCheck,
         check_creation_credentials,
@@ -1696,7 +1762,7 @@ def _environment_agent_maker(
     from simulate.services.harness_credentials import is_names_only_ref
 
     secret_refs = payload["agent"]["secret_refs"]
-    if version_bound:
+    if version_bound or agent_reused:
         secret_refs = {
             alias: ref
             for alias, ref in secret_refs.items()
@@ -1710,7 +1776,7 @@ def _environment_agent_maker(
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
         CreationCheck(report={}, required_variable_names=None)
-        if bound
+        if bound or agent_reused
         else check_creation_credentials(
             organization, payload, secret_submitted, analysis
         )
@@ -1728,6 +1794,22 @@ def _environment_agent_maker(
             repository_id=repository_id,
             source_fingerprint=source_fingerprint,
         )
+
+    return make
+
+
+def _with_design_review(on_create, runtime, contract, moved=False):
+    from simulate.services.harness_design_review import (
+        begin_design_review,
+        move_build_to,
+    )
+
+    def make(job) -> None:
+        if on_create is not None:
+            on_create(job)
+        if moved:
+            move_build_to(job, runtime)
+        begin_design_review(job, runtime, contract)
 
     return make
 
@@ -1938,6 +2020,7 @@ class HostedHarnessProvider:
             find_replayed_job,
             idempotency_lock_name,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         organization = request_organization(request)
         if organization is None:
@@ -1952,6 +2035,8 @@ class HostedHarnessProvider:
         idempotency_key = data["idempotency_key"]
         request_digest = canonical_digest(json.loads(json.dumps(data, default=str)))
         try:
+            # Refused before a job exists: its sandbox could not call back.
+            _public_base_url(request)
             replayed = find_replayed_job(
                 organization,
                 {},
@@ -2016,6 +2101,7 @@ class HostedHarnessProvider:
         )
         from simulate.services.harness_usage import require_harness_authoring
         from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         job = self._job(request, job_id)
         if job is None or job.deleted or customization_of(job) is None:
@@ -2025,6 +2111,11 @@ class HostedHarnessProvider:
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
+        try:
+            # Refused before the copy is queued again: its sandbox could not call back.
+            _public_base_url(request)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         if job.state == HostedHarnessJob.State.PARKED:
             try:
                 require_harness_authoring(str(job.organization_id))
@@ -2192,12 +2283,14 @@ class HostedHarnessProvider:
             HostedHarnessError,
             create_hosted_job,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
+        # Refused before a job exists: its sandbox could not call back.
+        try:
+            base_url = _public_base_url(request)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         metadata = payload["metadata"]
         if metadata.get("design_source_selection") and not metadata.get(
             "design_source_pin"
@@ -2287,6 +2380,11 @@ class HostedHarnessProvider:
             advisory_xact_lock,
             uploaded_fingerprint,
         )
+        from simulate.services.harness_design_review import (
+            design_review_pending,
+            review_contract_for,
+            review_wanted,
+        )
         from simulate.services.harness_versioning.versions import versioning_enabled
         from simulate.services.hosted_harness import (
             HostedHarnessError,
@@ -2294,6 +2392,7 @@ class HostedHarnessProvider:
             find_replayed_job,
             idempotency_lock_name,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         # Taken out first: values never reach the checks, the digest or the job.
         secret_values = payload.pop("credential_values", None) or {}
@@ -2317,18 +2416,29 @@ class HostedHarnessProvider:
                 json.dumps(selection, default=str)
             )
         client_digest = request_digest or canonical_digest(payload)
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
+        # Refused before a job exists: its sandbox could not call back.
+        try:
+            base_url = _public_base_url(request)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
         # This uses only references/configuration and deployment env presence.
         # Definitive launch validation runs again after vault resolution.
         workspace = request_workspace(request)
         version_bound = False
+        agent_reused = False
         try:
             connected_runtime = _connected_build_runtime(
                 organization.id, getattr(workspace, "id", None), payload
             )
+            if connected_runtime is None:
+                from simulate.services.harness_agent_versions import (
+                    reused_agent_runtime,
+                )
+
+                connected_runtime = reused_agent_runtime(
+                    organization.id, getattr(workspace, "id", None), payload
+                )
+                agent_reused = connected_runtime is not None
             if connected_runtime is not None:
                 payload["source"] = _connected_build_source(connected_runtime, payload)
             else:
@@ -2345,6 +2455,7 @@ class HostedHarnessProvider:
         except (ValueError, ValidationError):
             connected_runtime = None
             version_bound = False
+            agent_reused = False
         connected_build = connected_runtime is not None
         source = payload.get("source") or {}
         if (
@@ -2359,15 +2470,33 @@ class HostedHarnessProvider:
                 **(payload.get("metadata") or {}),
                 "agent_source_explicit_commit": True,
             }
+        review_contract = (
+            review_contract_for(connected_runtime) if connected_build else None
+        )
+        review_pending = review_contract is not None or (
+            review_wanted(payload, connected_runtime)
+            and (connected_build or versioning_enabled())
+        )
         if (
             not connected_build
             and (payload.get("source") or {}).get("kind") == "provider"
             and names_agent_version(payload["agent"], payload.get("metadata"))
         ):
+            from simulate.services.harness_agent_versions import (
+                named_version_refusal,
+            )
+
             refusal = HostedHarnessError(
                 "version_not_buildable",
                 "This agent version can't be built from here",
                 status_code=409,
+                details={
+                    "reason": named_version_refusal(
+                        organization.id,
+                        getattr(workspace, "id", None),
+                        payload.get("metadata") or {},
+                    )
+                },
             )
             return Response(refusal.as_dict(), status=refusal.status_code)
         available_names: list[str] = []
@@ -2416,7 +2545,7 @@ class HostedHarnessProvider:
         )
 
         try:
-            if not selection:
+            if not selection or review_pending:
                 require_harness_run_usage(str(organization.id), payload)
         except Exception as exc:
             response = _usage_limit_response(exc)
@@ -2433,7 +2562,7 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         try:
-            if not selection:
+            if not selection or review_pending:
                 require_harness_source_call_usage(
                     str(organization.id),
                     payload,
@@ -2444,6 +2573,12 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+        design_runtime = connected_runtime
+        if review_pending and replayed is None:
+            from simulate.services.harness_design_review import refreshed_agent
+
+            design_runtime = refreshed_agent(connected_runtime)
+        design_moved = design_runtime is not connected_runtime
         try:
             # Asked of storage, so before the transaction and its lock. Only a creation
             # that makes an agent version of its own has a use for it.
@@ -2494,10 +2629,18 @@ class HostedHarnessProvider:
                         repository_id,
                         workspace=workspace,
                         version_bound=version_bound,
+                        agent_reused=agent_reused,
                         source_fingerprint=source_fingerprint,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
+                if review_pending:
+                    on_create = _with_design_review(
+                        on_create,
+                        design_runtime,
+                        None if design_moved else review_contract,
+                        design_moved,
+                    )
                 job, created = create_hosted_job(
                     organization,
                     payload,
@@ -2505,13 +2648,19 @@ class HostedHarnessProvider:
                     workspace=workspace,
                     on_create=on_create,
                     request_digest=client_digest,
+                    state=(
+                        HostedHarnessJob.State.RECEIVED
+                        if review_pending
+                        else HostedHarnessJob.State.QUEUED
+                    ),
                 )
                 if selection and created:
                     from simulate.services.harness_designs import AWAITING_REVIEW
                     from simulate.services.harness_source_reviews import create_review
 
-                    job.current_stage = AWAITING_REVIEW
-                    job.save(update_fields=["current_stage", "updated_at"])
+                    if not design_review_pending(job):
+                        job.current_stage = AWAITING_REVIEW
+                        job.save(update_fields=["current_stage", "updated_at"])
                     create_review(
                         request,
                         scope={"kind": "build_job", "id": str(job.id)},
@@ -2531,20 +2680,21 @@ class HostedHarnessProvider:
                 {"detail": "Hosted harness scheduler is unavailable"},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        if selection:
+        if selection or design_review_pending(job):
             return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
         return self._dispatch(request, job)
 
     def _dispatch(self, request, job: HostedHarnessJob) -> Response:
         """Start a job's gateway workflow, or join the one running, and answer the job."""
+        from simulate.services.harness_design_review import design_unapproved
         from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
+        if job.state == HostedHarnessJob.State.RECEIVED or design_unapproved(job):
+            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
         try:
+            base_url = _public_base_url(request)
             retry_cfg = job.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(job.id),
@@ -2634,14 +2784,12 @@ class HostedHarnessProvider:
             HOSTED_ENGINE_CATALOG,
             HOSTED_RUNTIME_CATALOG,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.services.hosted_sandbox import sandbox_runtime_reference
 
         payload = request.validated_data
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
         try:
+            base_url = _public_base_url(request)
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_github_installation(
@@ -2654,6 +2802,11 @@ class HostedHarnessProvider:
             return Response(exc.as_dict(), status=exc.status_code)
         from simulate.services.hosted_harness import clamp_parallelism
 
+        payload = _with_reused_agent_names(
+            getattr(request_organization(request), "id", None),
+            getattr(request_workspace(request), "id", None),
+            payload,
+        )
         runtime = payload["runtime"]
         checks, credentials, _probe, source_error, _analysis = run_preflight_checks(
             request_organization(request),
@@ -2802,6 +2955,7 @@ class HostedHarnessProvider:
             create_selected_harness_run,
             fail_unscheduled_run,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
         environment = self._job(request, pk)
@@ -2828,6 +2982,8 @@ class HostedHarnessProvider:
         coder = coding_agent_key(request)
         split = request.validated_data.get("split")
         try:
+            # Refused before a Run exists: its sandbox could not call back.
+            base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
             if coder is not None:
                 # The cases a coding agent may not run are chosen before its first run,
@@ -2920,10 +3076,6 @@ class HostedHarnessProvider:
                         retry_dispatch = True
 
             if created or retry_dispatch:
-                base_url = (
-                    getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                    or request.build_absolute_uri("/")
-                ).rstrip("/")
                 retry_cfg = child.payload["retry"]
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
@@ -3191,25 +3343,38 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         try:
-            conversation, _message, _created = enqueue_message(
-                job,
-                content=data["content"],
-                client_request_id=data["client_request_id"],
-                kind=data["kind"],
-                reply_to=data.get("reply_to"),
-                payload={
-                    **{
-                        key: value
-                        for key, value in (data.get("payload") or {}).items()
-                        if key not in {"from_platform", "source_review_id"}
+            with transaction.atomic():
+                content = data["content"]
+                if is_design((job.payload or {}).get("metadata") or {}):
+                    from simulate.services.harness_design_edits import (
+                        fold_into_reply,
+                    )
+
+                    content = fold_into_reply(
+                        job,
+                        content=content,
+                        reply_to=data.get("reply_to"),
+                        client_request_id=data["client_request_id"],
+                    )
+                conversation, _message, _created = enqueue_message(
+                    job,
+                    content=content,
+                    client_request_id=data["client_request_id"],
+                    kind=data["kind"],
+                    reply_to=data.get("reply_to"),
+                    payload={
+                        **{
+                            key: value
+                            for key, value in (data.get("payload") or {}).items()
+                            if key not in {"from_platform", "source_review_id"}
+                        },
+                        **attachment,
                     },
-                    **attachment,
-                },
-                server_payload={"_author_id": str(request.user.id)},
-                admit_authoring=(
-                    job.state in terminal_states and data["kind"] == "user_message"
-                ),
-            )
+                    server_payload={"_author_id": str(request.user.id)},
+                    admit_authoring=(
+                        job.state in terminal_states and data["kind"] == "user_message"
+                    ),
+                )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         except Exception as exc:
@@ -3262,6 +3427,12 @@ class HostedHarnessProvider:
             raise HostedHarnessError(
                 "public_base_url_missing",
                 "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
+                status_code=503,
+            )
+        if not base_url.startswith("https://"):
+            raise HostedHarnessError(
+                "public_base_url_invalid",
+                "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
                 status_code=503,
             )
         job = (
@@ -3500,6 +3671,13 @@ class HostedHarnessProvider:
         queryset = apply_search(queryset, request.query_params.get("search", ""))
         offerable = queryset
         queryset = apply_filters(queryset, request.query_params)
+        from simulate.services.harness_scenario_tags import (
+            filter_by_tags,
+            tag_field,
+            tags_by_key,
+        )
+
+        queryset = filter_by_tags(job, queryset, request.query_params)
         queryset = apply_ordering(queryset, request.query_params.get("ordering", ""))
 
         paginator = ExtendedPageNumberPagination()
@@ -3530,6 +3708,7 @@ class HostedHarnessProvider:
         door = targets if door_reach(contract) else None
         labels = scenario_labels(job)
 
+        tagged = tags_by_key(job, [one.scenario_key for one in page])
         from simulate.services.harness_source_citations import visible_citations
 
         citations = visible_citations(request, job, page)
@@ -3542,7 +3721,11 @@ class HostedHarnessProvider:
                 actor_cast=actor_cast,
                 label=labels.get(one.scenario_key),
             )
-            row["source_citations"] = citations.get(one.scenario_key, [])
+            row = {
+                **row,
+                "tags": tagged.get(one.scenario_key, []),
+                "source_citations": citations.get(one.scenario_key, []),
+            }
             return _with_lifecycle(
                 row if drafted is None else {**row, "draft_change": one.draft_change},
                 lifecycle,
@@ -3553,7 +3736,15 @@ class HostedHarnessProvider:
         response = paginator.get_paginated_response(rows)
         if drafted is not None:
             response.data["draft"] = drafted.draft
-        response.data["groups"] = group_counts(rows, queryset, group_by, labels)
+        response.data["groups"] = group_counts(
+            rows,
+            queryset,
+            group_by,
+            labels,
+            tags_by_key(job, queryset.values_list("scenario_key", flat=True))
+            if group_by == "tag"
+            else None,
+        )
         response.data["group_by"] = group_by
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 
@@ -3563,6 +3754,9 @@ class HostedHarnessProvider:
         response.data["fields"] = field_catalogue(
             offerable, spoken=spoken, call_actor_labels=lambda: call_actor_labels(job)
         )
+        tags_entry = tag_field(job, offerable)
+        if tags_entry is not None:
+            response.data["fields"].append(tags_entry)
         response.data["scenario_editing"] = self._editing_contract(spoken)
         # The scenario fields only the grader reads, as the environment's sealed rules name them: never shown to
         # the agent or to a simulated person.
@@ -3609,6 +3803,9 @@ class HostedHarnessProvider:
             queryset = HostedHarnessScenario.no_workspace_objects.filter(job=job)
         queryset = apply_search(queryset, request.query_params.get("search", ""))
         queryset = apply_filters(queryset, request.query_params)
+        from simulate.services.harness_scenario_tags import filter_by_tags
+
+        queryset = filter_by_tags(job, queryset, request.query_params)
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 
         grid = coverage_grid(
@@ -3938,6 +4135,21 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
+                    if not on_draft and _same_field_value(
+                        target, field, change.get("value")
+                    ):
+                        # Nothing to save: the archive, and the Runs keyed to it, stay.
+                        # Drafts never rewrite the archive; _amend_draft answers there.
+                        receipts.append(
+                            {
+                                "scenario": name,
+                                "outcome": "applied",
+                                "why": f"{field} unchanged: it already has that value",
+                                "code": "applied",
+                                "field": field,
+                            }
+                        )
+                        continue
                     target[field] = change.get("value")
                     touched = True
                     changed.add(name)
@@ -5044,6 +5256,14 @@ def _store_edited_sources(
     HostedHarnessScenario.no_workspace_objects.filter(job=job, scenario_key=key).update(
         sources=[dict(one) for one in sources if one.get("kind") != "file"] + results
     )
+
+
+def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
+    """Whether a scenario already holds this value for the field, compared as JSON."""
+    if field not in document:
+        return False
+    held = json.dumps(document[field], sort_keys=True, default=str)
+    return held == json.dumps(value, sort_keys=True, default=str)
 
 
 def uncovered_levels(job: HostedHarnessJob) -> UncoveredLevels:
