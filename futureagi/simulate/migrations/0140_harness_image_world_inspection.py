@@ -51,7 +51,6 @@ class Migration(migrations.Migration):
                             ("inspected", "Inspected"),
                             ("proved", "Proved"),
                             ("published", "Published"),
-                            ("failed", "Failed"),
                         ],
                         default="inspected",
                         max_length=24,
@@ -66,9 +65,6 @@ class Migration(migrations.Migration):
                 ("reviews", models.JSONField(default=dict)),
                 ("checks", models.JSONField(default=dict)),
                 ("check_details", models.JSONField(default=dict)),
-                ("error", models.TextField(blank=True, null=True)),
-                ("failure_code", models.CharField(blank=True, default="", max_length=64)),
-                ("failed_stage", models.CharField(blank=True, default="", max_length=64)),
                 ("inspected_at", models.DateTimeField(blank=True, null=True)),
                 ("schema_sql", models.TextField(blank=True, default="")),
                 (

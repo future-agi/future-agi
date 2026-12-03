@@ -24,7 +24,6 @@ class HarnessImageWorldInspection(BaseModel):
         INSPECTED = "inspected", "Inspected"
         PROVED = "proved", "Proved"
         PUBLISHED = "published", "Published"
-        FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
@@ -63,9 +62,6 @@ class HarnessImageWorldInspection(BaseModel):
     reviews = models.JSONField(default=dict)
     checks = models.JSONField(default=dict)
     check_details = models.JSONField(default=dict)
-    error = models.TextField(null=True, blank=True)
-    failure_code = models.CharField(max_length=64, blank=True, default="")
-    failed_stage = models.CharField(max_length=64, blank=True, default="")
     inspected_at = models.DateTimeField(null=True, blank=True)
     schema_sql = models.TextField(blank=True, default="")
     release = models.ForeignKey(

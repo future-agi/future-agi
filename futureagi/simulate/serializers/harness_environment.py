@@ -37,6 +37,9 @@ from simulate.serializers.harness_job import (
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
 )
+from simulate.serializers.harness_release import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_source_selection import (
     HarnessSourceSelectionSerializer,
 )
@@ -297,7 +300,9 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
-    container_image = serializers.DictField(allow_null=True, required=False)
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True, required=False
+    )
 
 
 class HarnessEnvironmentAddEvaluationSerializer(serializers.Serializer):

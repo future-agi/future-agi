@@ -23,6 +23,10 @@ export const OVERVIEW_COPY = {
     direction: "Direction",
     source: "Source",
     mode: "Mode",
+    imageDigest: "Image digest",
+    inspected: "Inspected",
+    runtime: "Runtime",
+    reinspectImage: "Re-inspect image",
   },
   capabilities: "Capabilities",
   world: "The world",
@@ -193,6 +197,12 @@ export const ENV_SHAPE = PropTypes.shape({
         note: PropTypes.string,
       }),
     ),
+  }),
+  containerImage: PropTypes.shape({
+    imageRef: PropTypes.string,
+    digest: PropTypes.string,
+    runtime: PropTypes.string,
+    inspectedAt: PropTypes.string,
   }),
 });
 

@@ -1020,7 +1020,7 @@ def _container_image_provenance(job: HostedHarnessJob) -> dict[str, Any] | None:
             provenance = container_image_provenance(release.manifest)
             if provenance is not None:
                 return provenance
-    return container_image_provenance(job.payload or {})
+    return None
 
 
 def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:

@@ -600,6 +600,45 @@ def scenario_documents(
     ]
 
 
+def _checked_environment(environment_dir: Path) -> dict[str, Any]:
+    release = _verified(environment_dir, "release.json")
+    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
+        raise _error("release_invalid", "release.json is not an environment release")
+    return release
+
+
+def _store_environment(
+    organization,
+    environment_dir: Path,
+    release: dict[str, Any],
+) -> HarnessEnvironmentRelease:
+    """Insert the environment row unless it exists; the caller holds `_owned_by(organization)`."""
+    parent = None
+    if release.get("extends"):
+        parent = _visible(
+            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
+        )
+        if parent is None:
+            raise _error("release_parent_missing", "register the parent release first")
+    existing = HarnessEnvironmentRelease.no_workspace_objects.filter(
+        organization=organization, digest=release["digest"]
+    ).first()
+    if existing is not None:
+        return existing
+    object_key = _key(organization, "environment", release["digest"])
+    _upload(object_key, _archive(environment_dir))
+    return HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        digest=release["digest"],
+        name=release["name"],
+        parent=parent,
+        object_key=object_key,
+        manifest=release,
+        tools=_read(environment_dir, "tools.json"),
+        policy=_read(environment_dir, "policy.json"),
+    )
+
+
 def register_environment_release(
     environment_dir: Path, *, organization=None
 ) -> HarnessEnvironmentRelease:
@@ -610,35 +649,9 @@ def register_environment_release(
     `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
     """
     environment_dir = Path(environment_dir)
-    release = _verified(environment_dir, "release.json")
-    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
-        raise _error("release_invalid", "release.json is not an environment release")
-    parent = None
-    if release.get("extends"):
-        parent = _visible(
-            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
-        )
-        if parent is None:
-            raise _error("release_parent_missing", "register the parent release first")
-
+    release = _checked_environment(environment_dir)
     with _owned_by(organization), transaction.atomic():
-        environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
-            organization=organization, digest=release["digest"]
-        ).first()
-        if environment is None:
-            object_key = _key(organization, "environment", release["digest"])
-            _upload(object_key, _archive(environment_dir))
-            environment = HarnessEnvironmentRelease.no_workspace_objects.create(
-                organization=organization,
-                digest=release["digest"],
-                name=release["name"],
-                parent=parent,
-                object_key=object_key,
-                manifest=release,
-                tools=_read(environment_dir, "tools.json"),
-                policy=_read(environment_dir, "policy.json"),
-            )
-        return environment
+        return _store_environment(organization, environment_dir, release)
 
 
 def register_release(
@@ -652,9 +665,7 @@ def register_release(
     rows.
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
-    release = _verified(environment_dir, "release.json")
-    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
-        raise _error("release_invalid", "release.json is not an environment release")
+    release = _checked_environment(environment_dir)
     suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
@@ -674,9 +685,7 @@ def register_release(
             )
 
     with _owned_by(organization), transaction.atomic():
-        environment = register_environment_release(
-            environment_dir, organization=organization
-        )
+        environment = _store_environment(organization, environment_dir, release)
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment
         )

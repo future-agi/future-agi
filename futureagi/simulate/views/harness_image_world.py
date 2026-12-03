@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from accounts.authentication import viewer_denied
 from simulate.serializers.harness_image_world import (
     HarnessImageWorldInspectRequestSerializer,
+    HarnessImageWorldListResponseSerializer,
     HarnessImageWorldPublishRequestSerializer,
     HarnessImageWorldResponseSerializer,
     HarnessImageWorldReviewRequestSerializer,
@@ -56,6 +57,27 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
             )
         return super().handle_exception(exc)
 
+    @validated_request(
+        responses={
+            200: HarnessImageWorldListResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
+        },
+    )
+    def list(self, request):
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        inspections = harness_image_worlds.list_inspections_for_scope(
+            organization, request_workspace(request)
+        )
+        return Response(
+            {
+                "results": HarnessImageWorldResponseSerializer(
+                    inspections, many=True
+                ).data
+            }
+        )
+
     @viewer_denied("inspect a container image world")
     @validated_request(
         request_serializer=HarnessImageWorldInspectRequestSerializer,
@@ -82,6 +104,7 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
             image_ref=data["image_ref"],
             runtime=data["runtime"],
             name=data.get("name"),
+            registry_auth=data.get("registry_auth"),
         )
         return Response(
             HarnessImageWorldResponseSerializer(inspection).data,
@@ -129,6 +152,7 @@ class HarnessImageWorldViewSet(viewsets.ViewSet):
             inspection,
             section=data["section"],
             approved=data["approved"],
+            personal_data_actions=data.get("personal_data_actions"),
         )
         return Response(HarnessImageWorldResponseSerializer(updated).data)
 

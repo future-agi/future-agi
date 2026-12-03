@@ -171,6 +171,26 @@ VIEWER_REFUSALS = [
     ("post", "/simulate/api/harness-hosted-agents/", "create an environment"),
     (
         "post",
+        "/simulate/api/harness-image-worlds/inspect/",
+        "inspect a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/review/",
+        "review a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/prove/",
+        "prove a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/publish/",
+        "publish a container image world",
+    ),
+    (
+        "post",
         f"{ENVIRONMENT}agent-policy/",
         "change whether an environment follows production",
     ),

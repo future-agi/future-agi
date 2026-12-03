@@ -1,5 +1,5 @@
-import { useCallback, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tab, Tabs } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
@@ -58,7 +58,17 @@ export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
+  const [initialContainerImage, setInitialContainerImage] = useState(
+    () => location.state?.initialContainerImage || null,
+  );
+
+  useEffect(() => {
+    if (location.state?.initialContainerImage) {
+      setInitialContainerImage(location.state.initialContainerImage);
+    }
+  }, [location.key, location.state]);
 
   const setBuildWay = useCallback(
     (next) =>
@@ -169,7 +179,11 @@ export default function EnvironmentsHome() {
         open={buildWay !== null}
         way={buildWay}
         onWayChange={setBuildWay}
-        onClose={() => setBuildWay(null)}
+        initialContainerImage={buildWay !== null ? initialContainerImage : null}
+        onClose={() => {
+          setInitialContainerImage(null);
+          setBuildWay(null);
+        }}
       />
     </Box>
   );

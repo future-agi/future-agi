@@ -134,6 +134,7 @@ StartCard.propTypes = {
  */
 export function StartFooter({
   hint,
+  alwaysShowHint = false,
   disabled,
   onClick,
   label = "Build environment",
@@ -157,7 +158,7 @@ export function StartFooter({
         ...sx,
       }}
     >
-      {disabled && hint ? (
+      {(disabled || alwaysShowHint) && hint ? (
         <Typography sx={{ ...T12, color: "text.secondary" }}>{hint}</Typography>
       ) : (
         <Box />
@@ -179,6 +180,7 @@ export function StartFooter({
 }
 StartFooter.propTypes = {
   hint: PropTypes.node,
+  alwaysShowHint: PropTypes.bool,
   disabled: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
   label: PropTypes.node,

@@ -38,6 +38,7 @@ vi.mock("src/api/simulate-environments/containerImageWorlds", async (orig) => {
     ...actual,
     inspectImageWorld: vi.fn(),
     getImageWorld: vi.fn(),
+    listImageWorlds: vi.fn(),
     reviewImageWorld: vi.fn(),
     proveImageWorld: vi.fn(),
     publishImageWorld: vi.fn(),
@@ -58,7 +59,9 @@ const { default: BuildEnvironmentDrawer } = await import(
   "../BuildEnvironmentDrawer"
 );
 
-const PINNED_IMAGE = `ghcr.io/acme/returns-desk@sha256:${"0123456789abcdef".repeat(4)}`;
+const IMAGE_DIGEST = `sha256:${"0123456789abcdef".repeat(4)}`;
+const PINNED_IMAGE = `ghcr.io/acme/returns-desk@${IMAGE_DIGEST}`;
+const NEW_IMAGE = `ghcr.io/acme/returns-desk@sha256:${"fedcba9876543210".repeat(4)}`;
 const RELEASE_DIGEST = `sha256:${"a".repeat(64)}`;
 
 const NOT_RUN_CHECKS = {
@@ -79,13 +82,15 @@ const SAMPLE_WORLD = {
   id: "img-world-1",
   name: "returns_desk",
   image_ref: PINNED_IMAGE,
-  runtime: "sqlite_mcp",
+  resolved_image_digest: IMAGE_DIGEST,
+  runtime: "postgres_rest",
   status: "inspected",
   error: null,
+  inspected_at: "2026-12-03T10:15:00Z",
   tables: [
     {
       name: "customers",
-      row_count: 42,
+      row_count: 4200,
       columns: [
         { name: "id", type: "uuid" },
         { name: "email", type: "text" },
@@ -108,11 +113,13 @@ const SAMPLE_WORLD = {
       name: "get_order",
       label: "Get order",
       description: "Looks up an order by order_id.",
+      mutates_state: false,
     },
     {
       name: "issue_refund",
       label: "Issue refund",
-      description: "Refunds an eligible order and updates status.",
+      description: "",
+      mutates_state: true,
     },
   ],
   personal_data: [
@@ -149,7 +156,7 @@ const SAMPLE_WORLD = {
   suite_digest: null,
 };
 
-function renderDrawer() {
+function renderDrawer(props = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -157,7 +164,7 @@ function renderDrawer() {
   const onClose = vi.fn();
   const view = baseRender(
     <QueryClientProvider client={queryClient}>
-      <BuildEnvironmentDrawer open onClose={onClose} />
+      <BuildEnvironmentDrawer open onClose={onClose} {...props} />
     </QueryClientProvider>,
   );
   return { queryClient, invalidateSpy, onClose, unmount: view.unmount };
@@ -168,6 +175,7 @@ function openContainerImageForm() {
     name: "From your container image",
   });
   expect(within(row).queryByText("UI only")).toBeNull();
+  expect(within(row).queryByText(/any container|all providers/i)).toBeNull();
   fireEvent.click(
     within(row).getByRole("button", { name: "Inspect an image" }),
   );
@@ -178,6 +186,7 @@ beforeEach(() => {
     VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "true",
   };
   sessionStorage.clear();
+  localStorage.clear();
   inspectImageWorld.mockReset();
   getImageWorld.mockReset();
   reviewImageWorld.mockReset();
@@ -191,7 +200,7 @@ afterEach(() => {
 });
 
 describe("ContainerImageForm (World from your image)", () => {
-  it("validates digest-pinned @sha256: image refs and snake_case world name slugs", () => {
+  it("lists all 3 supported runtimes and distinguishes tag-only refs from malformed refs and invalid slugs", () => {
     renderDrawer();
     openContainerImageForm();
 
@@ -207,9 +216,33 @@ describe("ContainerImageForm (World from your image)", () => {
         "Inspected in an isolated sandbox: no network, no secrets, a read-only copy.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Runtime" })).toHaveTextContent(
-      "SQLite database + MCP server",
+
+    // All 3 supported runtimes available in Runtime select
+    const runtimeSelect = screen.getByRole("combobox", { name: "Runtime" });
+    expect(runtimeSelect).toHaveTextContent("Postgres database + REST API");
+    fireEvent.mouseDown(runtimeSelect);
+    const listbox = screen.getByRole("listbox");
+    expect(
+      within(listbox).getByRole("option", {
+        name: "Postgres database + REST API",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(listbox).getByRole("option", {
+        name: "MySQL database + REST API",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(listbox).getByRole("option", {
+        name: "SQLite database + MCP server",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(listbox).getByRole("option", {
+        name: "SQLite database + MCP server",
+      }),
     );
+    expect(runtimeSelect).toHaveTextContent("SQLite database + MCP server");
 
     const inspectBtn = screen.getByRole("button", { name: "Inspect image" });
     expect(inspectBtn).toBeDisabled();
@@ -217,13 +250,37 @@ describe("ContainerImageForm (World from your image)", () => {
       screen.getByRole("button", { name: "Publish private release" }),
     ).toBeDisabled();
 
+    // Tag-only ref gets Vel's specific message
     const imageInput = screen.getByRole("textbox", { name: "Image" });
     fireEvent.change(imageInput, {
       target: { value: "ghcr.io/acme/returns-desk:latest" },
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(/@sha256:/);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow.",
+    );
     expect(inspectBtn).toBeDisabled();
 
+    // Uppercase sha256 hex digest gets specific lowercase guidance
+    fireEvent.change(imageInput, {
+      target: {
+        value: `ghcr.io/acme/returns-desk@sha256:${"0123456789ABCDEF".repeat(4)}`,
+      },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Digest must use lowercase hex characters (sha256:…)",
+    );
+    expect(inspectBtn).toBeDisabled();
+
+    // Malformed ref gets malformed guidance
+    fireEvent.change(imageInput, {
+      target: { value: "ghcr.io/acme/returns-desk" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Enter a digest-pinned image reference/i,
+    );
+    expect(inspectBtn).toBeDisabled();
+
+    // Valid digest-pinned ref clears error
     fireEvent.change(imageInput, { target: { value: PINNED_IMAGE } });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(inspectBtn).toBeEnabled();
@@ -243,7 +300,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(inspectBtn).toBeEnabled();
   });
 
-  it("runs the full 6-step inspect -> 4x review -> prove -> publish flow with strict gating and honest workspace copy", async () => {
+  it("runs all 9 screens: inspect stages -> review + PII action selector + what we didn't read -> prove -> publish -> re-inspect", async () => {
     let resolveInspect;
     inspectImageWorld.mockReturnValue(
       new Promise((resolve) => {
@@ -251,11 +308,27 @@ describe("ContainerImageForm (World from your image)", () => {
       }),
     );
 
-    const reviewState = { ...SAMPLE_WORLD.reviews };
-    reviewImageWorld.mockImplementation(async (_id, { section, approved }) => {
-      reviewState[section] = approved;
-      return { ...SAMPLE_WORLD, reviews: { ...reviewState } };
-    });
+    let reviewState = { ...SAMPLE_WORLD.reviews };
+    let piiActionsState = {
+      "customers.email": "replace_with_generated_data",
+      "customers.phone": "replace_with_generated_data",
+    };
+    reviewImageWorld.mockImplementation(
+      async (_id, { section, approved, personal_data_actions }) => {
+        reviewState = { ...reviewState, [section]: approved };
+        if (personal_data_actions) {
+          piiActionsState = { ...piiActionsState, ...personal_data_actions };
+        }
+        return {
+          ...SAMPLE_WORLD,
+          reviews: { ...reviewState },
+          personal_data: SAMPLE_WORLD.personal_data.map((c) => ({
+            ...c,
+            action: piiActionsState[`${c.table}.${c.column}`] || c.action,
+          })),
+        };
+      },
+    );
 
     proveImageWorld.mockResolvedValue({
       ...SAMPLE_WORLD,
@@ -283,6 +356,7 @@ describe("ContainerImageForm (World from your image)", () => {
       },
       checks: ALL_PASSED_CHECKS,
       release_digest: RELEASE_DIGEST,
+      starter_scenario_count: 6,
     });
 
     const { invalidateSpy } = renderDrawer();
@@ -296,26 +370,39 @@ describe("ContainerImageForm (World from your image)", () => {
       { target: { value: "returns_desk" } },
     );
 
-    // Step 1: Inspect (disables inputs while inspecting)
+    // Step 1: Inspect -> staged inspection progress appears while inspecting
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     expect(
       screen.getByText(
         "Starting the image in isolation and reading its schema and API…",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Image" })).toBeDisabled();
+    const progressList = screen.getByRole("list", {
+      name: "Inspection progress",
+    });
+    expect(progressList).toHaveAttribute("aria-live", "polite");
     expect(
-      screen.getByRole("textbox", { name: "World name (optional)" }),
-    ).toBeDisabled();
+      within(progressList).getByText("Resolve pinned digest"),
+    ).toBeInTheDocument();
+    expect(
+      within(progressList).getByText("Verify registry access"),
+    ).toBeInTheDocument();
+    expect(
+      within(progressList).getByText("Detect supported runtime"),
+    ).toBeInTheDocument();
+    expect(
+      within(progressList).getByText("Read schema, tools & personal data"),
+    ).toBeInTheDocument();
+
     expect(inspectImageWorld).toHaveBeenCalledWith({
       image_ref: PINNED_IMAGE,
-      runtime: "sqlite_mcp",
+      runtime: "postgres_rest",
       name: "returns_desk",
     });
 
     resolveInspect(SAMPLE_WORLD);
 
-    // Steps 2-6 appear with real backend field shapes + human-readable actions
+    // Screen 3 & 4: Tables counted (not read), Tools, PII selector, Relationships, What we didn't read
     expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
     expect(sessionStorage.getItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY)).toBe(
       "img-world-1",
@@ -323,27 +410,57 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(screen.getByRole("button", { name: "Inspect again" })).toBeEnabled();
     expect(screen.getByText("customers")).toBeInTheDocument();
     expect(
-      screen.getByText("3 columns · 42 rows in the image"),
+      screen.getByText("3 columns · 4,200 rows counted (not read)"),
     ).toBeInTheDocument();
     expect(screen.getByText("3. Tools (2)")).toBeInTheDocument();
-    expect(screen.getByText("Issue refund")).toBeInTheDocument();
+    expect(screen.getByText("issue_refund")).toBeInTheDocument();
+    expect(screen.getByText("Reads")).toBeInTheDocument();
+    expect(screen.getByText("Writes")).toBeInTheDocument();
+    expect(screen.getByText("Writes to the world")).toBeInTheDocument();
     expect(
       screen.getByText("4. Personal data (2 columns)"),
     ).toBeInTheDocument();
     expect(screen.getByText("customers.email")).toBeInTheDocument();
     expect(screen.getByText("email")).toBeInTheDocument();
     expect(screen.getByText("phone number")).toBeInTheDocument();
-    expect(screen.getAllByText("Replace with generated data")).toHaveLength(2);
+
+    // Per-column PII action dropdown calls reviewImageWorld with personal_data_actions
+    const emailActionInput = screen.getByLabelText(
+      "Action for customers.email",
+    );
+    fireEvent.mouseDown(emailActionInput.previousSibling || emailActionInput);
+    const piiMenu = screen.getByRole("listbox");
+    fireEvent.click(
+      within(piiMenu).getByRole("option", { name: "Leave the column out" }),
+    );
+    await waitFor(() =>
+      expect(reviewImageWorld).toHaveBeenCalledWith("img-world-1", {
+        section: "personal_data",
+        approved: false,
+        personal_data_actions: {
+          "customers.email": "drop_column",
+          "customers.phone": "replace_with_generated_data",
+        },
+      }),
+    );
+
+    // Relationships + "What we didn't read"
     expect(screen.getByText("5. Relationships (1)")).toBeInTheDocument();
     expect(
       screen.getByText("orders.customer_id → customers.id"),
     ).toBeInTheDocument();
+    expect(screen.getByText("What we didn't read")).toBeInTheDocument();
+    expect(screen.getByText("Table row values")).toBeInTheDocument();
     expect(
-      screen.getByText("6. Prove it resets and grades"),
+      screen.getByText(
+        "Rows are counted for scale, never read, sampled, or stored.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Not run")).toHaveLength(4);
+    expect(
+      screen.getByText("Live external services & network traffic"),
+    ).toBeInTheDocument();
 
-    // Gating at 0/4..3/4 reviewed
+    // Step 6 checks + dynamic remaining-review hint
     const runChecksBtn = screen.getByRole("button", { name: "Run checks" });
     const publishBtn = screen.getByRole("button", {
       name: "Publish private release",
@@ -364,15 +481,21 @@ describe("ContainerImageForm (World from your image)", () => {
     };
 
     await tick("Tables", "tables");
+    expect(
+      screen.getByText(
+        "Tick Looks right on Tools, Personal data and Relationships first (1 of 4 reviewed).",
+      ),
+    ).toBeInTheDocument();
+
     await tick("Tools", "tools");
     await tick("Personal data", "personal_data");
 
-    // Still blocked at 3/4
+    // Still blocked at 3/4, naming only Relationships!
     expect(runChecksBtn).toBeDisabled();
     expect(publishBtn).toBeDisabled();
     expect(
       screen.getByText(
-        "Tick Looks right on Tables, Tools, Personal data and Relationships first (3 of 4 reviewed).",
+        "Tick Looks right on Relationships first (3 of 4 reviewed).",
       ),
     ).toBeInTheDocument();
 
@@ -381,15 +504,23 @@ describe("ContainerImageForm (World from your image)", () => {
     await waitFor(() => expect(runChecksBtn).toBeEnabled());
     expect(publishBtn).toBeDisabled();
 
-    // Step 6: Run checks
+    // Screen 5: Run checks -> all 4 pass, button becomes Run again, footer shows Ready hint
     fireEvent.click(runChecksBtn);
     await waitFor(() =>
       expect(proveImageWorld).toHaveBeenCalledWith("img-world-1"),
     );
     expect(await screen.findAllByText("Passed")).toHaveLength(4);
+    expect(
+      screen.getByRole("button", { name: "Run again" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Ready: it resets and grades. Only your organization will see it.",
+      ),
+    ).toBeInTheDocument();
     expect(publishBtn).toBeEnabled();
 
-    // Publish private release -> honest workspace copy + clears active storage
+    // Screen 9: Publish private release -> banner with digests, inspect date, starter count, Re-inspect
     fireEvent.click(publishBtn);
     await waitFor(() =>
       expect(publishImageWorld).toHaveBeenCalledWith("img-world-1", {
@@ -404,16 +535,27 @@ describe("ContainerImageForm (World from your image)", () => {
       queryKey: HARNESS_RELEASES_KEY,
     });
     expect(sessionStorage.getItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY)).toBeNull();
-    expect(
-      screen.getByText(/private environment release is registered/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Add a scenario suite next to run it/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText("6 starter scenarios")).toBeInTheDocument();
+    expect(screen.getByText("Dec 3, 2026")).toBeInTheDocument();
+    expect(screen.getByText(`${RELEASE_DIGEST.slice(0, 19)}…`)).toBeInTheDocument();
+    expect(screen.getByText(`${IMAGE_DIGEST.slice(0, 19)}…`)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Published" })).toBeDisabled();
+
+    // Re-inspect a new digest keeps world name & runtime, resets image & review state
+    fireEvent.click(
+      screen.getByRole("button", { name: "Re-inspect a new digest" }),
+    );
+    expect(screen.queryByText("2. Tables (2)")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Image" })).toHaveValue("");
+    expect(
+      screen.getByRole("textbox", { name: "World name (optional)" }),
+    ).toHaveValue("returns_desk");
+    expect(screen.getByRole("combobox", { name: "Runtime" })).toHaveTextContent(
+      "Postgres database + REST API",
+    );
   });
 
-  it("keeps Publish private release disabled if any proof check fails", async () => {
+  it("Screen 6 (checkfail): shows an inline monospace log block under the failing check and keeps Publish disabled", async () => {
     const allReviewed = {
       ...SAMPLE_WORLD,
       reviews: {
@@ -433,7 +575,8 @@ describe("ContainerImageForm (World from your image)", () => {
         wrong_answer_fails: "passed",
       },
       check_details: {
-        resets_to_same_state_twice: "Row count drifted after reset.",
+        resets_to_same_state_twice:
+          "Reset check failed:\n  run 1 orders=120\n  run 2 orders=121 (row count drifted)",
       },
     });
 
@@ -449,9 +592,10 @@ describe("ContainerImageForm (World from your image)", () => {
     });
     fireEvent.click(runChecksBtn);
 
-    expect(
-      await screen.findByText("Row count drifted after reset."),
-    ).toBeInTheDocument();
+    const logBlock = await screen.findByRole("log", {
+      name: "It resets to the same state twice failure log",
+    });
+    expect(logBlock).toHaveTextContent(/row count drifted/);
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(screen.getAllByText("Passed")).toHaveLength(3);
     expect(
@@ -460,11 +604,14 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(publishImageWorld).not.toHaveBeenCalled();
   });
 
-  it("shows server refusal errors cleanly for inspect, review, and publish failures", async () => {
-    // 1. Inspect error
+  it("Refusal 1 (notfound): stops stepper at resolve_digest and explains image or digest not found", async () => {
     inspectImageWorld.mockRejectedValueOnce({
       response: {
-        data: { detail: "Image runtime is unsupported: no SQLite MCP found." },
+        data: {
+          error: "image_not_found",
+          message: "Manifest sha256:0123... was not found in ghcr.io/acme/returns-desk.",
+          failed_stage: "resolve_digest",
+        },
       },
     });
 
@@ -474,16 +621,188 @@ describe("ContainerImageForm (World from your image)", () => {
       target: { value: PINNED_IMAGE },
     });
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
-    expect(
-      await screen.findByText(
-        "Image runtime is unsupported: no SQLite MCP found.",
-      ),
-    ).toBeInTheDocument();
 
-    // 2. Review error
+    expect(
+      await screen.findByText("Image or digest not found"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Check the registry path and @sha256: digest/i),
+    ).toBeInTheDocument();
+    const resolveItem = screen
+      .getByText("Resolve pinned digest")
+      .closest("li");
+    expect(resolveItem).toHaveAttribute("data-stage-status", "failed");
+  });
+
+  it("Refusal 2 (runtime): stops stepper at detect_runtime and names all 3 supported runtimes", async () => {
+    inspectImageWorld.mockRejectedValueOnce({
+      response: {
+        data: {
+          error: "runtime_unsupported",
+          message: "Detected Go gRPC server without a supported database adapter.",
+          failed_stage: "detect_runtime",
+          supported_runtimes: ["postgres_rest", "mysql_rest", "sqlite_mcp"],
+        },
+      },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(await screen.findByText("Unsupported runtime")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Postgres \+ REST, MySQL \+ REST and SQLite \+ MCP/),
+    ).toBeInTheDocument();
+    const detectItem = screen
+      .getByText("Detect supported runtime")
+      .closest("li");
+    expect(detectItem).toHaveAttribute("data-stage-status", "failed");
+    expect(detectItem).toHaveTextContent(/— failed/);
+  });
+
+  it("Refusal 3 (network): stops stepper at inspect_schema and explains sealed --network=none sandbox", async () => {
+    inspectImageWorld.mockRejectedValueOnce({
+      response: {
+        data: {
+          error: "network_refused",
+          message: "Image attempted outbound TCP connection to api.stripe.com:443.",
+          failed_stage: "inspect_schema",
+        },
+      },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(
+      await screen.findByText("Network access refused in sealed sandbox"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/--network=none sandbox and cannot reach external services/i),
+    ).toBeInTheDocument();
+    const schemaItem = screen
+      .getByText("Read schema, tools & personal data")
+      .closest("li");
+    expect(schemaItem).toHaveAttribute("data-stage-status", "failed");
+  });
+
+  it("Refusal 4 (timeout): stops stepper at inspect_schema and retries via Try again button", async () => {
+    inspectImageWorld
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error: "inspection_timeout",
+            message: "Container did not become ready within 60 seconds.",
+            failed_stage: "inspect_schema",
+            retryable: true,
+          },
+        },
+      })
+      .mockResolvedValueOnce(SAMPLE_WORLD);
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(await screen.findByText("Inspection timed out")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
+    expect(inspectImageWorld).toHaveBeenCalledTimes(2);
+  });
+
+  it("Refusal 5 (private): opens inline read-only credentials, retries with auth, clears state, and leaks nothing to storage", async () => {
+    inspectImageWorld
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error: "private_registry_auth_required",
+            message: "Registry returned 401 Unauthorized.",
+            failed_stage: "verify_access",
+            needs_registry_auth: true,
+          },
+        },
+      })
+      .mockResolvedValueOnce(SAMPLE_WORLD);
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(
+      await screen.findByText("Private registry — read-only access required"),
+    ).toBeInTheDocument();
+    const verifyItem = screen
+      .getByText("Verify registry access")
+      .closest("li");
+    expect(verifyItem).toHaveAttribute("data-stage-status", "failed");
+
+    const usernameInput = screen.getByLabelText("Registry username");
+    const tokenInput = screen.getByLabelText("Read-only token");
+    const retryAuthBtn = screen.getByRole("button", {
+      name: "Retry with read-only access",
+    });
+    expect(tokenInput).toHaveAttribute("type", "password");
+    expect(retryAuthBtn).toBeDisabled();
+
+    // Entering ONLY a username keeps retry disabled and never submits an empty token
+    fireEvent.change(usernameInput, { target: { value: "ci-bot" } });
+    expect(retryAuthBtn).toBeDisabled();
+    fireEvent.click(retryAuthBtn);
+    expect(inspectImageWorld).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(tokenInput, { target: { value: "ghp_secret_readonly" } });
+    expect(retryAuthBtn).toBeEnabled();
+    fireEvent.click(retryAuthBtn);
+
+    expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
+    expect(inspectImageWorld).toHaveBeenNthCalledWith(2, {
+      image_ref: PINNED_IMAGE,
+      runtime: "postgres_rest",
+      name: undefined,
+      registry_auth: { username: "ci-bot", token: "ghp_secret_readonly" },
+    });
+
+    // Zero storage leak: credentials are NEVER written to sessionStorage or localStorage
+    expect(JSON.stringify(sessionStorage)).not.toContain("ghp_secret_readonly");
+    expect(JSON.stringify(sessionStorage)).not.toContain("ci-bot");
+    expect(JSON.stringify(localStorage)).not.toContain("ghp_secret_readonly");
+    expect(JSON.stringify(localStorage)).not.toContain("ci-bot");
+
+    // Reopening collapsible credentials toggle confirms React state was wiped clean
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Private registry credentials (read-only)",
+      }),
+    );
+    expect(screen.getByLabelText("Registry username")).toHaveValue("");
+    expect(screen.getByLabelText("Read-only token")).toHaveValue("");
+  });
+
+  it("shows server errors cleanly for review and publish failures", async () => {
     inspectImageWorld.mockResolvedValueOnce(SAMPLE_WORLD);
     reviewImageWorld.mockRejectedValueOnce({
       response: { data: { detail: "Inspection is locked for review." } },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
     });
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     await screen.findByText("2. Tables (2)");
@@ -497,7 +816,6 @@ describe("ContainerImageForm (World from your image)", () => {
     ).toBeInTheDocument();
     expect(tablesCheckbox).not.toBeChecked();
 
-    // 3. Publish error
     const provedWorld = {
       ...SAMPLE_WORLD,
       status: "proved",
@@ -527,7 +845,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(publishBtn).toBeEnabled();
   });
 
-  it("clears stale inspection results and active storage when editing imageRef or worldName", async () => {
+  it("clears stale inspection results on image edit while preserving world on rename", async () => {
     inspectImageWorld.mockResolvedValue(SAMPLE_WORLD);
 
     renderDrawer();
@@ -541,16 +859,12 @@ describe("ContainerImageForm (World from your image)", () => {
       "img-world-1",
     );
 
-    // Editing imageRef clears stale world
     fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
-      target: {
-        value: `ghcr.io/acme/other-world@sha256:${"fedcba9876543210".repeat(4)}`,
-      },
+      target: { value: NEW_IMAGE },
     });
     expect(screen.queryByText("2. Tables (2)")).toBeNull();
     expect(sessionStorage.getItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY)).toBeNull();
 
-    // Re-inspect and edit worldName -> preserves the inspected world so user can rename before publish
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     await screen.findByText("2. Tables (2)");
     fireEvent.change(
@@ -644,5 +958,88 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(
       screen.getByRole("checkbox", { name: "Personal data: Looks right" }),
     ).not.toBeChecked();
+  });
+
+  it("maps specific refusal titles for image_digest_mismatch and container_image_worlds_disabled", async () => {
+    inspectImageWorld
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error: "image_digest_mismatch",
+            message: "Manifest digest sha256:beef did not match pinned digest.",
+          },
+        },
+      })
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error: "container_image_worlds_disabled",
+            message: "Feature flag is off.",
+          },
+        },
+      });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+    expect(
+      await screen.findByText("Image digest mismatch"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Resolve pinned digest").closest("li"),
+    ).toHaveAttribute("data-stage-status", "failed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+    expect(
+      await screen.findByText("Container image worlds unavailable"),
+    ).toBeInTheDocument();
+  });
+
+  it("preserves default What we didn't read guarantees when server returns partial not_read items", async () => {
+    inspectImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      not_read: [
+        {
+          id: "custom_audit",
+          label: "External billing webhooks",
+          detail: "Outbound webhook handlers are not executed during inspection.",
+        },
+      ],
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: PINNED_IMAGE },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(await screen.findByText("What we didn't read")).toBeInTheDocument();
+    expect(screen.getByText("Table row values")).toBeInTheDocument();
+    expect(
+      screen.getByText("Runtime secrets & environment variables"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("External billing webhooks")).toBeInTheDocument();
+  });
+
+  it("supports initialContainerImage prefill for manual re-inspect launch", async () => {
+    renderDrawer({
+      way: "container-image",
+      initialContainerImage: {
+        worldName: "returns_desk",
+        runtime: "mysql_rest",
+      },
+    });
+
+    expect(
+      await screen.findByRole("textbox", { name: "World name (optional)" }),
+    ).toHaveValue("returns_desk");
+    expect(screen.getByRole("combobox", { name: "Runtime" })).toHaveTextContent(
+      "MySQL database + REST API",
+    );
   });
 });

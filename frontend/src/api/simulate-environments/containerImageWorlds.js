@@ -40,23 +40,33 @@ export const INSPECTION_STAGES = Object.freeze([
 
 export const DEFAULT_NOT_READ_ITEMS = Object.freeze([
   {
-    title: "Table row values",
+    id: "raw_rows",
+    label: "Table row values",
     detail: "Rows are counted for scale, never read, sampled, or stored.",
   },
   {
-    title: "Runtime secrets & environment variables",
+    id: "secrets",
+    label: "Runtime secrets & environment variables",
     detail:
-      "The image runs with no secrets injected and no host environment forwarded.",
+      "Inspection runs in a sealed cloud sandbox with no secrets injected and no host environment forwarded.",
   },
   {
-    title: "Live external services & network traffic",
+    id: "network",
+    label: "Live external services & network traffic",
     detail:
       "Inspection runs in a sealed --network=none sandbox; outbound calls are refused.",
   },
   {
-    title: "Unexposed application code & side effects",
+    id: "db_internals",
+    label: "Database triggers, stored procedures & unindexed constraints",
     detail:
-      "Only declared tables, foreign keys, and tool schemas are inspected — hidden business rules are not covered by this review.",
+      "Only declared tables, columns, primary/foreign keys, and basic CHECK/ENUM constraints are inspected; triggers, stored procedures, and implicit constraints are not covered.",
+  },
+  {
+    id: "runtime_routes",
+    label: "Dynamic runtime routes, auth middleware & hidden business logic",
+    detail:
+      "Only declared OpenAPI/MCP tool schemas are read; dynamic routes, auth middleware outside the spec, and unexposed application side effects are not covered by this review.",
   },
 ]);
 
@@ -139,10 +149,11 @@ export const inspectImageWorld = async ({
 }) => {
   const payload = { image_ref, runtime };
   if (name) payload.name = name;
-  if (registry_auth && (registry_auth.username || registry_auth.token)) {
+  const token = registry_auth?.token?.trim();
+  if (token) {
     payload.registry_auth = {
-      username: registry_auth.username || "",
-      token: registry_auth.token || "",
+      username: registry_auth?.username?.trim() || "",
+      token,
     };
   }
   return (await axios.post(`${BASE}/inspect/`, payload)).data;

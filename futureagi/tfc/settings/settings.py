@@ -1382,6 +1382,9 @@ HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
 HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
     "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
+    os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 

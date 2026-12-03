@@ -111,6 +111,7 @@ export default function BuildEnvironmentDrawer({
   onClose,
   way = null,
   onWayChange,
+  initialContainerImage = null,
 }) {
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
   // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
@@ -461,6 +462,13 @@ export default function BuildEnvironmentDrawer({
       return <Alert severity="info">This setup is unavailable.</Alert>;
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
+    const containerImageProps =
+      layer.item.setup.panel === "containerImage" && initialContainerImage
+        ? {
+            initialWorldName: initialContainerImage.worldName,
+            initialRuntime: initialContainerImage.runtime,
+          }
+        : {};
     const form = (
       <Form
         item={layer.item}
@@ -470,6 +478,7 @@ export default function BuildEnvironmentDrawer({
           back();
           setView("worlds");
         }}
+        {...containerImageProps}
       />
     );
     return layer.connect ? (
@@ -594,4 +603,8 @@ BuildEnvironmentDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   way: PropTypes.string,
   onWayChange: PropTypes.func,
+  initialContainerImage: PropTypes.shape({
+    worldName: PropTypes.string,
+    runtime: PropTypes.string,
+  }),
 };

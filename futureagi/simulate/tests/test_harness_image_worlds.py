@@ -17,11 +17,19 @@ from conftest import WorkspaceAwareAPIClient
 from simulate.models import (
     HarnessEnvironmentRelease,
     HarnessImageWorldInspection,
+    HarnessSuiteRelease,
+    HostedHarnessJob,
 )
-from simulate.services import harness_image_worlds, harness_releases
+from simulate.services import (
+    harness_environment,
+    harness_image_worlds,
+    harness_releases,
+)
 from simulate.services.harness_image_worlds import (
     CHECK_NAMES,
+    DEFAULT_NOT_READ,
     REVIEW_SECTIONS,
+    SUPPORTED_RUNTIMES,
     _default_name_for_image,
     inspect_image_world,
     prove_image_world,
@@ -182,7 +190,11 @@ def _passing_proof_report(*, probe_source: str = "docker") -> dict:
 
 
 def _write_sealed_environment_dir(
-    destination: Path, *, name: str, tools: list[dict]
+    destination: Path,
+    *,
+    name: str,
+    tools: list[dict],
+    snapshot: Any = None,
 ) -> str:
     """Write a valid sealed environment release directory matching ALK's release format."""
     destination.mkdir(parents=True, exist_ok=True)
@@ -211,24 +223,91 @@ def _write_sealed_environment_dir(
                     "size": len(content),
                 }
             )
+    metadata: dict = {
+        "source_kind": "container_image",
+        "image_ref": getattr(snapshot, "image_ref", PINNED_IMAGE),
+        "resolved_image_digest": (
+            getattr(snapshot, "resolved_image_digest", None) or None
+        ),
+        "runtime": getattr(snapshot, "runtime", "sqlite_mcp"),
+        "inspected_at": getattr(snapshot, "inspected_at", None),
+        "catalogue": {
+            "title": name,
+            "summary": "Sealed container world",
+            "channel": "chat",
+            "records": {"customers": 42},
+            "apps": [],
+            "example_requests": [],
+        },
+    }
     manifest = {
         "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
         "name": name,
         "files": files,
-        "metadata": {
-            "source_kind": "container_image",
-            "catalogue": {
-                "title": name,
-                "summary": "Sealed container world",
-                "channel": "chat",
-                "records": {"customers": 42},
-                "apps": [],
-                "example_requests": [],
-            },
-        },
+        "metadata": metadata,
     }
     manifest["digest"] = harness_releases._release_digest(manifest)
     (destination / "release.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest["digest"]
+
+
+def _write_sealed_suite_dir(
+    destination: Path,
+    *,
+    name: str,
+    env_digest: str,
+    scenario_keys: tuple[str, ...] = ("core-read-lookup", "core-write-mutation"),
+) -> str:
+    """Write a valid PostgreSQL-proved suite release directory as ALK `seal_container_suite` emits."""
+    destination.mkdir(parents=True, exist_ok=True)
+    scenarios = []
+    personas = []
+    proved = {}
+    for key in scenario_keys:
+        rel_dir = f"scenarios/{key}"
+        (destination / rel_dir).mkdir(parents=True, exist_ok=True)
+        (destination / rel_dir / "scenario.json").write_text(
+            json.dumps({"name": key}), encoding="utf-8"
+        )
+        scenarios.append({"key": key, "path": rel_dir, "origin": "base"})
+        personas.append({"scenario_key": key, "name": f"Persona {key}"})
+        proved[key] = {"holds": True}
+
+    (destination / "proofs.json").write_text(
+        json.dumps(
+            {
+                "runtime": {
+                    "engine": harness_releases.RUNTIME_ENGINE,
+                    "scenarios": proved,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (destination / "provision.json").write_text(
+        json.dumps({"personas": personas}), encoding="utf-8"
+    )
+    files = []
+    for path in sorted(destination.rglob("*")):
+        if path.is_file():
+            content = path.read_bytes()
+            files.append(
+                {
+                    "path": path.relative_to(destination).as_posix(),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "size": len(content),
+                }
+            )
+    manifest = {
+        "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+        "name": name,
+        "environment": {"digest": env_digest, "name": name},
+        "policy_profile": {},
+        "scenarios": scenarios,
+        "files": files,
+    }
+    manifest["digest"] = harness_releases._release_digest(manifest)
+    (destination / "suite.json").write_text(json.dumps(manifest), encoding="utf-8")
     return manifest["digest"]
 
 
@@ -308,17 +387,31 @@ class TestImageRefRuntimeAndSlugValidation:
         assert exc.value.status_code == 400
         assert exc.value.code == "image_ref_invalid"
 
-    def test_only_sqlite_mcp_runtime_is_supported(self):
-        assert validate_runtime("sqlite_mcp") == "sqlite_mcp"
+    @pytest.mark.parametrize(
+        "runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"]
+    )
+    def test_all_three_runtimes_are_supported(self, runtime):
+        assert validate_runtime(runtime) == runtime
 
     @pytest.mark.parametrize(
-        "runtime", ["postgres_rest", "mysql_rest", "oracle_rest", "mongo", "", "sqlite"]
+        "runtime", ["oracle_rest", "mongo", "", "sqlite", "postgres"]
     )
-    def test_unsupported_runtimes_raise_400(self, runtime):
+    def test_unsupported_runtimes_raise_400_with_stage_metadata(self, runtime):
         with pytest.raises(HostedHarnessError) as exc:
             validate_runtime(runtime)
         assert exc.value.status_code == 400
         assert exc.value.code == "runtime_unsupported"
+        payload = exc.value.as_dict()
+        assert payload["failed_stage"] == "detect_runtime"
+        assert payload["supported_runtimes"] == [
+            "postgres_rest",
+            "mysql_rest",
+            "sqlite_mcp",
+        ]
+        assert any(
+            s["id"] == "detect_runtime" and s["status"] == "failed"
+            for s in payload["stages"]
+        )
 
     @pytest.mark.parametrize("slug", ["billing_world", "a", "world_v2_final"])
     def test_valid_release_slugs_pass(self, slug):
@@ -364,12 +457,17 @@ class TestFeatureFlag:
         assert get_resp.status_code == 503
         assert get_resp.json()["error"] == "container_image_worlds_disabled"
 
+        list_resp = auth_client.get(f"{BASE}/")
+        assert list_resp.status_code == 503
+        assert list_resp.json()["error"] == "container_image_worlds_disabled"
+
 
 @pytest.mark.django_db
 class TestHarnessImageWorldAPI:
     @pytest.fixture(autouse=True)
     def _enable_feature(self, settings, monkeypatch):
         settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        settings.HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = None
         self.uploaded_archives: dict[str, bytes] = {}
         monkeypatch.setattr(
             harness_releases,
@@ -386,7 +484,10 @@ class TestHarnessImageWorldAPI:
             format="json",
         )
         assert unpinned.status_code == 400, unpinned.content
-        assert unpinned.json()["error"] == "image_ref_unpinned"
+        unpinned_body = unpinned.json()
+        assert unpinned_body["error"] == "image_ref_unpinned"
+        assert unpinned_body["failed_stage"] == "resolve_digest"
+        assert isinstance(unpinned_body["stages"], list) and unpinned_body["stages"]
 
         bad_digest = auth_client.post(
             f"{BASE}/inspect/",
@@ -398,14 +499,20 @@ class TestHarnessImageWorldAPI:
         )
         assert bad_digest.status_code == 400, bad_digest.content
         assert bad_digest.json()["error"] == "image_ref_invalid"
+        assert bad_digest.json()["failed_stage"] == "resolve_digest"
 
-        for unsupported_runtime in ("postgres_rest", "mysql_rest", "oracle_rest"):
+        for unsupported_runtime in ("oracle_rest", "mongo", ""):
             bad_runtime = auth_client.post(
                 f"{BASE}/inspect/",
                 {"image_ref": PINNED_IMAGE, "runtime": unsupported_runtime},
                 format="json",
             )
             assert bad_runtime.status_code == 400, bad_runtime.content
+            bad_runtime_body = bad_runtime.json()
+            assert bad_runtime_body["error"] == "runtime_unsupported"
+            assert bad_runtime_body["failed_stage"] == "detect_runtime"
+            assert bad_runtime_body["supported_runtimes"] == list(SUPPORTED_RUNTIMES)
+            assert isinstance(bad_runtime_body["stages"], list) and bad_runtime_body["stages"]
 
         for bad_name in ("returns-desk", "Billing World v1", "123_world"):
             resp = auth_client.post(
@@ -520,7 +627,7 @@ class TestHarnessImageWorldAPI:
         def fake_seal(snapshot, destination: Path, *, name: str):
             sealed_calls.append((snapshot, name))
             digest = _write_sealed_environment_dir(
-                destination, name=name, tools=snapshot.tools
+                destination, name=name, tools=snapshot.tools, snapshot=snapshot
             )
             return {"digest": digest, "name": name, "release_path": str(destination)}
 
@@ -545,7 +652,14 @@ class TestHarnessImageWorldAPI:
         assert body["probe_source"] == "docker"
         assert body["resolved_image_digest"] == RESOLVED_DIGEST
         assert body["status"] == "inspected"
-        assert body["error"] is None
+        assert "error" not in body
+        assert "failure_code" not in body
+        assert "failed_stage" not in body
+        assert body["inspected_at"] is not None
+        assert body["scenario_count"] == 0
+        assert body["not_read"] == [dict(item) for item in DEFAULT_NOT_READ]
+        assert len(body["stages"]) == 4
+        assert all(stage["status"] == "done" for stage in body["stages"])
         assert body["release_digest"] is None
         assert body["suite_digest"] is None
         assert body["reviews"] == dict.fromkeys(REVIEW_SECTIONS, False)
@@ -602,7 +716,7 @@ class TestHarnessImageWorldAPI:
         )
         assert bad_publish.status_code == 400, bad_publish.content
 
-        # 5. Publish with valid slug name
+        # 5. Publish with valid slug name (default: no proof Postgres DSN -> honest env-only release)
         published = auth_client.post(
             f"{BASE}/{inspection_id}/publish/",
             {"name": "billing_world_v1"},
@@ -614,9 +728,12 @@ class TestHarnessImageWorldAPI:
         assert pub_body["name"] == "billing_world_v1"
         release_digest = pub_body["release_digest"]
         assert release_digest and release_digest.startswith("sha256:")
+        assert pub_body["suite_digest"] is None
+        assert pub_body["scenario_count"] == 0
         assert len(sealed_calls) == 1
         assert sealed_calls[0][0].probe_source == "docker"
         assert sealed_calls[0][0].resolved_image_digest == RESOLVED_DIGEST
+        # 1 environment archive (no fabricated PostgreSQL suite proof)
         assert len(self.uploaded_archives) == 1
 
         # Idempotent publish returns the same published record without re-sealing.
@@ -627,19 +744,31 @@ class TestHarnessImageWorldAPI:
         )
         assert published_again.status_code == 201, published_again.content
         assert published_again.json()["release_digest"] == release_digest
+        assert published_again.json()["suite_digest"] is None
         assert len(sealed_calls) == 1
 
-        # Verify org-private HarnessEnvironmentRelease exists and is scoped strictly to owner org.
+        # Verify org-private HarnessEnvironmentRelease exists without any fabricated suite.
         release = HarnessEnvironmentRelease.no_workspace_objects.get(
             organization=organization, digest=release_digest
         )
         assert release.name == "billing_world_v1"
         assert release.organization_id == organization.id
+        assert not HarnessSuiteRelease.no_workspace_objects.filter(
+            environment=release
+        ).exists()
 
         owner_releases = list_releases(organization)
         owner_digests = {item["digest"]: item for item in owner_releases}
         assert release_digest in owner_digests
-        assert owner_digests[release_digest]["system"] is False
+        release_entry = owner_digests[release_digest]
+        assert release_entry["system"] is False
+        assert release_entry["suites"] == []
+        assert release_entry["container_image"] == {
+            "image_ref": PINNED_IMAGE,
+            "resolved_image_digest": RESOLVED_DIGEST,
+            "runtime": "sqlite_mcp",
+            "inspected_at": body["inspected_at"],
+        }
 
         other_org, _other_ws, other_client = _other_org_client()
         try:
@@ -675,7 +804,7 @@ class TestHarnessImageWorldAPI:
             "_alk_seal",
             lambda snapshot, dest, *, name: {
                 "digest": _write_sealed_environment_dir(
-                    dest, name=name, tools=snapshot.tools
+                    dest, name=name, tools=snapshot.tools, snapshot=snapshot
                 )
             },
         )
@@ -939,6 +1068,10 @@ class TestHarnessImageWorldAPI:
         inspection_id = created.json()["id"]
 
         viewer = _viewer_client(organization, workspace)
+        list_resp = viewer.get(f"{BASE}/")
+        assert list_resp.status_code == 200, list_resp.content
+        assert any(item["id"] == inspection_id for item in list_resp.json()["results"])
+
         read_resp = viewer.get(f"{BASE}/{inspection_id}/")
         assert read_resp.status_code == 200, read_resp.content
 
@@ -957,6 +1090,940 @@ class TestHarnessImageWorldAPI:
             resp = viewer.post(url, payload, format="json")
             assert resp.status_code == 403, f"{url}: {resp.content}"
             assert resp.json()["code"] == "viewer_read_only"
+
+    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
+    def test_all_three_runtimes_inspect_successfully(
+        self, auth_client, monkeypatch, runtime
+    ):
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, rt: _sample_alk_inspection(
+                image_ref=image_ref, runtime=rt
+            ),
+        )
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": runtime},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert resp.json()["runtime"] == runtime
+        assert resp.json()["status"] == "inspected"
+
+    @pytest.mark.parametrize(
+        ("code", "expected_status", "expected_stage", "extra_checks"),
+        [
+            ("image_not_found", 422, "resolve_digest", {"retryable": False}),
+            (
+                "private_registry_auth_required",
+                422,
+                "verify_access",
+                {"needs_registry_auth": True, "retryable": False},
+            ),
+            (
+                "runtime_unsupported",
+                400,
+                "detect_runtime",
+                {
+                    "supported_runtimes": [
+                        "postgres_rest",
+                        "mysql_rest",
+                        "sqlite_mcp",
+                    ]
+                },
+            ),
+            ("network_refused", 422, "inspect_schema", {"retryable": False}),
+            ("inspection_timeout", 422, "inspect_schema", {"retryable": True}),
+        ],
+    )
+    def test_refusal_and_failure_states_return_structured_metadata(
+        self, auth_client, monkeypatch, code, expected_status, expected_stage, extra_checks
+    ):
+        fake_exc = SimpleNamespace(
+            code=code,
+            detail=f"internal stderr for {code}",
+            retryable=(code == "inspection_timeout"),
+        )
+
+        def fail_inspect(image_ref, runtime):
+            raise harness_image_worlds._map_container_image_error(
+                fake_exc, image_ref=image_ref, runtime=runtime
+            )
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", fail_inspect)
+
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "postgres_rest"},
+            format="json",
+        )
+        assert resp.status_code == expected_status, resp.content
+        # private_registry_auth_required must NEVER return 401 (triggers axios logout).
+        assert resp.status_code != 401
+        payload = resp.json()
+        assert payload["error"] == code
+        assert payload["failed_stage"] == expected_stage
+        assert any(
+            stage["id"] == expected_stage and stage["status"] == "failed"
+            for stage in payload["stages"]
+        )
+        for key, expected_value in extra_checks.items():
+            assert payload[key] == expected_value
+        if code != "runtime_unsupported":
+            assert "internal stderr" not in payload["message"]
+
+    def test_inspection_timeout_preserves_custom_failed_stage(
+        self, auth_client, monkeypatch
+    ):
+        fake_exc = SimpleNamespace(
+            code="inspection_timeout",
+            detail="registry timeout",
+            retryable=False,  # timeout must still force retryable=True
+            failed_stage="verify_access",
+        )
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: (_ for _ in ()).throw(
+                harness_image_worlds._map_container_image_error(
+                    fake_exc, image_ref=image_ref, runtime=runtime
+                )
+            ),
+        )
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "mysql_rest"},
+            format="json",
+        )
+        assert resp.status_code == 422, resp.content
+        payload = resp.json()
+        assert payload["error"] == "inspection_timeout"
+        assert payload["retryable"] is True
+        assert payload["failed_stage"] == "verify_access"
+
+    def test_registry_auth_ephemeral_never_persisted_echoed_or_leaked(
+        self, auth_client, monkeypatch
+    ):
+        received_auth: list[dict] = []
+        secret_user = "registry-bot-user"
+        secret_token = "ghp_SUPER_SECRET_TOKEN_999888777"
+
+        def fake_inspect(image_ref, runtime, *, registry_auth=None):
+            received_auth.append(registry_auth)
+            return _sample_alk_inspection(image_ref=image_ref, runtime=runtime)
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", fake_inspect)
+
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "postgres_rest",
+                "registry_auth": {"username": secret_user, "token": secret_token},
+            },
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert received_auth == [{"username": secret_user, "token": secret_token}]
+        raw_response = resp.content.decode("utf-8")
+        assert secret_token not in raw_response
+        assert secret_user not in raw_response
+        assert "registry_auth" not in resp.json()
+
+        # Verify DB row contains zero trace of credentials.
+        row = HarnessImageWorldInspection.no_workspace_objects.get(pk=resp.json()["id"])
+        row_dump = json.dumps(
+            {
+                "name": row.name,
+                "image_ref": row.image_ref,
+                "probe_source": row.probe_source,
+                "resolved_image_digest": row.resolved_image_digest,
+                "tables": row.tables,
+                "tools": row.tools,
+                "personal_data": row.personal_data,
+                "relationships": row.relationships,
+                "stages": row.stages,
+                "not_read": row.not_read,
+                "schema_sql": row.schema_sql,
+            }
+        )
+        assert secret_token not in row_dump
+        assert secret_user not in row_dump
+
+        # Verify token is scrubbed if inspection fails with error mentioning the token.
+        logged_records: list[dict] = []
+        monkeypatch.setattr(
+            harness_image_worlds.logger,
+            "warning",
+            lambda event, **kw: logged_records.append({"event": event, **kw}),
+        )
+
+        def fail_with_secret(image_ref, runtime, *, registry_auth=None):
+            exc = SimpleNamespace(
+                code="private_registry_auth_required",
+                detail=f"auth failed for {secret_user} token={secret_token}",
+                retryable=False,
+            )
+            raise harness_image_worlds._map_container_image_error(
+                exc,
+                image_ref=image_ref,
+                runtime=runtime,
+                secret_values=(secret_token, secret_user),
+            )
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", fail_with_secret)
+        failed = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "postgres_rest",
+                "registry_auth": {"username": secret_user, "token": secret_token},
+            },
+            format="json",
+        )
+        assert failed.status_code == 422, failed.content
+        assert secret_token not in failed.content.decode("utf-8")
+        assert secret_user not in failed.content.decode("utf-8")
+        assert logged_records
+        assert secret_token not in json.dumps(logged_records)
+        assert secret_user not in json.dumps(logged_records)
+
+    def test_personal_data_actions_update_reset_proof_and_roundtrip_to_alk(
+        self, auth_client, monkeypatch
+    ):
+        proved_snapshots = []
+        sealed_snapshots = []
+
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: _sample_alk_inspection(
+                image_ref=image_ref, runtime=runtime
+            ),
+        )
+
+        def fake_prove(snapshot):
+            proved_snapshots.append(snapshot)
+            return _passing_proof_report()
+
+        def fake_seal(snapshot, dest: Path, *, name: str):
+            sealed_snapshots.append(snapshot)
+            return {
+                "digest": _write_sealed_environment_dir(
+                    dest, name=name, tools=snapshot.tools
+                )
+            }
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_prove", fake_prove)
+        monkeypatch.setattr(harness_image_worlds, "_alk_seal", fake_seal)
+
+        created = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "sqlite_mcp"},
+            format="json",
+        )
+        assert created.status_code == 201
+        inspection_id = created.json()["id"]
+
+        # Unknown table.column key rejected with 400
+        bad_col = auth_client.post(
+            f"{BASE}/{inspection_id}/review/",
+            {
+                "section": "personal_data",
+                "approved": True,
+                "personal_data_actions": {"customers.nonexistent": "drop_column"},
+            },
+            format="json",
+        )
+        assert bad_col.status_code == 400, bad_col.content
+        assert bad_col.json()["error"] == "personal_data_column_invalid"
+
+        # Invalid action rejected with 400
+        bad_action = auth_client.post(
+            f"{BASE}/{inspection_id}/review/",
+            {
+                "section": "personal_data",
+                "approved": True,
+                "personal_data_actions": {"customers.email": "keep_raw"},
+            },
+            format="json",
+        )
+        assert bad_action.status_code == 400, bad_action.content
+
+        # Approve all 4 sections and prove with default replace_with_generated_data
+        for section in REVIEW_SECTIONS:
+            assert (
+                auth_client.post(
+                    f"{BASE}/{inspection_id}/review/",
+                    {"section": section, "approved": True},
+                    format="json",
+                ).status_code
+                == 200
+            )
+        assert (
+            auth_client.post(f"{BASE}/{inspection_id}/prove/", {}, format="json")
+            .json()["status"]
+            == "proved"
+        )
+
+        # Changing PII action to drop_column resets proof checks and status to inspected!
+        changed = auth_client.post(
+            f"{BASE}/{inspection_id}/review/",
+            {
+                "section": "personal_data",
+                "approved": True,
+                "personal_data_actions": {"customers.email": "drop_column"},
+            },
+            format="json",
+        )
+        assert changed.status_code == 200, changed.content
+        changed_body = changed.json()
+        assert changed_body["status"] == "inspected"
+        assert changed_body["checks"] == dict.fromkeys(CHECK_NAMES, "not_run")
+        assert changed_body["check_details"] == {}
+        assert changed_body["personal_data"][0]["action"] == "drop_column"
+
+        # Stale proof cannot be published until re-proved
+        assert (
+            auth_client.post(
+                f"{BASE}/{inspection_id}/publish/", {}, format="json"
+            ).status_code
+            == 409
+        )
+
+        # Re-prove and publish: verify drop_column flows into both _alk_prove and _alk_seal
+        reproved = auth_client.post(f"{BASE}/{inspection_id}/prove/", {}, format="json")
+        assert reproved.status_code == 200
+        assert reproved.json()["status"] == "proved"
+        assert proved_snapshots[-1].personal_data[0]["action"] == "drop_column"
+
+        published = auth_client.post(
+            f"{BASE}/{inspection_id}/publish/", {}, format="json"
+        )
+        assert published.status_code == 201, published.content
+        assert sealed_snapshots[-1].personal_data[0]["action"] == "drop_column"
+
+    def test_list_inspections_scoped_to_org_and_workspace_ordered_newest_first(
+        self, auth_client, organization, workspace, user, monkeypatch
+    ):
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: _sample_alk_inspection(
+                image_ref=image_ref, runtime=runtime
+            ),
+        )
+        first = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "sqlite_mcp", "name": "world_one"},
+            format="json",
+        )
+        second = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": "ghcr.io/acme/orders@sha256:" + "b" * 64,
+                "runtime": "postgres_rest",
+                "name": "world_two",
+            },
+            format="json",
+        )
+        assert first.status_code == 201 and second.status_code == 201
+
+        listed = auth_client.get(f"{BASE}/")
+        assert listed.status_code == 200, listed.content
+        ids = [item["id"] for item in listed.json()["results"]]
+        assert ids == [second.json()["id"], first.json()["id"]]
+
+        # Other workspace in the same org must NOT see default workspace inspections
+        other_ws = Workspace.objects.create(
+            organization=organization,
+            name="Isolated Workspace",
+            is_default=False,
+            created_by=user,
+        )
+        ws_client = WorkspaceAwareAPIClient()
+        ws_client.force_authenticate(user=user)
+        ws_client.set_workspace(other_ws)
+        try:
+            ws_list = ws_client.get(f"{BASE}/")
+            assert ws_list.status_code == 200
+            assert ws_list.json()["results"] == []
+            assert ws_client.get(f"{BASE}/{first.json()['id']}/").status_code == 404
+        finally:
+            ws_client.stop_workspace_injection()
+
+        # Other org must NOT see inspections
+        _other_org, _other_ws, other_client = _other_org_client()
+        try:
+            other_list = other_client.get(f"{BASE}/")
+            assert other_list.status_code == 200
+            assert other_list.json()["results"] == []
+        finally:
+            other_client.stop_workspace_injection()
+
+    def test_manual_reinspect_new_digest_replaces_newest_and_preserves_old_digest(
+        self, auth_client, organization, monkeypatch
+    ):
+        digest_v1 = "ghcr.io/acme/billing-world@sha256:" + "1" * 64
+        digest_v2 = "ghcr.io/acme/billing-world@sha256:" + "2" * 64
+
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: _sample_alk_inspection(
+                image_ref=image_ref,
+                runtime=runtime,
+                resolved_image_digest=image_ref,
+            ),
+        )
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_prove",
+            lambda _snapshot: _passing_proof_report(),
+        )
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_seal",
+            lambda snapshot, dest, *, name: {
+                "digest": _write_sealed_environment_dir(
+                    dest, name=name, tools=snapshot.tools, snapshot=snapshot
+                )
+            },
+        )
+
+        def publish_ref(image_ref: str) -> dict:
+            insp = auth_client.post(
+                f"{BASE}/inspect/",
+                {
+                    "image_ref": image_ref,
+                    "runtime": "postgres_rest",
+                    "name": "billing_world",
+                },
+                format="json",
+            )
+            assert insp.status_code == 201, insp.content
+            insp_id = insp.json()["id"]
+            for sec in REVIEW_SECTIONS:
+                assert (
+                    auth_client.post(
+                        f"{BASE}/{insp_id}/review/",
+                        {"section": sec, "approved": True},
+                        format="json",
+                    ).status_code
+                    == 200
+                )
+            assert (
+                auth_client.post(f"{BASE}/{insp_id}/prove/", {}, format="json").status_code
+                == 200
+            )
+            pub = auth_client.post(
+                f"{BASE}/{insp_id}/publish/",
+                {"name": "billing_world"},
+                format="json",
+            )
+            assert pub.status_code == 201, pub.content
+            return pub.json()
+
+        pub_v1 = publish_ref(digest_v1)
+        pub_v2 = publish_ref(digest_v2)
+
+        assert pub_v1["id"] != pub_v2["id"]
+        assert pub_v1["release_digest"] != pub_v2["release_digest"]
+        # Both immutable release rows exist in DB
+        assert HarnessEnvironmentRelease.no_workspace_objects.filter(
+            organization=organization, digest=pub_v1["release_digest"]
+        ).exists()
+        assert HarnessEnvironmentRelease.no_workspace_objects.filter(
+            organization=organization, digest=pub_v2["release_digest"]
+        ).exists()
+        # list_releases shows v2 as newest under name "billing_world"
+        listed = {item["name"]: item for item in list_releases(organization)}
+        assert listed["billing_world"]["digest"] == pub_v2["release_digest"]
+        assert listed["billing_world"]["container_image"]["image_ref"] == digest_v2
+        assert (
+            listed["billing_world"]["container_image"]["resolved_image_digest"]
+            == digest_v2
+        )
+
+    def test_environment_detail_overview_exposes_container_image_provenance(
+        self, auth_client, organization, workspace, user, monkeypatch
+    ):
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: _sample_alk_inspection(
+                image_ref=image_ref, runtime=runtime
+            ),
+        )
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_prove",
+            lambda _snapshot: _passing_proof_report(),
+        )
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_seal",
+            lambda snapshot, dest, *, name: {
+                "digest": _write_sealed_environment_dir(
+                    dest, name=name, tools=snapshot.tools, snapshot=snapshot
+                )
+            },
+        )
+        insp = inspect_image_world(
+            organization,
+            workspace,
+            user,
+            image_ref=PINNED_IMAGE,
+            runtime="mysql_rest",
+            name="billing_overview_world",
+        )
+        for sec in REVIEW_SECTIONS:
+            insp = review_image_world(insp, section=sec, approved=True)
+        insp = prove_image_world(insp)
+        published = publish_image_world(insp)
+
+        # Composition job backed by this container-image release
+        comp_job = HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            kind=HostedHarnessJob.Kind.AUTHORING,
+            state=HostedHarnessJob.State.COMPLETED,
+            idempotency_key=f"container-img-overview-{uuid.uuid4().hex}",
+            payload={
+                "source": {"kind": "release"},
+                "agent": {"connector": "hosted_agent"},
+                "metadata": {
+                    "name": "billing_overview_world",
+                    "release_composition": {
+                        "environment": [
+                            {
+                                "digest": published.release_digest,
+                                "name": "billing_overview_world",
+                            }
+                        ],
+                        "suite": {
+                            "digest": published.suite_digest or ("sha256:" + "c" * 64),
+                            "name": "billing_overview_world_starter",
+                        },
+                        "binding": {
+                            "digest": "sha256:" + "e" * 64,
+                            "mode": "hosted",
+                            "agent": {
+                                "agent_definition_id": str(uuid.uuid4()),
+                                "agent_version_id": str(uuid.uuid4()),
+                                "connector": "hosted_agent",
+                            },
+                            "agent_tools": [],
+                            "tools": [],
+                        },
+                    },
+                },
+            },
+        )
+        detail = harness_environment.environment_detail(comp_job)
+        assert detail["overview"]["container_image"] == {
+            "image_ref": PINNED_IMAGE,
+            "resolved_image_digest": RESOLVED_DIGEST,
+            "runtime": "mysql_rest",
+            "inspected_at": insp.inspected_at.isoformat(),
+        }
+
+        # Non-container environment reports container_image=None
+        plain_job = HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            kind=HostedHarnessJob.Kind.AUTHORING,
+            state=HostedHarnessJob.State.COMPLETED,
+            idempotency_key=f"plain-overview-{uuid.uuid4().hex}",
+            payload={"source": {"kind": "github"}, "agent": {"connector": "http"}},
+        )
+        plain_detail = harness_environment.environment_detail(plain_job)
+        assert plain_detail["overview"]["container_image"] is None
+
+    def test_publish_with_postgres_dsn_seals_and_registers_alk_proved_suite(
+        self, auth_client, organization, workspace, user, settings, monkeypatch
+    ):
+        dsn = "postgresql://proof_user:proof_secret@127.0.0.1:5432/proof_db"
+        settings.HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = dsn
+        suite_calls: list[dict] = []
+
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: _sample_alk_inspection(
+                image_ref=image_ref, runtime=runtime
+            ),
+        )
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_prove",
+            lambda _snapshot: _passing_proof_report(),
+        )
+
+        def fake_seal(snapshot, dest: Path, *, name: str):
+            digest = _write_sealed_environment_dir(
+                dest, name=name, tools=snapshot.tools, snapshot=snapshot
+            )
+            return {"digest": digest}
+
+        def fake_seal_suite(
+            snapshot, env_dest: Path, suite_dest: Path, *, name: str, postgres_dsn: str
+        ):
+            suite_calls.append({"name": name, "postgres_dsn": postgres_dsn})
+            env_manifest = json.loads((env_dest / "release.json").read_text("utf-8"))
+            suite_digest = _write_sealed_suite_dir(
+                suite_dest, name=name, env_digest=env_manifest["digest"]
+            )
+            return {"digest": suite_digest}
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_seal", fake_seal)
+        monkeypatch.setattr(harness_image_worlds, "_alk_seal_suite", fake_seal_suite)
+
+        insp = inspect_image_world(
+            organization,
+            workspace,
+            user,
+            image_ref=PINNED_IMAGE,
+            runtime="postgres_rest",
+            name="proved_suite_world",
+        )
+        for sec in REVIEW_SECTIONS:
+            insp = review_image_world(insp, section=sec, approved=True)
+        insp = prove_image_world(insp)
+        published = publish_image_world(insp)
+
+        assert suite_calls == [{"name": "proved_suite_world", "postgres_dsn": dsn}]
+        assert published.status == HarnessImageWorldInspection.Status.PUBLISHED
+        assert published.release_digest is not None
+        assert published.suite_digest is not None
+        assert published.scenario_count == 2
+        assert len(self.uploaded_archives) == 2
+
+        suite_rel = HarnessSuiteRelease.no_workspace_objects.get(
+            organization=organization, digest=published.suite_digest
+        )
+        assert suite_rel.environment_id == published.release_id
+        releases_by_digest = {
+            item["digest"]: item for item in list_releases(organization)
+        }
+        assert len(releases_by_digest[published.release_digest]["suites"]) == 1
+        assert (
+            releases_by_digest[published.release_digest]["suites"][0]["digest"]
+            == published.suite_digest
+        )
+
+    def test_registry_auth_blank_username_and_control_char_rejection(
+        self, auth_client, monkeypatch
+    ):
+        received: list[dict] = []
+
+        def fake_inspect(image_ref, runtime, *, registry_auth=None):
+            received.append(registry_auth)
+            return _sample_alk_inspection(image_ref=image_ref, runtime=runtime)
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", fake_inspect)
+
+        # Blank username with valid token is accepted by serializer and forwarded ephemerally.
+        ok = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "postgres_rest",
+                "registry_auth": {"username": "", "token": "ghp_valid_token_abc123"},
+            },
+            format="json",
+        )
+        assert ok.status_code == 201, ok.content
+        assert received == [{"username": "", "token": "ghp_valid_token_abc123"}]
+        assert "ghp_valid_token_abc123" not in ok.content.decode("utf-8")
+
+        # Token with trailing newline returns 400 and NEVER echoes the token value.
+        bad_nl = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "postgres_rest",
+                "registry_auth": {"username": "bot", "token": "tok\n"},
+            },
+            format="json",
+        )
+        assert bad_nl.status_code == 400, bad_nl.content
+        assert "tok" not in bad_nl.content.decode("utf-8")
+
+        # Whitespace-only token returns 400.
+        bad_ws = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "postgres_rest",
+                "registry_auth": {"username": "bot", "token": "   "},
+            },
+            format="json",
+        )
+        assert bad_ws.status_code == 400, bad_ws.content
+
+        # Control character in username returns 400 without echoing.
+        bad_user = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "postgres_rest",
+                "registry_auth": {"username": "evil\r\nuser", "token": "valid_tok_123"},
+            },
+            format="json",
+        )
+        assert bad_user.status_code == 400, bad_user.content
+        assert "evil" not in bad_user.content.decode("utf-8")
+        assert "valid_tok_123" not in bad_user.content.decode("utf-8")
+
+        # Telemetry middleware treats /simulate/api/harness-image-worlds/ as sensitive body path.
+        from tfc.telemetry.middleware import is_sensitive_body_path
+
+        assert is_sensitive_body_path("/simulate/api/harness-image-worlds/inspect/")
+        assert is_sensitive_body_path("/simulate/api/harness-image-worlds/")
+
+    def test_alk_registry_auth_validation_error_maps_to_400_without_echoing(
+        self, monkeypatch
+    ):
+        import sys
+        import types
+
+        class FakeContainerImageError(RuntimeError):
+            pass
+
+        class FakeRegistryAuth:
+            def __init__(self, *, username: str, token: str):
+                raise ValueError(f"invalid secret={token}")
+
+        fake_mod = types.ModuleType("fi.alk.harness.container_image")
+        fake_mod.ContainerImageError = FakeContainerImageError
+        fake_mod.RegistryAuth = FakeRegistryAuth
+        fake_mod.inspect_container_image = lambda **_kw: None
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.container_image", fake_mod)
+
+        with pytest.raises(HostedHarnessError) as exc:
+            harness_image_worlds._alk_inspect(
+                PINNED_IMAGE,
+                "sqlite_mcp",
+                registry_auth={"username": "bot", "token": "super_secret_raw_tok"},
+            )
+        assert exc.value.status_code == 400
+        assert exc.value.code == "registry_auth_invalid"
+        assert "super_secret_raw_tok" not in exc.value.message
+
+    def test_release_error_and_validation_error_translated_to_hosted_harness_error(
+        self, monkeypatch, tmp_path
+    ):
+        import sys
+        import types
+
+        from pydantic import BaseModel, Field
+
+        class FakeContainerImageError(RuntimeError):
+            pass
+
+        class FakeReleaseError(RuntimeError):
+            def __init__(self, code: str, detail: str):
+                super().__init__(detail)
+                self.code = code
+                self.detail = detail
+
+        class StrictInspection(BaseModel):
+            required_field: int = Field(...)
+
+        fake_ci = types.ModuleType("fi.alk.harness.container_image")
+        fake_ci.ContainerImageError = FakeContainerImageError
+        fake_ci.ContainerImageInspection = StrictInspection
+        fake_ci.prove_container_world = lambda _insp: None
+        fake_ci.seal_container_world = lambda _insp, _dest, *, name: None
+        fake_ci.seal_container_suite = (
+            lambda _insp, _env, _suite, *, name, postgres_dsn: None
+        )
+
+        fake_rel = types.ModuleType("fi.alk.harness.releases")
+        fake_rel.ReleaseError = FakeReleaseError
+
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.container_image", fake_ci)
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.releases", fake_rel)
+
+        snapshot = harness_image_worlds._InspectionSnapshot(
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_mcp",
+            probe_source="docker",
+            resolved_image_digest=RESOLVED_DIGEST,
+            tables=[],
+            tools=[],
+            personal_data=[],
+            relationships=[],
+            not_read=[],
+            schema_sql="",
+        )
+
+        # ValidationError in _alk_prove, _alk_seal, and _alk_seal_suite -> 422 HostedHarnessError
+        for fn in (
+            lambda: harness_image_worlds._alk_prove(snapshot),
+            lambda: harness_image_worlds._alk_seal(snapshot, tmp_path / "e", name="w"),
+            lambda: harness_image_worlds._alk_seal_suite(
+                snapshot,
+                tmp_path / "e",
+                tmp_path / "s",
+                name="w",
+                postgres_dsn="postgresql://u:pw@host/db",
+            ),
+        ):
+            with pytest.raises(HostedHarnessError) as exc:
+                fn()
+            assert exc.value.status_code == 422
+            assert exc.value.code == "container_image_inspection_invalid"
+
+        # ReleaseError in _alk_seal_suite -> 422 HostedHarnessError and DSN is scrubbed
+        class PassThroughInspection:
+            @classmethod
+            def model_validate(cls, data):
+                return data
+
+        fake_ci.ContainerImageInspection = PassThroughInspection
+        secret_dsn = "postgresql://user:topsecretpw@db.internal/app"
+
+        def raise_release_err(_insp, _env, _suite, *, name, postgres_dsn):
+            raise FakeReleaseError(
+                "suite_scenario_unproved", f"failed on {postgres_dsn}"
+            )
+
+        fake_ci.seal_container_suite = raise_release_err
+        with pytest.raises(HostedHarnessError) as exc:
+            harness_image_worlds._alk_seal_suite(
+                snapshot,
+                tmp_path / "e",
+                tmp_path / "s",
+                name="w",
+                postgres_dsn=secret_dsn,
+            )
+        assert exc.value.status_code == 422
+        assert exc.value.code == "suite_scenario_unproved"
+        assert "topsecretpw" not in exc.value.message
+
+        # Unreachable Postgres / OSError in _alk_seal_suite -> 503 suite_proof_unavailable, DSN scrubbed
+        def raise_pg_conn_err(_insp, _env, _suite, *, name, postgres_dsn):
+            raise OSError(f"connection refused for {postgres_dsn}")
+
+        fake_ci.seal_container_suite = raise_pg_conn_err
+        with pytest.raises(HostedHarnessError) as pg_exc:
+            harness_image_worlds._alk_seal_suite(
+                snapshot,
+                tmp_path / "e",
+                tmp_path / "s",
+                name="w",
+                postgres_dsn=secret_dsn,
+            )
+        assert pg_exc.value.status_code == 503
+        assert pg_exc.value.code == "suite_proof_unavailable"
+        assert pg_exc.value.retryable is True
+        assert "topsecretpw" not in pg_exc.value.message
+
+    def test_concurrent_pii_action_change_raises_409_inspection_changed(
+        self, organization, workspace, user, monkeypatch
+    ):
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime: _sample_alk_inspection(
+                image_ref=image_ref, runtime=runtime
+            ),
+        )
+        inspection = inspect_image_world(
+            organization,
+            workspace,
+            user,
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_mcp",
+        )
+        for sec in REVIEW_SECTIONS:
+            inspection = review_image_world(inspection, section=sec, approved=True)
+
+        # 1. Race during prove_image_world: another request changes PII action while _alk_prove runs.
+        def prove_with_concurrent_pii_edit(_snapshot):
+            HarnessImageWorldInspection.no_workspace_objects.filter(
+                pk=inspection.pk
+            ).update(
+                personal_data=[
+                    {
+                        "table": "customers",
+                        "column": "email",
+                        "kind": "email",
+                        "action": "drop_column",
+                    }
+                ]
+            )
+            return _passing_proof_report()
+
+        monkeypatch.setattr(
+            harness_image_worlds, "_alk_prove", prove_with_concurrent_pii_edit
+        )
+        with pytest.raises(HostedHarnessError) as exc:
+            prove_image_world(inspection)
+        assert exc.value.status_code == 409
+        assert exc.value.code == "inspection_changed"
+
+        # 2. Prove cleanly, then race during publish_image_world.
+        inspection.refresh_from_db()
+        monkeypatch.setattr(
+            harness_image_worlds, "_alk_prove", lambda _s: _passing_proof_report()
+        )
+        proved = prove_image_world(inspection)
+        assert proved.status == HarnessImageWorldInspection.Status.PROVED
+
+        def seal_with_concurrent_pii_edit(snapshot, dest: Path, *, name: str):
+            HarnessImageWorldInspection.no_workspace_objects.filter(
+                pk=proved.pk
+            ).update(
+                personal_data=[
+                    {
+                        "table": "customers",
+                        "column": "email",
+                        "kind": "email",
+                        "action": "replace_with_generated_data",
+                    }
+                ]
+            )
+            return {
+                "digest": _write_sealed_environment_dir(
+                    dest, name=name, tools=snapshot.tools, snapshot=snapshot
+                )
+            }
+
+        monkeypatch.setattr(
+            harness_image_worlds, "_alk_seal", seal_with_concurrent_pii_edit
+        )
+        with pytest.raises(HostedHarnessError) as exc:
+            publish_image_world(proved)
+        assert exc.value.status_code == 409
+        assert exc.value.code == "inspection_changed"
+
+    def test_extract_not_read_never_drops_default_items_and_merges_overrides(self):
+        partial = [
+            {
+                "id": "raw_rows",
+                "label": "Custom row label",
+                "detail": "Custom row detail",
+            },
+            {
+                "id": "custom_scope",
+                "label": "Custom boundary",
+                "detail": "Extra boundary reported by inspector.",
+            },
+        ]
+        merged = harness_image_worlds._extract_not_read(partial)
+        by_id = {item["id"]: item for item in merged}
+        # All 5 default guarantee IDs are ALWAYS preserved.
+        for default_item in DEFAULT_NOT_READ:
+            assert default_item["id"] in by_id
+        # Matching ID overridden cleanly, and extra item appended.
+        assert by_id["raw_rows"]["label"] == "Custom row label"
+        assert by_id["raw_rows"]["detail"] == "Custom row detail"
+        assert by_id["custom_scope"]["label"] == "Custom boundary"
+        assert len(merged) == len(DEFAULT_NOT_READ) + 1
 
 
 @pytest.mark.django_db
@@ -1150,14 +2217,16 @@ class TestRealALKContainerImageIntegration:
         )
 
         # Call real ALK `seal_container_world(alk_inspection, dest, name=...)` +
-        # real Platform `register_environment_release`!
+        # real Platform `register_environment_release` (honest env-only without Postgres DSN)!
         published = publish_image_world(proved)
         assert published.status == HarnessImageWorldInspection.Status.PUBLISHED
         assert published.release is not None
         assert published.release.organization_id == organization.id
         assert published.release.name == "real_alk_billing_world"
         assert published.release_digest == published.release.digest
+        assert published.suite_digest is None
+        assert published.scenario_count == 0
         assert len(uploaded) == 1
-        assert published.release_digest in {
-            item["digest"] for item in list_releases(organization)
-        }
+        listed = {item["digest"]: item for item in list_releases(organization)}
+        assert published.release_digest in listed
+        assert listed[published.release_digest]["container_image"]["image_ref"] == PINNED_IMAGE

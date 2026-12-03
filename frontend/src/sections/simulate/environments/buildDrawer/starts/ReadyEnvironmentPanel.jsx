@@ -26,12 +26,18 @@ import {
   useHarnessReleaseFit,
 } from "src/api/harness/releases";
 import { harnessJobQuery } from "src/api/simulate-environments/environment";
+import {
+  containerImageRuntimeLabel,
+  formatInspectDate,
+  shortImageDigest,
+} from "src/api/simulate-environments/containerImageWorlds";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
+import { MONO } from "../forms/formBits";
 import { modalityOfWorld } from "../worlds";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
@@ -84,6 +90,13 @@ const firstOf = (items, more) =>
 function WorldTab({ world, onUse }) {
   const [details, setDetails] = useState(false);
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
+  const imageProvenance = world.containerImage || null;
+  const inspectedDate = imageProvenance?.inspectedAt
+    ? formatInspectDate(imageProvenance.inspectedAt)
+    : null;
+  const runtimeLabel = imageProvenance?.runtime
+    ? containerImageRuntimeLabel(imageProvenance.runtime)
+    : null;
   return (
     <Stack spacing={2}>
       <Box>
@@ -91,7 +104,7 @@ function WorldTab({ world, onUse }) {
           <Typography sx={{ ...T13 }}>{world.tagline}</Typography>
         )}
         <Typography sx={{ ...T12, color: "text.secondary", mt: 0.5 }}>
-          {`Future AGI catalogue · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
+          {`${imageProvenance ? "Private container image" : "Future AGI catalogue"} · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
         </Typography>
         {world.exampleRequests[0] && (
           <Typography
@@ -135,6 +148,24 @@ function WorldTab({ world, onUse }) {
         <Row label="Scenarios">
           {`${world.scenarioCount} in the base suite, each proved on this world`}
         </Row>
+        {imageProvenance?.digest && (
+          <Row label="Image digest">
+            <Tooltip
+              arrow
+              title={imageProvenance.imageRef || imageProvenance.digest}
+            >
+              <Typography
+                component="span"
+                tabIndex={0}
+                sx={{ ...T13, fontFamily: MONO, display: "inline-block" }}
+              >
+                {shortImageDigest(imageProvenance.digest)}
+              </Typography>
+            </Tooltip>
+          </Row>
+        )}
+        {runtimeLabel && <Row label="Runtime">{runtimeLabel}</Row>}
+        {inspectedDate && <Row label="Inspected">{inspectedDate}</Row>}
       </StartCard>
 
       <Button

@@ -2,8 +2,21 @@ import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Box, Collapse, Stack, Tooltip, Typography, Grid } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  Stack,
+  Tooltip,
+  Typography,
+  Grid,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
+import {
+  containerImageRuntimeLabel,
+  formatInspectDate,
+  shortImageDigest,
+} from "src/api/simulate-environments/containerImageWorlds";
 import { getSurface } from "src/api/simulate-environments/_fixtures/surfaces";
 import { contractFor } from "src/api/simulate-environments/_fixtures/contract";
 import {
@@ -77,6 +90,7 @@ export default function OverviewPanel({
   env: builtEnv,
   envState,
   onGo,
+  onReinspectImage,
   agentConnected,
   locked = false,
   buildMode,
@@ -118,6 +132,13 @@ export default function OverviewPanel({
 
   const parallelism = env.parallelism;
   const degradeReasons = parallelism?.degrade_reasons || [];
+  const containerImage = env.containerImage || null;
+  const imageInspectedDate = containerImage?.inspectedAt
+    ? formatInspectDate(containerImage.inspectedAt)
+    : null;
+  const imageRuntimeLabel = containerImage?.runtime
+    ? containerImageRuntimeLabel(containerImage.runtime)
+    : null;
 
   const seeded = Boolean(backedWorld) && worldTables(env).length > 0;
   const startingData =
@@ -273,6 +294,45 @@ export default function OverviewPanel({
             label={PARALLELISM_COPY.fact}
             value={PARALLELISM_COPY.factValue(parallelism)}
           />
+        ) : null}
+        {containerImage?.digest ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.imageDigest}
+            value={shortImageDigest(containerImage.digest)}
+            tooltip={containerImage.imageRef || containerImage.digest}
+            mono
+          />
+        ) : null}
+        {imageInspectedDate ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.inspected}
+            value={imageInspectedDate}
+          />
+        ) : null}
+        {imageRuntimeLabel ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.runtime}
+            value={imageRuntimeLabel}
+          />
+        ) : null}
+        {containerImage && onReinspectImage ? (
+          <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              onClick={() => onReinspectImage(containerImage, env)}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              sx={{
+                typography: "s3",
+                fontWeight: 500,
+                color: "text.secondary",
+                minWidth: 0,
+              }}
+            >
+              {OVERVIEW_COPY.facts.reinspectImage}
+            </Button>
+          </Box>
         ) : null}
       </Stack>
 
@@ -516,6 +576,7 @@ OverviewPanel.propTypes = {
   env: ENV_SHAPE.isRequired,
   envState: ENV_STATE_SHAPE,
   onGo: PropTypes.func,
+  onReinspectImage: PropTypes.func,
   agentConnected: PropTypes.bool,
   locked: PropTypes.bool,
   buildMode: PropTypes.bool,

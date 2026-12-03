@@ -1,14 +1,13 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import {
   Alert,
   Box,
   Button,
-  Checkbox,
   CircularProgress,
-  FormControlLabel,
+  Collapse,
   MenuItem,
   Select,
   Stack,
@@ -20,23 +19,43 @@ import { HARNESS_RELEASES_KEY } from "src/api/harness/releases";
 import {
   ACTIVE_IMAGE_WORLD_STORAGE_KEY,
   CONTAINER_IMAGE_RUNTIMES,
+  PII_ACTION_OPTIONS,
   getImageWorld,
   inspectImageWorld,
   proveImageWorld,
   publishImageWorld,
   reviewImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
-import { BTN_SX, OUTLINED_BTN_SX, ROW_BOX_SX, T12, T13 } from "../drawerStyles";
+import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../drawerStyles";
 import { Field, MONO } from "../forms/formBits";
 import { QuietTag, StartCard, StartFooter } from "./startBits";
+import {
+  InspectionRefusalPanel,
+  InspectionStepper,
+  LooksRightToggle,
+  ProofCheckRow,
+  PublishedWorldBanner,
+  WhatWeDidntReadCard,
+} from "./containerImageBits";
+import {
+  hasTagOnly,
+  listOf,
+  normalizeInspectionStages,
+  parseInspectionFailure,
+} from "./containerImageUtils";
 
 const DIGEST_PINNED_RE = /^[^\s@]+@sha256:[0-9a-f]{64}$/;
+const UPPERCASE_DIGEST_RE = /^[^\s@]+@sha256:[0-9a-fA-F]{64}$/;
 const WORLD_SLUG_RE = /^[a-z][a-z0-9_]*$/;
 
 const RUNTIME_LABEL_ID = "container-image-runtime-label";
 
-const REVIEW_SECTIONS = ["tables", "tools", "personal_data", "relationships"];
+const REVIEW_SECTION_META = [
+  { key: "tables", label: "Tables" },
+  { key: "tools", label: "Tools" },
+  { key: "personal_data", label: "Personal data" },
+  { key: "relationships", label: "Relationships" },
+];
 
 const PROOF_CHECK_DEFS = [
   {
@@ -57,24 +76,22 @@ const PROOF_CHECK_DEFS = [
   },
 ];
 
-const PERSONAL_DATA_ACTION_LABELS = {
-  replace_with_generated_data: "Replace with generated data",
-};
-
-function personalDataActionLabel(action) {
-  if (!action) return "Replace with generated data";
-  const key = String(action).trim();
-  if (PERSONAL_DATA_ACTION_LABELS[key]) {
-    return PERSONAL_DATA_ACTION_LABELS[key];
+function checkDetailText(detail, status) {
+  if (typeof detail === "string") return detail;
+  if (status === "failed" && detail && typeof detail === "object") {
+    if (typeof detail.log === "string") return detail.log;
+    if (typeof detail.message === "string") return detail.message;
+    if (typeof detail.detail === "string") return detail.detail;
+    return JSON.stringify(detail, null, 2);
   }
-  const words = key.replace(/_/g, " ").trim();
-  return words
-    ? words.charAt(0).toUpperCase() + words.slice(1)
-    : "Replace with generated data";
+  return "";
 }
 
-function checkDetailText(detail) {
-  return typeof detail === "string" ? detail : "";
+function resolvePiiAction(col) {
+  const candidate = col.action || PII_ACTION_OPTIONS[0].id;
+  return PII_ACTION_OPTIONS.some((opt) => opt.id === candidate)
+    ? candidate
+    : PII_ACTION_OPTIONS[0].id;
 }
 
 function readActiveWorldId() {
@@ -103,107 +120,50 @@ function clearActiveWorldId() {
   }
 }
 
-function LooksRightToggle({
-  sectionLabel,
-  checked,
-  disabled,
-  loading,
-  onChange,
-}) {
-  return (
-    <Stack direction="row" alignItems="center" spacing={0.75} flexShrink={0}>
-      {loading && <CircularProgress size={12} thickness={5} />}
-      <FormControlLabel
-        sx={{ m: 0, flexShrink: 0, userSelect: "none" }}
-        control={
-          <Checkbox
-            size="small"
-            checked={checked}
-            disabled={disabled || loading}
-            onChange={(e) => onChange(e.target.checked)}
-            inputProps={{ "aria-label": `${sectionLabel}: Looks right` }}
-            sx={{ p: 0.5 }}
-          />
-        }
-        label={
-          <Typography
-            component="span"
-            sx={{
-              ...T12,
-              fontWeight: 500,
-              color: checked ? "text.primary" : "text.secondary",
-            }}
-          >
-            Looks right
-          </Typography>
-        }
-      />
-    </Stack>
-  );
-}
-LooksRightToggle.propTypes = {
-  sectionLabel: PropTypes.string.isRequired,
-  checked: PropTypes.bool.isRequired,
-  disabled: PropTypes.bool,
-  loading: PropTypes.bool,
-  onChange: PropTypes.func.isRequired,
-};
-
-function CheckStatusBadge({ status }) {
-  if (status === "passed") {
-    return (
-      <Stack direction="row" alignItems="center" spacing={0.5} flexShrink={0}>
-        <Iconify
-          icon="solar:check-circle-bold"
-          width={14}
-          sx={{ color: BUILD_TONES.green }}
-        />
-        <Typography sx={{ ...T12, fontWeight: 600, color: BUILD_TONES.green }}>
-          Passed
-        </Typography>
-      </Stack>
-    );
+function resolveInitialRuntime(candidate) {
+  if (
+    candidate &&
+    CONTAINER_IMAGE_RUNTIMES.some((rt) => rt.id === candidate)
+  ) {
+    return candidate;
   }
-  if (status === "failed") {
-    return (
-      <Stack direction="row" alignItems="center" spacing={0.5} flexShrink={0}>
-        <Iconify
-          icon="solar:danger-triangle-bold"
-          width={14}
-          sx={{ color: "error.main" }}
-        />
-        <Typography sx={{ ...T12, fontWeight: 600, color: "error.main" }}>
-          Failed
-        </Typography>
-      </Stack>
-    );
-  }
-  return (
-    <Typography sx={{ ...T12, color: "text.secondary", flexShrink: 0 }}>
-      Not run
-    </Typography>
-  );
+  return CONTAINER_IMAGE_RUNTIMES[0].id;
 }
-CheckStatusBadge.propTypes = {
-  status: PropTypes.string.isRequired,
-};
 
 /**
  * Six-step flow for building a private environment release from a digest-pinned
  * container image on a supported runtime:
- * 1. Inspect the image in an isolated sandbox
- * 2-5. Review Tables, Tools, Personal data, and Relationships ("Looks right")
- * 6. Prove it resets and grades (4 checks) -> Publish private release
+ * 1. Inspect the image in an isolated sandbox (staged progress + refusal states)
+ * 2-5. Review Tables, Tools, Personal data (with per-column PII action),
+ *      Relationships, and "What we didn't read"
+ * 6. Prove it resets and grades (4 checks with inline failure logs) -> Publish
  */
-export default function ContainerImageForm({ onBusyChange }) {
+export default function ContainerImageForm({
+  item,
+  onBusyChange,
+  initialWorldName,
+  initialRuntime,
+}) {
+  const presetName = initialWorldName ?? item?.initialWorldName ?? "";
+  const presetRuntime = resolveInitialRuntime(
+    initialRuntime ?? item?.initialRuntime,
+  );
+  const skipResume = Boolean(presetName);
+
   const queryClient = useQueryClient();
+  const publishedBannerRef = useRef(null);
   const [imageRef, setImageRef] = useState("");
-  const [runtime, setRuntime] = useState(CONTAINER_IMAGE_RUNTIMES[0].id);
-  const [worldName, setWorldName] = useState("");
+  const [runtime, setRuntime] = useState(presetRuntime);
+  const [worldName, setWorldName] = useState(presetName);
+  const [showCredentials, setShowCredentials] = useState(false);
+  const [registryUsername, setRegistryUsername] = useState("");
+  const [registryToken, setRegistryToken] = useState("");
   const [world, setWorld] = useState(null);
-  const [resuming, setResuming] = useState(() => Boolean(readActiveWorldId()));
+  const [resuming, setResuming] = useState(
+    () => !skipResume && Boolean(readActiveWorldId()),
+  );
   const [inspecting, setInspecting] = useState(false);
-  const [inspectError, setInspectError] = useState(null);
+  const [inspectFailure, setInspectFailure] = useState(null);
   const [reviewingSection, setReviewingSection] = useState(null);
   const [reviewError, setReviewError] = useState(null);
   const [proving, setProving] = useState(false);
@@ -222,6 +182,7 @@ export default function ContainerImageForm({ onBusyChange }) {
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   useEffect(() => {
+    if (skipResume) return undefined;
     const activeId = readActiveWorldId();
     if (!activeId) return undefined;
     let cancelled = false;
@@ -230,7 +191,7 @@ export default function ContainerImageForm({ onBusyChange }) {
         if (cancelled) return;
         setWorld(data);
         setImageRef(data.image_ref || "");
-        setRuntime(data.runtime || CONTAINER_IMAGE_RUNTIMES[0].id);
+        setRuntime(resolveInitialRuntime(data.runtime));
         setWorldName(data.name || "");
         if (data.status === "published") {
           clearActiveWorldId();
@@ -245,61 +206,113 @@ export default function ContainerImageForm({ onBusyChange }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [skipResume]);
+
+  const isPublished = world?.status === "published";
+
+  useEffect(() => {
+    if (!isPublished) return;
+    publishedBannerRef.current?.scrollIntoView?.({ block: "nearest" });
+    publishedBannerRef.current?.focus?.({ preventScroll: true });
+  }, [isPublished]);
 
   const clearInspectedWorld = () => {
     if (world) {
       setWorld(null);
       clearActiveWorldId();
     }
-    setInspectError(null);
+    setInspectFailure(null);
     setReviewError(null);
     setProveError(null);
     setPublishError(null);
   };
 
   const trimmedImage = imageRef.trim();
+  const tagOnlyImage = Boolean(trimmedImage) && hasTagOnly(trimmedImage);
   const imageInvalid =
     Boolean(trimmedImage) && !DIGEST_PINNED_RE.test(trimmedImage);
+  const uppercaseDigest =
+    imageInvalid && UPPERCASE_DIGEST_RE.test(trimmedImage);
+  const imageErrorMessage = !imageInvalid
+    ? null
+    : uppercaseDigest
+      ? "Digest must use lowercase hex characters (sha256:…)"
+      : tagOnlyImage
+        ? "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow."
+        : "Enter a digest-pinned image reference, like ghcr.io/acme/returns-desk@sha256:… (64 lowercase hex characters).";
+
   const trimmedName = worldName.trim();
   const nameInvalid = Boolean(trimmedName) && !WORLD_SLUG_RE.test(trimmedName);
   const canInspect =
     Boolean(trimmedImage) && !imageInvalid && !nameInvalid && !busy;
 
-  const isPublished = world?.status === "published";
+  const missingReviewLabels = world
+    ? REVIEW_SECTION_META.filter((s) => !world.reviews?.[s.key]).map(
+        (s) => s.label,
+      )
+    : [];
   const reviewedCount = world
-    ? REVIEW_SECTIONS.filter((key) => Boolean(world.reviews?.[key])).length
+    ? REVIEW_SECTION_META.length - missingReviewLabels.length
     : 0;
-  const allReviewed = reviewedCount === REVIEW_SECTIONS.length;
+  const allReviewed = Boolean(world) && missingReviewLabels.length === 0;
+  const remainingReviewLine = missingReviewLabels.length
+    ? `Tick Looks right on ${listOf(missingReviewLabels)} first (${reviewedCount} of ${REVIEW_SECTION_META.length} reviewed).`
+    : "";
 
-  const checks = PROOF_CHECK_DEFS.map((def) => ({
-    key: def.key,
-    label: def.label,
-    status: world?.checks?.[def.key] || "not_run",
-    detail: checkDetailText(world?.check_details?.[def.key]),
-  }));
+  const checks = PROOF_CHECK_DEFS.map((def) => {
+    const status = world?.checks?.[def.key] || "not_run";
+    return {
+      key: def.key,
+      label: def.label,
+      status,
+      detail: checkDetailText(world?.check_details?.[def.key], status),
+    };
+  });
   const allChecksPassed =
     Boolean(world) && checks.every((c) => c.status === "passed");
   const anyCheckFailed = checks.some((c) => c.status === "failed");
+  const anyCheckRun = checks.some((c) => c.status !== "not_run");
+
+  const inspectionStages = normalizeInspectionStages({
+    stages: world?.stages || inspectFailure?.stages || null,
+    failedStage: inspectFailure?.failedStage || null,
+    inspecting,
+    inspected: Boolean(world),
+  });
 
   const handleInspect = async () => {
     if (!canInspect) return;
+    const token = registryToken.trim();
+    const auth = token
+      ? { username: registryUsername.trim(), token }
+      : undefined;
+
     setInspecting(true);
-    setInspectError(null);
+    setInspectFailure(null);
     setReviewError(null);
     setProveError(null);
     setPublishError(null);
     try {
-      const response = await inspectImageWorld({
+      const requestPayload = {
         image_ref: trimmedImage,
         runtime,
         name: trimmedName || undefined,
-      });
+      };
+      if (auth) {
+        requestPayload.registry_auth = auth;
+      }
+      const response = await inspectImageWorld(requestPayload);
       setWorld(response);
       writeActiveWorldId(response.id);
+      setShowCredentials(false);
     } catch (err) {
-      setInspectError(errorMessage(err));
+      setWorld(null);
+      clearActiveWorldId();
+      setInspectFailure(parseInspectionFailure(err));
     } finally {
+      // Clear ephemeral credentials immediately after inspect succeeds or fails.
+      setRegistryUsername("");
+      setRegistryToken("");
       setInspecting(false);
     }
   };
@@ -310,6 +323,30 @@ export default function ContainerImageForm({ onBusyChange }) {
     setReviewError(null);
     try {
       const updated = await reviewImageWorld(world.id, { section, approved });
+      setWorld(updated);
+    } catch (err) {
+      setReviewError(errorMessage(err));
+    } finally {
+      setReviewingSection(null);
+    }
+  };
+
+  const handlePersonalDataActionChange = async (colKey, nextAction) => {
+    if (!world?.id || busy || isPublished) return;
+    const nextActions = Object.fromEntries(
+      (world.personal_data || []).map((col) => {
+        const key = `${col.table}.${col.column}`;
+        return [key, key === colKey ? nextAction : resolvePiiAction(col)];
+      }),
+    );
+    setReviewingSection("personal_data");
+    setReviewError(null);
+    try {
+      const updated = await reviewImageWorld(world.id, {
+        section: "personal_data",
+        approved: Boolean(world.reviews?.personal_data),
+        personal_data_actions: nextActions,
+      });
       setWorld(updated);
     } catch (err) {
       setReviewError(errorMessage(err));
@@ -359,6 +396,23 @@ export default function ContainerImageForm({ onBusyChange }) {
     }
   };
 
+  const handleReinspectNewDigest = () => {
+    const keepName = world?.name || worldName;
+    const keepRuntime = resolveInitialRuntime(world?.runtime || runtime);
+    setWorldName(keepName);
+    setRuntime(keepRuntime);
+    setImageRef("");
+    setWorld(null);
+    clearActiveWorldId();
+    setInspectFailure(null);
+    setReviewError(null);
+    setProveError(null);
+    setPublishError(null);
+    setRegistryUsername("");
+    setRegistryToken("");
+    setShowCredentials(false);
+  };
+
   const footerDisabled =
     !world ||
     !allReviewed ||
@@ -376,16 +430,27 @@ export default function ContainerImageForm({ onBusyChange }) {
     footerHint =
       "Fix the world name format before publishing (lowercase letters, numbers, and underscores).";
   } else if (world && !allReviewed) {
-    footerHint = `Next: tick Looks right on Tables, Tools, Personal data and Relationships first (${reviewedCount} of 4 reviewed).`;
+    footerHint = `Next: ${remainingReviewLine.charAt(0).toLowerCase()}${remainingReviewLine.slice(1)}`;
   } else if (world && anyCheckFailed) {
     footerHint = "All four checks must pass before publishing.";
   } else if (world && !allChecksPassed) {
     footerHint = "Run checks to verify reset and grading.";
+  } else if (world && allChecksPassed) {
+    footerHint =
+      "Ready: it resets and grades. Only your organization will see it.";
   }
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <Stack spacing={2.25} sx={{ p: 2.5, flex: 1 }}>
+        {isPublished && (
+          <PublishedWorldBanner
+            ref={publishedBannerRef}
+            world={world}
+            onReinspect={handleReinspectNewDigest}
+          />
+        )}
+
         {/* Step 1: The image */}
         <StartCard
           title="1. The image"
@@ -403,11 +468,7 @@ export default function ContainerImageForm({ onBusyChange }) {
                 clearInspectedWorld();
               }}
               placeholder="ghcr.io/acme/returns-desk@sha256:..."
-              error={
-                imageInvalid
-                  ? "Pin the image by digest using lowercase @sha256:<64 hex characters> (tags like :latest are not accepted)."
-                  : null
-              }
+              error={imageErrorMessage}
               helper="Must be digest-pinned with @sha256:…. Tags like :latest are refused."
             />
             <Box>
@@ -459,6 +520,76 @@ export default function ContainerImageForm({ onBusyChange }) {
               }
               helper="Defaults to the image repository name if left blank."
             />
+
+            {/* Optional collapsible read-only registry credentials */}
+            {!inspectFailure?.needsRegistryAuth && (
+              <Box>
+                <Button
+                  size="small"
+                  color="inherit"
+                  disabled={busy}
+                  aria-expanded={showCredentials}
+                  onClick={() => setShowCredentials((prev) => !prev)}
+                  startIcon={
+                    <Iconify
+                      icon={
+                        showCredentials
+                          ? "solar:alt-arrow-up-linear"
+                          : "solar:alt-arrow-down-linear"
+                      }
+                      width={14}
+                    />
+                  }
+                  sx={{
+                    ...BTN_SX,
+                    px: 0.5,
+                    color: "text.secondary",
+                    fontWeight: 500,
+                  }}
+                >
+                  Private registry credentials (read-only)
+                </Button>
+                <Collapse in={showCredentials} unmountOnExit>
+                  <Stack
+                    spacing={1.25}
+                    sx={{
+                      mt: 1,
+                      p: 1.5,
+                      border: "1px solid",
+                      borderColor: "divider",
+                      borderRadius: "6px",
+                      bgcolor: "action.hover",
+                    }}
+                  >
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
+                      <Field
+                        label="Registry username"
+                        disabled={busy}
+                        value={registryUsername}
+                        onChange={setRegistryUsername}
+                        placeholder="ci-readonly"
+                        sx={{ flex: 1 }}
+                      />
+                      <Field
+                        label="Read-only token"
+                        required
+                        type="password"
+                        disabled={busy}
+                        value={registryToken}
+                        onChange={setRegistryToken}
+                        placeholder="ghp_... or registry token"
+                        sx={{ flex: 1 }}
+                      />
+                    </Stack>
+                    <Typography sx={{ ...T12, color: "text.secondary" }}>
+                      Used once to inspect the image; never saved or written to
+                      logs.
+                    </Typography>
+                  </Stack>
+                </Collapse>
+              </Box>
+            )}
+
             <Stack direction="row" alignItems="center" spacing={1.5}>
               <Button
                 size="small"
@@ -488,7 +619,23 @@ export default function ContainerImageForm({ onBusyChange }) {
                 </Stack>
               )}
             </Stack>
-            {inspectError && <Alert severity="error">{inspectError}</Alert>}
+
+            {inspectionStages.length > 0 && (
+              <InspectionStepper stages={inspectionStages} />
+            )}
+
+            {inspectFailure && (
+              <InspectionRefusalPanel
+                failure={inspectFailure}
+                busy={busy}
+                registryUsername={registryUsername}
+                registryToken={registryToken}
+                onRegistryUsernameChange={setRegistryUsername}
+                onRegistryTokenChange={setRegistryToken}
+                onRetry={handleInspect}
+                onRetryWithAuth={handleInspect}
+              />
+            )}
           </Stack>
         </StartCard>
 
@@ -523,15 +670,15 @@ export default function ContainerImageForm({ onBusyChange }) {
                   {world.tables.map((t, idx) => {
                     const colCount = Array.isArray(t.columns)
                       ? t.columns.length
-                      : 0;
-                    const rowCount = t.row_count ?? 0;
+                      : Number(t.column_count ?? 0);
+                    const rowCount = Number(t.row_count ?? 0);
                     return (
                       <Stack
                         key={t.name}
-                        direction="row"
-                        alignItems="center"
+                        direction={{ xs: "column", sm: "row" }}
+                        alignItems={{ sm: "baseline" }}
                         justifyContent="space-between"
-                        spacing={1.5}
+                        spacing={{ xs: 0.25, sm: 1.5 }}
                         sx={{
                           px: 2,
                           py: 1,
@@ -544,7 +691,10 @@ export default function ContainerImageForm({ onBusyChange }) {
                             ...T12,
                             fontFamily: MONO,
                             fontWeight: 600,
+                            width: { sm: 220 },
+                            flexShrink: 0,
                             minWidth: 0,
+                            overflowWrap: "anywhere",
                           }}
                         >
                           {t.name}
@@ -554,10 +704,10 @@ export default function ContainerImageForm({ onBusyChange }) {
                             ...T12,
                             color: "text.secondary",
                             fontVariantNumeric: "tabular-nums",
-                            flexShrink: 0,
+                            flex: 1,
                           }}
                         >
-                          {`${colCount} columns · ${rowCount} rows in the image`}
+                          {`${colCount} ${colCount === 1 ? "column" : "columns"} · ${rowCount.toLocaleString()} ${rowCount === 1 ? "row" : "rows"} counted (not read)`}
                         </Typography>
                       </Stack>
                     );
@@ -588,54 +738,56 @@ export default function ContainerImageForm({ onBusyChange }) {
                 </Typography>
               ) : (
                 <Box>
-                  {world.tools.map((tool, idx) => (
-                    <Box
-                      key={tool.name || tool.label || idx}
-                      sx={{
-                        px: 2,
-                        py: 1,
-                        borderTop: idx ? "1px solid" : "none",
-                        borderColor: "divider",
-                      }}
-                    >
+                  {world.tools.map((tool, idx) => {
+                    const mutates = Boolean(tool.mutates_state);
+                    const detailText =
+                      tool.effect ||
+                      tool.description ||
+                      (mutates ? "Writes to the world" : "Reads from the world");
+                    return (
                       <Stack
-                        direction="row"
-                        alignItems="center"
-                        spacing={1}
-                        flexWrap="wrap"
+                        key={tool.name || tool.label || idx}
+                        direction={{ xs: "column", sm: "row" }}
+                        alignItems={{ sm: "baseline" }}
+                        spacing={{ xs: 0.5, sm: 1.5 }}
+                        sx={{
+                          px: 2,
+                          py: 1,
+                          borderTop: idx ? "1px solid" : "none",
+                          borderColor: "divider",
+                        }}
                       >
-                        <Typography
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          spacing={0.75}
+                          flexWrap="wrap"
                           sx={{
-                            ...T12,
-                            fontWeight: 600,
-                            fontFamily: tool.label ? "inherit" : MONO,
+                            width: { sm: 220 },
+                            flexShrink: 0,
+                            minWidth: 0,
                           }}
                         >
-                          {tool.label || tool.name}
-                        </Typography>
-                        {tool.label &&
-                          tool.name &&
-                          tool.label !== tool.name && (
-                            <Typography
-                              sx={{
-                                ...T12,
-                                fontFamily: MONO,
-                                color: "text.secondary",
-                              }}
-                            >
-                              {tool.name}
-                            </Typography>
-                          )}
-                      </Stack>
-                      {tool.description && (
+                          <Typography
+                            sx={{
+                              ...T12,
+                              fontWeight: 600,
+                              fontFamily: MONO,
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {tool.name || tool.label}
+                          </Typography>
+                          <QuietTag>{mutates ? "Writes" : "Reads"}</QuietTag>
+                        </Stack>
                         <Typography
-                          sx={{ ...T12, color: "text.secondary", mt: 0.25 }}
+                          sx={{ ...T12, color: "text.secondary", flex: 1 }}
                         >
-                          {tool.description}
+                          {detailText}
                         </Typography>
-                      )}
-                    </Box>
-                  ))}
+                      </Stack>
+                    );
+                  })}
                 </Box>
               )}
             </StartCard>
@@ -665,14 +817,16 @@ export default function ContainerImageForm({ onBusyChange }) {
               ) : (
                 <Box>
                   {world.personal_data.map((col, idx) => {
+                    const colKey = `${col.table}.${col.column}`;
                     const kindLabel = col.kind
                       ? String(col.kind).replace(/_/g, " ")
                       : "";
+                    const currentAction = resolvePiiAction(col);
                     return (
                       <Stack
-                        key={`${col.table}.${col.column}`}
-                        direction="row"
-                        alignItems="center"
+                        key={colKey}
+                        direction={{ xs: "column", sm: "row" }}
+                        alignItems={{ sm: "center" }}
                         spacing={1.25}
                         sx={{
                           px: 2,
@@ -681,27 +835,59 @@ export default function ContainerImageForm({ onBusyChange }) {
                           borderColor: "divider",
                         }}
                       >
-                        <Typography
-                          sx={{
-                            ...T12,
-                            fontFamily: MONO,
-                            fontWeight: 600,
-                            minWidth: 0,
-                          }}
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          spacing={1}
+                          sx={{ flex: 1, minWidth: 0 }}
                         >
-                          {`${col.table}.${col.column}`}
-                        </Typography>
-                        {kindLabel && <QuietTag>{kindLabel}</QuietTag>}
-                        <Typography
+                          <Typography
+                            sx={{
+                              ...T12,
+                              fontFamily: MONO,
+                              fontWeight: 600,
+                              minWidth: 0,
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {colKey}
+                          </Typography>
+                          {kindLabel && <QuietTag>{kindLabel}</QuietTag>}
+                        </Stack>
+                        <Select
+                          size="small"
+                          value={currentAction}
+                          disabled={busy || isPublished}
+                          inputProps={{
+                            "aria-label": `Action for ${colKey}`,
+                          }}
+                          onChange={(e) =>
+                            handlePersonalDataActionChange(
+                              colKey,
+                              e.target.value,
+                            )
+                          }
                           sx={{
-                            ...T12,
-                            color: "text.secondary",
-                            ml: "auto",
+                            width: { xs: "100%", sm: 230 },
                             flexShrink: 0,
+                            "& .MuiSelect-select": {
+                              py: 0.5,
+                              px: 1,
+                              minHeight: "unset",
+                              ...T12,
+                            },
                           }}
                         >
-                          {personalDataActionLabel(col.action)}
-                        </Typography>
+                          {PII_ACTION_OPTIONS.map((option) => (
+                            <MenuItem
+                              key={option.id}
+                              value={option.id}
+                              sx={T12}
+                            >
+                              {option.label}
+                            </MenuItem>
+                          ))}
+                        </Select>
                       </Stack>
                     );
                   })}
@@ -712,7 +898,7 @@ export default function ContainerImageForm({ onBusyChange }) {
             {/* Step 5: Relationships */}
             <StartCard
               title={`5. Relationships (${world.relationships.length})`}
-              subtitle="Generated data keeps these, so every order has its customer."
+              subtitle="Generated data keeps these, so every reference resolves."
               action={
                 <LooksRightToggle
                   sectionLabel="Relationships"
@@ -752,6 +938,9 @@ export default function ContainerImageForm({ onBusyChange }) {
               )}
             </StartCard>
 
+            {/* Screen 4: What we didn't read */}
+            <WhatWeDidntReadCard items={world.not_read} />
+
             {/* Step 6: Prove it resets and grades */}
             <StartCard
               title="6. Prove it resets and grades"
@@ -769,7 +958,11 @@ export default function ContainerImageForm({ onBusyChange }) {
                   }
                   sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
                 >
-                  {proving ? "Running checks…" : "Run checks"}
+                  {proving
+                    ? "Running checks…"
+                    : anyCheckRun
+                      ? "Run again"
+                      : "Run checks"}
                 </Button>
               }
             >
@@ -785,7 +978,7 @@ export default function ContainerImageForm({ onBusyChange }) {
                     }}
                   >
                     <Typography sx={{ ...T12, color: "text.secondary" }}>
-                      {`Tick Looks right on Tables, Tools, Personal data and Relationships first (${reviewedCount} of 4 reviewed).`}
+                      {remainingReviewLine}
                     </Typography>
                   </Box>
                 )}
@@ -795,40 +988,12 @@ export default function ContainerImageForm({ onBusyChange }) {
                   </Box>
                 )}
                 {checks.map((check, idx) => (
-                  <Stack
+                  <ProofCheckRow
                     key={check.key}
-                    direction="row"
-                    alignItems="flex-start"
-                    justifyContent="space-between"
-                    spacing={1.5}
-                    sx={{
-                      px: 2,
-                      py: 1.125,
-                      borderTop: idx ? "1px solid" : "none",
-                      borderColor: "divider",
-                    }}
-                  >
-                    <Box minWidth={0} flex={1}>
-                      <Typography sx={{ ...T13, fontWeight: 500 }}>
-                        {check.label}
-                      </Typography>
-                      {check.detail && (
-                        <Typography
-                          sx={{
-                            ...T12,
-                            color:
-                              check.status === "failed"
-                                ? "error.main"
-                                : "text.secondary",
-                            mt: 0.25,
-                          }}
-                        >
-                          {check.detail}
-                        </Typography>
-                      )}
-                    </Box>
-                    <CheckStatusBadge status={check.status} />
-                  </Stack>
+                    check={check}
+                    index={idx}
+                    proving={proving}
+                  />
                 ))}
               </Box>
             </StartCard>
@@ -836,35 +1001,11 @@ export default function ContainerImageForm({ onBusyChange }) {
         )}
 
         {publishError && <Alert severity="error">{publishError}</Alert>}
-
-        {isPublished && (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.25}
-            sx={{
-              ...ROW_BOX_SX,
-              px: 1.75,
-              py: 1.25,
-              borderColor: BUILD_TONES.green,
-            }}
-          >
-            <Iconify
-              icon="solar:check-circle-bold"
-              width={16}
-              sx={{ color: BUILD_TONES.green, flexShrink: 0 }}
-            />
-            <Typography sx={{ ...T12, color: "text.primary" }}>
-              {world.release_digest
-                ? `Your organization's private environment release is registered (digest ${world.release_digest.slice(0, 19)}…). Add a scenario suite next to run it from Ready environments.`
-                : "Your organization's private environment release is registered. Add a scenario suite next to run it from Ready environments."}
-            </Typography>
-          </Stack>
-        )}
       </Stack>
 
       <StartFooter
         hint={footerHint}
+        alwaysShowHint
         disabled={footerDisabled}
         onClick={handlePublish}
         label={
@@ -881,5 +1022,8 @@ export default function ContainerImageForm({ onBusyChange }) {
 }
 
 ContainerImageForm.propTypes = {
+  item: PropTypes.object,
   onBusyChange: PropTypes.func,
+  initialWorldName: PropTypes.string,
+  initialRuntime: PropTypes.string,
 };
