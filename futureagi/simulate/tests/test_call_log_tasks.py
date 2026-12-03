@@ -696,6 +696,69 @@ class TestCallLogCredentials:
         ProviderCredentials.objects.filter(pk=row.pk).update(agent_definition=agent)
         _assert_log_download(call_execution, None)
 
+    def test_stamped_pin_with_a_drifted_binding_has_no_bearer(
+        self, call_execution, log_version, settings
+    ):
+        from simulate.services.voice_binding import Reason, Refused
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        _bind_log_key(log_version, "pinned")
+        with patch(
+            "simulate.services.voice_binding.resolve_voice_binding",
+            return_value=Refused(Reason.AMBIGUOUS),
+        ):
+            _assert_log_download(call_execution, None)
+
+    @pytest.mark.parametrize(
+        "reason",
+        ["SOURCE", "OWNER", "UNREADABLE", "MOVED", "TARGET", "MASK"],
+    )
+    def test_other_refusals_never_reach_the_legacy_reader(
+        self, call_execution, log_version, settings, reason
+    ):
+        from simulate.services.voice_binding import Reason, Refused
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        ProviderCredentials.objects.create(
+            agent_version=log_version, provider_type="vapi", api_key="pinned"
+        )
+        with (
+            patch(
+                "simulate.services.voice_binding.resolve_voice_binding",
+                return_value=Refused(Reason[reason]),
+            ),
+            patch("ee.voice.tasks.call_log_tasks._vapi_log_key") as legacy,
+        ):
+            _assert_log_download(call_execution, None)
+            legacy.assert_not_called()
+
+    def test_definition_must_come_from_the_execution_or_its_run(
+        self, call_execution, log_version
+    ):
+        _bind_log_key(log_version, "pinned")
+        execution = call_execution.test_execution
+        TestExecution.objects.filter(pk=execution.pk).update(agent_definition=None)
+        RunTest.objects.filter(pk=execution.run_test_id).update(agent_definition=None)
+        with patch("simulate.services.voice_binding.resolve_voice_binding") as resolve:
+            _assert_log_download(call_execution, None)
+            resolve.assert_not_called()
+
+    def test_run_definition_is_used_when_the_execution_has_none(
+        self, call_execution, log_version
+    ):
+        _bind_log_key(log_version, "pinned")
+        execution = call_execution.test_execution
+        TestExecution.objects.filter(pk=execution.pk).update(agent_definition=None)
+        _assert_log_download(call_execution, "pinned")
+
+    def test_ignored_payload_key_is_logged_without_its_value(
+        self, call_execution, log_version
+    ):
+        with patch("ee.voice.tasks.call_log_tasks.logger") as log:
+            _assert_log_download(call_execution, None, api_key="queued-secret")
+        log.warning.assert_any_call("call_log_payload_key_ignored")
+        assert "queued-secret" not in repr(log.mock_calls)
+
 
 @requires_ee_voice
 def test_temporal_worker_imports_call_log_activity_module():

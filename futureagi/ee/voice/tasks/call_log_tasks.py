@@ -76,6 +76,8 @@ def _pin_in_run_scope(version: AgentVersion, run: RunTest) -> bool:
 
 def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None:
     """Read a key saved before bindings for this pin, never the definition's key."""
+    from simulate.services.voice_binding import MARKER
+
     if version is None or version.deleted:
         return None
     agent = version.agent_definition
@@ -87,6 +89,9 @@ def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None
     snapshot = version.configuration_snapshot
     vapi = ProviderCredentials.ProviderType.VAPI
     if not isinstance(snapshot, dict):
+        return None
+    # A pin with a binding is read only through the resolver.
+    if MARKER in snapshot:
         return None
     if (snapshot.get("provider") or agent.provider) != vapi:
         return None
@@ -112,8 +117,6 @@ def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None
             ):
                 return None
         else:
-            from simulate.services.voice_binding import MARKER
-
             owner_snapshot = owner.configuration_snapshot
             if (
                 owner.deleted
@@ -151,10 +154,13 @@ def _call_log_key(call_execution: CallExecution) -> str | None:
     if version is None or call_execution.agent_version_id not in (None, version.pk):
         return None
     run = execution.run_test
+    definition_id = execution.agent_definition_id or run.agent_definition_id
+    if definition_id is None:
+        return None
     binding = resolve_voice_binding(
         organization_id=run.organization_id,
         workspace=scope_workspace(run.workspace, run.organization_id),
-        definition_id=execution.agent_definition_id or version.agent_definition_id,
+        definition_id=definition_id,
         expected_provider="vapi",
         purpose="call_logs",
         selection=version.pk,
