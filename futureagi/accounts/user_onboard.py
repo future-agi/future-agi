@@ -4,7 +4,8 @@ import uuid
 from copy import deepcopy
 
 import structlog
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.models.sql import InsertQuery
 from django.utils import timezone
 
 from accounts.base_data import (
@@ -1063,6 +1064,48 @@ def _demo_publication_table_ready():
     return DemoTracePublication._meta.db_table in connection.introspection.table_names()
 
 
+def _create_default_workspace_id(organization, user):
+    """Create the org's default workspace, tolerating pre-0035 schemas while an
+    old install migrates through accounts.0020 before newer columns exist."""
+    with connection.cursor() as cursor:
+        existing_columns = {
+            col.name
+            for col in connection.introspection.get_table_description(
+                cursor, Workspace._meta.db_table
+            )
+        }
+    fields = [
+        f for f in Workspace._meta.local_concrete_fields if f.column in existing_columns
+    ]
+    if len(fields) == len(Workspace._meta.local_concrete_fields):
+        return Workspace.objects.create(
+            name="Default Workspace",
+            organization=organization,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        ).id
+    now = timezone.now()
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        name="Default Workspace",
+        display_name="Default Workspace",
+        description="",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+        created_at=now,
+        updated_at=now,
+        deleted=False,
+        deleted_at=None,
+    )
+    query = InsertQuery(Workspace)
+    query.insert_values(fields, [workspace])
+    query.get_compiler(using=Workspace.objects.db).execute_sql(returning_fields=None)
+    return workspace.id
+
+
 def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
     publish = publish and _demo_publication_table_ready()
     try:
@@ -1132,14 +1175,7 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
         if default_workspace_id is None:
             # Create default workspace if it doesn't exist
             try:
-                default_workspace = Workspace.objects.create(
-                    name="Default Workspace",
-                    organization=organization,
-                    is_default=True,
-                    is_active=True,
-                    created_by=user,
-                )
-                default_workspace_id = default_workspace.id
+                default_workspace_id = _create_default_workspace_id(organization, user)
                 logger.info(
                     f"Created default workspace for organization {organization_id}"
                 )

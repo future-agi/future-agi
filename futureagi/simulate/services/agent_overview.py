@@ -178,8 +178,8 @@ def annotate_agent_rows(
             When(_agent_kind="source", then=Value(False)),
             When(_OBSERVE_LINKED, then=Value(True)),
             When(
-                ~Q(_agent_kind="hosted"),
-                ~Q(_agent_kind__isnull=True, provider__in=HOSTED_PROVIDERS),
+                ~Q(_agent_kind="hosted")
+                & ~Q(_agent_kind__isnull=True, provider__in=HOSTED_PROVIDERS),
                 production_project__deleted=False,
                 then=Value(True),
             ),
