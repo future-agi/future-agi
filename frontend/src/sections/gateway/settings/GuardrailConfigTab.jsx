@@ -125,14 +125,15 @@ const MODEL_GUARDRAIL_CHECKS = [
       },
       // No defaultValue: an empty Base URL means "this platform", which is
       // what gets the org's keys injected. A filled-in api.futureagi.com
-      // would be saved and point self-hosted installs at the cloud.
+      // would be saved and point self-hosted installs at the cloud. Saves
+      // accept only this platform's own API URL or https://api.futureagi.com.
       {
         key: "base_url",
         label: "Base URL",
         type: "text",
         placeholder: "https://api.futureagi.com",
         helperText:
-          "Leave empty to use this platform. Set only to target another Future AGI environment.",
+          "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
     ],
   },

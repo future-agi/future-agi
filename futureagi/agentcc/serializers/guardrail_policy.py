@@ -12,15 +12,14 @@ from agentcc.guardrail_config_validation import (
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.outbound_settings import (
-    env_reference_error,
+    ENCRYPTED_SENTINEL,
+    SENSITIVE_KEYS,
+    guardrail_env_reference_error,
     guardrail_settings_error,
 )
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
-
-SENSITIVE_KEYS = {"api_key", "secret_key", "access_key", "password"}
-ENCRYPTED_SENTINEL = "__encrypted__"
 
 # Identity token supplied only by the org-config view, never request data. The
 # exception also requires the original and effective row to remain global.
@@ -193,12 +192,13 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         # through the global sync), so outbound addresses and environment
         # values are checked for every scope, the org config row included.
         # A stored check turned off does not run, and every turn-on checks it
-        # again, so it never blocks this save.
+        # again, so it never blocks this save, a secret key in it included.
+        # This API refuses a "${NAME}" secret key when it is submitted.
         if reason := guardrail_settings_error(
             instance.checks,
             path="checks",
             lookups=self.context.get("lookups"),
-            stored=True,
+            submitted=False,
         ):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reason)}
@@ -330,7 +330,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             # An inactive policy's checks do not run. A save that makes the
             # policy active again checks its stored checks then. Secret keys
             # are stored encrypted, so that later check cannot see a "${NAME}"
-            # value: it is refused here, active or not.
+            # value: under a secret key it is refused here, active or not, in
+            # a check turned off too. Other keys of a check turned off are not
+            # checked, as guardrail_settings_error says.
             inactive = (
                 data.get(
                     "is_active", self.instance.is_active if self.instance else True
@@ -338,7 +340,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 is False
             )
             if inactive:
-                reason = env_reference_error(value, "checks")
+                reason = guardrail_env_reference_error(value, "checks")
             else:
                 reason = guardrail_settings_error(
                     value, path="checks", lookups=self.context.get("lookups")

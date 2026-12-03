@@ -81,7 +81,7 @@ from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
-    env_reference_error,
+    guardrail_secret_reference_error,
     guardrail_settings_error,
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
@@ -666,27 +666,32 @@ class AgentccGatewayViewSet(ViewSet):
                 return result
 
             def updater(cfg):
-                # One deadline for every lookup this update makes.
-                lookups = Lookups()
+                # One deadline for every lookup this update makes, and the
+                # lookup slots of this organization and the user who saves.
+                lookups = Lookups(org, request.user)
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)
-                    # What the request sends is refused if it holds a
-                    # "${NAME}" string, turned off or not. The merged section
-                    # also holds stored values, so an entry it keeps turned off
-                    # never blocks turning a check off or another change.
-                    submitted = value
+                    if field == "guardrails":
+                        # A secret key the request submits is refused as
+                        # "${NAME}" in any entry, turned off or not.
+                        reason = guardrail_secret_reference_error(value)
+                        if reason:
+                            raise ValueError(reason)
+                    # The merged section holds everything the request sends,
+                    # and is checked whole, as a stored value: an entry it
+                    # leaves turned off is not checked, so nothing stored in
+                    # one blocks turning a check off or another change.
                     if isinstance(existing, dict) and isinstance(value, dict):
                         value = _deep_merge(existing, value)
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
-                        reason = env_reference_error(submitted, "guardrails")
-                        reason = reason or guardrail_settings_error(
-                            value, lookups=lookups, stored=True
+                        reason = guardrail_settings_error(
+                            value, lookups=lookups, submitted=False
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
@@ -962,6 +967,8 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request("name and enabled are required")
 
             def updater(cfg):
+                # The deadline starts once the row lock is held.
+                lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
@@ -972,7 +979,9 @@ class AgentccGatewayViewSet(ViewSet):
                         {"action": "block", "confidence_threshold": 0.8, "config": {}},
                     )
                     check["enabled"] = enabled
-                    _require_runnable_check(check, f"guardrails.checks.{key}", key)
+                    _require_runnable_check(
+                        check, f"guardrails.checks.{key}", key, lookups
+                    )
                     cfg.guardrails = guardrails
                     return
 
@@ -984,7 +993,7 @@ class AgentccGatewayViewSet(ViewSet):
                     if rule.get("name") == guardrail_name:
                         rule["enabled"] = enabled
                         _require_runnable_check(
-                            rule, f"guardrails.rules[{i}]", guardrail_name
+                            rule, f"guardrails.rules[{i}]", guardrail_name, lookups
                         )
                         found = True
                         break
@@ -1011,6 +1020,7 @@ class AgentccGatewayViewSet(ViewSet):
                         checks[guardrail_name],
                         f"guardrails.checks.{guardrail_name}",
                         guardrail_name,
+                        lookups,
                     )
 
                 guardrails["rules"] = rules
@@ -1101,7 +1111,7 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
             # Each host is looked up once across the payload and the merged
             # entry.
-            lookups = Lookups()
+            lookups = Lookups(org, request.user)
             reason = guardrail_settings_error(
                 guardrail_config,
                 path="config",
@@ -1115,7 +1125,7 @@ class AgentccGatewayViewSet(ViewSet):
                 # The merged entry's deadline starts once the row lock is
                 # held, so a wait for the lock does not use it up. Hosts the
                 # payload named keep their answers.
-                merged_lookups = Lookups()
+                merged_lookups = Lookups(org, request.user)
                 merged_lookups.reasons.update(lookups.reasons)
                 guardrails = cfg.guardrails or {}
                 checks = _guardrail_checks_map(guardrails)

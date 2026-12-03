@@ -1,15 +1,28 @@
 """Checks for guardrail and alerting settings that name a gateway outbound address.
 
 The gateway calls the address in a guardrail check's URL keys and in an
-alerting channel's url. For guardrail checks built from organization settings
-(agentcc-gateway/cmd/agentcc/main.go:321-363), the gateway in this repository
-also replaces a config string written whole as "${NAME}" with its own
-environment value (guardrails/external/external.go:246,
-guardrails/futureagi/futureagi.go:490). An organization may point a guardrail
-check or an alerting channel at an https endpoint on port 443 or 8443 of a
-public host, and may not write a string in that form. Custom headers are
-allowed, but no header name or value may be written that way either. The
-Future AGI check may call only this platform's own hosts.
+alerting channel's url. An organization may point a guardrail check or an
+alerting channel at an https endpoint on port 443 or 8443 of a public host.
+The Future AGI check may call only this platform's own API, as BASE_URL names
+it, or Future AGI's. Custom headers are allowed.
+
+No string may be written whole as "${NAME}", a header name or value included.
+In the gateway in this repository, only the operator's own checks replace such
+a string with an environment value (New in guardrails/external/external.go
+and guardrails/futureagi/futureagi.go), besides the operator's config file,
+which is expanded when loaded. An organization's checks are built with the
+NewForOrg constructors (cmd/agentcc/main.go), which use every value as
+written, and neither the webhook check nor alerting reads the environment, so
+an organization's "${NAME}" string reaches the provider as text. The refusal
+is kept as defence in depth, so that no organization's settings depend on
+that split staying as it is.
+
+A check, rule or alerting channel stored turned off does not run, and is
+checked for neither rule. Turning one on checks what is stored then. A secret
+key (SENSITIVE_KEYS) that a request submits is the exception: the policy API
+stores it encrypted, so a later check could not see it, and its "${NAME}"
+string is refused turned off too. A stored or merged value is not checked for
+that, so turning a check off or another change is never refused for it.
 
 Every function reads only Django settings, the environment and DNS, and returns
 a reason naming the field path, or None. A reason never contains the submitted
@@ -20,7 +33,7 @@ import ipaddress
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from socket import SOCK_STREAM, getaddrinfo
 from urllib.parse import urlsplit
 
@@ -32,15 +45,13 @@ from agentcc.services.url_safety import (
 )
 from tfc.utils.ssrf_guard import IPClass, classify_ip, run_before_deadline
 
-# The Future AGI check's base_url may name only this platform's own hosts:
-# its default (futureagi/futureagi.go:71) and BASE_URL's host. On the gateway
-# deployed today, an organization's Future AGI check that has no keys of its
-# own falls back to the gateway's own keys (FI_API_KEY and FI_SECRET_KEY,
-# futureagi/futureagi.go:137-143) and sends them to the base_url host. A
-# separate gateway change removes that fallback.
+# Besides this platform's own API, the Future AGI check's base_url may name
+# only the check's default host (futureagi/futureagi.go defaultBaseURL). The
+# gateway sends an organization's Future AGI check only the keys written in it
+# (futureagi.NewForOrg), and this keeps those keys on Future AGI's own API.
 FUTUREAGI_HOSTS = frozenset({"api.futureagi.com"})
 # The gateway builds the Future AGI check when provider is "futureagi"
-# (futureagi/futureagi.go:481). Django sets that provider on a check stored
+# (futureagi.IsFutureAGIConfig). Django sets that provider on a check stored
 # as "futureagi-eval" without one (services/config_push.py
 # _RULE_PROVIDER_DEFAULTS).
 _FUTUREAGI_PROVIDER = "futureagi"
@@ -50,6 +61,7 @@ URL_KEYS = frozenset({"url", "base_url", "endpoint", "webhook_url", "api_base"})
 SLACK_HOSTS = frozenset({"hooks.slack.com"})
 # The ports an outbound URL may name; None is https's default, 443.
 _ALLOWED_PORTS = frozenset({None, 443, 8443})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 # Last labels a host or cluster resolver answers itself.
 _INTERNAL_LABELS = frozenset(
     {"localhost", "internal", "local", "svc", "cluster", "default", "localdomain"}
@@ -81,28 +93,85 @@ _NAMED_PROVIDERS = {
 # (RFC 8215) even where private addresses are allowed; classify_ip counts it
 # as private.
 _NEVER_NETWORKS = (ipaddress.ip_network("64:ff9b:1::/48"),)
+# The guardrail policy API stores a check config's values under these keys
+# encrypted and keeps this value in their place
+# (serializers/guardrail_policy.py _extract_secrets). A push replaces it with
+# the secret saved under the check's name (services/config_push.py), so a
+# check left on can send a secret saved in another entry of the same name.
+SENSITIVE_KEYS = frozenset({"api_key", "secret_key", "access_key", "password"})
+ENCRYPTED_SENTINEL = "__encrypted__"
 
 
-def platform_hosts():
-    """This platform's own https API host (BASE_URL), if it has one."""
+def _has_unsafe_characters(value):
+    return any(char.isspace() or ord(char) < 32 or char == "\\" for char in value)
+
+
+def _plain_url(value):
+    """``value``'s scheme, host, port and path, for a plain http or https URL.
+
+    The port is filled in for the scheme, and the path has no trailing "/".
+    None for anything else, such as a URL with user information, a query or
+    a fragment.
+    """
+    if not isinstance(value, str) or _has_unsafe_characters(value):
+        return None
+    if "?" in value or "#" in value:
+        return None
     try:
-        parts = urlsplit(str(getattr(settings, "BASE_URL", "") or ""))
+        parts = urlsplit(value)
         port = parts.port
     except ValueError:
-        return frozenset()
-    if parts.scheme == "https" and parts.hostname and port in (None, 443):
-        return frozenset({parts.hostname.rstrip(".")})
-    return frozenset()
+        return None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").rstrip(".")
+    if scheme not in _DEFAULT_PORTS or not host or "@" in parts.netloc:
+        return None
+    if port is None:
+        port = _DEFAULT_PORTS[scheme]
+    return scheme, host, port, parts.path.rstrip("/")
 
 
-def _is_address_literal(host):
+def platform_url():
+    """This platform's own API (BASE_URL), as _plain_url gives it, or None."""
+    return _plain_url(str(getattr(settings, "BASE_URL", "") or "").strip())
+
+
+def _ascii_host(host):
+    """``host`` IDNA-encoded when it is not ASCII, or None if it cannot be."""
+    if host.isascii():
+        return host
     try:
-        ipaddress.ip_address(host)
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+
+
+def _is_standard_form(host, name):
+    """Whether ``name``, the encoded ``host``, decodes back to ``host``.
+
+    The encoding maps some characters to others (a fullwidth dot, the sharp
+    s), and another encoder, the gateway's included, may map them differently.
+    Such a host is refused rather than checked under a name the gateway may
+    not use.
+    """
+    if name == host:
+        return True
+    try:
+        return name.encode("ascii").decode("idna") == host
+    except UnicodeError:
+        return False
+
+
+def _is_address_literal(name):
+    """Whether ``name``, an ASCII host, is an IPv4 or IPv6 address form."""
+    try:
+        ipaddress.ip_address(name)
         return True
     except ValueError:
-        # A numeric last label (192.0.2.1 written as one number) is an
-        # address form too.
-        return not _TOP_LABEL.fullmatch(host.rsplit(".", 1)[-1])
+        # A numeric last label (192.0.2.1 written as one number, 127.1,
+        # 0x7f.1) is an IPv4 address form too. An IDNA-encoded top label
+        # starts with "xn--", so it is never taken for one.
+        return not _TOP_LABEL.fullmatch(name.rsplit(".", 1)[-1])
 
 
 def _public_name_error(host):
@@ -125,37 +194,197 @@ def _public_name_error(host):
 # Lookups run while a settings update holds its row lock. All the lookups of
 # one check of a settings value share this many seconds.
 RESOLVE_TIMEOUT_SECONDS = 3
-# A lookup keeps its slot until getaddrinfo really returns, so lookups that
-# outlive their save cannot queue up; a later save waits for a slot only
-# until its own deadline. These are separate from the URL fetch resolvers in
-# tfc.utils.ssrf_guard, so slow names here never hold those.
-_RESOLVERS = ThreadPoolExecutor(
-    max_workers=4, thread_name_prefix="outbound-settings-dns"
+# getaddrinfo has no timeout, so a lookup keeps running after the save that
+# started it has given up. Each lookup runs on a thread of its own and holds
+# three counts until getaddrinfo really returns: one of its organization's,
+# one of its account's (the user who saves) and one of the process's. A
+# lookup waits, only until its own deadline, while its own organization or
+# its own account is at its limit. At the limit for the process it is refused
+# at once as "could not be resolved", and no thread is started for it.
+SLOTS_PER_ORGANIZATION = 4
+# One account can own any number of organizations, so lookups are counted
+# per account as well as per organization.
+SLOTS_PER_ACCOUNT = 8
+# No more than this many lookups run in the process, and one account runs at
+# most SLOTS_PER_ACCOUNT of them. Names whose DNS never answers can still
+# fill this limit, from at least MAX_RUNNING_LOOKUPS / SLOTS_PER_ACCOUNT (8)
+# different accounts. Until some of those lookups return, every
+# organization's new lookups are then refused as "could not be resolved".
+MAX_RUNNING_LOOKUPS = 64
+
+
+def _add(counts, key, change):
+    held = counts.get(key, 0) + change
+    if held:
+        counts[key] = held
+    else:
+        del counts[key]
+
+
+class ResolverSlots:
+    """Lookup slots, counted per organization, per account and in all.
+
+    A slot is taken for an organization and an account; None is one shared
+    key of either kind. Up to ``per_organization`` slots per organization and
+    ``per_account`` per account. Once ``total`` slots are taken in all, no
+    slot is given until one is released.
+    """
+
+    def __init__(self, per_organization, per_account, total):
+        self.per_organization = per_organization
+        self.per_account = per_account
+        self.total = total
+        self._freed = threading.Condition()
+        self._organizations = {}
+        self._accounts = {}
+        self._running = 0
+
+    def acquire(self, organization, account, timeout):
+        """Take a slot for ``organization`` and ``account``.
+
+        Wait up to ``timeout`` seconds while either is at its limit. At the
+        limit for the process, return at once. Return whether a slot was
+        taken.
+        """
+        deadline = time.monotonic() + timeout
+        with self._freed:
+            while True:
+                if self._running >= self.total:
+                    return False
+                if not self._must_wait(organization, account):
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._freed.wait(remaining)
+            self._count(organization, account, 1)
+            return True
+
+    def _must_wait(self, organization, account):
+        return (
+            self._organizations.get(organization, 0) >= self.per_organization
+            or self._accounts.get(account, 0) >= self.per_account
+        )
+
+    def _count(self, organization, account, change):
+        _add(self._organizations, organization, change)
+        _add(self._accounts, account, change)
+        self._running += change
+
+    def release(self, organization, account):
+        with self._freed:
+            self._count(organization, account, -1)
+            self._freed.notify_all()
+
+    def held(self, organization):
+        """The number of ``organization``'s slots taken now."""
+        with self._freed:
+            return self._organizations.get(organization, 0)
+
+    def held_by_account(self, account):
+        """The number of ``account``'s slots taken now."""
+        with self._freed:
+            return self._accounts.get(account, 0)
+
+    def running(self):
+        """The number of slots taken now in all."""
+        with self._freed:
+            return self._running
+
+    def for_lookup(self, organization, account):
+        """Slots for ``organization`` and ``account`` in run_before_deadline's form."""
+        return _LookupSlots(self, organization, account)
+
+
+class _LookupSlots:
+    def __init__(self, slots, organization, account):
+        self._slots = slots
+        self._organization = organization
+        self._account = account
+
+    def acquire(self, timeout):
+        return self._slots.acquire(self._organization, self._account, timeout)
+
+    def release(self):
+        self._slots.release(self._organization, self._account)
+
+
+class _LookupThreads:
+    """Runs each call on a new thread, as ThreadPoolExecutor.submit would.
+
+    These threads are separate from the URL fetch resolvers in
+    tfc.utils.ssrf_guard, so slow names here never hold those. No call queues
+    behind another, so a lookup that has a slot never waits behind another
+    organization's. A call is made only with a slot taken, and its slot is
+    freed when the call returns, so no more than MAX_RUNNING_LOOKUPS calls run
+    at once; a thread may take a moment more to end after its slot is freed.
+    A thread that cannot be started fails its call with OSError, which the
+    checks report as "could not be resolved".
+    """
+
+    def submit(self, function, *args):
+        future: Future[object] = Future()
+
+        def run():
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                result = function(*args)
+            except Exception as error:
+                future.set_exception(error)
+            else:
+                future.set_result(result)
+
+        thread = threading.Thread(target=run, name="outbound-settings-dns")
+        thread.daemon = True
+        try:
+            thread.start()
+        except RuntimeError:
+            # No thread could be started: the lookup is refused as unanswered.
+            future.set_exception(OSError("no lookup thread could be started"))
+        return future
+
+
+_RESOLVERS = _LookupThreads()
+_RESOLVER_SLOTS = ResolverSlots(
+    SLOTS_PER_ORGANIZATION, SLOTS_PER_ACCOUNT, MAX_RUNNING_LOOKUPS
 )
-_RESOLVER_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _slot_key(value):
+    """The id of ``value`` (a model instance or an id) as a string, or None."""
+    key = getattr(value, "pk", value)
+    return None if key is None else str(key)
 
 
 class Lookups:
-    """The deadline and the answers that one check of settings shares.
+    """The deadline, answers and slots that one check of settings shares.
 
     Pass the same object to every check one save makes, so the save's
     lookups share one deadline and each host is looked up once.
+    ``organization`` (an organization or its id) is the one the save is for
+    and ``account`` (a user or its id) the user who saves; the lookups take
+    their slots. Every save route passes both. Checks made without an
+    organization share one organization's slots, and checks made without an
+    account share one account's.
     """
 
-    def __init__(self):
+    def __init__(self, organization=None, account=None):
         self.deadline = time.monotonic() + RESOLVE_TIMEOUT_SECONDS
         self.reasons = {}
+        self.organization = _slot_key(organization)
+        self.account = _slot_key(account)
 
 
-def _resolve(host, deadline):
-    # getaddrinfo and the pool are looked up here, at call time, so tests can
-    # replace them.
+def _resolve(host, lookups):
+    # getaddrinfo, the threads and the slots are looked up here, at call time, so
+    # tests can replace them.
     return run_before_deadline(
         getaddrinfo,
         (host, 443, 0, SOCK_STREAM),
-        deadline,
+        lookups.deadline,
         _RESOLVERS,
-        _RESOLVER_SLOTS,
+        _RESOLVER_SLOTS.for_lookup(lookups.organization, lookups.account),
     )
 
 
@@ -168,7 +397,7 @@ def _resolved_address_error(host, lookups=None):
     """
     lookups = Lookups() if lookups is None else lookups
     if host not in lookups.reasons:
-        lookups.reasons[host] = _address_error(host, lookups.deadline)
+        lookups.reasons[host] = _address_error(host, lookups)
     return lookups.reasons[host]
 
 
@@ -182,9 +411,9 @@ def _address_class(address):
     return classify_ip(address)
 
 
-def _address_error(host, deadline):
+def _address_error(host, lookups):
     try:
-        answers = _resolve(host, deadline)
+        answers = _resolve(host, lookups)
     except (OSError, UnicodeError):
         # TimeoutError, at the deadline, is an OSError.
         return "could not be resolved"
@@ -204,14 +433,13 @@ def url_error(value, hosts=None, *, resolve=True, lookups=None):
     """Reason ``value`` may not be an outbound URL, or None.
 
     The URL must be https with no user information, and its host a DNS name.
-    With ``hosts``, the host must be one of them; without, a public name. The
-    port must be 443 or 8443. With ``resolve``, every address the host
-    resolves to must be public as well, looked up within ``lookups``'
-    deadline.
+    A host written with non-ASCII characters is checked and looked up in its
+    IDNA-encoded form. With ``hosts``, the host must be one of them; without,
+    a public name. The port must be 443 or 8443. With ``resolve``, every
+    address the host resolves to must be public as well, looked up within
+    ``lookups``' deadline.
     """
-    if not isinstance(value, str):
-        return "must be an https URL"
-    if any(char.isspace() or ord(char) < 32 or char == "\\" for char in value):
+    if not isinstance(value, str) or _has_unsafe_characters(value):
         return "must be an https URL"
     try:
         parts = urlsplit(value)
@@ -223,21 +451,48 @@ def url_error(value, hosts=None, *, resolve=True, lookups=None):
         return "must be an https URL"
     if "@" in parts.netloc:
         return "must not contain user information"
-    if _is_address_literal(host):
+    name = _ascii_host(host)
+    if name is None:
+        return "must use a valid host name"
+    if _is_address_literal(name):
         return "must use a host name, not an address"
+    if not _is_standard_form(host, name):
+        return "must use a host name in its standard form"
     if port not in _ALLOWED_PORTS:
         return "must not set a port other than 443 or 8443"
     if hosts is not None:
-        if host not in hosts:
+        if name not in hosts:
             return "must use an allowed host"
-    elif reason := _public_name_error(host):
+    elif reason := _public_name_error(name):
         return reason
-    return _resolved_address_error(host, lookups) if resolve else None
+    return _resolved_address_error(name, lookups) if resolve else None
+
+
+def _futureagi_base_url_error(value, platform):
+    """Reason ``value`` may not be the Future AGI check's base_url, or None.
+
+    ``platform`` is platform_url(). The URL may name this platform's own API
+    as BASE_URL does: the same scheme (so http only where BASE_URL is http,
+    as on a self-hosted install), host, port and path, with no query or
+    fragment. Otherwise it must be an https URL on FUTUREAGI_HOSTS or, when
+    BASE_URL is https on port 443, on BASE_URL's host. None of these is
+    looked up: all are fixed by this platform.
+    """
+    if platform is not None and _plain_url(value) == platform:
+        return None
+    hosts = FUTUREAGI_HOSTS
+    if platform is not None:
+        scheme, host, port, _ = platform
+        name = _ascii_host(host)
+        if scheme == "https" and port == 443 and name is not None:
+            hosts = hosts | {name}
+    return url_error(value, hosts, resolve=False)
 
 
 def _is_env_reference(value):
-    # The gateway expands only a whole "${NAME}" string, so text that merely
-    # contains "${" (a blocklist word, a pattern) is left alone.
+    # Only a whole "${NAME}" string is the form the gateway reads from its
+    # environment in the operator's checks, so text that merely contains "${"
+    # (a blocklist word, a pattern) is left alone.
     return isinstance(value, str) and value.startswith("${") and value.endswith("}")
 
 
@@ -256,7 +511,7 @@ def _is_check_entry(value):
 
 
 def env_reference_error(value, path):
-    """Reason a string anywhere in ``value`` refers to an environment value.
+    """Reason a string anywhere in ``value`` is written whole as "${NAME}".
 
     Under a ``headers`` key the reason names only that field, never a header.
     """
@@ -275,6 +530,32 @@ def env_reference_error(value, path):
                 if env_reference_error(item, child):
                     return f"{child} must not contain a '${{NAME}}' name or value"
             elif reason := env_reference_error(item, child):
+                return reason
+    return None
+
+
+def _secret_reference_error(value, path):
+    """Reason a secret key in ``value`` holds a "${NAME}" string, or None.
+
+    Keys are matched as the policy API matches them when it encrypts
+    (SENSITIVE_KEYS, exactly); a key it leaves plain is checked when its
+    entry is turned on. ENCRYPTED_SENTINEL is not such a string. Custom
+    headers are not searched, so a reason never names a header.
+    """
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            if reason := _secret_reference_error(item, f"{path}[{index}]"):
+                return reason
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if _is_headers_key(key) and not _is_check_entry(item):
+                continue
+            child = f"{path}.{key}"
+            if key in SENSITIVE_KEYS:
+                # The whole value is encrypted, whatever its type.
+                if reason := env_reference_error(item, child):
+                    return reason
+            elif reason := _secret_reference_error(item, child):
                 return reason
     return None
 
@@ -338,10 +619,7 @@ def _guardrail_key_error(value, path, platform, names=(), lookups=None):
             continue
         if name in URL_KEYS and not absent:
             if name == "base_url" and futureagi:
-                # The platform's hosts are a fixed list, so they are not
-                # looked up.
-                hosts = FUTUREAGI_HOSTS | platform
-                reason = url_error(item, hosts, resolve=False)
+                reason = _futureagi_base_url_error(item, platform)
             else:
                 reason = url_error(item, lookups=lookups)
             if reason:
@@ -395,39 +673,81 @@ def _with_entries_turned_on(value, keys):
     }
 
 
+def _check_names(check_name):
+    return (check_name,) if isinstance(check_name, str) and check_name else ()
+
+
+def _guardrail_entries_turned_on(value, names):
+    """``value`` with each check or rule stored turned off replaced by None.
+
+    With ``names``, ``value`` is one check, and is None when turned off.
+    """
+    if names:
+        return None if _is_turned_off(value) else value
+    if isinstance(value, list):
+        return _entries_turned_on(value)
+    # The section's own "enabled" is not a gateway setting
+    # (services/config_push.py), so it never skips the checks.
+    return _with_entries_turned_on(value, ("checks", "rules"))
+
+
+def guardrail_secret_reference_error(value, path="guardrails"):
+    """Reason a secret key in submitted guardrail settings is "${NAME}", or None.
+
+    Every entry is checked, turned off or not. Use this on what a request
+    submits, such as an update-config patch before it is merged.
+    """
+    return _secret_reference_error(value, path)
+
+
+def guardrail_env_reference_error(
+    value, path="guardrails", check_name=None, *, submitted: bool = True
+):
+    """Reason a guardrail check or rule holds a "${NAME}" string, or None.
+
+    ``value``, ``path``, ``check_name`` and ``submitted`` are as for
+    guardrail_settings_error, which checks this as well and skips the same
+    entries turned off. Use this where a value's addresses are not checked.
+    """
+    turned_on = _guardrail_entries_turned_on(value, _check_names(check_name))
+    if reason := env_reference_error(turned_on, path):
+        return reason
+    return _secret_reference_error(value, path) if submitted else None
+
+
 def guardrail_settings_error(
-    value, path="guardrails", check_name=None, lookups=None, *, stored: bool = False
+    value, path="guardrails", check_name=None, lookups=None, *, submitted: bool = True
 ):
     """Reason guardrail settings or checks may not be saved, or None.
 
     Pass ``check_name`` when ``value`` is one check stored under that name.
-    ``value`` may also be a list of checks or a guardrails section. A check or
-    rule stored with enabled false is not checked for addresses. Pass one
-    ``Lookups`` to every check a save makes.
+    ``value`` may also be a list of checks or a guardrails section, as a
+    request submits it or as it is stored. Pass one ``Lookups`` to every check
+    a save makes.
 
-    By default ``value`` is what a request submits, and every entry, turned
-    off or not, is checked for "${NAME}" strings, as secret keys are stored
-    encrypted and a later turn-on sees only a placeholder. Pass ``stored``
-    when ``value`` is a stored or merged value instead: an entry turned off
-    is then not checked at all, so turning a check off or changing other
-    settings is never refused for it. Every turn-on checks it again.
+    A check or rule turned off (enabled false) is checked neither for
+    addresses nor for "${NAME}" strings, so turning a check off, or changing
+    other settings while one is turned off, is not refused for it. Turning it
+    on checks it again.
+
+    The exception is a secret key in what a request submits (``submitted``,
+    the default). The policy API stores it encrypted, by check name, so
+    turning a check on could not see a "${NAME}" secret saved while it, or
+    another entry of its name, was turned off. Such a secret is refused
+    whether its entry is on or off. Pass ``submitted=False`` for a stored or
+    merged value: a secret stored in plain form is still there for every
+    turn-on to check, so an entry turned off is not refused for it.
     """
-    if not stored and (reason := env_reference_error(value, path)):
+    names = _check_names(check_name)
+    if reason := guardrail_env_reference_error(
+        value, path, check_name, submitted=submitted
+    ):
         return reason
-    names = (check_name,) if isinstance(check_name, str) and check_name else ()
-    if names:
-        if _is_turned_off(value):
-            return None
-    elif isinstance(value, list):
-        value = _entries_turned_on(value)
-    else:
-        # The section's own "enabled" is not a gateway setting
-        # (services/config_push.py), so it never skips the checks.
-        value = _with_entries_turned_on(value, ("checks", "rules"))
-    if stored and (reason := env_reference_error(value, path)):
-        return reason
+    value = _guardrail_entries_turned_on(value, names)
+    if value is None:
+        return None
     lookups = Lookups() if lookups is None else lookups
-    return _guardrail_key_error(value, path, platform_hosts(), names, lookups)
+    return _guardrail_key_error(value, path, platform_url(), names, lookups)
 
 
 def alerting_settings_error(value, path="alerting", lookups=None):

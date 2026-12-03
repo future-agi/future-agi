@@ -68,9 +68,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def create(self, request, *args, **kwargs):
         """Create a new config version. Auto-increments version and activates it."""
         try:
-            # Every outbound address check of this save shares one deadline,
-            # and each host is looked up once.
-            lookups = Lookups()
+            org = getattr(request, "organization", None)
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
+            # Every outbound address check of this save shares one deadline
+            # and the lookup slots of this organization and the user who
+            # saves, and each host is looked up once.
+            lookups = Lookups(org, request.user)
             write_serializer = AgentccOrgConfigWriteSerializer(
                 data=request.data, context={"lookups": lookups}
             )
@@ -78,9 +82,6 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
-            org = getattr(request, "organization", None)
-            if org is None:
-                return self._gm.bad_request("Organization context is required")
 
             if data.get("privacy"):
                 from tfc.ee_gating import EEFeature, check_ee_feature
@@ -245,10 +246,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             org = instance.organization
             # A version saved before outbound addresses were checked must not
             # go live again with them. Its entries turned off do not run, and
-            # every turn-on checks them again.
-            lookups = Lookups()
+            # every turn-on checks them again, a secret key stored in plain
+            # form included.
+            lookups = Lookups(org, request.user)
             reason = guardrail_settings_error(
-                instance.guardrails or {}, lookups=lookups, stored=True
+                instance.guardrails or {}, lookups=lookups, submitted=False
             )
             reason = reason or alerting_settings_error(
                 instance.alerting or {}, lookups=lookups

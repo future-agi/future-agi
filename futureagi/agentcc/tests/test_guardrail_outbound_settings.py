@@ -3,7 +3,6 @@
 import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 import pytest
@@ -14,6 +13,8 @@ from agentcc.services import outbound_settings
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
+    guardrail_env_reference_error,
+    guardrail_secret_reference_error,
     guardrail_settings_error,
     url_error,
 )
@@ -44,10 +45,17 @@ ANSWERS = {
     "metadata-guard.example.com": ["169.254.169.254"],
     "ai-guard.pangea.example.com": ["10.0.0.5"],
     "api.zscaler.example.com": ["10.0.0.5"],
+    # example.<Cyrillic "rf">, as the resolver is asked for it.
+    "example.xn--p1ai": [PUBLIC],
 }
 NOT_PUBLIC = "must resolve only to public addresses"
 NOT_LOCAL = "must not resolve to a loopback, link-local or metadata address"
 PORT = "must not set a port other than 443 or 8443"
+STANDARD_FORM = "must use a host name in its standard form"
+# "127" in fullwidth digits (U+FF10 is fullwidth zero).
+FULLWIDTH_127 = "".join(chr(0xFF10 + int(digit)) for digit in "127")
+# The Cyrillic top-level domain "rf", whose IDNA-encoded form is xn--p1ai.
+RF = "\N{CYRILLIC SMALL LETTER ER}\N{CYRILLIC SMALL LETTER EF}"
 
 
 @pytest.fixture(autouse=True)
@@ -89,15 +97,33 @@ def dns(monkeypatch):
 def resolvers(monkeypatch):
     """Lookup threads and slots of this test's own.
 
-    A lookup left blocked by a test holds only these, never the module's.
+    The slots are sized as the module's; a test may replace them. A lookup
+    left blocked by a test holds only these, never the module's. Each test
+    releases its blocked lookups before it ends.
     """
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        submit = Mock(wraps=executor.submit)
-        monkeypatch.setattr(executor, "submit", submit)
-        slots = threading.BoundedSemaphore(4)
-        monkeypatch.setattr(outbound_settings, "_RESOLVERS", executor)
-        monkeypatch.setattr(outbound_settings, "_RESOLVER_SLOTS", slots)
-        yield submit, slots
+    threads = outbound_settings._LookupThreads()
+    submit = Mock(wraps=threads.submit)
+    monkeypatch.setattr(threads, "submit", submit)
+    slots = outbound_settings.ResolverSlots(
+        outbound_settings.SLOTS_PER_ORGANIZATION,
+        outbound_settings.SLOTS_PER_ACCOUNT,
+        outbound_settings.MAX_RUNNING_LOOKUPS,
+    )
+    monkeypatch.setattr(outbound_settings, "_RESOLVERS", threads)
+    monkeypatch.setattr(outbound_settings, "_RESOLVER_SLOTS", slots)
+    return submit, slots
+
+
+SLOTS = outbound_settings.SLOTS_PER_ORGANIZATION
+# Synthetic organization and account ids for the lookup slot tests.
+ORG_A = "00000000-0000-4000-8000-00000000000a"
+ORG_B = "00000000-0000-4000-8000-00000000000b"
+ORG_C = "00000000-0000-4000-8000-00000000000c"
+ORG_D = "00000000-0000-4000-8000-00000000000d"
+ORG_E = "00000000-0000-4000-8000-00000000000e"
+ACCOUNT_1 = "00000000-0000-4000-8000-000000000001"
+ACCOUNT_2 = "00000000-0000-4000-8000-000000000002"
+ACCOUNT_3 = "00000000-0000-4000-8000-000000000003"
 
 
 @pytest.fixture
@@ -153,6 +179,26 @@ REFERENCE_PATH = "guardrails.checks.lakera-guard.config.endpoint"
 def _stored_reference(enabled):
     """A check holding a "${NAME}" value in plain form, as older saves kept."""
     return {"enabled": enabled, "config": {"endpoint": "${SYNTHETIC_NAME}"}}
+
+
+# The field path of the secret key _stored_secret_reference holds.
+SECRET_REFERENCE_PATH = "guardrails.checks.lakera-guard.config.api_key"
+
+
+def _stored_secret_reference(enabled):
+    """A check holding a "${NAME}" secret key in plain form.
+
+    The gateway routes store an organization's guardrails as written, so an
+    earlier save through them can have kept one.
+    """
+    return {"enabled": enabled, "config": {"api_key": "${SYNTHETIC_NAME}"}}
+
+
+# Each stored check above, with the field path of its "${NAME}" value.
+STORED_REFERENCES = [
+    (_stored_reference, REFERENCE_PATH),
+    (_stored_secret_reference, SECRET_REFERENCE_PATH),
+]
 
 
 # (field, submitted value, a part of it no error may repeat, field path)
@@ -365,12 +411,44 @@ def _assert_refused(response, path, leaf):
         ("https://a@api.lakera.ai/", "must not contain user information"),
         ("http://api.lakera.ai/", "must be an https URL"),
         ("https://api.lakera.ai\\@example.com/", "must be an https URL"),
+        # Whitespace and control characters, which urlsplit would otherwise
+        # drop (a tab, a newline) or keep. A space and a no-break space are
+        # only whitespace, NUL and ESC only control characters, a tab both.
+        ("https://api.lakera.ai/ x", "must be an https URL"),
+        ("https://api.lakera.ai/\N{NO-BREAK SPACE}x", "must be an https URL"),
+        ("https://api.lakera.ai/\x00x", "must be an https URL"),
+        ("https://api.lakera.ai/\x1bx", "must be an https URL"),
+        ("https://api.lakera.ai/\tx", "must be an https URL"),
+        ("https://api.lakera.ai\n/", "must be an https URL"),
+        # Fullwidth digits that IDNA encoding turns into 127.0.0.1.
+        (f"https://{FULLWIDTH_127}.0.0.1/", "must use a host name, not an address"),
+        # An ideographic full stop and the sharp s, which the encoding maps to
+        # "." and "ss".
+        ("https://example\N{IDEOGRAPHIC FULL STOP}com/", STANDARD_FORM),
+        ("https://stra\N{LATIN SMALL LETTER SHARP S}e.example/", STANDARD_FORM),
+        # A non-ASCII host the encoding refuses (an empty label).
+        (f"https://a..{RF}/", "must use a valid host name"),
         (42, "must be an https URL"),
     ],
 )
 def test_guardrail_url_refused(value, reason):
     # No allowlist: each URL is refused for its own reason, before any lookup.
     assert url_error(value, resolve=False) == reason
+
+
+@pytest.mark.unit
+def test_host_name_under_a_unicode_top_level_domain_is_accepted(looked_up):
+    # example.<Cyrillic "rf"> is checked and looked up in its IDNA-encoded
+    # form, as the same host written that way is.
+    unicode_form = f"https://example.{RF}/hook"
+    assert url_error(unicode_form) is None
+    assert url_error("https://example.xn--p1ai/hook") is None
+    assert alerting_settings_error(_channel(url=unicode_form)) is None
+    assert guardrail_settings_error(_azure({"endpoint": unicode_form})) is None
+    assert looked_up == ["example.xn--p1ai"] * 4
+    # An allowlist is matched against the encoded form too.
+    allowed = frozenset({"example.xn--p1ai"})
+    assert url_error(unicode_form, allowed, resolve=False) is None
 
 
 @pytest.mark.unit
@@ -549,6 +627,77 @@ def test_check_name_decides_a_base_url_with_no_provider():
         assert guardrail_settings_error(other) is None
 
 
+# A self-hosted install's default BASE_URL.
+SELF_HOSTED = "http://localhost:8000"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        SELF_HOSTED,
+        f"{SELF_HOSTED}/",
+        "http://LOCALHOST:8000",
+        "https://api.futureagi.com",
+    ],
+)
+def test_futureagi_base_url_may_name_a_self_hosted_platform(base_url):
+    # BASE_URL itself is allowed with its own scheme, here http, and port.
+    check = _named("futureagi-eval", {"base_url": base_url})
+    with override_settings(BASE_URL=SELF_HOSTED):
+        assert guardrail_settings_error(check) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "platform,base_url,reason",
+    [
+        (SELF_HOSTED, "http://localhost:8001", "must be an https URL"),
+        (SELF_HOSTED, "http://127.0.0.1:8000", "must be an https URL"),
+        (SELF_HOSTED, f"{SELF_HOSTED}/v1", "must be an https URL"),
+        (SELF_HOSTED, f"{SELF_HOSTED}/?", "must be an https URL"),
+        (SELF_HOSTED, "http://user@localhost:8000", "must be an https URL"),
+        (SELF_HOSTED, f"{SELF_HOSTED}/\x00", "must be an https URL"),
+        # A tab and a trailing newline, which urlsplit drops, so that only
+        # _plain_url's own character check keeps these from naming BASE_URL.
+        (SELF_HOSTED, "http://local\thost:8000", "must be an https URL"),
+        (SELF_HOSTED, f"{SELF_HOSTED}\n", "must be an https URL"),
+        (SELF_HOSTED, "https://localhost:8000", PORT),
+        (PLATFORM, "http://platform.example.com/", "must be an https URL"),
+        (PLATFORM, "https://platform.example.com:8080/", PORT),
+        (PLATFORM, "https://dev.api.futureagi.com/", "must use an allowed host"),
+        # An https BASE_URL's host is allowed only when BASE_URL is on 443.
+        (
+            f"{PLATFORM}:8443",
+            "https://platform.example.com/",
+            "must use an allowed host",
+        ),
+    ],
+)
+def test_futureagi_base_url_must_be_the_platform_as_base_url_names_it(
+    platform, base_url, reason
+):
+    check = _named("futureagi-eval", {"base_url": base_url})
+    with override_settings(BASE_URL=platform):
+        assert guardrail_settings_error(check) == f"{FUTUREAGI}.base_url {reason}"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://platform.example.com/v1",
+        "https://platform.example.com:443/",
+        "https://platform.example.com:8443/",
+    ],
+)
+def test_futureagi_base_url_may_use_an_https_platform_host(base_url):
+    # On an https BASE_URL, its host follows the rules of any https URL.
+    check = _named("futureagi-eval", {"base_url": base_url})
+    with override_settings(BASE_URL=PLATFORM):
+        assert guardrail_settings_error(check) is None
+
+
 @pytest.mark.unit
 def test_vendor_defaults_and_settings_without_addresses_pass():
     assert guardrail_settings_error(_hook({"region": "eu-west-1"})) is None
@@ -628,49 +777,112 @@ def test_entries_stored_turned_off_are_not_checked():
 
 
 @pytest.mark.unit
-def test_env_reference_in_an_entry_turned_off_is_refused(looked_up):
-    # A secret key is stored encrypted, so a later turn-on sees only a
-    # placeholder; the value is checked while it is still visible.
-    reference = {"enabled": False, "config": {"api_key": "${SYNTHETIC_NAME}"}}
+def test_env_reference_in_an_entry_turned_off_is_not_checked(looked_up):
+    # An entry turned off does not run, and turning it on checks it again,
+    # so turning a check off is never refused for a "${NAME}" string under a
+    # key that is stored as written.
+    reference = {"enabled": False, "config": {"endpoint": "${SYNTHETIC_NAME}"}}
     refused = "must not be written as '${NAME}'"
-    assert guardrail_settings_error({"checks": {"custom-hook": reference}}) == (
-        f"{HOOK}.api_key {refused}"
-    )
     rule = {"name": "custom-hook", **reference}
-    assert guardrail_settings_error({"rules": [rule]}) == (
-        f"guardrails.rules[0].config.api_key {refused}"
+    assert guardrail_settings_error({"checks": {"custom-hook": reference}}) is None
+    assert guardrail_settings_error({"rules": [rule]}) is None
+    assert guardrail_settings_error([rule], path="checks") is None
+    assert guardrail_settings_error(reference, "config", "custom-hook") is None
+    for value, path in (
+        ({"checks": {"custom-hook": reference}}, "guardrails"),
+        ([rule], "checks"),
+    ):
+        assert guardrail_env_reference_error(value, path) is None
+    # The same entry left on is refused.
+    on = {**reference, "enabled": True}
+    assert guardrail_settings_error({"checks": {"custom-hook": on}}) == (
+        f"{HOOK}.endpoint {refused}"
     )
-    assert guardrail_settings_error([rule], path="checks") == (
-        f"checks[0].config.api_key {refused}"
+    assert guardrail_env_reference_error([{**rule, "enabled": True}], "checks") == (
+        f"checks[0].config.endpoint {refused}"
     )
-    assert guardrail_settings_error(reference, "config", "custom-hook") == (
-        f"config.config.api_key {refused}"
-    )
-    # An address in an entry turned off is still neither refused nor
-    # looked up.
+    # An address in an entry turned off is neither refused nor looked up.
     off = {"enabled": False, "config": {"api_key": "a", "endpoint": OUTBOUND_ENDPOINT}}
     assert guardrail_settings_error({"checks": {"lakera-guard": off}}) is None
     assert looked_up == []
 
 
 @pytest.mark.unit
-def test_stored_entry_turned_off_is_not_refused_for_env_reference(looked_up):
-    # A stored or merged value holds what earlier saves kept. An entry in it
-    # turned off does not run, and every turn-on checks it again.
+@pytest.mark.parametrize("key", sorted(outbound_settings.SENSITIVE_KEYS))
+def test_secret_key_reference_is_refused_in_an_entry_turned_off(looked_up, key):
+    # A secret key is stored encrypted, so turning its entry on later could
+    # not see the value: it is refused in an entry turned off too.
+    reference = {"enabled": False, "config": {key: "${SYNTHETIC_NAME}"}}
+    refused = "must not be written as '${NAME}'"
+    rule = {"name": "custom-hook", **reference}
+    for value, path, field in (
+        ({"checks": {"custom-hook": reference}}, "guardrails", f"{HOOK}.{key}"),
+        ({"rules": [rule]}, "guardrails", f"guardrails.rules[0].config.{key}"),
+        ([rule], "checks", f"checks[0].config.{key}"),
+    ):
+        assert guardrail_settings_error(value, path) == f"{field} {refused}"
+        assert guardrail_env_reference_error(value, path) == f"{field} {refused}"
+    single = guardrail_settings_error(reference, "config", "custom-hook")
+    assert single == f"config.config.{key} {refused}"
+    # The value stored in place of an encrypted secret, a key written in
+    # other case (stored as written), and custom headers are not refused
+    # turned off.
+    for config in (
+        {key: "__encrypted__"},
+        {key.upper(): "${SYNTHETIC_NAME}"},
+        {"headers": {key: "${SYNTHETIC_NAME}"}},
+    ):
+        off = {"enabled": False, "config": config}
+        assert guardrail_settings_error({"checks": {"custom-hook": off}}) is None
+    assert looked_up == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("key", sorted(outbound_settings.SENSITIVE_KEYS))
+def test_stored_secret_key_reference_turned_off_is_not_refused(looked_up, key):
+    # A stored or merged value keeps a secret key as it was stored, so every
+    # turn-on checks it, and an entry turned off is not refused for it.
+    reference = {"enabled": False, "config": {key: "${SYNTHETIC_NAME}"}}
+    refused = "must not be written as '${NAME}'"
+    rule = {"name": "custom-hook", **reference}
+    for value, path in (
+        ({"checks": {"custom-hook": reference}}, "guardrails"),
+        ({"fail_open": True, "checks": {"custom-hook": reference}}, "guardrails"),
+        ({"rules": [rule]}, "guardrails"),
+        ([rule], "checks"),
+    ):
+        assert guardrail_settings_error(value, path, submitted=False) is None
+        assert guardrail_env_reference_error(value, path, submitted=False) is None
+    off = guardrail_settings_error(reference, "config", "custom-hook", submitted=False)
+    assert off is None
+    # The same entry turned on is refused.
+    on = {"checks": {"custom-hook": {**reference, "enabled": True}}}
+    assert guardrail_settings_error(on, submitted=False) == f"{HOOK}.{key} {refused}"
+    # What a request submits is refused for a secret key turned off, and for
+    # no other key.
+    section = {"checks": {"custom-hook": reference}}
+    assert guardrail_secret_reference_error(section) == f"{HOOK}.{key} {refused}"
+    plain = {"checks": {"custom-hook": _stored_reference(False)}}
+    assert guardrail_secret_reference_error(plain) is None
+    assert looked_up == []
+
+
+@pytest.mark.unit
+def test_entry_turned_off_with_a_reference_can_be_saved(looked_up):
+    # What a request submits and what a save stores or merges are checked
+    # alike under a key stored as written: an entry turned off is not
+    # checked, and one turned on is.
     refused = "must not be written as '${NAME}'"
     off = _stored_reference(enabled=False)
     section = {"checks": {"lakera-guard": off}}
     rule = {"name": "lakera-guard", **off}
-    assert guardrail_settings_error(section, stored=True) is None
-    assert guardrail_settings_error({"rules": [rule]}, stored=True) is None
-    assert guardrail_settings_error([rule], path="checks", stored=True) is None
-    entry = guardrail_settings_error(off, "config", "lakera-guard", stored=True)
-    assert entry is None
-    # What a request submits is still refused turned off, and a stored entry
-    # turned on is refused.
-    assert guardrail_settings_error(section) == f"{REFERENCE_PATH} {refused}"
+    assert guardrail_settings_error(section) is None
+    assert guardrail_settings_error({"fail_open": True, **section}) is None
+    assert guardrail_settings_error({"rules": [rule]}) is None
+    assert guardrail_settings_error([rule], path="checks") is None
+    assert guardrail_settings_error(off, "config", "lakera-guard") is None
     on = {"checks": {"lakera-guard": _stored_reference(enabled=True)}}
-    assert guardrail_settings_error(on, stored=True) == f"{REFERENCE_PATH} {refused}"
+    assert guardrail_settings_error(on) == f"{REFERENCE_PATH} {refused}"
     assert looked_up == []
 
 
@@ -806,7 +1018,6 @@ def test_custom_headers_are_allowed(dns):
     assert alerting_settings_error(no_headers) is None
     hook = _hook({"url": CUSTOM_ENDPOINT, "headers": SYNTHETIC_HEADERS})
     assert guardrail_settings_error(hook) is None
-    assert guardrail_settings_error(hook, stored=True) is None
 
 
 @pytest.mark.unit
@@ -822,8 +1033,7 @@ def test_headers_with_values_of_any_type_are_not_addresses(dns, headers):
     # The gateway drops header values that are not strings and never reads
     # a URL from headers, so none of these is checked as an address.
     hook = _hook({"url": CUSTOM_ENDPOINT, "headers": headers})
-    for stored in (False, True):
-        assert guardrail_settings_error(hook, stored=stored) is None
+    assert guardrail_settings_error(hook) is None
     channel = _channel(url="https://example.com/a", headers=headers)
     assert alerting_settings_error(channel) is None
 
@@ -842,10 +1052,9 @@ def test_header_written_as_a_reference_is_refused_by_path_only(dns, headers):
     channel = _channel(url="https://example.com/a", headers=headers)
     assert alerting_settings_error(channel) == f"{CHANNEL}.headers {reason}"
     hook = _hook({"url": CUSTOM_ENDPOINT, "headers": headers})
-    for stored in (False, True):
-        refused = guardrail_settings_error(hook, stored=stored)
-        assert refused == f"{HOOK}.headers {reason}"
-        assert "SYNTHETIC" not in refused
+    refused = guardrail_settings_error(hook)
+    assert refused == f"{HOOK}.headers {reason}"
+    assert "SYNTHETIC" not in refused
 
 
 @pytest.mark.unit
@@ -892,23 +1101,165 @@ def test_lookups_that_outlive_their_save_do_not_pile_up(monkeypatch, resolvers):
     monkeypatch.setattr(outbound_settings, "getaddrinfo", slow_getaddrinfo)
     monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.2)
     try:
-        for index in range(8):
+        for index in range(SLOTS + 4):
             channel = _channel(url=f"https://hook{index}.example.com/a")
-            assert alerting_settings_error(channel) == (
+            assert alerting_settings_error(channel, lookups=Lookups(ORG_A)) == (
                 f"{CHANNEL}.url could not be resolved"
             )
         # One lookup started per slot; the later saves waited for a slot
         # until their own deadline and left no work behind.
-        assert submit.call_count == 4
+        assert submit.call_count == SLOTS
+        assert slots.held(ORG_A) == SLOTS
     finally:
         release.set()
     # Each slot is free again once its lookup returns.
-    for _ in range(4):
-        assert slots.acquire(timeout=5)
-    for _ in range(4):
-        slots.release()
+    waited_until = time.monotonic() + 5
+    while slots.held(ORG_A) and time.monotonic() < waited_until:
+        time.sleep(0.01)
+    assert slots.held(ORG_A) == 0
     monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 5)
-    assert alerting_settings_error(_channel(url="https://example.com/a")) is None
+    channel = _channel(url="https://example.com/a")
+    assert alerting_settings_error(channel, lookups=Lookups(ORG_A)) is None
+    assert submit.call_count == SLOTS + 1
+
+
+@pytest.mark.unit
+def test_lookups_that_hang_hold_only_their_own_organizations_slots(
+    monkeypatch, resolvers
+):
+    submit, slots = resolvers
+    release = threading.Event()
+
+    def hanging_getaddrinfo(host, port, *args, **kwargs):
+        # Names under hang.example.com never answer until released.
+        if host.endswith(".hang.example.com"):
+            release.wait(5)
+        return _answer(PUBLIC, port)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", hanging_getaddrinfo)
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.2)
+    refused = f"{CHANNEL}.url could not be resolved"
+    try:
+        # Organization A's saves name hosts that never answer, more of them
+        # than A has slots.
+        for index in range(SLOTS + 2):
+            channel = _channel(url=f"https://h{index}.hang.example.com/a")
+            assert alerting_settings_error(channel, lookups=Lookups(ORG_A)) == refused
+        assert slots.held(ORG_A) == SLOTS
+        assert submit.call_count == SLOTS
+        # Organization B's save does not wait for A's slots or threads.
+        monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 5)
+        for org in (ORG_B, None):
+            channel = _channel(url="https://example.com/a")
+            assert alerting_settings_error(channel, lookups=Lookups(org)) is None
+        guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+        assert guardrail_settings_error(guardrails, lookups=Lookups(ORG_B)) is None
+        assert submit.call_count == SLOTS + 3
+        # A's next save still waits only for A's own slots, which stay held.
+        monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.2)
+        channel = _channel(url="https://example.com/a")
+        assert alerting_settings_error(channel, lookups=Lookups(ORG_A)) == refused
+        assert submit.call_count == SLOTS + 3
+        assert slots.held(ORG_A) == SLOTS
+    finally:
+        release.set()
+
+
+@pytest.mark.unit
+def test_one_account_runs_at_most_its_own_lookups_across_organizations(
+    monkeypatch, resolvers
+):
+    submit, _ = resolvers
+    # Two lookups per organization and three per account, so an organization
+    # refused below is under its own limit and waits only for its account.
+    slots = outbound_settings.ResolverSlots(2, 3, 64)
+    monkeypatch.setattr(outbound_settings, "_RESOLVER_SLOTS", slots)
+    release = threading.Event()
+
+    def hanging_getaddrinfo(host, port, *args, **kwargs):
+        # Names under hang.example.com never answer until released.
+        if host.endswith(".hang.example.com"):
+            release.wait(5)
+        return _answer(PUBLIC, port)
+
+    def save(url, org, account):
+        lookups = Lookups(org, account)
+        return alerting_settings_error(_channel(url=url), lookups=lookups)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", hanging_getaddrinfo)
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.2)
+    refused = f"{CHANNEL}.url could not be resolved"
+    try:
+        # Account 1 fills organization A's slots, then starts one lookup for
+        # organization B: three in all, the account's limit.
+        for org, count in ((ORG_A, 2), (ORG_B, 1)):
+            for index in range(count):
+                url = f"https://h{index}.hang.example.com/a"
+                assert save(url, org, ACCOUNT_1) == refused
+        assert slots.held_by_account(ACCOUNT_1) == 3
+        assert (slots.held(ORG_A), slots.held(ORG_B)) == (2, 1)
+        assert submit.call_count == 3
+        # Organization B and a new organization C, each under its own limit,
+        # wait for account 1's slots until their deadline and start nothing.
+        for org in (ORG_B, ORG_C):
+            assert save("https://example.com/a", org, ACCOUNT_1) == refused
+        assert submit.call_count == 3
+        assert slots.held_by_account(ACCOUNT_1) == 3
+        assert slots.held(ORG_C) == 0
+        # Another account's organization still saves.
+        monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 5)
+        assert save("https://example.com/a", ORG_D, ACCOUNT_2) is None
+        assert submit.call_count == 4
+    finally:
+        release.set()
+
+
+@pytest.mark.unit
+def test_at_the_process_limit_a_lookup_is_refused_at_once(monkeypatch, resolvers):
+    submit, _ = resolvers
+    # Two lookups per organization and per account, and four in the process.
+    slots = outbound_settings.ResolverSlots(2, 2, 4)
+    monkeypatch.setattr(outbound_settings, "_RESOLVER_SLOTS", slots)
+    release = threading.Event()
+
+    def hanging_getaddrinfo(host, port, *args, **kwargs):
+        # Names under hang.example.com never answer until released.
+        if host.endswith(".hang.example.com"):
+            release.wait(5)
+        return _answer(PUBLIC, port)
+
+    def save(url, org, account):
+        lookups = Lookups(org, account)
+        return alerting_settings_error(_channel(url=url), lookups=lookups)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", hanging_getaddrinfo)
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.2)
+    refused = f"{CHANNEL}.url could not be resolved"
+    try:
+        # Two accounts, each at its own limit, fill the process limit with
+        # lookups that never answer.
+        for org, account in ((ORG_A, ACCOUNT_1), (ORG_B, ACCOUNT_2)):
+            for index in range(2):
+                url = f"https://h{index}.hang.example.com/a"
+                assert save(url, org, account) == refused
+        assert slots.running() == 4
+        assert submit.call_count == 4
+        # A third account's organization, with no lookup of its own running,
+        # is refused well before its deadline, and no thread is started.
+        monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 5)
+        started = time.monotonic()
+        assert save("https://example.com/a", ORG_E, ACCOUNT_3) == refused
+        assert time.monotonic() - started < 1
+        assert submit.call_count == 4
+        assert slots.held(ORG_E) == slots.held_by_account(ACCOUNT_3) == 0
+    finally:
+        release.set()
+    # Once the lookups return, the same save goes through.
+    waited_until = time.monotonic() + 5
+    while slots.running() and time.monotonic() < waited_until:
+        time.sleep(0.01)
+    assert slots.running() == 0
+    assert save("https://example.com/a", ORG_E, ACCOUNT_3) is None
     assert submit.call_count == 5
 
 
@@ -1145,13 +1496,24 @@ def test_stored_rule_is_not_toggled_on_unchecked(push, auth_client, user):
         ),
     ],
 )
+@pytest.mark.parametrize(
+    "stored",
+    [
+        _stored_lakera(enabled=True),
+        # A "${NAME}" secret key an earlier save kept in plain form. Every
+        # route turns the check off alike.
+        {"checks": {"lakera-guard": _check(_stored_secret_reference(True))}},
+    ],
+)
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
-def test_stored_check_can_still_be_turned_off(push, auth_client, user, route, payload):
+def test_stored_check_can_still_be_turned_off(
+    push, auth_client, user, route, payload, stored
+):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
         is_active=True,
-        guardrails=_stored_lakera(enabled=True),
+        guardrails=stored,
     )
     response = auth_client.post(
         f"/agentcc/gateways/default/{route}/", payload, format="json"
@@ -1453,6 +1815,111 @@ def test_settings_save_looks_each_host_up_once(auth_client, user, looked_up):
 
 @pytest.mark.integration
 @pytest.mark.api
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_save_routes_look_up_in_their_own_organizations_slots(
+    gateway_push, sync, policy_push, auth_client, user, monkeypatch, resolvers
+):
+    # Org config create and activate, update-config, toggle-guardrail,
+    # update-guardrail and policy create each take a slot of the saving
+    # organization and of the user who saves, never the slots that checks
+    # made without them share.
+    _, slots = resolvers
+    org = str(user.organization.pk)
+    account = str(user.pk)
+    answer = outbound_settings.getaddrinfo
+    held = []
+
+    def recording_getaddrinfo(host, *args, **kwargs):
+        held.append(
+            (
+                slots.held(org),
+                slots.held(None),
+                slots.held_by_account(account),
+                slots.held_by_account(None),
+            )
+        )
+        return answer(host, *args, **kwargs)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", recording_getaddrinfo)
+
+    def assert_own_slots(route):
+        # Each lookup the route made held a slot of this organization's and
+        # of this user's, and none of the shared ones. (An earlier lookup's
+        # slot can still be held for a moment after it answered.)
+        assert held, route
+        assert all(
+            own >= 1 and shared == 0 and mine >= 1 and anyone == 0
+            for own, shared, mine, anyone in held
+        ), route
+        held.clear()
+
+    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+    alerting = _channel(url=f"{CUSTOM_ENDPOINT}hook")
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        created = auth_client.post(
+            "/agentcc/org-configs/", {"guardrails": guardrails}, format="json"
+        )
+        assert created.status_code == 200, created.json()
+        assert_own_slots("org-config create")
+        older = AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=2,
+            is_active=False,
+            guardrails=guardrails,
+            alerting=alerting,
+        )
+        activated = auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")
+        assert activated.status_code == 200, activated.json()
+        assert_own_slots("org-config activate")
+    gateway = "/agentcc/gateways/default"
+    updated = auth_client.post(
+        f"{gateway}/update-config/", {"alerting": alerting}, format="json"
+    )
+    assert updated.status_code == 200, updated.json()
+    assert_own_slots("update-config")
+    toggled = auth_client.post(
+        f"{gateway}/toggle-guardrail/",
+        {"name": "azure-content-safety", "enabled": True},
+        format="json",
+    )
+    assert toggled.status_code == 200, toggled.json()
+    assert_own_slots("toggle-guardrail")
+    updated_check = auth_client.post(
+        f"{gateway}/update-guardrail/",
+        {
+            "name": "azure-content-safety",
+            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+        },
+        format="json",
+    )
+    assert updated_check.status_code == 200, updated_check.json()
+    assert_own_slots("update-guardrail")
+    policy = auth_client.post(
+        "/agentcc/guardrail-policies/",
+        {
+            "name": "synthetic-policy",
+            "scope": "global",
+            "checks": [
+                {
+                    "name": "azure-content-safety",
+                    "enabled": True,
+                    "config": {"endpoint": CUSTOM_ENDPOINT},
+                }
+            ],
+        },
+        format="json",
+    )
+    assert policy.status_code == 200, policy.json()
+    assert_own_slots("policy create")
+
+
+@pytest.mark.integration
+@pytest.mark.api
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
 def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looked_up):
     # The payload and the merged entry it is saved as share one set of lookups.
@@ -1613,28 +2080,110 @@ def test_older_version_with_only_entries_turned_off_is_activated(auth_client, us
     assert old.is_active
 
 
-# A check saved turned off whose secret key names an environment value.
+# A check submitted turned off whose secret key is written as "${NAME}". The
+# policy API stores a secret key encrypted, so such a submitted value is
+# refused turned off too.
 REFERENCE_OFF = {"enabled": False, "config": {"api_key": "${SYNTHETIC_NAME}"}}
+# A section the Settings UI sends after switching off a check that holds a
+# "${NAME}" value under a key stored as written: the UI keeps the stored
+# config and flips only enabled.
+REFERENCE_SECTION_OFF = {"checks": {"lakera-guard": _stored_reference(False)}}
 
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_settings_save_refuses_env_reference_in_a_check_turned_off(auth_client, user):
-    guardrails = {"checks": {"lakera-guard": REFERENCE_OFF}}
+@pytest.mark.parametrize(
+    "guardrails,path",
+    [
+        (
+            {"checks": {"lakera-guard": REFERENCE_OFF}},
+            "guardrails.checks.lakera-guard.config.api_key",
+        ),
+        (
+            {"rules": [{"name": "lakera-guard", **REFERENCE_OFF}]},
+            "guardrails.rules[0].config.api_key",
+        ),
+    ],
+)
+def test_settings_save_refuses_secret_reference_in_a_check_turned_off(
+    auth_client, user, guardrails, path
+):
     with patch(
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
     ) as push:
         response = auth_client.post(
             "/agentcc/org-configs/", {"guardrails": guardrails}, format="json"
         )
-    _assert_refused(
-        response, "guardrails.checks.lakera-guard.config.api_key", "SYNTHETIC_NAME"
-    )
+    _assert_refused(response, path, "SYNTHETIC_NAME")
     push.assert_not_called()
     assert _versions(user) == []
-    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
-        organization=user.organization
-    ).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "guardrails",
+    [
+        # The check switched off, then Save & Activate.
+        REFERENCE_SECTION_OFF,
+        # Another setting of the section changed in the same save.
+        {"fail_open": True, **REFERENCE_SECTION_OFF},
+    ],
+)
+def test_settings_ui_save_with_a_reference_in_a_check_turned_off(
+    auth_client, user, guardrails
+):
+    # The create route checks the submitted section whole, whatever an
+    # earlier version stored, so no earlier version is needed here.
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        response = auth_client.post(
+            "/agentcc/org-configs/", {"guardrails": guardrails}, format="json"
+        )
+    assert response.status_code == 200, response.json()
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert config.version == 1
+    assert config.guardrails["checks"]["lakera-guard"]["enabled"] is False
+    # Turning it on again from the same UI is refused.
+    on = {"checks": {"lakera-guard": _stored_reference(True)}}
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
+    ) as push:
+        refused = auth_client.post(
+            "/agentcc/org-configs/", {"guardrails": on}, format="json"
+        )
+    _assert_refused(refused, REFERENCE_PATH, "SYNTHETIC_NAME")
+    push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "route,payload",
+    [
+        ("update-config", {"guardrails": REFERENCE_SECTION_OFF}),
+        (
+            "update-guardrail",
+            {"name": "lakera-guard", "config": _stored_reference(False)},
+        ),
+    ],
+)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_gateway_routes_accept_env_reference_in_a_check_turned_off(
+    push, auth_client, user, route, payload
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    response = auth_client.post(
+        f"/agentcc/gateways/default/{route}/", payload, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    assert [v for v, active in _versions(user) if active] == [2]
 
 
 @pytest.mark.integration
@@ -1655,7 +2204,7 @@ def test_settings_save_refuses_env_reference_in_a_check_turned_off(auth_client, 
     ],
 )
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
-def test_gateway_routes_refuse_env_reference_in_a_check_turned_off(
+def test_gateway_routes_refuse_secret_reference_in_a_check_turned_off(
     push, auth_client, user, route, payload, path
 ):
     AgentccOrgConfig.no_workspace_objects.create(
@@ -1671,18 +2220,104 @@ def test_gateway_routes_refuse_env_reference_in_a_check_turned_off(
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.parametrize("is_active", [True, False])
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+def test_policy_accepts_env_reference_in_a_check_turned_off(
+    sync, push, auth_client, user, is_active
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    created = auth_client.post(
+        "/agentcc/guardrail-policies/",
+        {
+            "name": "synthetic-policy",
+            "scope": "global",
+            "is_active": is_active,
+            "checks": [{"name": "lakera-guard", **_stored_reference(False)}],
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.json()
+    policy = AgentccGuardrailPolicy.no_workspace_objects.get(
+        organization=user.organization, name="synthetic-policy"
+    )
+    assert policy.checks[0]["enabled"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("is_active", [True, False])
 @pytest.mark.parametrize(
-    "enabled,is_active", [(False, True), (True, False), (False, False)]
+    "checks",
+    [
+        [{"name": "lakera-guard", **REFERENCE_OFF}],
+        # The entry left on keeps the stored value that stands for a secret,
+        # which a push replaces with the secret saved under its name: the
+        # one the entry turned off holds.
+        [
+            {"name": "lakera-guard", **REFERENCE_OFF},
+            {
+                "name": "lakera-guard",
+                "enabled": True,
+                "config": {"api_key": "__encrypted__"},
+            },
+        ],
+    ],
 )
 @patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
 @patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
-def test_policy_refuses_env_reference_in_checks_that_do_not_run(
-    sync, push, auth_client, user, enabled, is_active
+def test_policy_refuses_secret_reference_in_a_check_turned_off(
+    sync, push, auth_client, user, checks, is_active
 ):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    created = auth_client.post(
+        "/agentcc/guardrail-policies/",
+        {
+            "name": "synthetic-policy",
+            "scope": "global",
+            "is_active": is_active,
+            "checks": checks,
+        },
+        format="json",
+    )
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="synthetic-saved",
+        checks=[],
+        is_active=is_active,
+    )
+    patched = auth_client.patch(
+        f"/agentcc/guardrail-policies/{policy.id}/", {"checks": checks}, format="json"
+    )
+    for response in (created, patched):
+        _assert_refused(response, "checks[0].config.api_key", "SYNTHETIC_NAME")
+    policy.refresh_from_db()
+    assert policy.checks == []
+    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=user.organization, name="synthetic-policy"
+    ).exists()
+    push.assert_not_called()
+    sync.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+def test_inactive_policy_refuses_env_reference_in_a_check_left_on(
+    sync, push, auth_client, user
+):
+    # The policy's checks do not run while it is inactive, but a secret key is
+    # stored encrypted, so activating it later could not see the value.
+    is_active = False
     checks = [
         {
             "name": "lakera-guard",
-            "enabled": enabled,
+            "enabled": True,
             "config": {"api_key": "${SYNTHETIC_NAME}"},
         }
     ]
@@ -1725,15 +2360,16 @@ def test_policy_refuses_env_reference_in_checks_that_do_not_run(
         (False, {"guardrails": {"fail_open": True}}),
     ],
 )
+@pytest.mark.parametrize("stored", [_stored_reference, _stored_secret_reference])
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
 def test_update_config_saves_with_a_stored_reference_left_off(
-    push, auth_client, user, enabled, payload
+    push, auth_client, user, enabled, payload, stored
 ):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
         is_active=True,
-        guardrails={"checks": {"lakera-guard": _stored_reference(enabled)}},
+        guardrails={"checks": {"lakera-guard": stored(enabled)}},
     )
     response = auth_client.post(
         "/agentcc/gateways/default/update-config/", payload, format="json"
@@ -1759,38 +2395,42 @@ def test_update_config_saves_with_a_stored_reference_left_off(
         ("toggle-guardrail", {"name": "lakera-guard", "enabled": True}),
     ],
 )
+@pytest.mark.parametrize("stored,path", STORED_REFERENCES)
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
 def test_stored_reference_left_off_is_refused_when_turned_on(
-    push, auth_client, user, route, payload
+    push, auth_client, user, route, payload, stored, path
 ):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
         is_active=True,
-        guardrails={"checks": {"lakera-guard": _stored_reference(False)}},
+        guardrails={"checks": {"lakera-guard": stored(False)}},
     )
     response = auth_client.post(
         f"/agentcc/gateways/default/{route}/", payload, format="json"
     )
-    _assert_refused(response, REFERENCE_PATH, "SYNTHETIC_NAME")
+    _assert_refused(response, path, "SYNTHETIC_NAME")
     push.assert_not_called()
     assert _versions(user) == [(1, True)]
 
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_older_version_with_a_reference_left_off_is_activated(auth_client, user):
+@pytest.mark.parametrize("stored,path", STORED_REFERENCES)
+def test_older_version_with_a_reference_left_off_is_activated(
+    auth_client, user, stored, path
+):
     off = AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
         is_active=False,
-        guardrails={"checks": {"lakera-guard": _stored_reference(False)}},
+        guardrails={"checks": {"lakera-guard": stored(False)}},
     )
     on = AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=2,
         is_active=False,
-        guardrails={"checks": {"lakera-guard": _stored_reference(True)}},
+        guardrails={"checks": {"lakera-guard": stored(True)}},
     )
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization, version=3, is_active=True
@@ -1801,7 +2441,7 @@ def test_older_version_with_a_reference_left_off_is_activated(auth_client, user)
     ):
         refused = auth_client.post(f"/agentcc/org-configs/{on.id}/activate/")
         activated = auth_client.post(f"/agentcc/org-configs/{off.id}/activate/")
-    _assert_refused(refused, REFERENCE_PATH, "SYNTHETIC_NAME")
+    _assert_refused(refused, path, "SYNTHETIC_NAME")
     assert activated.status_code == 200, activated.json()
     assert sorted(_versions(user)) == [(1, True), (2, False), (3, False)]
 
@@ -1809,16 +2449,17 @@ def test_older_version_with_a_reference_left_off_is_activated(auth_client, user)
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("scope", ["global", "key"])
+@pytest.mark.parametrize("stored", [_stored_reference, _stored_secret_reference])
 @patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
 @patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
 def test_stored_policy_with_a_reference_left_off_still_saves(
-    sync, push, auth_client, user, scope
+    sync, push, auth_client, user, scope, stored
 ):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization, version=1, is_active=True
     )
     key = _key(user.organization)
-    checks = [{"name": "lakera-guard", **_stored_reference(False)}]
+    checks = [{"name": "lakera-guard", **stored(False)}]
     policy = AgentccGuardrailPolicy.no_workspace_objects.create(
         organization=user.organization,
         name="saved-before-checks",

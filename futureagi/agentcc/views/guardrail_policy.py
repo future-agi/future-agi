@@ -68,9 +68,14 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
         return policy, push_org_config(str(org.id), config)
 
     def _serializer_context(self, request, org):
-        # Every outbound address check of one save shares one deadline, and
+        # Every outbound address check of one save shares one deadline and
+        # the lookup slots of this organization and the user who saves, and
         # each host is looked up once.
-        return {"request": request, "organization": org, "lookups": Lookups()}
+        return {
+            "request": request,
+            "organization": org,
+            "lookups": Lookups(org, request.user),
+        }
 
     def _response(self, policy, synced):
         data = AgentccGuardrailPolicySerializer(policy).data
