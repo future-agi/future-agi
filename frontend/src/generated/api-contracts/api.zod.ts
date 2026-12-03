@@ -77566,7 +77566,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
       description: zod.string().min(1),
       domain: zod.string().min(1),
       source_kind: zod.string().min(1),
-      agent_type: zod.enum(["voice", "chat"]),
+      agent_type: zod.enum(["voice", "chat", "browser"]),
       status: zod.enum([
         "reading",
         "building",
