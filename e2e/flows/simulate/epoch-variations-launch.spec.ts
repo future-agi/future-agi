@@ -207,6 +207,20 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/reliability/`), (route) =>
     route.fulfill({ json: { pass_hat_1: null, rows: [] } }),
   );
+  // GET /simulate/test-executions/<id>/kpis/ (RunTestKPIsView kpi_data): the run
+  // page reads Debug failures' failing count from here. Unstubbed, it 404s for a
+  // run the stack does not hold, and its "Test execution not found." toast can
+  // cover the form's button. The same calls as above: six of them failing.
+  await page.route(endsWith(`/simulate/test-executions/${executionId}/kpis/`), (route) =>
+    route.fulfill({
+      json: {
+        agent_type: 'voice', total_calls: 15, completed_calls: 15, calls_attempted: 15,
+        connected_calls: seen.connectedCalls, debug_failures_connected_calls: seen.connectedCalls,
+        failing_calls: 6, calls_connected_percentage: (seen.connectedCalls / 15) * 100,
+        scenario_graphs: {},
+      },
+    }),
+  );
   await page.route(endsWith(`/simulate/test-executions/${executionId}/debug-analysis/`), (route) => {
     if (route.request().method() === 'POST') {
       seen.diagnosisPosts += 1;

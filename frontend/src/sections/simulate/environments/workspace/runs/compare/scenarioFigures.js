@@ -31,17 +31,23 @@ const mean = (values) => {
 const callsOf = (row, runId) =>
   (row.trials ?? []).flatMap((trial) => trial.calls[runId] ?? []);
 
-const change = (after, before, lowerIsBetter) => {
+// `better` is null for a run not comparable with the baseline, as the server sends it.
+const change = (after, before, lowerIsBetter, judged = true) => {
   if (after == null || before == null || after === before) return null;
   const up = after > before;
-  return { up, better: up !== lowerIsBetter, change: Math.abs(after - before) };
+  return {
+    up,
+    better: judged ? up !== lowerIsBetter : null,
+    change: Math.abs(after - before),
+  };
 };
 
 /**
  * The run's trials of a scenario as one call: mean figures and eval scores,
  * with a `diff` against the baseline's mean. Null when the run has no call.
+ * `judged` is false for a run not comparable with the baseline.
  */
-export function scenarioFigures(row, runId, baselineId) {
+export function scenarioFigures(row, runId, baselineId, judged = true) {
   const calls = callsOf(row, runId);
   if (!calls.length) return null;
   const base = runId === baselineId ? [] : callsOf(row, baselineId);
@@ -81,7 +87,10 @@ export function scenarioFigures(row, runId, baselineId) {
         measures: Object.fromEntries(
           FIGURES.map((key) => {
             const [measure, lower] = MEASURE[key];
-            return [measure, change(figures[key], figureOf(base, key), lower)];
+            return [
+              measure,
+              change(figures[key], figureOf(base, key), lower, judged),
+            ];
           }),
         ),
         evals: Object.fromEntries(
@@ -96,6 +105,7 @@ export function scenarioFigures(row, runId, baselineId) {
                 ? null
                 : Math.round(scoreOf(base, id) * 100),
               false,
+              judged,
             ),
           ]),
         ),

@@ -17,6 +17,7 @@ from rest_framework import serializers
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.models import RunTest
 from simulate.models.harness_versioning import TaskSplit
+from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
     RunLockedVersionLabelSerializer,
     RunStopSerializer,
@@ -144,7 +145,9 @@ class AddEvalConfigResponseSerializer(serializers.Serializer):
 
 
 class TestExecutionItemResponseSerializer(
-    TrialPassFieldsSerializer, ScenarioSummaryFieldsSerializer
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
 ):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.
@@ -179,9 +182,15 @@ class TestExecutionItemResponseSerializer(
     completed_at = serializers.CharField(read_only=True, allow_null=True)
     outcome_passed = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_failed = serializers.IntegerField(
-        read_only=True, allow_null=True, help_text="Failed plus errored receipts."
+        read_only=True,
+        allow_null=True,
+        help_text="Failed verdicts, including errors attributed to the agent.",
     )
-    outcome_errored = serializers.IntegerField(read_only=True, allow_null=True)
+    outcome_errored = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
+    )
     outcome_skipped = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_cancelled = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_no_score = serializers.IntegerField(read_only=True, allow_null=True)
@@ -196,10 +205,12 @@ class TestExecutionItemResponseSerializer(
         allow_null=True,
         min_value=0,
         max_value=100,
-        help_text="Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a "
-        "whole percent; null when there is none.",
+        help_text="Passed as a whole percent of scored calls; null if none are scored.",
     )
-    scored = serializers.IntegerField(read_only=True, help_text="The pass rate's base.")
+    scored = serializers.IntegerField(
+        read_only=True,
+        help_text="Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
+    )
     environment_version = RunVersionLabelSerializer(read_only=True, allow_null=True)
     suite_version = RunVersionLabelSerializer(read_only=True, allow_null=True)
     # ``agent_version`` is the version's name; this is the run's agent pin.

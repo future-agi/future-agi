@@ -1410,6 +1410,11 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.deepEqual(workflow.jobs["skills-journeys"].permissions, {
     contents: "read",
   });
+  // The Error Feed stack pulls the same registry images as the ordinary legs.
+  assert.deepEqual(workflow.jobs["error-feed"].permissions, {
+    contents: "read",
+    packages: "read",
+  });
   assert.deepEqual(
     Object.keys(workflow.jobs)
       .filter((id) => workflow.jobs[id].permissions)
@@ -1418,6 +1423,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "campaign-executor",
       "changes",
       "e2e",
+      "error-feed",
       "report",
       "skills",
       "skills-journeys",

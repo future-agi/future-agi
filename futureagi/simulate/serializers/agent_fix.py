@@ -48,6 +48,7 @@ from simulate.selectors.agent_fix_wording import (
     flaky_protected,
     stored_files,
 )
+from simulate.selectors.evidence_import import MAX_SOURCES
 from simulate.serializers.harness_environment import HarnessVersionPersonSerializer
 from simulate.services.harness_environment import environment_name
 
@@ -1126,3 +1127,37 @@ class AgentFixAttemptVerdictSerializer(serializers.Serializer):
     # What the attempt changed, file by file: compare with `git diff --numstat` on the
     # tree its coding agent tested.
     changed_files = AgentFixChangedFileSerializer(many=True)
+
+
+class AgentFixIssueRunSerializer(AgentFixLaunchSerializer):
+    """Run Epoch after the review: the drafted scenarios kept, and the launch form's
+    settings. The baseline takes the place of the launch form's run and scenarios."""
+
+    REPLACED_BY_BASELINE = (
+        "source_run_id",
+        "target_scenario_keys",
+        "protected_scenario_keys",
+    )
+
+    case_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=MAX_SOURCES,
+        help_text="The import's cases to keep: drafted ones, and repeats of scenarios"
+        " the suite already holds.",
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for name in self.REPLACED_BY_BASELINE:
+            del fields[name]
+        return fields
+
+
+class AgentFixIssueDefaultsSerializer(serializers.Serializer):
+    surfaces = AgentFixLaunchSurfaceSerializer(many=True)
+    budget_credits = serializers.IntegerField()
+    budget_credits_max = serializers.IntegerField()
+    max_minutes_max = serializers.IntegerField()
+    reply_latency_margin_pct = serializers.IntegerField()
+    cost_margin_pct = serializers.IntegerField()

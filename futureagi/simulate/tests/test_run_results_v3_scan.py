@@ -1038,8 +1038,8 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
     # Unconfigured keys, scored natively and judged as harness checks.
     columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
     entries = _corpus_entries(output_type)
-    calls: list[tuple[str, Any, Any]] = [
-        ("completed", None, outputs)
+    calls: list[tuple[str, Any, Any, str | None]] = [
+        ("completed", None, outputs, None)
         for outputs in (None, {}, [], "text", [eval_ids[0]], eval_ids[0], 3)
     ]
     for index, entry in enumerate(entries):
@@ -1047,8 +1047,9 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
         # Shifted entries mix verdicts across keys within a call.
         outputs["native"] = entries[(index * 7 + 3) % len(entries)]
         outputs["loose"] = entries[(index * 11 + 5) % len(entries)]
-        calls.append(("completed", None, outputs))
-    # The lifecycle and harness outcome around a sample of the entries.
+        calls.append(("completed", None, outputs, None))
+    # The lifecycle and harness outcome around a sample of the entries, with and without the receipt's failure
+    # domain: an errored trial the agent failed counts as failed, any other errored trial as an error.
     lifecycle = itertools.product(
         [
             "completed",
@@ -1072,11 +1073,12 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             "no_score",
             "skipped",
         ],
+        [None, "agent", "environment"],
     )
-    for index, (status, harness_status) in enumerate(lifecycle):
+    for index, (status, harness_status, domain) in enumerate(lifecycle):
         outputs = {key: entries[index * 13 % len(entries)] for key in eval_ids[:3]}
         outputs["native"] = entries[index * 17 % len(entries)]
-        calls.append((status, harness_status, outputs))
+        calls.append((status, harness_status, outputs, domain))
     started = timezone.now()
     CallExecution.objects.bulk_create(
         CallExecution(
@@ -1084,15 +1086,50 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             scenario=scenario,
             status=status,
             started_at=started - timedelta(seconds=index // 2),
-            call_metadata={"harness_outcome_status": harness_status},
+            call_metadata={
+                "harness_outcome_status": harness_status,
+                **(
+                    {"hosted_harness_receipt": {"failure": {"domain": domain}}}
+                    if domain
+                    else {}
+                ),
+            },
             eval_outputs=outputs,
         )
-        for index, (status, harness_status, outputs) in enumerate(calls)
+        for index, (status, harness_status, outputs, domain) in enumerate(calls)
     )
     _assert_identical(
         scan_call_values(execution, columns, "-started_at"),
         _orm_rows(execution, columns, "-started_at"),
     )
+
+
+@pytest.mark.django_db
+def test_a_no_score_receipt_with_an_undecided_eval_reads_no_score(run, organization):
+    # The receipt says no eval decided, and the configured evals' verdicts are
+    # undecided (NULL in SQL): no eval passed, so the call reads no_score on
+    # both paths, not inconclusive. These are the corpus entries the sampled
+    # lifecycle call above puts on such a call.
+    execution, scenario = run
+    eval_ids = [
+        _config(execution, organization, name, **dict(template))
+        for name, template in CORPUS_SPECS
+    ]
+    columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
+    entries = _corpus_entries("pass/fail")
+    outputs = dict.fromkeys(eval_ids[:3], entries[312])
+    outputs["native"] = entries[408]
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        call_metadata={"harness_outcome_status": "no_score"},
+        eval_outputs=outputs,
+    )
+
+    scanned = scan_call_values(execution, columns, "-started_at")
+    _assert_identical(scanned, _orm_rows(execution, columns, "-started_at"))
+    assert [row["result_outcome"] for row in scanned] == ["no_score"]
 
 
 ORDERING_CHOICES = list(RunCallsV3QuerySerializer().fields["ordering"].choices)

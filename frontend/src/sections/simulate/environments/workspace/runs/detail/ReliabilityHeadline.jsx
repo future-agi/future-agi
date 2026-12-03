@@ -93,10 +93,11 @@ export default function ReliabilityHeadline({ executionId, enabled }) {
           />
         )}
       {/* Too few scenarios for a rate: show the pooled trial count, labelled
-          as such, rather than a scenario average it would not match. */}
+          as reliability, rather than a scenario average it would not match.
+          It leaves errors out, so it is never read as the run's pass rate. */}
       {countsOnly ? (
         <Stat
-          label="Trials passed"
+          label="Reliability (errors excluded)"
           value={`${reliability.trials_passed} / ${reliability.trials_evaluated}`}
           help={`Pooled across conclusive trials. pass^1 is shown as a rate from ${MIN_INTERVAL_SCENARIOS} scenarios.`}
         />
@@ -143,7 +144,7 @@ export default function ReliabilityHeadline({ executionId, enabled }) {
         <Stat
           label="Inconclusive"
           value={`${reliability.inconclusive} trial${reliability.inconclusive === 1 ? "" : "s"}`}
-          help="Infra, simulator or missing-evidence results. They say nothing about the agent, so they are left out of every rate."
+          help="Infra, simulator or missing-evidence results. They say nothing about the agent, so they are left out of the reliability rates."
         />
       )}
       {reliability.excluded_not_comparable > 0 && (

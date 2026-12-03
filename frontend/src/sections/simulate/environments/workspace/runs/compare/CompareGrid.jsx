@@ -384,7 +384,12 @@ function CompareGrid({
         {runs.map((run) => scenarioCell(row, run))}
         {figures(
           hasTrials
-            ? scenarioFigures(row, numbersFor, baselineId)
+            ? scenarioFigures(
+                row,
+                numbersFor,
+                baselineId,
+                runs.find((run) => run.id === numbersFor)?.comparable !== false,
+              )
             : row.calls[numbersFor]?.[0],
         )}
       </TableRow>,

@@ -1,14 +1,5 @@
-import { useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  ButtonBase,
-  Collapse,
-  Stack,
-  TableCell,
-  Typography,
-  useMediaQuery,
-} from "@mui/material";
+import { Box, Stack, TableCell, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -20,6 +11,7 @@ import {
   TruncTooltip,
 } from "../../../scenarios/ScenarioTableCells";
 import {
+  REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
   isCallLive,
@@ -35,6 +27,7 @@ import {
   Score,
   UnscoredEval,
 } from "./traceCells";
+import TraceCheckLines from "./TraceCheckLines";
 
 // One call's cells, shared by the run's calls table and the run compare table
 // so a call reads the same on both.
@@ -148,133 +141,6 @@ SubGoalVerdicts.propTypes = {
   sx: PropTypes.object,
 };
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-// One sub-goal: its verdict icon, its name, and "critical" when a miss on it
-// blocks a release.
-function SubGoalLine({ goal }) {
-  const verdict = subGoalOutcome(goal);
-  let icon = "solar:question-circle-linear";
-  if (goal.passed === true) icon = "solar:check-linear";
-  else if (goal.passed === false) icon = "solar:close-linear";
-  return (
-    <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
-      <Box
-        role="img"
-        aria-label={verdict.label}
-        title={goal.reason || verdict.label}
-        sx={{ display: "flex", color: verdict.color, flexShrink: 0 }}
-      >
-        <Iconify icon={icon} width={16} aria-hidden="true" />
-      </Box>
-      <Typography
-        noWrap
-        title={subGoalLabel(goal)}
-        sx={{
-          typography: "s2",
-          minWidth: 0,
-          color: goal.passed === false ? "text.primary" : "text.secondary",
-        }}
-      >
-        {subGoalLabel(goal)}
-      </Typography>
-      {goal.evidence?.length > 0 && (
-        <Typography
-          sx={{ typography: "s3", color: "text.disabled", flexShrink: 0 }}
-        >
-          {evidenceLabel(goal.evidence)}
-        </Typography>
-      )}
-      {goal.passed == null &&
-        (goal.reason || verdict.label !== "Inconclusive") && (
-          <CustomTooltip
-            show={!!goal.reason && goal.result !== "unmeasured"}
-            size="small"
-            arrow
-            title={goal.reason}
-          >
-            <Typography
-              sx={{ typography: "s3", color: verdict.color, flexShrink: 0 }}
-            >
-              {goal.result === "unmeasured" && goal.reason
-                ? goal.reason
-                : verdict.label}
-            </Typography>
-          </CustomTooltip>
-        )}
-      {goal.critical && (
-        <Typography
-          sx={{ typography: "s2", color: "text.disabled", flexShrink: 0 }}
-        >
-          critical
-        </Typography>
-      )}
-    </Stack>
-  );
-}
-SubGoalLine.propTypes = { goal: PropTypes.object.isRequired };
-
-// A call's sub-goals as the design reads them: what failed (critical first),
-// how many were met, the ones that didn't pass, and every one behind Show all.
-function SubGoalSummary({ goals }) {
-  const [open, setOpen] = useState(false);
-  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const met = goals.filter((g) => g.passed === true).length;
-  const failed = goals.filter((g) => g.passed === false);
-  const unsure = goals.filter((g) => g.passed == null);
-  const critical = goals.some((g) => g.critical);
-  const kind = (list) =>
-    list.some((g) => g.critical) ? "critical sub-goal" : "sub-goal";
-  let lead = critical ? "Every critical sub-goal held" : "Every sub-goal met";
-  if (failed.length) lead = `${plural(failed.length, kind(failed))} failed`;
-  else if (unsure.length)
-    lead = `${plural(unsure.length, kind(unsure))} unsure`;
-  return (
-    <Box sx={{ mt: 1 }}>
-      <Stack direction="row" alignItems="baseline" spacing={0.75}>
-        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {`${lead} · ${met}/${goals.length} sub-goals met`}
-        </Typography>
-        <ButtonBase
-          disableRipple
-          aria-expanded={open}
-          onClick={(e) => {
-            // The row opens the call; this only opens the list.
-            e.stopPropagation();
-            setOpen((v) => !v);
-          }}
-          sx={{
-            typography: "s2",
-            color: "primary.main",
-            textDecoration: open ? "underline" : "none",
-            borderRadius: 0.5,
-            "&:hover": { textDecoration: "underline" },
-            "&:focus-visible": {
-              outline: "2px solid",
-              outlineColor: "primary.main",
-            },
-          }}
-        >
-          {open ? "Hide" : "Show all"}
-        </ButtonBase>
-      </Stack>
-      {goals.map((goal, index) => (
-        <Collapse
-          key={`${goal.name}-${index}`}
-          in={open || goal.passed !== true}
-          timeout={reduceMotion ? 0 : "auto"}
-          unmountOnExit
-        >
-          <Box sx={{ pt: 0.75 }}>
-            <SubGoalLine goal={goal} />
-          </Box>
-        </Collapse>
-      ))}
-    </Box>
-  );
-}
-SubGoalSummary.propTypes = { goals: PropTypes.array.isRequired };
-
 // A scenario row's result across its trials, its dots and how many passed;
 // a call row's own outcome otherwise.
 function OutcomeLine({ task: t }) {
@@ -370,9 +236,31 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           {reason}
         </Typography>
       )}
-      {t.subGoalResults?.length > 0 && (
-        <SubGoalSummary goals={t.subGoalResults} />
+      {t.requiredEvalsFailed?.length > 0 && (
+        <CustomTooltip
+          show
+          arrow
+          title={`${t.requiredEvalsFailed.join(", ")}. ${REQUIRED_EVAL_COPY.tip}`}
+        >
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Iconify
+              icon="solar:danger-circle-linear"
+              width={12}
+              sx={{ color: "status.warning.fg", flexShrink: 0 }}
+            />
+            <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+              {REQUIRED_EVAL_COPY.flag(t.requiredEvalsFailed)}
+            </Typography>
+          </Stack>
+        </CustomTooltip>
       )}
+      <TraceCheckLines
+        notEvaluated={t.scoringStatus === "not_applicable"}
+        subGoals={t.subGoalResults}
+        requiredEvals={(t.evalResults || []).filter(
+          (result) => result.required,
+        )}
+      />
     </Box>
   );
 }

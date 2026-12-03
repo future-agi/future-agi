@@ -295,7 +295,7 @@ function SummaryRow({
       <NumCell
         value={
           row.passRate != null
-            ? // Rounded as the run's analytics rounds it (66.7%), so the two read the same.
+            ? // The run page's pass rate, rounded as the run's analytics rounds its rates (66.7%).
               format(row.passRate, "percent")
             : row.status === "no_score"
               ? STATUS_META.no_score.label

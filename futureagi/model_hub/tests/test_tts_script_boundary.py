@@ -55,13 +55,15 @@ def control_and_user(user_content=SCRIPT):
     ]
 
 
-def tts_context(model, messages, provider="openai", run_prompt_config=None):
+def tts_context(
+    model, messages, provider="openai", run_prompt_config=None, api_key="test-key"
+):
     return ModelHandlerContext(
         model=model,
         messages=messages,
         organization_id=str(uuid4()),
         output_format="audio",
-        api_key="test-key",
+        api_key=api_key,
         provider=provider,
         run_prompt_config=run_prompt_config or {},
     )
@@ -259,10 +261,12 @@ class TestStandardSpeechBoundary:
         assert result.failure is None
         assert result.response == AUDIO_URL
         speech.assert_called_once()
+        # A saved key is sent with the provider it was saved for.
         assert speech.call_args.kwargs == {
             "model": model,
             "input": SCRIPT,
             "api_key": "test-key",
+            "custom_llm_provider": "openai",
             "voice": "alloy",
             "format": "mp3",
             "drop_params": True,
@@ -293,11 +297,14 @@ class TestStandardSpeechBoundary:
     def test_vertex_voice_dict_and_audio_config_are_unchanged(self, upload):
         voice = {"languageCode": "en-US", "name": "en-US-Studio-O"}
         audio_config = {"audioEncoding": "LINEAR16", "speakingRate": 1.1}
+        # Vertex AI speech takes no saved credential, so this is a call with
+        # no key of its own.
         context = tts_context(
             "vertex_ai/chirp",
             control_and_user(),
             provider="vertex_ai",
             run_prompt_config={"voice": voice, "audioConfig": audio_config},
+            api_key=None,
         )
 
         with patch("litellm.speech", return_value=speech_response()) as speech:
@@ -353,6 +360,14 @@ class TestStandardSpeechBoundary:
 
 ALIAS = "openai/gpt-4o-audio-preview"
 GEMINI_TTS = "vertex_ai/gemini-2.5-flash-preview-tts"
+# Vertex AI completion calls run only on a service account key, never on a
+# plain string key; the private key is a placeholder string.
+VERTEX_SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "project_id": "synthetic-project",
+    "private_key": "synthetic-private-key",
+    "client_email": "synthetic@synthetic-project.iam.gserviceaccount.com",
+}
 SYSTEM_ONLY = [
     {"role": "system", "content": "Greet the caller warmly."},
     {"role": "user", "content": ""},
@@ -516,7 +531,10 @@ class TestAudioPreviewUnchanged:
 
     def test_vertex_gemini_tts_keeps_every_role_through_completion(self, upload):
         context = tts_context(
-            GEMINI_TTS, copy.deepcopy(SYSTEM_ONLY), provider="vertex_ai"
+            GEMINI_TTS,
+            copy.deepcopy(SYSTEM_ONLY),
+            provider="vertex_ai",
+            api_key=dict(VERTEX_SERVICE_ACCOUNT),
         )
 
         with (
@@ -543,7 +561,12 @@ class TestAudioPreviewUnchanged:
     async def test_vertex_gemini_tts_async_keeps_every_role_through_completion(
         self, upload
     ):
-        context = tts_context(GEMINI_TTS, control_and_user(), provider="vertex_ai")
+        context = tts_context(
+            GEMINI_TTS,
+            control_and_user(),
+            provider="vertex_ai",
+            api_key=dict(VERTEX_SERVICE_ACCOUNT),
+        )
 
         with (
             patch("litellm.aspeech", new_callable=AsyncMock) as aspeech,
