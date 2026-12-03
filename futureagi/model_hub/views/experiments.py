@@ -1922,8 +1922,9 @@ class ExperimentListAPIView(BaseModelViewSetMixin, generics.ListAPIView):
     search_fields = ["name", "status"]
 
     def get_queryset(self):
-        # Get base queryset with automatic filtering from mixin
-        queryset = super().get_queryset()
+        # Experiments carry no organization or workspace of their own, so the
+        # mixin cannot scope them; scope through their dataset instead.
+        queryset = _scoped_experiment_queryset(self.request)
         dataset_id = self.request.query_params.get("dataset_id")
         if dataset_id:
             queryset = queryset.filter(dataset_id=dataset_id)

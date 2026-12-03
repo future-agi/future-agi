@@ -1999,6 +1999,26 @@ class TestExperimentOrganizationIsolation:
             rank=1,
         )
 
+    def test_experiment_list_leaves_out_other_org_experiments(
+        self, auth_client, experiment, other_org_experiment
+    ):
+        response = auth_client.get("/model-hub/experiments/data/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert str(experiment.id).encode() in response.content
+        assert str(other_org_experiment.id).encode() not in response.content
+
+    def test_experiment_list_by_other_org_dataset_is_empty(
+        self, auth_client, other_org_experiment
+    ):
+        response = auth_client.get(
+            "/model-hub/experiments/data/",
+            {"dataset_id": str(other_org_experiment.dataset_id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert str(other_org_experiment.id).encode() not in response.content
+
     @pytest.mark.parametrize(
         "path",
         [
