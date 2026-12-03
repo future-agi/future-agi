@@ -135,7 +135,7 @@ test(
       `Reply with exactly this JSON: {"result": "Yes", "explanation": "${verdict} ${name} saw {{${inputKey}}}"}`;
     const offered = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
       name: tpl, eval_type: 'agent', mode: 'quick', output_type: 'deterministic', pass_threshold: 0.5,
-      choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o', instructions: instructions('offered'),
+      choice_scores: { Ja: 1, Nej: 0 }, model: 'gpt-4o', instructions: instructions('offered'),
       check_internet: false, error_localizer_enabled: false,
     })).result.id;
     // Not offered: an llm eval (the ask takes agent evals only) and a pass/fail agent eval (a choice answer only).
@@ -274,7 +274,6 @@ test(
     });
     expect([reused.status, reused.body.code]).toEqual([409, 'launch_key_reused']);
 
-    await send('post', asks(runId), { ...body, launch_key: randomUUID() });
     // Check 4: the run's list of asks (run_ask.py AskListResponseSerializer, newest first; the question's
     // configured_eval is AskConfiguredEvalSummarySerializer, its eval_config_id null as the eval was chosen by name).
     const listed = await send<{ count: number; results: Summary[] }>('get', asks(runId));
