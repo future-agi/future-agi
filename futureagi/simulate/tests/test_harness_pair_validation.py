@@ -1342,7 +1342,7 @@ class TestNotUserRuns:
             user_executions,
             user_runs,
         )
-        from simulate.services.harness_environment import annotate_for_list
+        from simulate.services.harness_environment import environment_run_counts
 
         environment = _pending(user, workspace, storage, "pv-not-a-run")
         executions = user_executions().count()
@@ -1353,10 +1353,7 @@ class TestNotUserRuns:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             user_runs(), id=job.id
         ).exists()
-        listed = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-        assert listed.simulation_run_count == 0
+        assert environment_run_counts([environment.id]) == {}
         assert user_executions().count() == executions
 
 

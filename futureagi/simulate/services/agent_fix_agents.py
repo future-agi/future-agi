@@ -140,7 +140,10 @@ class VersionedSourceAgent:
             list(files),
             f"fix-{fix_run.id}-{attempt}",
         )
-        return {"source_id": stored["source_id"]}
+        return {
+            "source": {"kind": "archive", "archive_artifact_id": stored["source_id"]},
+            "source_fingerprint": stored["source_fingerprint"],
+        }
 
     def candidate_version(
         self, fix_run: AgentFixRun, prepared: dict[str, Any], attempt: int
@@ -150,9 +153,10 @@ class VersionedSourceAgent:
             base.agent_definition,
             parent=base,
             env=fix_run.environment,
-            source={"kind": "archive", "archive_artifact_id": prepared["source_id"]},
+            source=prepared["source"],
             trigger=HarnessAgentVersionRuntime.Trigger.FIX,
             activate=False,
+            source_fingerprint=prepared["source_fingerprint"],
         )
 
     def check(self, version: AgentVersion) -> str:

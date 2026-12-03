@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   render,
@@ -30,10 +30,21 @@ let asked;
 let realHooks = false;
 let viewState;
 
-let canEdit;
-vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
-  default: () => ({ canEdit, canRun: canEdit }),
-}));
+let envDetail;
+let detailAsked;
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    useQuery: (options, ...rest) => {
+      if (options?.queryKey?.[0] !== "harness-environment")
+        return real.useQuery(options, ...rest);
+      [, detailAsked] = options.queryKey;
+      return { data: envDetail };
+    },
+  };
+});
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -119,6 +130,11 @@ vi.mock("src/api/simulate-environments/versions", async (importOriginal) => {
       },
   };
 });
+
+const access = { canEdit: true, canRun: true };
+vi.mock("../../../hooks/useSimulationAccess", () => ({
+  default: () => access,
+}));
 
 const { default: axios } = await import("src/utils/axios");
 const { actorsKey } = await import("src/api/simulate-environments/versions");
@@ -485,7 +501,7 @@ describe("WorldActorsPanel saving against the real hooks", () => {
 
 describe("WorldActorsPanel", () => {
   beforeEach(() => {
-    canEdit = true;
+    access.canEdit = true;
     mutate.mockReset();
     resetEdit.mockReset();
     refetch.mockReset();
@@ -493,6 +509,8 @@ describe("WorldActorsPanel", () => {
     actorsData = cast([MANAGER]);
     actorsState = { isPending: false, isError: false };
     viewState = null;
+    envDetail = undefined;
+    detailAsked = undefined;
     answer = CLEAN;
     asked = undefined;
   });
@@ -554,7 +572,7 @@ describe("WorldActorsPanel", () => {
   });
 
   it("shows a viewer each file's role without letting them change it", () => {
-    canEdit = false;
+    access.canEdit = false;
     actorsData = cast([MANAGER], {
       knowledge_sources: {
         files: ["knowledge/refunds.md"],
@@ -571,6 +589,24 @@ describe("WorldActorsPanel", () => {
     expect(
       card.getByText("You don't have permission to edit this environment."),
     ).toBeInTheDocument();
+  });
+
+  it("keeps each file's role fixed while a build holds the panel", () => {
+    actorsData = cast([MANAGER], {
+      knowledge_sources: {
+        files: ["knowledge/refunds.md"],
+        records: [],
+        roles: { "knowledge/refunds.md": "policy" },
+      },
+    });
+    render(
+      <WorldActorsPanel envId="env-1" lockReason="A build is running." />,
+    );
+    const card = within(screen.getByTestId("file-roles"));
+    expect(card.getByLabelText(starred("refunds.md"))).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("shows a skeleton while loading, with no count and nothing to add yet", () => {
@@ -613,6 +649,67 @@ describe("WorldActorsPanel", () => {
     expect(screen.getByText("Actors (1)")).toBeInTheDocument();
     expect(screen.getByText("Add actor")).toBeInTheDocument();
   });
+
+  it("says who the actors are above the cast", () => {
+    render(<WorldActorsPanel envId="env-1" />);
+    expect(
+      screen.getByText(
+        "Everyone simulated in this world, the customer included. Your agent's own workers aren't actors.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("gives the caller the scenario's task with how many personas it plays, from the environment", () => {
+    envDetail = { overview: { personas_count: 3, scenario_count: 1 } };
+    actorsData = cast([
+      typedActor({
+        id: "caller",
+        name: "Dana",
+        side: "caller",
+        goal: "Get a refund",
+        scenarios: 4,
+      }),
+      typedActor({
+        id: "colleague",
+        name: "Jordan Taylor",
+        side: "caller",
+        goal: "Help Dana",
+        scenarios: 1,
+      }),
+    ]);
+    render(<WorldActorsPanel envId="env-1" />);
+    expect(detailAsked).toBe("env-1");
+    expect(
+      screen.getByText(
+        "Has the scenario's task · plays 3 personas",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Get a refund/)).toBeNull();
+    expect(screen.getByText("Pushes for: Help Dana")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["has not come back", undefined],
+    ["has no persona count", { overview: { scenario_count: 2 } }],
+  ])(
+    "gives the caller the scenario's task and counts its scenarios once when the environment %s",
+    (_, detail) => {
+      envDetail = detail;
+      actorsData = cast([
+        typedActor({
+          id: "caller",
+          name: "Dana",
+          side: "caller",
+          scenarios: 2,
+        }),
+      ]);
+      render(<WorldActorsPanel envId="env-1" />);
+      expect(
+        screen.getByText("Has the scenario's task"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText(/2 scenarios/i)).toHaveLength(1);
+    },
+  );
 
   it("lists the whole cast in one list, in the cast's order, under In this environment", () => {
     actorsData = cast([
@@ -1963,5 +2060,37 @@ describe("WorldActorsPanel", () => {
   it("shows no decision block when nothing is waiting", () => {
     render(<WorldActorsPanel envId="env-1" />);
     expect(screen.queryByTestId("needs-decision")).toBeNull();
+  });
+});
+
+describe("WorldActorsPanel for a viewer", () => {
+  beforeEach(() => {
+    access.canEdit = false;
+    realHooks = false;
+    editState = { isPending: false };
+    actorsState = { isPending: false, isError: false };
+    actorsData = cast([MANAGER]);
+    envDetail = undefined;
+  });
+
+  afterEach(() => {
+    access.canEdit = true;
+  });
+
+  it("keeps Add, Edit and Remove off and says why", () => {
+    render(<WorldActorsPanel envId="env-1" />);
+
+    expect(screen.getByRole("button", { name: "Add actor" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Edit Priya Raman/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Remove Priya Raman/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getAllByLabelText("You don't have permission to change actors.")
+        .length,
+    ).toBeGreaterThan(0);
+    expect(mutate).not.toHaveBeenCalled();
   });
 });

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -16,12 +17,14 @@ import path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
 import {
+  DB_REUSE_LOADS,
   SPEC_GLOBS,
   listSpecFiles,
   parseShard,
   planShards,
   readDurations,
   shardTestMatch,
+  startingLoads,
 } from "../lib/shard.ts";
 import { grepInvertPattern } from "../lib/quarantine.ts";
 import {
@@ -85,6 +88,102 @@ test("the split balances time, not test or file count", () => {
     Math.max(...load) < 0.3 * load.reduce((a, b) => a + b, 0),
     JSON.stringify(load),
   );
+});
+
+test("only a run that restores starts shards 2 and 3 with load", () => {
+  // Shard 2 still boots from zero; shard 3 compares the dump after its suite.
+  assert.deepEqual(startingLoads(8, "distributed", "true"), [
+    0, 660, 870, 0, 0, 0, 0, 0,
+  ]);
+  for (const restores of ["", "false", "TRUE"])
+    assert.deepEqual(startingLoads(8, "distributed", restores), new Array(8).fill(0));
+  // A run restores only with both of those legs.
+  assert.deepEqual(startingLoads(2, "distributed", "true"), [0, 0]);
+  assert.deepEqual(startingLoads(6, "standalone", "true"), [0, 820, 900, 0, 0, 0]);
+  // A stack without measured loads splits evenly.
+  assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
+  assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
+});
+
+test("whether a run restores is read from the environment unless it is given", () => {
+  // Set and cleared here: a leg of a restoring run has it set when these tests run.
+  const { E2E_DB_RESTORES } = process.env;
+  const none = new Array(8).fill(0);
+  try {
+    process.env.E2E_DB_RESTORES = "true";
+    assert.deepEqual(startingLoads(8, "distributed"), startingLoads(8, "distributed", "true"));
+    assert.deepEqual(startingLoads(8, "distributed", "false"), none);
+    process.env.E2E_DB_RESTORES = "false";
+    assert.deepEqual(startingLoads(8, "distributed"), none);
+    delete process.env.E2E_DB_RESTORES;
+    assert.deepEqual(startingLoads(8, "distributed"), none);
+  } finally {
+    if (E2E_DB_RESTORES === undefined) delete process.env.E2E_DB_RESTORES;
+    else process.env.E2E_DB_RESTORES = E2E_DB_RESTORES;
+  }
+});
+
+test("a starting load takes tests off that shard and keeps every file once", () => {
+  const { files, durations } = suite();
+  const even = planShards(files, durations, 4);
+  const starting = [0, 400, 300, 0];
+  const loaded = planShards(files, durations, 4, starting);
+  assert.deepEqual(flat(loaded), [...files].sort());
+  const time = (group) => group.reduce((sum, file) => sum + durations[file], 0);
+  assert.ok(time(loaded[1]) < time(even[1]), "shard 2 runs less");
+  assert.ok(time(loaded[2]) < time(even[2]), "shard 3 runs less");
+  // The legs still end together: load plus tests, within one file.
+  const ends = loaded.map((group, index) => time(group) + starting[index]);
+  const longest = Math.max(...Object.values(durations));
+  assert.ok(Math.max(...ends) - Math.min(...ends) <= longest, JSON.stringify(ends));
+  // No starting load is the even split.
+  assert.deepEqual(planShards(files, durations, 4, [0, 0, 0, 0]), even);
+});
+
+test("a starting load never leaves a leg of a small suite without a file", () => {
+  for (const [stack, total] of [["distributed", 8], ["standalone", 6]]) {
+    const loads = startingLoads(total, stack, "true");
+    for (const count of [total, total + 1, 20, 40]) {
+      const files = Array.from({ length: count }, (_, i) => `flows/${String(i).padStart(2, "0")}.spec.ts`);
+      const durations = Object.fromEntries(files.map((file) => [file, 10]));
+      const groups = planShards(files, durations, total, loads);
+      assert.ok(groups.every((group) => group.length), `${stack} ${count}`);
+      assert.deepEqual(flat(groups), files);
+      // The same for every leg, whatever the order the files are listed in.
+      assert.deepEqual(planShards([...files].reverse(), durations, total, loads), groups);
+    }
+    // Fewer files than legs: some leg has none, as without a load.
+    assert.ok(planShards(["flows/a.spec.ts"], {}, total, loads).some((group) => !group.length));
+  }
+});
+
+test("a leg's share carries the starting loads only in a run that restores", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shard-"));
+  const { E2E_STACK, E2E_DB_RESTORES } = process.env;
+  try {
+    const { files, durations } = suite();
+    for (const file of files) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), "");
+    }
+    const recorded = path.join(dir, "durations.json");
+    writeFileSync(recorded, JSON.stringify(durations));
+    const share = (index) => shardTestMatch(`${index}/4`, dir, recorded);
+    const legs = [1, 2, 3, 4];
+    process.env.E2E_STACK = "distributed";
+    process.env.E2E_DB_RESTORES = "true";
+    const loads = startingLoads(4, "distributed", "true");
+    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4, loads));
+    assert.notDeepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+    process.env.E2E_DB_RESTORES = "false";
+    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+  } finally {
+    for (const [name, value] of Object.entries({ E2E_STACK, E2E_DB_RESTORES })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the plan does not depend on the order the files are listed in", () => {
@@ -1052,7 +1151,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     jobs.report.if,
     "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
   );
-  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts"]);
+  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed"]);
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
@@ -1375,6 +1474,59 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   for (const id of ["skill-packages", "application-wheels", "skills", "campaign-executor"]) {
     for (const outcome of ["failure", "skipped", "cancelled"]) {
       assert.equal(result({ [id]: { result: outcome } }, '["j3"]'), false, `${id} ${outcome}`);
+    }
+  }
+});
+
+test("the Error Feed suite keeps both reporter streams private, including on failure", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "error-feed-streams-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(path.join(dir, "bin/e2e"), `#!/bin/bash
+phase=ran
+for arg in "$@"; do [[ $arg != --list ]] || phase=listed; done
+echo "private-out-$phase"
+echo "private-err-$phase" >&2
+[[ $phase != "$FAIL_PHASE" ]]
+`, { mode: 0o755 });
+  const suite = workflow().jobs["error-feed"].steps.find(step => step.id === "suite");
+  // The step refuses to start once setup has used its 45-minute budget.
+  const startBy = String(Math.floor(Date.now() / 1000) + 3600);
+  const late = path.join(dir, "late");
+  mkdirSync(late, { mode: 0o700 });
+  const expired = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
+    env: { PATH: process.env.PATH, ERROR_FEED_DIR: late, SUITE_START_BY: "1" } });
+  assert.equal(expired.status, 1);
+  assert.match(expired.stdout, /Setup exceeded 45 minutes/);
+  assert.deepEqual(readdirSync(late), []);
+  for (const phase of ["listed", "ran", "neither"]) {
+    const privateDir = path.join(dir, phase);
+    mkdirSync(privateDir, { mode: 0o700 });
+    const run = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, ERROR_FEED_DIR: privateDir, FAIL_PHASE: phase,
+        SUITE_START_BY: startBy } });
+    assert.equal(run.status, phase === "neither" ? 0 : 1);
+    assert.doesNotMatch(run.stdout + run.stderr, /private-(out|err)-/);
+    for (const step of phase === "listed" ? ["listed"] : ["listed", "ran"]) {
+      assert.equal(readFileSync(path.join(privateDir, `${step}.log`), "utf8"),
+        `private-out-${step}\nprivate-err-${step}\n`);
+    }
+  }
+});
+
+test("the Error Feed gate requires the exact selected outcome", () => {
+  const gate = workflow().jobs["e2e-tests"].steps[2];
+  assert.deepEqual(gate.env, {
+    NEEDED: "${{ needs.changes.outputs.error_feed_needed }}",
+    ERROR_FEED: "${{ needs.error-feed.result }}",
+  });
+  for (const NEEDED of ["true", "false", ""]) {
+    for (const ERROR_FEED of ["success", "failure", "skipped", "cancelled", ""]) {
+      const { status } = spawnSync("bash", ["-ec", gate.run], {
+        env: { PATH: process.env.PATH, NEEDED, ERROR_FEED },
+      });
+      assert.equal(status === 0, (NEEDED === "true" && ERROR_FEED === "success") ||
+        (NEEDED === "false" && ERROR_FEED === "skipped"), `${NEEDED}/${ERROR_FEED}`);
     }
   }
 });

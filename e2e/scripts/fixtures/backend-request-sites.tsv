@@ -117,8 +117,10 @@ flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates.spec.ts	factory req=request	7	collector
+flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector
+flows/observe/trace-graph-as-it-ran.spec.ts	factory req=request	1	collector
 flows/observe/trace-ingestion.spec.ts	factory req=request	1	collector
 flows/observe/user-code-literal.spec.ts	factory req=request	1	collector
 flows/sdk-ingestion/eval-structure-scope.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext

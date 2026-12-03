@@ -31,6 +31,8 @@ futureagi/bin/test                  text eol=lf
 # Container and SQL inputs read by Linux tooling.
 Dockerfile*     text eol=lf
 *.sql           text eol=lf
+deploy/clickhouse/config.d/** text eol=lf
+deploy/helm/futureagi/files/clickhouse/** text eol=lf
 
 # bin/update compares these files byte for byte with the digests a release
 # signs (deploy/update/deployment-files.txt), and runs bin/update with bash:

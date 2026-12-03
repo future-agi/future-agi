@@ -117,10 +117,11 @@ export const identifyPostHogUser = (userData = {}) => {
       Object.keys(setOnce).length ? setOnce : undefined,
     );
 
-    // Group: Organization (type 0)
+    // Group: Organization (type 0). A rename sets only display_name, so it
+    // wins over name, as on the backend (analytics/product_events.py).
     if (organization?.id) {
       posthog.group("organization", organization.id, {
-        name: organization.name || organization.display_name,
+        name: organization.display_name || organization.name,
       });
     }
 
