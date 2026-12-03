@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, fireEvent, act } from "src/utils/test-utils";
 
@@ -713,31 +713,6 @@ describe("Customize panel — connector tools", () => {
     ).toBeUndefined();
   });
 
-  it("keeps the tools on screen after an OAuth callback", async () => {
-    // The callback used to assign a row from the LIST endpoint, whose
-    // serializer carries no discovered_tools — blanking the very tools the
-    // user had just authorised.
-    mocks.getConnector.mockResolvedValue(DETAIL);
-    mocks.discoverConnectorTools.mockResolvedValue({});
-
-    await openConnector();
-    await screen.findByText("ask_question");
-
-    await act(async () => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          data: { type: "falcon_oauth_callback", status: "success" },
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    expect(await screen.findByText("ask_question")).toBeInTheDocument();
-    expect(
-      screen.queryByText(/No tools discovered yet/i),
-    ).not.toBeInTheDocument();
-  });
-
   it("allows a whole group in one request instead of racing per tool", async () => {
     mocks.getConnector.mockResolvedValue({
       ...DETAIL,
@@ -761,5 +736,162 @@ describe("Customize panel — connector tools", () => {
         "read_wiki_structure",
       ]),
     );
+  });
+});
+
+describe("Customize panel — connector OAuth popup", () => {
+  // A: goes through OAuth. B: one of its two tools is denied.
+  const OAUTH_ROW = {
+    id: "conn-a",
+    name: "Tracker",
+    server_url: "https://mcp.tracker.example/mcp",
+    transport: "streamable_http",
+    auth_type: "oauth",
+    is_active: true,
+    is_verified: true,
+    tool_count: 1,
+  };
+  const OAUTH_DETAIL = {
+    ...OAUTH_ROW,
+    discovered_tools: [{ name: "list_items", description: "List items." }],
+    enabled_tool_names: ["list_items"],
+  };
+  const OTHER_ROW = {
+    id: "conn-b",
+    name: "Helpdesk",
+    server_url: "https://mcp.helpdesk.example/mcp",
+    transport: "streamable_http",
+    auth_type: "api_key",
+    is_active: true,
+    is_verified: true,
+    tool_count: 2,
+  };
+  const OTHER_DETAIL = {
+    ...OTHER_ROW,
+    discovered_tools: [
+      { name: "lookup", description: "Look a record up." },
+      { name: "create_ticket", description: "Open a ticket." },
+    ],
+    enabled_tool_names: ["lookup"],
+  };
+
+  let popup;
+  let openSpy;
+
+  // jsdom cannot construct a MessageEvent with a stand-in window as its
+  // source, so the source is set on the event directly.
+  const deliver = async (source, data, origin = window.location.origin) => {
+    await act(async () => {
+      const event = new MessageEvent("message", { data, origin });
+      Object.defineProperty(event, "source", { value: source });
+      window.dispatchEvent(event);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+
+  const callback = (connectorId, status = "success") => ({
+    type: "falcon_oauth_callback",
+    status,
+    message: "Connected successfully",
+    connector_id: connectorId,
+  });
+
+  // Opens A's consent popup from its Re-authenticate button.
+  const startOAuthForA = async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("Connectors"));
+    fireEvent.click(await screen.findByText("Tracker"));
+    await screen.findByText("list_items");
+
+    fireEvent.click(screen.getByRole("button", { name: /re-authenticate/i }));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    popup = { closed: false };
+    openSpy = vi.spyOn(window, "open").mockReturnValue(popup);
+    mocks.listSkills.mockResolvedValue({ results: [] });
+    mocks.fetchConnectors.mockResolvedValue({
+      results: [OAUTH_ROW, OTHER_ROW],
+    });
+    mocks.getConnector.mockImplementation((id) =>
+      Promise.resolve(id === "conn-b" ? OTHER_DETAIL : OAUTH_DETAIL),
+    );
+    mocks.authenticateConnector.mockResolvedValue({
+      authorization_url: "https://auth.tracker.example/authorize",
+    });
+    mocks.discoverConnectorTools.mockResolvedValue({});
+    mocks.updateConnectorTools.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    openSpy.mockRestore();
+  });
+
+  it("leaves another selected connector alone when A's flow completes", async () => {
+    await startOAuthForA();
+
+    // Switch to B while A's popup is still open.
+    fireEvent.click(await screen.findByText("Helpdesk"));
+    await screen.findByText("lookup");
+    const listLoads = mocks.fetchConnectors.mock.calls.length;
+
+    await deliver(popup, callback("conn-a"));
+
+    await waitFor(() =>
+      expect(mocks.fetchConnectors.mock.calls.length).toBeGreaterThan(
+        listLoads,
+      ),
+    );
+    expect(mocks.discoverConnectorTools).not.toHaveBeenCalled();
+    expect(mocks.updateConnectorTools).not.toHaveBeenCalled();
+    // B is still shown, with only lookup allowed.
+    expect(screen.getByText("create_ticket")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Allowed")).toHaveLength(1);
+  });
+
+  it("refreshes A without a second discovery when A is still shown", async () => {
+    await startOAuthForA();
+    const detailLoads = mocks.getConnector.mock.calls.length;
+
+    await deliver(popup, callback("conn-a"));
+
+    await waitFor(() =>
+      expect(mocks.getConnector.mock.calls.length).toBeGreaterThan(
+        detailLoads,
+      ),
+    );
+    expect(mocks.getConnector).toHaveBeenLastCalledWith("conn-a");
+    expect(mocks.discoverConnectorTools).not.toHaveBeenCalled();
+    // The detail record is reloaded, so the tools stay on screen.
+    expect(await screen.findByText("list_items")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/No tools discovered yet/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ignores a callback message from an unrelated window", async () => {
+    await startOAuthForA();
+    const listLoads = mocks.fetchConnectors.mock.calls.length;
+    const detailLoads = mocks.getConnector.mock.calls.length;
+
+    await deliver({ closed: false }, callback("conn-a"));
+    await deliver(window, callback("conn-a"));
+
+    expect(mocks.discoverConnectorTools).not.toHaveBeenCalled();
+    expect(mocks.fetchConnectors).toHaveBeenCalledTimes(listLoads);
+    expect(mocks.getConnector).toHaveBeenCalledTimes(detailLoads);
+  });
+
+  it("ignores a popup message for another connector or from another origin", async () => {
+    await startOAuthForA();
+    const listLoads = mocks.fetchConnectors.mock.calls.length;
+
+    await deliver(popup, callback("conn-b"));
+    await deliver(popup, callback("conn-a"), "https://elsewhere.example");
+
+    expect(mocks.discoverConnectorTools).not.toHaveBeenCalled();
+    expect(mocks.fetchConnectors).toHaveBeenCalledTimes(listLoads);
   });
 });

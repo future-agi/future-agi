@@ -28,6 +28,7 @@ import {
   toolActionErrorMessage,
 } from "src/sections/falcon-ai/components/connectorTools";
 import { useConnectorToolPermissions } from "src/sections/falcon-ai/hooks/useConnectorToolPermissions";
+import { useConnectorOAuthPopup } from "src/sections/falcon-ai/hooks/useConnectorOAuthPopup";
 import {
   fetchConnectors,
   useConnector,
@@ -130,23 +131,16 @@ export default function ConnectorSettingsPage() {
     loadConnectors();
   }, [loadConnectors]);
 
-  // Listen for OAuth callback
-  useEffect(() => {
-    const handler = async (event) => {
-      if (event.data?.type !== "falcon_oauth_callback") return;
-      if (event.data.status !== "success") return;
-      if (selectedId) {
-        try {
-          await discoverConnectorTools(selectedId);
-        } catch {
-          /* */
-        }
-      }
-      await refreshSelected(selectedId);
-    };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [loadConnectors, refreshSelected, selectedId]);
+  // The callback has already discovered the tools of the connector the popup
+  // was opened for; refresh that connector only, whatever is selected now.
+  const handleOAuthComplete = useCallback(
+    async ({ connectorId, status }) => {
+      if (status !== "success") return;
+      await refreshSelected(connectorId);
+    },
+    [refreshSelected],
+  );
+  const openOAuthPopup = useConnectorOAuthPopup(handleOAuthComplete);
 
   const selectedFromList = connectors.find((c) => c.id === selectedId) || null;
   const selected =
@@ -379,6 +373,7 @@ export default function ConnectorSettingsPage() {
               onEdit={() => setIsEditing(true)}
               onDelete={() => handleDelete(selected.id)}
               onRefresh={() => refreshSelected(selected.id)}
+              onOpenOAuth={openOAuthPopup}
             />
           ) : (
             <EmptyState
@@ -418,7 +413,14 @@ export default function ConnectorSettingsPage() {
 // ---------------------------------------------------------------------------
 // Connector Detail (read-only)
 // ---------------------------------------------------------------------------
-function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
+function ConnectorDetail({
+  connector,
+  loading,
+  onEdit,
+  onDelete,
+  onRefresh,
+  onOpenOAuth,
+}) {
   const theme = useTheme();
   const statusInfo = getStatusInfo(connector);
   const [testing, setTesting] = useState(false);
@@ -527,7 +529,7 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
         result?.result?.authorizationUrl ||
         result?.result?.authorization_url;
       if (authUrl) {
-        window.open(authUrl, "falcon_oauth", "width=600,height=700,popup=yes");
+        onOpenOAuth(authUrl, connector.id);
       } else {
         setFeedback({
           severity: "success",
@@ -858,6 +860,7 @@ ConnectorDetail.propTypes = {
   onEdit: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
+  onOpenOAuth: PropTypes.func.isRequired,
 };
 
 // ---------------------------------------------------------------------------

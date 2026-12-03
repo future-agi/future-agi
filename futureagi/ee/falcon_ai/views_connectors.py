@@ -1,5 +1,9 @@
+from urllib.parse import urlsplit
+
 import structlog
+from django.conf import settings
 from django.http import HttpResponse
+from django.utils.html import escape, json_script
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -32,6 +36,29 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
+
+# Reads the result from the JSON block on the callback page, so no value from
+# the request is ever part of the script source.
+_OAUTH_CALLBACK_SCRIPT = """<script>
+(function() {
+    var data = JSON.parse(
+        document.getElementById("oauth-result").textContent
+    );
+    if (window.opener && data.target_origin) {
+        window.opener.postMessage(data.message, data.target_origin);
+    }
+    setTimeout(function() { window.close(); }, 1500);
+})();
+</script>"""
+
+
+def _oauth_opener_origin():
+    """Origin of the UI that opened the OAuth popup, or "" when unknown."""
+    base = getattr(settings, "FRONTEND_BASE_URL", "") or "http://localhost:3031"
+    parts = urlsplit(base)
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def _get_connector_for_request(request, connector_id):
@@ -470,6 +497,7 @@ class MCPConnectorOAuthCallbackView(APIView):
                 description=error_description,
             )
             return self._close_window_response(
+                connector_id,
                 success=False,
                 message=error_description,
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -477,6 +505,7 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         if not code or not state:
             return self._close_window_response(
+                connector_id,
                 success=False,
                 message="Missing code or state parameter",
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -495,6 +524,7 @@ class MCPConnectorOAuthCallbackView(APIView):
                 state=state,
             )
             return self._close_window_response(
+                connector_id,
                 success=False,
                 message="Invalid state parameter; possible CSRF attack",
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -521,6 +551,7 @@ class MCPConnectorOAuthCallbackView(APIView):
             connector.last_error = message[:500]
             connector.save(update_fields=["last_error", "updated_at"])
             return self._close_window_response(
+                connector.id,
                 success=False,
                 message=f"Token exchange failed: {message}",
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -563,42 +594,40 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         logger.info("oauth_callback_success", connector=connector.name)
         return self._close_window_response(
-            success=True, message="Connected successfully"
+            connector.id, success=True, message="Connected successfully"
         )
 
     def _close_window_response(
         self,
+        connector_id,
         success: bool,
         message: str,
         status_code: int = status.HTTP_200_OK,
     ) -> HttpResponse:
-        """Return an HTML page that posts a message to the opener and closes."""
-        status_str = "success" if success else "error"
-        # Escape for safe embedding in JS string
-        safe_message = (
-            message.replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace('"', '\\"')
-            .replace("\n", "\\n")
+        """Return an HTML page that posts a message to the opener and closes.
+
+        The message is escaped in the page and carried to the script as JSON
+        data, and the result is posted only to the UI's own origin.
+        """
+        result = {
+            "message": {
+                "type": "falcon_oauth_callback",
+                "status": "success" if success else "error",
+                "message": message,
+                "connector_id": str(connector_id),
+            },
+            "target_origin": _oauth_opener_origin(),
+        }
+        data_block = json_script(result, "oauth-result")
+        html = (
+            "<!DOCTYPE html>\n"
+            "<html>\n"
+            "<head><title>OAuth Callback</title></head>\n"
+            "<body>\n"
+            f"<p>{escape(message)}</p>\n"
+            f"{data_block}\n"
+            f"{_OAUTH_CALLBACK_SCRIPT}\n"
+            "</body>\n"
+            "</html>"
         )
-        html = f"""<!DOCTYPE html>
-<html>
-<head><title>OAuth Callback</title></head>
-<body>
-<p>{message}</p>
-<script>
-(function() {{
-    var msg = {{
-        type: 'falcon_oauth_callback',
-        status: '{status_str}',
-        message: '{safe_message}'
-    }};
-    if (window.opener) {{
-        window.opener.postMessage(msg, '*');
-    }}
-    setTimeout(function() {{ window.close(); }}, 1500);
-}})();
-</script>
-</body>
-</html>"""
         return HttpResponse(html, content_type="text/html", status=status_code)
