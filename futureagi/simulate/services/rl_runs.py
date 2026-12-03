@@ -391,7 +391,8 @@ def _transcript(call) -> list[dict[str, Any]]:
         {"role": item.get("role") or row.role, "content": item.get("content") or ""}
         for row in call.chat_messages.all()
         for item in (row.content or [])
-        if isinstance(item, dict) and item.get("kind") not in ("tool_calls", "tool_call_result")
+        if isinstance(item, dict)
+        and item.get("kind") not in ("tool_calls", "tool_call_result")
     ]
 
 

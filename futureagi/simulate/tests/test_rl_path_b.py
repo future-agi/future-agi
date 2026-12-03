@@ -115,7 +115,9 @@ def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
     assert started == [str(run.id)]
 
 
-def test_a_chat_agent_whose_contract_says_chat_can_start_a_run(trainer, chat_agent, started):
+def test_a_chat_agent_whose_contract_says_chat_can_start_a_run(
+    trainer, chat_agent, started
+):
     # Builds record a chat agent's contract modality as "chat"; "text" is the older spelling.
     environment = chat_agent.environment
     environment.stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
@@ -439,7 +441,9 @@ def test_each_episode_maps_its_verdict_to_a_reward_and_null_is_never_zero(
     ]
 
 
-def test_a_chat_episode_returns_its_conversation_as_harness_ingestion_stores_it(trainer, finished):
+def test_a_chat_episode_returns_its_conversation_as_harness_ingestion_stores_it(
+    trainer, finished
+):
     """A hosted chat run keeps its turns as chat messages, not transcript lines."""
     from simulate.models.chat_message import ChatMessageModel
 
@@ -459,7 +463,12 @@ def test_a_chat_episode_returns_its_conversation_as_harness_ingestion_stores_it(
         role="assistant",
         messages=["", "Done: refunded."],
         content=[
-            {"role": "assistant", "content": "", "kind": "tool_calls", "tool_calls": [{"name": "refund"}]},
+            {
+                "role": "assistant",
+                "content": "",
+                "kind": "tool_calls",
+                "tool_calls": [{"name": "refund"}],
+            },
             {"role": "assistant", "content": "Done: refunded."},
         ],
         session_id=f"alk-chat-{call.id}",

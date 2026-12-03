@@ -420,7 +420,9 @@ def live_session(request, session_id: str | None) -> RlSession:
         return session
     if refreshed:
         # Unlocked since it opened: the episode can no longer be compared, so it ends here.
-        cancel_sessions(RlSession.no_workspace_objects.filter(id=session.id), "unlocked")
+        cancel_sessions(
+            RlSession.no_workspace_objects.filter(id=session.id), "unlocked"
+        )
         raise _refuse(
             "session_cancelled",
             "the environment was unlocked; this session was cancelled and is not scored",
@@ -498,7 +500,9 @@ def _require_sandbox_capacity(session: RlSession) -> None:
         expires_at__gt=timezone.now(),
     ).count()
     # Per organization; a deployment may set it (RL_MAX_LIVE_SANDBOXES), e.g. by plan.
-    limit = int(getattr(settings, "RL_MAX_LIVE_SANDBOXES", MAX_LIVE_SANDBOXES_PER_ORGANIZATION))
+    limit = int(
+        getattr(settings, "RL_MAX_LIVE_SANDBOXES", MAX_LIVE_SANDBOXES_PER_ORGANIZATION)
+    )
     if held >= limit:
         # Refused, not queued: the trainer asks again after Retry-After (the view sets it).
         raise HostedHarnessError(
@@ -584,7 +588,9 @@ def sweep_sessions() -> dict[str, int]:
         "key_revoked",
     )
     unlocked = cancel_sessions(
-        RlSession.no_workspace_objects.filter(locked_version__unlocked_at__isnull=False),
+        RlSession.no_workspace_objects.filter(
+            locked_version__unlocked_at__isnull=False
+        ),
         "unlocked",
     )
     pending = list(
@@ -1057,14 +1063,20 @@ def _answer_of(stream: bytes) -> dict[str, Any] | None:
     return answer if isinstance(answer, dict) else None
 
 
-def record_start(session: RlSession, vetted: Mapping[str, Any], playable: Playable) -> None:
+def record_start(
+    session: RlSession, vetted: Mapping[str, Any], playable: Playable
+) -> None:
     """The train task an episode plays, kept when the sandbox accepted the episode."""
     task = str(vetted.get("task_spec") or "")
     if not task:
         tasks = playable.train_tasks()
         index = vetted.get("index") or 0
-        task = tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
-    RlSession.no_workspace_objects.filter(id=session.id).update(task=task, split="train")
+        task = (
+            tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
+        )
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        task=task, split="train"
+    )
 
 
 def record_call(session_id, request_body: bytes, stream: bytes) -> None:
@@ -1115,10 +1127,13 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "task": session.task or None,
         "split": session.split or "train",
         "release": session.release,
-        "reward_version": grading.get("reward_definition") or (session.release or {}).get("reward_version"),
+        "reward_version": grading.get("reward_definition")
+        or (session.release or {}).get("reward_version"),
         "status": session.outcome,
         "ended": grading.get("ended"),
-        "reward": session.reward if session.outcome in ("complete", "step_limit") else None,
+        "reward": session.reward
+        if session.outcome in ("complete", "step_limit")
+        else None,
         "scored": session.outcome in ("complete", "step_limit"),
         "grading": grading or None,
         "cancel_reason": session.cancel_reason or None,
@@ -1149,7 +1164,9 @@ def rl_access(request, environment_id) -> dict[str, Any] | None:
         return None
     enabled = rl_enabled(organization)
     lock = (
-        HarnessLockedVersion.no_workspace_objects.filter(environment=environment, unlocked_at__isnull=True)
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment=environment, unlocked_at__isnull=True
+        )
         .select_related("environment_version", "suite_version")
         .order_by("-locked_at")
         .first()
@@ -1176,7 +1193,9 @@ def rl_access(request, environment_id) -> dict[str, Any] | None:
         "env_name": playable.environment_release.name if enabled and served else None,
         # "Train my model" names the environment itself, released or not.
         "model_env_name": environment_name(environment) if enabled else None,
-        "base_url": request.build_absolute_uri("/simulate/api/rl/v1") if enabled else None,
+        "base_url": request.build_absolute_uri("/simulate/api/rl/v1")
+        if enabled
+        else None,
         "reward_version": REWARD_VERSION,
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no
@@ -1195,11 +1214,15 @@ def rl_access(request, environment_id) -> dict[str, Any] | None:
     return body
 
 
-def sessions_of(request, env_name: str | None, *, limit: int = 100) -> list[dict[str, Any]]:
+def sessions_of(
+    request, env_name: str | None, *, limit: int = 100
+) -> list[dict[str, Any]]:
     """The caller's sessions on one environment (or on every environment it may see),
     newest first, without their moves."""
     sessions = scope_jobs(
-        RlSession.no_workspace_objects.filter(organization=request_organization(request)),
+        RlSession.no_workspace_objects.filter(
+            organization=request_organization(request)
+        ),
         request,
     )
     bound = _bound_environment_id(request)

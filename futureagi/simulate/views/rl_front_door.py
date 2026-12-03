@@ -254,7 +254,9 @@ class SessionView(_TrainerView):
     swagger_schema = None
 
     def get(self, request, session_id):
-        return JsonResponse(rl_sessions.session_view(rl_sessions.session_of(request, session_id)))
+        return JsonResponse(
+            rl_sessions.session_view(rl_sessions.session_of(request, session_id))
+        )
 
 
 class SessionsView(_TrainerView):
@@ -264,7 +266,11 @@ class SessionsView(_TrainerView):
 
     def get(self, request):
         return JsonResponse(
-            {"sessions": rl_sessions.sessions_of(request, request.query_params.get("env_name"))}
+            {
+                "sessions": rl_sessions.sessions_of(
+                    request, request.query_params.get("env_name")
+                )
+            }
         )
 
 
