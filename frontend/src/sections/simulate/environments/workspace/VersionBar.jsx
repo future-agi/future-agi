@@ -85,6 +85,7 @@ export default function VersionBar({
   envState,
   onHistory,
   action = null,
+  building = false,
 }) {
   const subject = env?.testSubject;
   const enabled = Boolean(env?.versioning?.enabled);
@@ -106,7 +107,11 @@ export default function VersionBar({
   const agentV = data?.defaults?.agent;
   const suiteV = data?.defaults?.suite;
   const versioned = Boolean(envV || agentV || suiteV);
-  const envLabel = envV ? named(envV) : versionBar.beforeVersioning;
+  const envLabel = envV
+    ? named(envV)
+    : building
+      ? versionBar.beingBuilt
+      : versionBar.beforeVersioning;
   const agentLabel = agentV ? named(agentV) : versionBar.noAgent;
   const fromSuite = showPairing && suiteV?.scenarioCount != null;
   const scenarioCount = fromSuite
@@ -385,4 +390,5 @@ VersionBar.propTypes = {
   }),
   // What sits at the bar's right: the unsaved edits.
   action: PropTypes.node,
+  building: PropTypes.bool,
 };
