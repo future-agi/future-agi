@@ -233,12 +233,12 @@ export default function EnvironmentWorkspace() {
   const changesReviewOpen = searchParams.has("reviewChanges");
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async ({ ids, trials, picks, seed, split }) => {
+    mutationFn: async ({ ids, trials, picks, seed, split, rerun }) => {
       // Run-all names no scenarios, so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
       const scenarioIds =
-        ids === undefined && !split && unscorable.size
+        ids === undefined && !split && !rerun && unscorable.size
           ? (
               await resolveScenarioSelection(env.id, {
                 mode: "all",
@@ -255,6 +255,7 @@ export default function EnvironmentWorkspace() {
         picks?.suite ?? null,
         seed ?? null,
         split ?? null,
+        rerun ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -270,6 +271,7 @@ export default function EnvironmentWorkspace() {
         picks,
         seed,
         split,
+        rerun,
       );
     },
     onSuccess: (run) => {
@@ -306,9 +308,15 @@ export default function EnvironmentWorkspace() {
   });
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
-  const startRun = (ids, trials, { initialPicks, seed } = {}) => {
+  const startRun = (ids, trials, { initialPicks, seed, rerun } = {}) => {
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
+      return;
+    }
+    // A failed or flaky re-run starts at once: the server picks its scenarios
+    // and runs them on the source run's versions.
+    if (rerun) {
+      runMutation.mutate({ trials, rerun });
       return;
     }
     if (env?.versioning?.enabled) {

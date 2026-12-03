@@ -23,3 +23,7 @@ export const trialsProblem = (text, scenarioCount = 0) => {
   if (value > MAX_TRIALS) return TRIALS_COPY.tooMany;
   return runsProblem(scenarioCount, value);
 };
+
+// A flaky scenario runs again with more trials, so each settles as passed or failed.
+export const flakyTrialsOf = (runTrials) =>
+  Math.min(MAX_TRIALS, Math.max(5, (runTrials || 1) + 2));

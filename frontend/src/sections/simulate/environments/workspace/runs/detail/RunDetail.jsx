@@ -76,6 +76,7 @@ import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/cod
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
+import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
@@ -115,9 +116,6 @@ export default function RunDetail({
     setTab("tasks");
   };
   const [addingEvals, setAddingEvals] = useState(false);
-  // Whether the table has a call to tick for a re-run; a run made before calls
-  // carried their scenario has none, so it keeps the whole-run Run again.
-  const [hasTickableCalls, setHasTickableCalls] = useState(null);
   const [allEvalsOpen, setAllEvalsOpen] = useState(false);
   // Bumped on each open so the drawer's list starts unticked.
   const [allEvalsKey, setAllEvalsKey] = useState(0);
@@ -503,23 +501,26 @@ export default function RunDetail({
             </Button>
           </ViewerLock>
         )}
-        {hasTickableCalls === false && !fixRun && (
+        {onStartRun && !fixRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Button
-              variant="outlined"
-              size="small"
+            <RunAgainMenu
+              executionId={executionId}
+              finished={!!identity && !live}
+              runTrials={identity?.trials || 1}
               disabled={!access.canRun || live || runStarting}
-              startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-              onClick={() =>
-                onStartRun?.(
+              onRunAll={() =>
+                onStartRun(
                   identity?.scenarioIds || undefined,
                   identity?.trials || 1,
                   rerunOptions,
                 )
               }
-            >
-              Run again
-            </Button>
+              onRerun={(only, trials) =>
+                onStartRun(undefined, trials, {
+                  rerun: { sourceRunId: executionId, only },
+                })
+              }
+            />
           </ViewerLock>
         )}
         {canOfferEpoch && (
@@ -708,7 +709,6 @@ export default function RunDetail({
                   : null
               }
               onRerunInRun={fixRun ? null : rerunInRun.mutate}
-              onTickableChange={setHasTickableCalls}
               runTrials={identity?.trials || 1}
               rerunDisabledReason={
                 !access.canRun
