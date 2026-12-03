@@ -170,6 +170,27 @@ def _normalize_voice_call_status(value: object) -> str | None:
     return "in-progress" if token else None
 
 
+def _binding_stamped(agent: AgentDefinition, version) -> bool:
+    """Whether the version, or the owner of the row a pre-binding read would
+    take, carries a binding marker. Such a key is never read as a pre-binding one."""
+    from simulate.services.voice_binding import MARKER
+
+    def stamped(owner) -> bool:
+        snapshot = getattr(owner, "configuration_snapshot", None)
+        return isinstance(snapshot, dict) and MARKER in snapshot
+
+    if stamped(version):
+        return True
+    row = getattr(version, "credentials", None) if version is not None else None
+    if row is None:
+        row = getattr(agent, "credentials_legacy", None)
+    return (
+        row is not None
+        and row.agent_version_id is not None
+        and stamped(row.agent_version)
+    )
+
+
 class ObservabilityService:
     """
     A global service class to fetch data from different observability providers.
@@ -257,15 +278,56 @@ class ObservabilityService:
     def resolve_vapi_configuration(
         provider: ObservabilityProvider,
     ) -> VapiConfiguration:
+        """The one pair a Vapi import run lists, fetches call logs and rehosts with.
+
+        Resolved for the connection's organization and workspace and the linked
+        agent's current version, as a Vapi destination. Until re-entry is
+        enforced, a key saved before bindings is read as before; any other
+        refusal, and a keyless agent, stops the run before anything is listed.
+        """
+        from simulate.services.voice_binding import (
+            CURRENT,
+            Bound,
+            Reason,
+            Refused,
+            resolve_voice_binding,
+            scope_workspace,
+        )
+        from simulate.services.voice_binding_writer import reentry_enforced
+
         try:
             agent = provider.agent_definition
         except AgentDefinition.DoesNotExist:
             raise VapiConfigurationError("Vapi import needs a linked agent") from None
         if agent.deleted:
             raise VapiConfigurationError("Vapi import needs a non-deleted agent")
-        return resolve_vapi_configuration_for_version(
-            agent, agent.active_version or agent.latest_version
+        # Selected once, so a refusal and a pre-binding read concern one version.
+        version = agent.active_version or agent.latest_version
+        binding = resolve_voice_binding(
+            organization_id=provider.organization_id,
+            workspace=scope_workspace(provider.workspace, provider.organization_id),
+            definition_id=agent.pk,
+            expected_provider=ProviderChoices.VAPI.value,
+            purpose="import",
+            selection=version.pk if version is not None else CURRENT,
         )
+        if isinstance(binding, Bound):
+            if not binding.api_key.strip():
+                raise VapiConfigurationError("Vapi API key is not configured")
+            return VapiConfiguration(
+                binding.api_key,
+                binding.target,
+                "version" if binding.source == "version" else "legacy",
+            )
+        if (
+            isinstance(binding, Refused)
+            and binding.reason in (Reason.AMBIGUOUS, Reason.KEY)
+            and not reentry_enforced()
+            and not _binding_stamped(agent, version)
+        ):
+            return resolve_vapi_configuration_for_version(agent, version)
+        reason = binding.reason.value if isinstance(binding, Refused) else "keyless"
+        raise VapiConfigurationError(f"Vapi import credentials refused: {reason}")
 
     @staticmethod
     def get_call_logs(

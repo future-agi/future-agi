@@ -4157,12 +4157,24 @@ def test_parse_returns_aware_datetime():
 # --------------------------------------------------------------------------
 
 
-def _vapi_connection(pid, watermark):
+def _vapi_connection(pid, watermark, monkeypatch):
+    from simulate.services import voice_binding
+
+    # No database here: the resolver's answer for a definition key saved before
+    # bindings, which import reads as before while re-entry is not enforced.
+    monkeypatch.setattr(
+        voice_binding,
+        "resolve_voice_binding",
+        lambda **_kwargs: voice_binding.Refused(voice_binding.Reason.AMBIGUOUS),
+    )
     return SimpleNamespace(
         id=pid,
         provider=ProviderChoices.VAPI,
         last_fetched_at=watermark,
+        organization_id=uuid.uuid4(),
+        workspace=SimpleNamespace(pk=uuid.uuid4()),
         agent_definition=SimpleNamespace(
+            pk=uuid.uuid4(),
             provider="vapi",
             active_version=None,
             latest_version=None,
@@ -4178,7 +4190,7 @@ def test_other_provider_advances_after_store_unconditionally(fake_table, monkeyp
     now = _dt(2026, 1, 1, 12, 0, 0)
     row = _FakeRow(id=pid, last_fetched_at=now - timedelta(hours=1))
     fake_table[pid] = row
-    provider = _vapi_connection(pid, row.last_fetched_at)
+    provider = _vapi_connection(pid, row.last_fetched_at, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4200,7 +4212,7 @@ def test_other_provider_store_exception_does_not_advance_and_propagates(
     wm = now - timedelta(hours=1)
     row = _FakeRow(id=pid, last_fetched_at=wm)
     fake_table[pid] = row
-    provider = _vapi_connection(pid, wm)
+    provider = _vapi_connection(pid, wm, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]

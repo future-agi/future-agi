@@ -217,11 +217,23 @@ class TestVerifyApiKey:
 
 
 @pytest.fixture
-def vapi_connection():
+def vapi_connection(monkeypatch):
+    from simulate.services import voice_binding
+
+    # No database here: the resolver's answer for a definition key saved before
+    # bindings, which import reads as before while re-entry is not enforced.
+    monkeypatch.setattr(
+        voice_binding,
+        "resolve_voice_binding",
+        Mock(return_value=voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)),
+    )
     return SimpleNamespace(
         id="vapi-provider-123",
         provider=ProviderChoices.VAPI,
+        organization_id="organization-123",
+        workspace=SimpleNamespace(pk="workspace-123"),
         agent_definition=SimpleNamespace(
+            pk="agent-123",
             provider="vapi",
             deleted=False,
             active_version=None,
