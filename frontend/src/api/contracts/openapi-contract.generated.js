@@ -88231,6 +88231,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        failed_before_generation: {
+          title: "Failed before generation",
+          type: "boolean",
+        },
       },
       "x-nullable": true,
     },

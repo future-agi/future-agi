@@ -37950,6 +37950,7 @@ export interface HarnessSourceScenarioGenerationApi {
   suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
   /** @minLength 1 */
   error: string;
+  failed_before_generation?: boolean;
 }
 
 export interface HarnessSourceReviewReadApi {
