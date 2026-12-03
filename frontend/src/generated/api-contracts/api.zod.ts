@@ -19256,6 +19256,13 @@ export const ModelHubApiModelsListListQueryParams = zod.object({
     .min(1)
     .default(modelHubApiModelsListListQueryPageDefault)
     .describe("1-based page number. The URL also accepts `last`."),
+  limit: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe(
+      "Number of results per page. Invalid or non-positive values use the default page size of 10.",
+    ),
 });
 
 export const ModelHubApiModelsListListResponse = zod.object({

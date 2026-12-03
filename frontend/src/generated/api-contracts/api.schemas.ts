@@ -59174,6 +59174,11 @@ export type ModelHubApiModelsListListParams = {
    * @minimum 1
    */
   page?: number;
+  /**
+   * Number of results per page. Invalid or non-positive values use the default page size of 10.
+   * @minimum 1
+   */
+  limit?: number;
 };
 
 export type ModelHubDatasetOptimizationListParams = {
