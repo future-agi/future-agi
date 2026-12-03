@@ -256449,6 +256449,37 @@
         "UserAlertMonitorBulkMuteRequest": {
             "type": "object",
             "properties": {
+                "search_text": {
+                    "title": "Search text",
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
+                },
+                "status": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "triggered",
+                            "healthy"
+                        ]
+                    },
+                    "default": []
+                },
+                "metric_type": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "ids": {
                     "type": "array",
                     "items": {

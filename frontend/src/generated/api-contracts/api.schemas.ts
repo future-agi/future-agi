@@ -56590,7 +56590,19 @@ export interface UserAlertMonitorEntitlementResponseApi {
   upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
+export type UserAlertMonitorBulkMuteRequestApiStatusItem =
+  (typeof UserAlertMonitorBulkMuteRequestApiStatusItem)[keyof typeof UserAlertMonitorBulkMuteRequestApiStatusItem];
+
+export const UserAlertMonitorBulkMuteRequestApiStatusItem = {
+  triggered: "triggered",
+  healthy: "healthy",
+} as const;
+
 export interface UserAlertMonitorBulkMuteRequestApi {
+  search_text?: string;
+  project_id?: string[];
+  status?: UserAlertMonitorBulkMuteRequestApiStatusItem[];
+  metric_type?: string[];
   ids?: string[];
   is_mute?: boolean;
   select_all?: boolean;

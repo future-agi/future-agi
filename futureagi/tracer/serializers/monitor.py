@@ -386,7 +386,26 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         return validated_data
 
 
-class UserAlertMonitorBulkMuteRequestSerializer(StrictInputSerializer):
+class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):
+    """List filters a ``select_all`` bulk action applies, as the list does."""
+
+    search_text = serializers.CharField(required=False, allow_blank=True)
+    project_id = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+    status = serializers.ListField(
+        child=serializers.ChoiceField(choices=["triggered", "healthy"]),
+        required=False,
+        default=list,
+    )
+    metric_type = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+
+
+class UserAlertMonitorBulkMuteRequestSerializer(
+    StrictInputSerializer, UserAlertMonitorBulkSelectionFilterSerializer
+):
     ids = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
