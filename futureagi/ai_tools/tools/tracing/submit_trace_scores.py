@@ -8,6 +8,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import format_number, key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 logger = structlog.get_logger(__name__)
 
@@ -96,15 +97,16 @@ class SubmitTraceScoresTool(BaseTool):
             )
 
         # Verify trace access. The trace lives only in CH post-cutover; resolve
-        # its project from the CH root span and check org access via the PG
-        # Project (kept).
+        # its project from the CH root span and check organization and
+        # workspace access via the PG Project (kept). A project outside them
+        # answers like an unknown trace id.
         with get_reader() as reader:
             roots = reader.root_ids_by_trace_ids([str(params.trace_id)])
         root = roots.get(str(params.trace_id))
         project_id = root[1] if root else None
         project = (
             Project.objects.filter(
-                id=project_id, organization=context.organization
+                project_scope_q(context, project_prefix=""), id=project_id
             ).first()
             if project_id
             else None
