@@ -3502,6 +3502,10 @@ def provision_job_scenarios(
             else:
                 definition = _bound_definition(job)
                 bound_id = str(definition.id) if definition is not None else None
+                if definition is not None and not definition.provider:
+                    # A repository's connected agent is its code, made as a text
+                    # agent: once that code is authored as voice, it is a voice agent.
+                    _voice_code_agent(job, definition, modality)
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -3656,6 +3660,40 @@ def _bound_definition(job: HostedHarnessJob):
         workspace_id=job.workspace_id,
         deleted=False,
     ).first()
+
+
+def _voice_code_agent(job: HostedHarnessJob, definition: Any, modality: str) -> None:
+    """Make a code agent made as text a voice agent when its run is voice. One way
+    only: a text run never retypes an agent, so no guest can turn a voice agent into
+    a text one. The version the job builds says voice too."""
+    from simulate.models import AgentDefinition, AgentVersion
+
+    Types = AgentDefinition.AgentTypeChoices
+    if modality != "voice" or definition.agent_type != Types.TEXT:
+        return
+    changed = AgentDefinition.no_workspace_objects.filter(
+        id=definition.id, agent_type=Types.TEXT
+    ).update(agent_type=Types.VOICE, updated_at=timezone.now())
+    if job.agent_version_id:
+        version = (
+            AgentVersion.no_workspace_objects.filter(id=job.agent_version_id)
+            .only("id", "configuration_snapshot")
+            .first()
+        )
+        snapshot = getattr(version, "configuration_snapshot", None)
+        if isinstance(snapshot, dict) and snapshot.get("agent_type") != Types.VOICE:
+            AgentVersion.no_workspace_objects.filter(id=version.id).update(
+                configuration_snapshot={**snapshot, "agent_type": str(Types.VOICE)}
+            )
+    if changed:
+        logger.info(
+            "harness_agent_type_aligned",
+            job_id=str(job.id),
+            definition_id=str(definition.id),
+            from_type=str(Types.TEXT),
+            to_type=str(Types.VOICE),
+        )
+    definition.agent_type = Types.VOICE
 
 
 def _environment_definition_for(

@@ -4016,6 +4016,15 @@ def _bind_connected_agent(
     return version
 
 
+def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
+    """Whether a build's agent is its repository's own code (connector ``auto``), so
+    it shares the repository's connected agent. A build that reaches its agent
+    through a connector (LiveKit, a phone line, an assistant) keeps an agent of its
+    own, typed for that connector. Reuse and binding both decide with this."""
+    agent = payload.get("agent") or {}
+    return str(agent.get("connector") or "auto").strip().lower() == "auto"
+
+
 def reused_agent_runtime(
     organization_id: Any, workspace_id: Any, payload: Mapping[str, Any]
 ) -> HarnessAgentVersionRuntime | None:
@@ -4039,7 +4048,7 @@ def reused_agent_runtime(
         found = provider_agent(organization_id, workspace_id, key, lock=False)
         if found is not None and not environment_owned(found.id):
             definition = found
-    elif reading_enabled():
+    elif reading_enabled() and uses_repository_agent(payload):
         source = build_connect_source(payload)
         found_pair = (
             existing_connected_agent(organization_id, workspace_id, source)
@@ -4114,12 +4123,7 @@ def _bind_source_agent(
     source = build_connect_source(payload, repository_id)
     if source is None or not reading_enabled():
         return None
-    agent = payload.get("agent") or {}
-    connector = str(agent.get("connector") or "auto").strip().lower()
-    if connector != "auto":
-        # The repository's connected agent is a text agent run by its code. A build
-        # that reaches its agent through a connector (LiveKit, a phone line) keeps an
-        # agent of its own, typed for that connector, as before.
+    if not uses_repository_agent(payload):
         return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")
@@ -4152,6 +4156,7 @@ def ensure_environment_agent(
     user: Any = None,
     repository_id: int | None = None,
     source_fingerprint: str | None = None,
+    agent_reused: bool = False,
 ) -> AgentVersion:
     """Make a new environment's agent and its first version, and pin the job to it.
 
@@ -4212,6 +4217,14 @@ def ensure_environment_agent(
         if bound is not None:
             return bound
     reused_definition = definition is not None
+    if definition is None and agent_reused:
+        # The creation was checked as reusing a connected agent (so its credentials
+        # were not), and that agent is gone now: never make one from that source.
+        raise HostedHarnessError(
+            "agent_not_found",
+            "The agent this build reuses was removed; build again",
+            status_code=409,
+        )
     if definition is None:
         name = metadata.get("agent_name") or metadata.get("name")
         definition = AgentDefinition.no_workspace_objects.create(
