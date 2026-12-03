@@ -37802,6 +37802,202 @@ export interface HarnessReleaseListResponseApi {
   results: HarnessReleaseApi[];
 }
 
+export type HarnessCatalogueEntryApiSourceKind =
+  (typeof HarnessCatalogueEntryApiSourceKind)[keyof typeof HarnessCatalogueEntryApiSourceKind];
+
+export const HarnessCatalogueEntryApiSourceKind = {
+  futureagi: "futureagi",
+  public_benchmark: "public_benchmark",
+  open_environments: "open_environments",
+} as const;
+
+export type HarnessCatalogueEntryApiAgentType =
+  (typeof HarnessCatalogueEntryApiAgentType)[keyof typeof HarnessCatalogueEntryApiAgentType];
+
+export const HarnessCatalogueEntryApiAgentType = {
+  voice: "voice",
+  chat: "chat",
+  coding: "coding",
+  browser: "browser",
+  mcp: "mcp",
+} as const;
+
+export type HarnessCatalogueEntryApiTaskType =
+  (typeof HarnessCatalogueEntryApiTaskType)[keyof typeof HarnessCatalogueEntryApiTaskType];
+
+export const HarnessCatalogueEntryApiTaskType = {
+  customer_support: "customer_support",
+  scheduling: "scheduling",
+  transactions_billing: "transactions_billing",
+  knowledge_search: "knowledge_search",
+  claims_intake: "claims_intake",
+  operations_logistics: "operations_logistics",
+  coding_terminal: "coding_terminal",
+  hr_it_ops: "hr_it_ops",
+  sales_crm: "sales_crm",
+} as const;
+
+export type HarnessCatalogueEntryApiCategory =
+  (typeof HarnessCatalogueEntryApiCategory)[keyof typeof HarnessCatalogueEntryApiCategory];
+
+export const HarnessCatalogueEntryApiCategory = {
+  banking: "banking",
+  healthcare: "healthcare",
+  retail: "retail",
+  travel: "travel",
+  insurance: "insurance",
+  logistics: "logistics",
+  hr: "hr",
+  it_ops: "it_ops",
+  sales: "sales",
+  software: "software",
+  saas: "saas",
+  knowledge: "knowledge",
+  legal: "legal",
+  energy: "energy",
+  safety: "safety",
+  education: "education",
+  general: "general",
+} as const;
+
+export type HarnessCatalogueEntryApiSupportStatus =
+  (typeof HarnessCatalogueEntryApiSupportStatus)[keyof typeof HarnessCatalogueEntryApiSupportStatus];
+
+export const HarnessCatalogueEntryApiSupportStatus = {
+  ready_to_run: "ready_to_run",
+  checks_pending: "checks_pending",
+  discovered_unsupported: "discovered_unsupported",
+} as const;
+
+export type HarnessCatalogueEntryApiSplitsItem =
+  (typeof HarnessCatalogueEntryApiSplitsItem)[keyof typeof HarnessCatalogueEntryApiSplitsItem];
+
+export const HarnessCatalogueEntryApiSplitsItem = {
+  train: "train",
+  validation: "validation",
+  test: "test",
+} as const;
+
+export type HarnessCatalogueEntryApiRlAccess =
+  (typeof HarnessCatalogueEntryApiRlAccess)[keyof typeof HarnessCatalogueEntryApiRlAccess];
+
+export const HarnessCatalogueEntryApiRlAccess = {
+  rl_ready: "rl_ready",
+  eval_only: "eval_only",
+  not_runnable: "not_runnable",
+} as const;
+
+export type HarnessCatalogueEntryApiReleaseStatus =
+  (typeof HarnessCatalogueEntryApiReleaseStatus)[keyof typeof HarnessCatalogueEntryApiReleaseStatus];
+
+export const HarnessCatalogueEntryApiReleaseStatus = {
+  locked: "locked",
+  preview: "preview",
+  unreleased: "unreleased",
+} as const;
+
+export type HarnessCatalogueEntryApiSplitCounts = { [key: string]: number };
+
+export interface HarnessCatalogueEntryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  entry_key: string;
+  /** @minLength 1 */
+  name: string;
+  tagline: string;
+  description: string;
+  source_kind: HarnessCatalogueEntryApiSourceKind;
+  /** @minLength 1 */
+  source_label: string;
+  /** @minLength 1 */
+  source_host: string;
+  /** @minLength 1 */
+  source_url: string;
+  agent_type: HarnessCatalogueEntryApiAgentType;
+  /** @minLength 1 */
+  agent_type_label: string;
+  task_type: HarnessCatalogueEntryApiTaskType;
+  /** @minLength 1 */
+  task_type_label: string;
+  category: HarnessCatalogueEntryApiCategory;
+  /** @minLength 1 */
+  category_label: string;
+  support_status: HarnessCatalogueEntryApiSupportStatus;
+  /** @minLength 1 */
+  support_label: string;
+  support_note: string;
+  can_run: boolean;
+  tasks_count: number;
+  splits: HarnessCatalogueEntryApiSplitsItem[];
+  split_counts: HarnessCatalogueEntryApiSplitCounts;
+  rl_access: HarnessCatalogueEntryApiRlAccess;
+  /** @minLength 1 */
+  rl_access_label: string;
+  /** @minLength 1 */
+  release_version: string;
+  release_status: HarnessCatalogueEntryApiReleaseStatus;
+  /** @minLength 1 */
+  release_status_label: string;
+  usage_count: number;
+  interest_count: number;
+  user_requested: boolean;
+  is_user_added: boolean;
+  system: boolean;
+  created_at: string;
+  release: HarnessReleaseApi;
+}
+
+export interface HarnessCatalogueFacetOptionApi {
+  /** @minLength 1 */
+  value: string;
+  /** @minLength 1 */
+  label: string;
+  count: number;
+}
+
+export interface HarnessCatalogueFacetsApi {
+  agent_type: HarnessCatalogueFacetOptionApi[];
+  task_type: HarnessCatalogueFacetOptionApi[];
+  category: HarnessCatalogueFacetOptionApi[];
+  support: HarnessCatalogueFacetOptionApi[];
+  split: HarnessCatalogueFacetOptionApi[];
+  source: HarnessCatalogueFacetOptionApi[];
+  release: HarnessCatalogueFacetOptionApi[];
+}
+
+export interface HarnessCatalogueListResponseApi {
+  results: HarnessCatalogueEntryApi[];
+  total: number;
+  filtered_total: number;
+  facets: HarnessCatalogueFacetsApi;
+}
+
+export interface HarnessCatalogueInterestRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  entry_key: string;
+}
+
+export interface HarnessCatalogueInterestResponseApi {
+  /** @minLength 1 */
+  entry_key: string;
+  requested: boolean;
+  interest_count: number;
+}
+
+export interface HarnessCatalogueAddLinkRequestApi {
+  /** @maxLength 1024 */
+  url: string;
+}
+
+export interface HarnessCatalogueAddLinkResponseApi {
+  entry: HarnessCatalogueEntryApi;
+  created: boolean;
+}
+
 export interface HarnessReleaseCustomizeRequestApi {
   suite_id: string;
   /**
@@ -62270,6 +62466,116 @@ export type SimulateApiHarnessJobsScenariosParams = {
    */
   status_not?: string[];
 };
+
+export type SimulateApiHarnessReleasesCatalogueParams = {
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  agent_type?: SimulateApiHarnessReleasesCatalogueAgentType;
+  task_type?: SimulateApiHarnessReleasesCatalogueTaskType;
+  category?: SimulateApiHarnessReleasesCatalogueCategory;
+  support?: SimulateApiHarnessReleasesCatalogueSupport;
+  split?: SimulateApiHarnessReleasesCatalogueSplit;
+  source?: SimulateApiHarnessReleasesCatalogueSource;
+  release?: SimulateApiHarnessReleasesCatalogueRelease;
+  sort?: SimulateApiHarnessReleasesCatalogueSort;
+};
+
+export type SimulateApiHarnessReleasesCatalogueAgentType =
+  (typeof SimulateApiHarnessReleasesCatalogueAgentType)[keyof typeof SimulateApiHarnessReleasesCatalogueAgentType];
+
+export const SimulateApiHarnessReleasesCatalogueAgentType = {
+  voice: "voice",
+  chat: "chat",
+  coding: "coding",
+  browser: "browser",
+  mcp: "mcp",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueTaskType =
+  (typeof SimulateApiHarnessReleasesCatalogueTaskType)[keyof typeof SimulateApiHarnessReleasesCatalogueTaskType];
+
+export const SimulateApiHarnessReleasesCatalogueTaskType = {
+  customer_support: "customer_support",
+  scheduling: "scheduling",
+  transactions_billing: "transactions_billing",
+  knowledge_search: "knowledge_search",
+  claims_intake: "claims_intake",
+  operations_logistics: "operations_logistics",
+  coding_terminal: "coding_terminal",
+  hr_it_ops: "hr_it_ops",
+  sales_crm: "sales_crm",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueCategory =
+  (typeof SimulateApiHarnessReleasesCatalogueCategory)[keyof typeof SimulateApiHarnessReleasesCatalogueCategory];
+
+export const SimulateApiHarnessReleasesCatalogueCategory = {
+  banking: "banking",
+  healthcare: "healthcare",
+  retail: "retail",
+  travel: "travel",
+  insurance: "insurance",
+  logistics: "logistics",
+  hr: "hr",
+  it_ops: "it_ops",
+  sales: "sales",
+  software: "software",
+  saas: "saas",
+  knowledge: "knowledge",
+  legal: "legal",
+  energy: "energy",
+  safety: "safety",
+  education: "education",
+  general: "general",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSupport =
+  (typeof SimulateApiHarnessReleasesCatalogueSupport)[keyof typeof SimulateApiHarnessReleasesCatalogueSupport];
+
+export const SimulateApiHarnessReleasesCatalogueSupport = {
+  ready_to_run: "ready_to_run",
+  checks_pending: "checks_pending",
+  discovered_unsupported: "discovered_unsupported",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSplit =
+  (typeof SimulateApiHarnessReleasesCatalogueSplit)[keyof typeof SimulateApiHarnessReleasesCatalogueSplit];
+
+export const SimulateApiHarnessReleasesCatalogueSplit = {
+  train: "train",
+  validation: "validation",
+  test: "test",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSource =
+  (typeof SimulateApiHarnessReleasesCatalogueSource)[keyof typeof SimulateApiHarnessReleasesCatalogueSource];
+
+export const SimulateApiHarnessReleasesCatalogueSource = {
+  futureagi: "futureagi",
+  public_benchmark: "public_benchmark",
+  open_environments: "open_environments",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueRelease =
+  (typeof SimulateApiHarnessReleasesCatalogueRelease)[keyof typeof SimulateApiHarnessReleasesCatalogueRelease];
+
+export const SimulateApiHarnessReleasesCatalogueRelease = {
+  locked: "locked",
+  preview: "preview",
+  unreleased: "unreleased",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSort =
+  (typeof SimulateApiHarnessReleasesCatalogueSort)[keyof typeof SimulateApiHarnessReleasesCatalogueSort];
+
+export const SimulateApiHarnessReleasesCatalogueSort = {
+  most_used: "most_used",
+  name: "name",
+  tasks: "tasks",
+  recent: "recent",
+} as const;
 
 export type SimulateApiHarnessConversationsCommandsParams = {
   /**

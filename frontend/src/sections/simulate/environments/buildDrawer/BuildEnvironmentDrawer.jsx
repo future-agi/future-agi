@@ -99,6 +99,7 @@ export default function BuildEnvironmentDrawer({
   onClose,
   way = null,
   onWayChange,
+  onBrowseCatalogue,
 }) {
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
   // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
@@ -415,7 +416,7 @@ export default function BuildEnvironmentDrawer({
         availabilityNote={availabilityNote}
         covered={!!top}
         onPick={pick}
-        onBrowseWorlds={() => setView("worlds")}
+        onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}
         resumeAgentId={
           resumeFrom?.startsWith(AGENT_WAY_PREFIX)
             ? resumeFrom.slice(AGENT_WAY_PREFIX.length)
@@ -455,7 +456,8 @@ export default function BuildEnvironmentDrawer({
         onOtherWorld={() => {
           if (busy) return;
           back();
-          setView("worlds");
+          if (onBrowseCatalogue) onBrowseCatalogue();
+          else setView("worlds");
         }}
       />
     );
@@ -581,4 +583,5 @@ BuildEnvironmentDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   way: PropTypes.string,
   onWayChange: PropTypes.func,
+  onBrowseCatalogue: PropTypes.func,
 };

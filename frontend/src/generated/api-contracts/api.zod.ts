@@ -89594,6 +89594,486 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
 });
 
 /**
+ * Unified environment catalogue with 7 facets, search, and sort.
+ */
+export const simulateApiHarnessReleasesCatalogueQueryQMax = 200;
+
+export const simulateApiHarnessReleasesCatalogueQuerySortDefault = `most_used`;
+
+export const SimulateApiHarnessReleasesCatalogueQueryParams = zod.object({
+  q: zod.string().max(simulateApiHarnessReleasesCatalogueQueryQMax).optional(),
+  agent_type: zod
+    .enum(["voice", "chat", "coding", "browser", "mcp"])
+    .optional(),
+  task_type: zod
+    .enum([
+      "customer_support",
+      "scheduling",
+      "transactions_billing",
+      "knowledge_search",
+      "claims_intake",
+      "operations_logistics",
+      "coding_terminal",
+      "hr_it_ops",
+      "sales_crm",
+    ])
+    .optional(),
+  category: zod
+    .enum([
+      "banking",
+      "healthcare",
+      "retail",
+      "travel",
+      "insurance",
+      "logistics",
+      "hr",
+      "it_ops",
+      "sales",
+      "software",
+      "saas",
+      "knowledge",
+      "legal",
+      "energy",
+      "safety",
+      "education",
+      "general",
+    ])
+    .optional(),
+  support: zod
+    .enum(["ready_to_run", "checks_pending", "discovered_unsupported"])
+    .optional(),
+  split: zod.enum(["train", "validation", "test"]).optional(),
+  source: zod
+    .enum(["futureagi", "public_benchmark", "open_environments"])
+    .optional(),
+  release: zod.enum(["locked", "preview", "unreleased"]).optional(),
+  sort: zod
+    .enum(["most_used", "name", "tasks", "recent"])
+    .default(simulateApiHarnessReleasesCatalogueQuerySortDefault),
+});
+
+export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      entry_key: zod.string().min(1),
+      name: zod.string().min(1),
+      tagline: zod.string(),
+      description: zod.string(),
+      source_kind: zod.enum([
+        "futureagi",
+        "public_benchmark",
+        "open_environments",
+      ]),
+      source_label: zod.string().min(1),
+      source_host: zod.string().min(1),
+      source_url: zod.string().url().min(1),
+      agent_type: zod.enum(["voice", "chat", "coding", "browser", "mcp"]),
+      agent_type_label: zod.string().min(1),
+      task_type: zod.enum([
+        "customer_support",
+        "scheduling",
+        "transactions_billing",
+        "knowledge_search",
+        "claims_intake",
+        "operations_logistics",
+        "coding_terminal",
+        "hr_it_ops",
+        "sales_crm",
+      ]),
+      task_type_label: zod.string().min(1),
+      category: zod.enum([
+        "banking",
+        "healthcare",
+        "retail",
+        "travel",
+        "insurance",
+        "logistics",
+        "hr",
+        "it_ops",
+        "sales",
+        "software",
+        "saas",
+        "knowledge",
+        "legal",
+        "energy",
+        "safety",
+        "education",
+        "general",
+      ]),
+      category_label: zod.string().min(1),
+      support_status: zod.enum([
+        "ready_to_run",
+        "checks_pending",
+        "discovered_unsupported",
+      ]),
+      support_label: zod.string().min(1),
+      support_note: zod.string(),
+      can_run: zod.boolean(),
+      tasks_count: zod.number(),
+      splits: zod.array(zod.enum(["train", "validation", "test"])),
+      split_counts: zod.record(zod.string(), zod.number()),
+      rl_access: zod.enum(["rl_ready", "eval_only", "not_runnable"]),
+      rl_access_label: zod.string().min(1),
+      release_version: zod.string().min(1),
+      release_status: zod.enum(["locked", "preview", "unreleased"]),
+      release_status_label: zod.string().min(1),
+      usage_count: zod.number(),
+      interest_count: zod.number(),
+      user_requested: zod.boolean(),
+      is_user_added: zod.boolean(),
+      system: zod.boolean(),
+      created_at: zod.string().datetime({ offset: true }),
+      release: zod.object({
+        id: zod.string().uuid(),
+        digest: zod.string().min(1),
+        name: zod.string().min(1),
+        system: zod.boolean(),
+        parent: zod.object({
+          digest: zod.string().min(1),
+          name: zod.string().min(1),
+        }),
+        provenance: zod.array(
+          zod.object({
+            target: zod
+              .string()
+              .min(1)
+              .describe(
+                "`table:<name>` for imported rows, else the attached file's path.",
+              ),
+            document: zod.string().min(1),
+            part: zod.string().optional(),
+            sha256: zod.string().min(1),
+            rows: zod.number().optional(),
+            replaced: zod
+              .number()
+              .optional()
+              .describe("Personal details replaced with made-up ones."),
+          }),
+        ),
+        tools: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            description: zod.string(),
+            mutates_state: zod.boolean(),
+          }),
+        ),
+        policy: zod.object({
+          parameters: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.enum(["string", "integer", "number", "boolean"]),
+              default: zod.object({}).passthrough(),
+              allowed: zod.array(zod.object({}).passthrough()),
+            }),
+          ),
+          agent_rules: zod.array(
+            zod.object({
+              id: zod.string().min(1),
+              text: zod.string(),
+            }),
+          ),
+        }),
+        suites: zod.array(
+          zod.object({
+            id: zod.string().uuid(),
+            digest: zod.string().min(1),
+            name: zod.string().min(1),
+            scenario_count: zod.number(),
+            origins: zod.object({
+              base: zod.number(),
+              specialized: zod.number(),
+              custom: zod.number(),
+            }),
+            policy_profile: zod.object({}).passthrough(),
+          }),
+        ),
+        catalogue: zod
+          .object({
+            title: zod.string().min(1),
+            summary: zod.string(),
+            channel: zod.enum(["chat", "voice"]),
+            records: zod.record(zod.string(), zod.number()),
+            apps: zod.array(
+              zod.object({
+                capability: zod.string().min(1),
+                server: zod.string().min(1),
+                tools: zod.array(zod.string().min(1)),
+                records: zod.number(),
+              }),
+            ),
+            example_requests: zod.array(zod.string().min(1)),
+          })
+          .describe(
+            "Null for a release sealed before catalogue metadata existed.",
+          ),
+        derived_from: zod
+          .object({
+            digest: zod.string().min(1),
+            name: zod.string().min(1),
+            title: zod.string().min(1),
+          })
+          .describe(
+            "For a private copy, the ready environment it was customized from.",
+          ),
+      }),
+    }),
+  ),
+  total: zod.number(),
+  filtered_total: zod.number(),
+  facets: zod.object({
+    agent_type: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    task_type: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    category: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    support: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    split: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    source: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+    release: zod.array(
+      zod.object({
+        value: zod.string().min(1),
+        label: zod.string().min(1),
+        count: zod.number(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Record demand for a catalogue environment.
+ */
+export const simulateApiHarnessReleasesCatalogueInterestBodyEntryKeyMax = 255;
+
+export const SimulateApiHarnessReleasesCatalogueInterestBody = zod.object({
+  entry_key: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessReleasesCatalogueInterestBodyEntryKeyMax),
+});
+
+export const SimulateApiHarnessReleasesCatalogueInterestResponse = zod.object({
+  entry_key: zod.string().min(1),
+  requested: zod.boolean(),
+  interest_count: zod.number(),
+});
+
+/**
+ * Add an OpenReward or GitHub environment link to this workspace's catalogue.
+ */
+export const simulateApiHarnessReleasesCatalogueOpenEnvironmentsBodyUrlMax = 1024;
+
+export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsBody =
+  zod.object({
+    url: zod
+      .string()
+      .max(simulateApiHarnessReleasesCatalogueOpenEnvironmentsBodyUrlMax),
+  });
+
+export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
+  zod.object({
+    entry: zod.object({
+      id: zod.string().min(1),
+      entry_key: zod.string().min(1),
+      name: zod.string().min(1),
+      tagline: zod.string(),
+      description: zod.string(),
+      source_kind: zod.enum([
+        "futureagi",
+        "public_benchmark",
+        "open_environments",
+      ]),
+      source_label: zod.string().min(1),
+      source_host: zod.string().min(1),
+      source_url: zod.string().url().min(1),
+      agent_type: zod.enum(["voice", "chat", "coding", "browser", "mcp"]),
+      agent_type_label: zod.string().min(1),
+      task_type: zod.enum([
+        "customer_support",
+        "scheduling",
+        "transactions_billing",
+        "knowledge_search",
+        "claims_intake",
+        "operations_logistics",
+        "coding_terminal",
+        "hr_it_ops",
+        "sales_crm",
+      ]),
+      task_type_label: zod.string().min(1),
+      category: zod.enum([
+        "banking",
+        "healthcare",
+        "retail",
+        "travel",
+        "insurance",
+        "logistics",
+        "hr",
+        "it_ops",
+        "sales",
+        "software",
+        "saas",
+        "knowledge",
+        "legal",
+        "energy",
+        "safety",
+        "education",
+        "general",
+      ]),
+      category_label: zod.string().min(1),
+      support_status: zod.enum([
+        "ready_to_run",
+        "checks_pending",
+        "discovered_unsupported",
+      ]),
+      support_label: zod.string().min(1),
+      support_note: zod.string(),
+      can_run: zod.boolean(),
+      tasks_count: zod.number(),
+      splits: zod.array(zod.enum(["train", "validation", "test"])),
+      split_counts: zod.record(zod.string(), zod.number()),
+      rl_access: zod.enum(["rl_ready", "eval_only", "not_runnable"]),
+      rl_access_label: zod.string().min(1),
+      release_version: zod.string().min(1),
+      release_status: zod.enum(["locked", "preview", "unreleased"]),
+      release_status_label: zod.string().min(1),
+      usage_count: zod.number(),
+      interest_count: zod.number(),
+      user_requested: zod.boolean(),
+      is_user_added: zod.boolean(),
+      system: zod.boolean(),
+      created_at: zod.string().datetime({ offset: true }),
+      release: zod.object({
+        id: zod.string().uuid(),
+        digest: zod.string().min(1),
+        name: zod.string().min(1),
+        system: zod.boolean(),
+        parent: zod.object({
+          digest: zod.string().min(1),
+          name: zod.string().min(1),
+        }),
+        provenance: zod.array(
+          zod.object({
+            target: zod
+              .string()
+              .min(1)
+              .describe(
+                "`table:<name>` for imported rows, else the attached file's path.",
+              ),
+            document: zod.string().min(1),
+            part: zod.string().optional(),
+            sha256: zod.string().min(1),
+            rows: zod.number().optional(),
+            replaced: zod
+              .number()
+              .optional()
+              .describe("Personal details replaced with made-up ones."),
+          }),
+        ),
+        tools: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            description: zod.string(),
+            mutates_state: zod.boolean(),
+          }),
+        ),
+        policy: zod.object({
+          parameters: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.enum(["string", "integer", "number", "boolean"]),
+              default: zod.object({}).passthrough(),
+              allowed: zod.array(zod.object({}).passthrough()),
+            }),
+          ),
+          agent_rules: zod.array(
+            zod.object({
+              id: zod.string().min(1),
+              text: zod.string(),
+            }),
+          ),
+        }),
+        suites: zod.array(
+          zod.object({
+            id: zod.string().uuid(),
+            digest: zod.string().min(1),
+            name: zod.string().min(1),
+            scenario_count: zod.number(),
+            origins: zod.object({
+              base: zod.number(),
+              specialized: zod.number(),
+              custom: zod.number(),
+            }),
+            policy_profile: zod.object({}).passthrough(),
+          }),
+        ),
+        catalogue: zod
+          .object({
+            title: zod.string().min(1),
+            summary: zod.string(),
+            channel: zod.enum(["chat", "voice"]),
+            records: zod.record(zod.string(), zod.number()),
+            apps: zod.array(
+              zod.object({
+                capability: zod.string().min(1),
+                server: zod.string().min(1),
+                tools: zod.array(zod.string().min(1)),
+                records: zod.number(),
+              }),
+            ),
+            example_requests: zod.array(zod.string().min(1)),
+          })
+          .describe(
+            "Null for a release sealed before catalogue metadata existed.",
+          ),
+        derived_from: zod
+          .object({
+            digest: zod.string().min(1),
+            name: zod.string().min(1),
+            title: zod.string().min(1),
+          })
+          .describe(
+            "For a private copy, the ready environment it was customized from.",
+          ),
+      }),
+    }),
+    created: zod.boolean(),
+  });
+
+/**
  * Build a private copy of a ready environment with the person's change. The builder
 starts from the ready world; the copy is sealed as this organization's own release and
 the original stays as it was. The job is followed like any harness job.

@@ -76,16 +76,14 @@ function PrebuiltSection({ onPick, onBrowse }) {
         title="Start from a ready environment"
         subtitle="Tables, tools, rules and scenarios, ready made. Use one with your agent, or customize a copy."
         action={
-          worlds.length > 3 && (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={onBrowse}
-              sx={OUTLINED_BTN_SX}
-            >
-              {`Browse all ${worlds.length}`}
-            </Button>
-          )
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={onBrowse}
+            sx={OUTLINED_BTN_SX}
+          >
+            {worlds.length > 3 ? `Browse all ${worlds.length}` : "Browse all"}
+          </Button>
         }
       />
       {isLoading ? (

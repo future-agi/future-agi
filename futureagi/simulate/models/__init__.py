@@ -25,6 +25,8 @@ from .harness_environment_credentials import (
 )
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessCatalogueExternalEntry,
+    HarnessCatalogueInterest,
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
     HarnessRunManifest,
@@ -106,6 +108,8 @@ __all__ = [
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
     "HarnessAgentBinding",
+    "HarnessCatalogueExternalEntry",
+    "HarnessCatalogueInterest",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",
     "HarnessRunManifest",

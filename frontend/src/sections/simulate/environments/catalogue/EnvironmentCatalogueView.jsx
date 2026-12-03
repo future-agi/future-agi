@@ -1,0 +1,662 @@
+import PropTypes from "prop-types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
+import { alpha } from "@mui/material/styles";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  IconButton,
+  InputBase,
+  MenuItem,
+  Select,
+  Stack,
+  Typography,
+} from "@mui/material";
+import ContentSkeleton from "src/components/content-skeleton";
+import EmptyContent from "src/components/empty-content";
+import ErrorState from "src/components/error-state";
+import Iconify from "src/components/iconify";
+import {
+  useHarnessCatalogue,
+  useRecordCatalogueInterest,
+} from "src/api/harness/releases";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import ViewerLock from "../components/ViewerLock";
+import useSimulationAccess from "../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace/workspace.constants";
+import {
+  BTN_SX,
+  OUTLINED_BTN_SX,
+  T12,
+  T14,
+} from "../buildDrawer/drawerStyles";
+import AddOpenEnvironmentDialog from "./AddOpenEnvironmentDialog";
+import CatalogueCard from "./CatalogueCard";
+import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
+import ImportBenchmarkDialog from "./ImportBenchmarkDialog";
+import {
+  CATALOGUE_FILTER_SPECS,
+  CATALOGUE_SORT_OPTIONS,
+  DEFAULT_SORT,
+  buildActiveFilterChips,
+  clearCatalogueFilters,
+  labelForFilterValue,
+  readCatalogueParams,
+  writeCatalogueParams,
+} from "./catalogueParams";
+
+const SEARCH_DEBOUNCE_MS = 250;
+
+const SELECT_SX = {
+  height: 32,
+  flexShrink: 0,
+  ...T12,
+  "& .MuiSelect-select": {
+    ...T12,
+    fontWeight: 500,
+    py: 0.5,
+    display: "flex",
+    alignItems: "center",
+    gap: 0.5,
+  },
+};
+
+/**
+ * Full T29 Environment Catalogue view: searchable, 7-facet filterable + sortable gallery
+ * backed by `/simulate/api/harness-releases/catalogue/` with lossless URL state,
+ * removable filter chips, OpenReward/GitHub link submission, benchmark import,
+ * demand tracking, and ready-environment detail drawer.
+ */
+export default function EnvironmentCatalogueView({
+  onBack,
+  backLabel = "Back to environments",
+  onImportBenchmark,
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { canEdit } = useSimulationAccess();
+
+  const filters = useMemo(
+    () => readCatalogueParams(searchParams),
+    [searchParams],
+  );
+  const { data, isLoading, isFetching, error, refetch } =
+    useHarnessCatalogue(filters);
+  const interestMutation = useRecordCatalogueInterest();
+
+  const [searchInput, setSearchInput] = useState(filters.q);
+  const [requestingKey, setRequestingKey] = useState(null);
+  const [drawerState, setDrawerState] = useState(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [highlightedKey, setHighlightedKey] = useState(null);
+  const [addedBanner, setAddedBanner] = useState(null);
+  const cardRefs = useRef(new Map());
+  const scrolledHighlightRef = useRef(null);
+
+  const results = useMemo(
+    () => (Array.isArray(data?.results) ? data.results : []),
+    [data],
+  );
+  const facets = useMemo(() => data?.facets || {}, [data]);
+  const total = typeof data?.total === "number" ? data.total : results.length;
+  const filteredTotal =
+    typeof data?.filtered_total === "number"
+      ? data.filtered_total
+      : results.length;
+
+  const activeChips = useMemo(
+    () => buildActiveFilterChips(filters, facets),
+    [filters, facets],
+  );
+  const hasActiveFilters = activeChips.length > 0;
+
+  const updateParams = useCallback(
+    (patch) => {
+      setHighlightedKey(null);
+      setAddedBanner(null);
+      setSearchParams((current) => writeCatalogueParams(current, patch), {
+        replace: true,
+      });
+    },
+    [setSearchParams],
+  );
+
+  // Sync local search box when URL search changes externally (chip remove, clear all, back).
+  useEffect(() => {
+    setSearchInput(filters.q);
+  }, [filters.q]);
+
+  // Debounce typing into the search box so URL & API queries don't fire per keystroke.
+  useEffect(() => {
+    if (searchInput === filters.q) return undefined;
+    const timer = setTimeout(() => {
+      updateParams({ q: searchInput });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput, filters.q, updateParams]);
+
+  // Scroll the newly highlighted card into view once per highlight.
+  useEffect(() => {
+    if (!highlightedKey) {
+      scrolledHighlightRef.current = null;
+      return;
+    }
+    if (scrolledHighlightRef.current === highlightedKey) return;
+    const node = cardRefs.current.get(highlightedKey);
+    if (node) {
+      node.scrollIntoView?.({ block: "nearest" });
+      scrolledHighlightRef.current = highlightedKey;
+    }
+  }, [highlightedKey, results]);
+
+  const handleClearFilters = useCallback(() => {
+    setSearchInput("");
+    setHighlightedKey(null);
+    setAddedBanner(null);
+    setSearchParams((current) => clearCatalogueFilters(current), {
+      replace: true,
+    });
+  }, [setSearchParams]);
+
+  const handleRemoveChip = useCallback(
+    (key) => {
+      if (key === "q") setSearchInput("");
+      updateParams({ [key]: key === "q" ? "" : "all" });
+    },
+    [updateParams],
+  );
+
+  const handleRequestInterest = useCallback(
+    async (entryKey) => {
+      if (!canEdit || !entryKey) return;
+      setRequestingKey(entryKey);
+      try {
+        await interestMutation.mutateAsync({ entry_key: entryKey });
+      } catch (requestError) {
+        enqueueSnackbar(errorMessage(requestError), { variant: "error" });
+      } finally {
+        setRequestingKey((current) => (current === entryKey ? null : current));
+      }
+    },
+    [canEdit, interestMutation],
+  );
+
+  const handleOpenEntry = useCallback((entry, tab = "world") => {
+    setDrawerState({
+      entryKey: entry.entry_key,
+      tab,
+      fallbackEntry: entry,
+    });
+  }, []);
+
+  const handleOpenEnvAdded = useCallback(
+    (entry, created) => {
+      if (!entry) return;
+      const targetSource = entry.source_kind || "open_environments";
+      setSearchInput("");
+      setSearchParams(
+        (current) =>
+          writeCatalogueParams(clearCatalogueFilters(current), {
+            source: targetSource,
+          }),
+        { replace: true },
+      );
+      setHighlightedKey(entry.entry_key);
+      setAddedBanner({ entry, created });
+      handleOpenEntry(entry, "world");
+    },
+    [setSearchParams, handleOpenEntry],
+  );
+
+  const handleViewAllBenchmarks = useCallback(() => {
+    setSearchInput("");
+    setHighlightedKey(null);
+    setSearchParams(
+      (current) =>
+        writeCatalogueParams(clearCatalogueFilters(current), {
+          source: "public_benchmark",
+        }),
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  const selectedEntry = useMemo(() => {
+    if (!drawerState) return null;
+    return (
+      results.find((entry) => entry.entry_key === drawerState.entryKey) ||
+      drawerState.fallbackEntry ||
+      null
+    );
+  }, [drawerState, results]);
+
+  const countText =
+    isLoading || (error && !data)
+      ? null
+      : hasActiveFilters
+        ? `${filteredTotal} of ${total} environments`
+        : `${total} ${total === 1 ? "environment" : "environments"}`;
+
+  return (
+    <Box
+      sx={{
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        minHeight: 0,
+        overflow: "hidden",
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={2}
+        flexWrap="wrap"
+        useFlexGap
+        sx={{
+          px: 3,
+          py: 2,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
+      >
+        <Stack direction="row" alignItems="center" spacing={1.25} minWidth={0}>
+          <IconButton
+            aria-label={backLabel}
+            size="small"
+            onClick={onBack}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          >
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+          </IconButton>
+          <Box minWidth={0}>
+            <Stack direction="row" alignItems="center" spacing={0.75}>
+              <Typography component="h1" sx={{ ...T14, fontWeight: 600 }}>
+                Catalogue
+              </Typography>
+              {!isLoading && !error && (
+                <Box
+                  component="span"
+                  sx={{
+                    ...T12,
+                    color: "text.secondary",
+                    fontWeight: 500,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {total}
+                </Box>
+              )}
+            </Stack>
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
+              Find every environment we can run, and see at a glance which ones
+              run here.
+            </Typography>
+          </Box>
+        </Stack>
+
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+        >
+          <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canEdit}
+              startIcon={<Iconify icon="solar:link-round-linear" width={14} />}
+              onClick={() => setAddOpen(true)}
+              sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
+            >
+              Add open environment
+            </Button>
+          </ViewerLock>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            startIcon={<Iconify icon="solar:import-linear" width={14} />}
+            onClick={() => setImportOpen(true)}
+            sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
+          >
+            Import benchmark
+          </Button>
+        </Stack>
+      </Stack>
+
+      <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 3, py: 2 }}>
+        <Stack spacing={2}>
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.75}
+              sx={{
+                px: 1.25,
+                height: 32,
+                minWidth: 240,
+                flex: "1 1 260px",
+                maxWidth: 360,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "6px",
+                bgcolor: "background.paper",
+                "&:focus-within": {
+                  borderColor: (t) => alpha(t.palette.text.primary, 0.4),
+                },
+              }}
+            >
+              <Iconify
+                icon="solar:magnifer-linear"
+                width={14}
+                sx={{ color: "text.disabled", flexShrink: 0 }}
+              />
+              <InputBase
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search environments, tasks, domains or tools"
+                inputProps={{ "aria-label": "Search catalogue" }}
+                sx={{ ...T12, flex: 1 }}
+              />
+              {searchInput && (
+                <IconButton
+                  size="small"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchInput("");
+                    updateParams({ q: "" });
+                  }}
+                  sx={{ p: 0.25, color: "text.disabled" }}
+                >
+                  <Iconify icon="solar:close-circle-linear" width={14} />
+                </IconButton>
+              )}
+            </Stack>
+
+            {CATALOGUE_FILTER_SPECS.map((spec) => {
+              const value = filters[spec.key];
+              const facetOptions = Array.isArray(facets[spec.key])
+                ? facets[spec.key]
+                : [];
+              const hasValueOption =
+                value === "all" ||
+                facetOptions.some((option) => option.value === value);
+              const options = hasValueOption
+                ? facetOptions
+                : [
+                    ...facetOptions,
+                    {
+                      value,
+                      label: labelForFilterValue(spec.key, value, facets),
+                      count: 0,
+                    },
+                  ];
+
+              return (
+                <Select
+                  key={spec.key}
+                  size="small"
+                  value={value}
+                  onChange={(event) =>
+                    updateParams({ [spec.key]: event.target.value })
+                  }
+                  inputProps={{ "aria-label": spec.label }}
+                  SelectDisplayProps={{ "aria-label": spec.label }}
+                  renderValue={(selected) =>
+                    selected === "all"
+                      ? spec.label
+                      : `${spec.label}: ${labelForFilterValue(spec.key, selected, facets)}`
+                  }
+                  sx={SELECT_SX}
+                >
+                  <MenuItem value="all" sx={T12}>
+                    {spec.allLabel}
+                  </MenuItem>
+                  {options.map((option) => (
+                    <MenuItem
+                      key={option.value}
+                      value={option.value}
+                      sx={{ ...T12, gap: 1.5 }}
+                    >
+                      <Box component="span" sx={{ flex: 1 }}>
+                        {option.label}
+                      </Box>
+                      {typeof option.count === "number" && (
+                        <Box
+                          component="span"
+                          sx={{
+                            color: "text.disabled",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {option.count}
+                        </Box>
+                      )}
+                    </MenuItem>
+                  ))}
+                </Select>
+              );
+            })}
+
+            <Select
+              size="small"
+              value={filters.sort}
+              onChange={(event) => updateParams({ sort: event.target.value })}
+              inputProps={{ "aria-label": "Sort" }}
+              SelectDisplayProps={{ "aria-label": "Sort" }}
+              renderValue={(selected) =>
+                `Sort: ${labelForFilterValue("sort", selected || DEFAULT_SORT, facets)}`
+              }
+              sx={SELECT_SX}
+            >
+              {CATALOGUE_SORT_OPTIONS.map((option) => (
+                <MenuItem key={option.value} value={option.value} sx={T12}>
+                  {option.label}
+                </MenuItem>
+              ))}
+            </Select>
+
+            {(countText || (isFetching && !isLoading)) && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.75}
+                sx={{ ml: "auto", flexShrink: 0 }}
+              >
+                {isFetching && !isLoading && (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={0.5}
+                    role="status"
+                  >
+                    <CircularProgress size={12} aria-label="Updating catalogue" />
+                    <Typography
+                      component="span"
+                      sx={{ ...T12, color: "text.tertiary" }}
+                    >
+                      Updating…
+                    </Typography>
+                  </Stack>
+                )}
+                {countText && (
+                  <Typography
+                    sx={{
+                      ...T12,
+                      color: "text.secondary",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {countText}
+                  </Typography>
+                )}
+              </Stack>
+            )}
+          </Stack>
+
+          {activeChips.length > 0 && (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              aria-label="Active filters"
+            >
+              {activeChips.map((chip) => (
+                <Chip
+                  key={chip.key}
+                  size="small"
+                  variant="outlined"
+                  label={`${chip.label}: ${chip.valueLabel}`}
+                  onDelete={() => handleRemoveChip(chip.key)}
+                  sx={{
+                    ...T12,
+                    height: 26,
+                    borderRadius: "6px",
+                    borderColor: "divider",
+                  }}
+                />
+              ))}
+              <Button
+                size="small"
+                color="inherit"
+                onClick={handleClearFilters}
+                sx={{ ...BTN_SX, color: "text.secondary" }}
+              >
+                Clear all
+              </Button>
+            </Stack>
+          )}
+
+          {addedBanner && (
+            <Alert
+              severity="info"
+              onClose={() => {
+                setAddedBanner(null);
+                setHighlightedKey(null);
+              }}
+              sx={{ ...T12 }}
+            >
+              {addedBanner.created
+                ? `${addedBanner.entry.name} was added as Discovered · Unsupported. It cannot run until an adapter is verified.`
+                : `${addedBanner.entry.name} is already in the catalogue as ${addedBanner.entry.support_label}.`}
+            </Alert>
+          )}
+
+          {isLoading ? (
+            <ContentSkeleton variant="panel" label="Loading catalogue" />
+          ) : error && !data ? (
+            <ErrorState
+              title="Couldn't load the catalogue"
+              detail={errorMessage(error)}
+              onRetry={() => refetch()}
+              sx={{ height: "auto", flexGrow: 0, py: 4 }}
+            />
+          ) : results.length > 0 ? (
+            <Box
+              component="ul"
+              aria-label="Catalogue environments"
+              sx={{
+                listStyle: "none",
+                m: 0,
+                p: 0,
+                display: "grid",
+                gap: 1.5,
+                gridTemplateColumns: {
+                  xs: "1fr",
+                  sm: "repeat(2, minmax(0, 1fr))",
+                  lg: "repeat(3, minmax(0, 1fr))",
+                },
+              }}
+            >
+              {results.map((entry) => (
+                <CatalogueCard
+                  key={entry.entry_key}
+                  ref={(node) => {
+                    if (node) cardRefs.current.set(entry.entry_key, node);
+                    else cardRefs.current.delete(entry.entry_key);
+                  }}
+                  entry={entry}
+                  highlighted={entry.entry_key === highlightedKey}
+                  canEdit={canEdit}
+                  isRequesting={requestingKey === entry.entry_key}
+                  onOpen={handleOpenEntry}
+                  onRequestInterest={handleRequestInterest}
+                />
+              ))}
+            </Box>
+          ) : (
+            <EmptyContent
+              title={
+                hasActiveFilters
+                  ? "No environments match these filters"
+                  : "No environments in the catalogue yet"
+              }
+              sx={{ height: "auto", flexGrow: 0, py: 4 }}
+              action={
+                hasActiveFilters ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleClearFilters}
+                    sx={{ ...OUTLINED_BTN_SX, mt: 1.5 }}
+                  >
+                    Clear filters
+                  </Button>
+                ) : null
+              }
+            />
+          )}
+        </Stack>
+      </Box>
+
+      <CatalogueEntryDrawer
+        entry={selectedEntry}
+        initialTab={drawerState?.tab || "world"}
+        onClose={() => setDrawerState(null)}
+        onRequestInterest={handleRequestInterest}
+        requestingKey={requestingKey}
+        canEdit={canEdit}
+      />
+
+      <AddOpenEnvironmentDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onAdded={handleOpenEnvAdded}
+      />
+
+      <ImportBenchmarkDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onUseEntry={handleOpenEntry}
+        onRequestInterest={handleRequestInterest}
+        onViewAllBenchmarks={handleViewAllBenchmarks}
+        onImportBenchmark={onImportBenchmark}
+        requestingKey={requestingKey}
+        canEdit={canEdit}
+      />
+    </Box>
+  );
+}
+
+EnvironmentCatalogueView.propTypes = {
+  onBack: PropTypes.func.isRequired,
+  backLabel: PropTypes.string,
+  onImportBenchmark: PropTypes.func,
+};

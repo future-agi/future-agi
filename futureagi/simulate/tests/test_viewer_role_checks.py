@@ -149,6 +149,16 @@ VIEWER_REFUSALS = [
     ("post", "/simulate/agents/connect/", "connect an agent"),
     (
         "post",
+        "/simulate/api/harness-releases/catalogue/open-environments/",
+        "add an open environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/catalogue/interest/",
+        "request support for a catalogue environment",
+    ),
+    (
+        "post",
         "/simulate/api/harness-releases/fit/",
         "check how an agent fits an environment",
     ),

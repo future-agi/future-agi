@@ -10,6 +10,17 @@ from simulate.serializers.harness_job import (
 from simulate.serializers.harness_source_review import (
     HarnessDesignSourceSelectionSerializer,
 )
+from simulate.services.harness_catalogue import (
+    AGENT_TYPE_LABELS,
+    CATEGORY_LABELS,
+    RELEASE_STATUS_LABELS,
+    RL_ACCESS_LABELS,
+    SORT_OPTIONS,
+    SOURCE_LABELS,
+    SPLIT_LABELS,
+    SUPPORT_LABELS,
+    TASK_TYPE_LABELS,
+)
 
 
 class HarnessReleaseParentSerializer(serializers.Serializer):
@@ -347,3 +358,118 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
 
 class HarnessAdaptationApprovedSerializer(serializers.Serializer):
     id = serializers.UUIDField(help_text="The adaptation that was approved.")
+
+
+class HarnessCatalogueQuerySerializer(serializers.Serializer):
+    """Filter, search and sort parameters for the unified environment catalogue."""
+
+    q = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    agent_type = serializers.ChoiceField(
+        choices=tuple(AGENT_TYPE_LABELS), required=False, allow_blank=True
+    )
+    task_type = serializers.ChoiceField(
+        choices=tuple(TASK_TYPE_LABELS), required=False, allow_blank=True
+    )
+    category = serializers.ChoiceField(
+        choices=tuple(CATEGORY_LABELS), required=False, allow_blank=True
+    )
+    support = serializers.ChoiceField(
+        choices=tuple(SUPPORT_LABELS), required=False, allow_blank=True
+    )
+    split = serializers.ChoiceField(
+        choices=tuple(SPLIT_LABELS), required=False, allow_blank=True
+    )
+    source = serializers.ChoiceField(
+        choices=tuple(SOURCE_LABELS), required=False, allow_blank=True
+    )
+    release = serializers.ChoiceField(
+        choices=tuple(RELEASE_STATUS_LABELS), required=False, allow_blank=True
+    )
+    sort = serializers.ChoiceField(
+        choices=SORT_OPTIONS, required=False, default="most_used"
+    )
+
+
+class HarnessCatalogueFacetOptionSerializer(serializers.Serializer):
+    value = serializers.CharField()
+    label = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class HarnessCatalogueFacetsSerializer(serializers.Serializer):
+    agent_type = HarnessCatalogueFacetOptionSerializer(many=True)
+    task_type = HarnessCatalogueFacetOptionSerializer(many=True)
+    category = HarnessCatalogueFacetOptionSerializer(many=True)
+    support = HarnessCatalogueFacetOptionSerializer(many=True)
+    split = HarnessCatalogueFacetOptionSerializer(many=True)
+    source = HarnessCatalogueFacetOptionSerializer(many=True)
+    release = HarnessCatalogueFacetOptionSerializer(many=True)
+
+
+class HarnessCatalogueEntrySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    entry_key = serializers.CharField()
+    name = serializers.CharField()
+    tagline = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    source_kind = serializers.ChoiceField(choices=tuple(SOURCE_LABELS))
+    source_label = serializers.CharField()
+    source_host = serializers.CharField()
+    source_url = serializers.URLField(allow_null=True)
+    agent_type = serializers.ChoiceField(
+        choices=tuple(AGENT_TYPE_LABELS), allow_null=True
+    )
+    agent_type_label = serializers.CharField(allow_null=True)
+    task_type = serializers.ChoiceField(
+        choices=tuple(TASK_TYPE_LABELS), allow_null=True
+    )
+    task_type_label = serializers.CharField(allow_null=True)
+    category = serializers.ChoiceField(choices=tuple(CATEGORY_LABELS), allow_null=True)
+    category_label = serializers.CharField(allow_null=True)
+    support_status = serializers.ChoiceField(choices=tuple(SUPPORT_LABELS))
+    support_label = serializers.CharField()
+    support_note = serializers.CharField(allow_blank=True)
+    can_run = serializers.BooleanField()
+    tasks_count = serializers.IntegerField(allow_null=True)
+    splits = serializers.ListField(
+        child=serializers.ChoiceField(choices=tuple(SPLIT_LABELS))
+    )
+    split_counts = serializers.DictField(child=serializers.IntegerField())
+    rl_access = serializers.ChoiceField(choices=tuple(RL_ACCESS_LABELS))
+    rl_access_label = serializers.CharField()
+    release_version = serializers.CharField(allow_null=True)
+    release_status = serializers.ChoiceField(choices=tuple(RELEASE_STATUS_LABELS))
+    release_status_label = serializers.CharField()
+    usage_count = serializers.IntegerField()
+    interest_count = serializers.IntegerField()
+    user_requested = serializers.BooleanField()
+    is_user_added = serializers.BooleanField()
+    system = serializers.BooleanField()
+    created_at = serializers.DateTimeField(allow_null=True)
+    release = HarnessReleaseSerializer(allow_null=True)
+
+
+class HarnessCatalogueListResponseSerializer(serializers.Serializer):
+    results = HarnessCatalogueEntrySerializer(many=True)
+    total = serializers.IntegerField()
+    filtered_total = serializers.IntegerField()
+    facets = HarnessCatalogueFacetsSerializer()
+
+
+class HarnessCatalogueAddLinkRequestSerializer(serializers.Serializer):
+    url = serializers.CharField(max_length=1024, allow_blank=True)
+
+
+class HarnessCatalogueAddLinkResponseSerializer(serializers.Serializer):
+    entry = HarnessCatalogueEntrySerializer()
+    created = serializers.BooleanField()
+
+
+class HarnessCatalogueInterestRequestSerializer(serializers.Serializer):
+    entry_key = serializers.CharField(max_length=255)
+
+
+class HarnessCatalogueInterestResponseSerializer(serializers.Serializer):
+    entry_key = serializers.CharField()
+    requested = serializers.BooleanField()
+    interest_count = serializers.IntegerField()

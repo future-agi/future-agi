@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -168,6 +168,98 @@ export function useHarnessReleases({ enabled = true } = {}) {
     queryFn: listHarnessReleases,
     select: (data) => (Array.isArray(data?.results) ? data.results : []),
     enabled,
+    meta: { errorHandled: true },
+  });
+}
+
+export const HARNESS_CATALOGUE_KEY = ["harness-catalogue"];
+
+const cleanCatalogueParams = (params = {}) => {
+  const cleaned = {};
+  Object.entries(params).forEach(([key, value]) => {
+    if (value == null) return;
+    const trimmed = typeof value === "string" ? value.trim() : value;
+    if (trimmed === "" || trimmed === "all") return;
+    cleaned[key] = trimmed;
+  });
+  return cleaned;
+};
+
+export const listHarnessCatalogue = async (params = {}) =>
+  (
+    await axios.get(apiPath("/simulate/api/harness-releases/catalogue/"), {
+      params: cleanCatalogueParams(params),
+    })
+  ).data;
+
+export function useHarnessCatalogue(params = {}, { enabled = true } = {}) {
+  const cleaned = cleanCatalogueParams(params);
+  return useQuery({
+    queryKey: [...HARNESS_CATALOGUE_KEY, cleaned],
+    queryFn: () => listHarnessCatalogue(cleaned),
+    enabled,
+    placeholderData: (previous) => previous,
+    meta: { errorHandled: true },
+  });
+}
+
+export const addCatalogueOpenEnvironment = async (payload) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-releases/catalogue/open-environments/"),
+      payload,
+    )
+  ).data;
+
+export const recordCatalogueInterest = async (payload) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-releases/catalogue/interest/"),
+      payload,
+    )
+  ).data;
+
+export function useAddCatalogueOpenEnvironment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: addCatalogueOpenEnvironment,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+    },
+    meta: { errorHandled: true },
+  });
+}
+
+export function useRecordCatalogueInterest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: recordCatalogueInterest,
+    onSuccess: (response) => {
+      if (response?.entry_key) {
+        queryClient.setQueriesData(
+          { queryKey: HARNESS_CATALOGUE_KEY },
+          (existing) => {
+            if (!existing || !Array.isArray(existing.results)) return existing;
+            return {
+              ...existing,
+              results: existing.results.map((entry) =>
+                entry.entry_key === response.entry_key
+                  ? {
+                      ...entry,
+                      user_requested: true,
+                      interest_count:
+                        typeof response.interest_count === "number"
+                          ? response.interest_count
+                          : entry.interest_count,
+                    }
+                  : entry,
+              ),
+            };
+          },
+        );
+      }
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+    },
     meta: { errorHandled: true },
   });
 }
