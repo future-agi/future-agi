@@ -9,7 +9,7 @@
 # Deploying: the new foreign key briefly takes a SHARE ROW EXCLUSIVE lock on
 # the user table, which is not busy. The check is dropped and added in one
 # transaction; the table is new (0140) and small.
-# Rollback: migrate simulate 0140 drops the columns after any replaced-verdict
+# Rollback: migrate simulate 0141 drops the columns after any replaced-verdict
 # rows are deleted (the narrower check refuses them).
 
 import django.db.models.deletion
@@ -19,7 +19,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0140_simulate_ask_and_eval_result"),
+        ("simulate", "0141_backfill_hosted_production_projects"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
