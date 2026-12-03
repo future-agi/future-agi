@@ -159,6 +159,23 @@ describe("UseEvaluationComposer", () => {
     expect(check.launchKey).toBeTruthy();
   });
 
+  it("checks again when the launch is refused because the number of answers changed", async () => {
+    launchAsk.mockRejectedValueOnce({
+      code: "answers_changed",
+      message: "The number of answers this ask would make changed.",
+    });
+    const user = userEvent.setup();
+    renderComposer();
+
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      "The number of answers",
+    );
+    await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
+  });
+
   it("keeps Evaluate disabled, and checks nothing, until every field is mapped", async () => {
     const user = userEvent.setup();
     renderComposer({
