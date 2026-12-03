@@ -1341,18 +1341,26 @@ def _is_documented_nullable(schema):
     return schema.get("x-nullable") is True
 
 
-def test_the_committed_swagger_marks_each_nullable_field_of_the_ask_shapes_as_nullable():
+def _committed_swagger_definitions():
     import json
     from pathlib import Path
-
-    from rest_framework import serializers
 
     from simulate.serializers import run_ask
 
     path = Path(run_ask.__file__).resolve().parents[2].parent / (
         "api_contracts/openapi/swagger.json"
     )
-    definitions = json.loads(path.read_text())["definitions"]
+    return json.loads(path.read_text())["definitions"]
+
+
+def test_the_committed_swagger_marks_each_nullable_field_of_the_ask_shapes_as_nullable():
+    from rest_framework import serializers
+
+    from simulate.serializers import run_ask
+
+    definitions = _committed_swagger_definitions()
+    # A field that may be null is marked on the field, never on the shape it refers to.
+    assert "x-nullable" not in definitions["AskRefusal"]
     checked = 0
     for name, serializer in vars(run_ask).items():
         if not (
@@ -1400,3 +1408,12 @@ def test_the_generated_schema_shows_a_null_refusal_as_nullable():
     refusal = schema["definitions"]["AskCheckResponse"]["properties"]["refusal"]
     assert refusal["x-nullable"] is True
     assert refusal["allOf"] == [{"$ref": "#/definitions/AskRefusal"}]
+    # The definition itself is not nullable, and the committed file holds what the
+    # generator writes for it and for the field that refers to it.
+    assert "x-nullable" not in schema["definitions"]["AskRefusal"]
+    committed = _committed_swagger_definitions()
+    assert committed["AskRefusal"] == schema["definitions"]["AskRefusal"]
+    assert (
+        committed["AskCheckResponse"]["properties"]["refusal"]
+        == schema["definitions"]["AskCheckResponse"]["properties"]["refusal"]
+    )
