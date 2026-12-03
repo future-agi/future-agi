@@ -457,6 +457,9 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
+      # legs or capping merge-group, push, dispatch, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:

@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: reviewer-assigner-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   self-test:
     runs-on: ubuntu-latest
