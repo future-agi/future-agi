@@ -331,7 +331,9 @@ jobs:
           build-args: VITE_INSIGHTS_HUB=on
           load: true
           tags: futureagi/frontend:${{ env.IMAGE_TAG }}
-          cache-from: ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
+          cache-from: |
+            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend-insights-hub', env.CACHE_REPO) || '' }}
+            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
 
       - name: Add local editor assets to the E2E frontend
         if: env.BUILD_FRONTEND == 'true'

@@ -83,7 +83,12 @@ target "frontend" {
     VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" ? VITE_INSIGHTS_HUB : null
   }
   tags       = ["futureagi/frontend:${IMAGE_TAG}"]
-  cache-from = ["type=registry,ref=${CACHE_REPO}:frontend"]
+  # With the Insights hub on, the bundle layer comes from its own cache tag
+  # (e2e-cache.yml); :frontend still serves the dependency layers.
+  cache-from = concat(
+    VITE_INSIGHTS_HUB == "on" ? ["type=registry,ref=${CACHE_REPO}:frontend-insights-hub"] : [],
+    ["type=registry,ref=${CACHE_REPO}:frontend"],
+  )
   output     = ["type=docker"]
 }
 

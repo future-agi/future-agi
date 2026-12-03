@@ -72,6 +72,13 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   for (const id of ["skills", "campaign-executor", "report"]) assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
   assert.match(hcl, /^variable "VITE_INSIGHTS_HUB" \{\n {2}default = ""\n\}$/m);
   assert.match(frontend, /VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/);
+  // Its bundle layer is cached under its own tag, so :frontend keeps the Dockerfile defaults
+  // that release-images.yml and standalone-ci.yml read.
+  assert.match(frontend, /VITE_INSIGHTS_HUB == "on" \? \["type=registry,ref=\$\{CACHE_REPO\}:frontend-insights-hub"\] : \[\]/);
+  const cacheRows = parse(readFileSync(new URL("../../.github/workflows/e2e-cache.yml", import.meta.url), "utf8"))
+    .jobs.publish.strategy.matrix.include;
+  assert.equal(cacheRows.find((row) => row.tag === "frontend").args, undefined);
+  assert.equal(cacheRows.find((row) => row.tag === "frontend-insights-hub").args, "VITE_INSIGHTS_HUB=on");
   assert.ok(!cohort.some((name) => /^Build .* image/.test(name) && !SHARED.includes(name)),
     "cohorts build only through the shared bake");
   for (const name of ["Install the local SAML IdP's dependencies", "Start Redis diagnostics", "Upload blob report",

@@ -648,16 +648,17 @@ jobs:
       # Always from source: specs land with the frontend behavior they assert,
       # so the released frontend image can be too old for them (TH-7733).
       BUILD_FRONTEND: "true"
-      # The shared bake step builds the frontend with the Insights hub
-      # (docker-bake.hcl), so its flows run in the ordinary legs. Hand-off links
-      # still open the Observe pages with the flag on, so existing flows keep
-      # their URLs. Production keeps the Dockerfile default (off).
-      VITE_INSIGHTS_HUB: "on"
       # Always from source for the same reason: gateway flows (GW-E2E-002)
       # land with the gateway behavior they assert, so a PR that does not
       # touch agentcc-gateway/ would otherwise run them against a released
       # :latest that predates that behavior.
       BUILD_GATEWAY: "true"
+      # The shared bake step builds the frontend with the Insights hub
+      # (docker-bake.hcl), so its flows run in the ordinary legs. Hand-off links
+      # still open the Observe pages with the flag on, so existing flows keep
+      # their URLs. Production keeps the Dockerfile default (off). The bake
+      # reads e2e-cache.yml's frontend-insights-hub layer cache for this build.
+      VITE_INSIGHTS_HUB: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
       # In a run that restores this stack's saved database, shard 2 boots
