@@ -301,7 +301,7 @@ def create_error_feed_import(
             else:
                 case = _unread(evidence_import, position, pick.source_id)
             case.source_unit = pick.unit
-            case.source_issue = issue
+            case.source_issue_id = issue.id
             case.source_ref = issue.cluster_id[:SOURCE_REF_CHARS]
             cases.append(case)
         _store_cases(evidence_import, cases)

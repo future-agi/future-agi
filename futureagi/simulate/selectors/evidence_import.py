@@ -35,6 +35,7 @@ from simulate.pydantic_schemas.evidence_import import (
 from simulate.selectors.dataset_evidence import dataset_evidence, text_evidence
 from simulate.utils.transcript_parse import ParsedTranscript
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import (
     Label,
     SourceEvidence,
@@ -540,11 +541,16 @@ def scenario_provenance(
         .select_related(
             "evidence_import",
             "evidence_import__source_issue",
-            "source_issue",
             "duplicate_of",
             "merged_into",
         )
         .order_by("evidence_import__created_at", "position", "variant")
+    )
+    case_issue_ids = {c.source_issue_id for c in cases if c.source_issue_id}
+    case_issues: dict[UUID, TraceErrorGroup] = (
+        TraceErrorGroup.all_objects.select_related("project").in_bulk(case_issue_ids)
+        if case_issue_ids
+        else {}
     )
     live_issues: dict[UUID, Any] = {}
     run_ids = {c.source_run_id for c in cases if c.source_run_id}
@@ -586,7 +592,9 @@ def scenario_provenance(
             continue
         entry = provenance.get(key)
         if entry is None:
-            raw_issue = case.source_issue or case.evidence_import.source_issue
+            raw_issue = (
+                case_issues.get(case.source_issue_id) if case.source_issue_id else None
+            ) or case.evidence_import.source_issue
             resolved_issue = None
             if raw_issue is not None:
                 if raw_issue.id not in live_issues:

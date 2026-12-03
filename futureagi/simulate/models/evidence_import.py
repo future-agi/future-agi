@@ -271,14 +271,10 @@ class EvidenceImportCase(BaseModel):
     source_id = models.CharField(max_length=320)
     # Per-case Observe unit ("session", "call", "trace") for mixed Error Feed imports.
     source_unit = models.CharField(max_length=16, blank=True, default="", db_default="")
-    # Per-case Error Feed issue (keeps EvidenceImport.source_issue exclusive to AgentFixIssueJob).
-    source_issue = models.ForeignKey(
-        "tracer.TraceErrorGroup",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-    )
+    # Per-case Error Feed issue ID (keeps EvidenceImport.source_issue exclusive to
+    # AgentFixIssueJob; stored as a plain UUID rather than an FK to high-volume
+    # TraceErrorGroup so migrations never lock tracer_trace_error_group).
+    source_issue_id = models.UUIDField(null=True, blank=True, db_index=True)
     # Per-case failing run ID and scenario key for failing-case imports.
     # Stored as a plain UUID rather than an FK to high-volume TestExecution so
     # migrations never lock simulate_test_execution and provenance degrades cleanly.

@@ -2203,9 +2203,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         evidence_import = environment_evidence_import(job, identifier)
         case = (
-            evidence_import.cases.select_related("source_issue")
-            .filter(id=case_identifier)
-            .first()
+            evidence_import.cases.filter(id=case_identifier).first()
             if evidence_import is not None
             else None
         )

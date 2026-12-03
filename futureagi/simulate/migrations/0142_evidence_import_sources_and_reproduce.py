@@ -3,13 +3,10 @@ import uuid
 import django.db.models.deletion
 from django.db import migrations, models
 
-UPDATE_SCOPE = ("postgres:tracer_trace_error_group",)
-
 
 class Migration(migrations.Migration):
     dependencies = [
         ("simulate", "0141_backfill_hosted_production_projects"),
-        ("tracer", "0135_eval_put_back"),
     ]
 
     operations = [
@@ -75,14 +72,8 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="evidenceimportcase",
-            name="source_issue",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                to="tracer.traceerrorgroup",
-            ),
+            name="source_issue_id",
+            field=models.UUIDField(blank=True, db_index=True, null=True),
         ),
         migrations.AddField(
             model_name="evidenceimportcase",

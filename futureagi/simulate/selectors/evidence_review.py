@@ -44,6 +44,7 @@ from simulate.services.harness_scenarios import call_actor_entries
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceKind, observe_evidence
 
 # The turns a peek shows; the rest are counted.
@@ -105,6 +106,21 @@ def in_flight_case_ids(evidence_import: EvidenceImport) -> set[str]:
     return {str(one) for one in (payload or {}).get("_case_ids") or []}
 
 
+def _source_issue_map(issue_ids: set[UUID]) -> dict[UUID, dict[str, Any]]:
+    if not issue_ids:
+        return {}
+    return {
+        row["id"]: {
+            "cluster_id": row["cluster_id"],
+            "project_id": row["project_id"],
+            "title": row["title"],
+        }
+        for row in TraceErrorGroup.all_objects.filter(id__in=issue_ids).values(
+            "id", "cluster_id", "project_id", "title"
+        )
+    }
+
+
 def import_review(
     evidence_import: EvidenceImport, *, epoch_blocker: HostedHarnessError | None
 ) -> dict[str, Any]:
@@ -114,9 +130,11 @@ def import_review(
 
     cases = list(
         EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
-        .select_related("source_issue")
         .defer("transcript", "new_sub_goals", "parts", "draft_notes")
         .order_by("position", "variant")
+    )
+    source_issues = _source_issue_map(
+        {c.source_issue_id for c in cases if c.source_issue_id}
     )
     flying = in_flight_case_ids(evidence_import)
     counts = Counter(case.status for case in cases)
@@ -205,12 +223,8 @@ def import_review(
                 "source_ref": case.source_ref,
                 "source_unit": case.source_unit,
                 "source_issue": (
-                    {
-                        "cluster_id": case.source_issue.cluster_id,
-                        "project_id": case.source_issue.project_id,
-                        "title": case.source_issue.title,
-                    }
-                    if case.source_issue is not None
+                    source_issues.get(case.source_issue_id)
+                    if case.source_issue_id
                     else None
                 ),
                 "source_run_id": case.source_run_id,
@@ -337,12 +351,8 @@ def case_detail(
         "source_ref": case.source_ref,
         "source_unit": case.source_unit,
         "source_issue": (
-            {
-                "cluster_id": case.source_issue.cluster_id,
-                "project_id": case.source_issue.project_id,
-                "title": case.source_issue.title,
-            }
-            if case.source_issue is not None
+            _source_issue_map({case.source_issue_id}).get(case.source_issue_id)
+            if case.source_issue_id
             else None
         ),
         "source_run_id": case.source_run_id,
