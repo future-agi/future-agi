@@ -45,6 +45,26 @@ def test_observability_refusal_is_a_reserved_metadata_key():
     assert [str(message) for message in errors["metadata"]] == [RESERVED_MESSAGE]
 
 
+@pytest.mark.parametrize(
+    "serializer_cls", [HarnessJobCreateSerializer, HarnessPreflightSerializer]
+)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "harness_spend",
+        "authoring_usage_reports",
+        "usage_reports",
+        "sandbox_runtime",
+        "usage_limit",
+    ],
+)
+def test_usage_bookkeeping_is_a_reserved_metadata_key(serializer_cls, key):
+    spend = {"attempts": {"1": {"total_usd": 0.0, "stages": []}}}
+    errors = _errors({key: spend, "name": "x"}, serializer_cls)
+
+    assert [str(message) for message in errors["metadata"]] == [RESERVED_MESSAGE]
+
+
 def test_the_observability_choice_is_not_a_reserved_metadata_key():
     assert "metadata" not in _errors({"observability_enabled": True})
     assert "metadata" not in _errors({})

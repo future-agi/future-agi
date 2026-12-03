@@ -758,6 +758,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "source_review_documents",
             "source_review",
             "source_review_id",
+            # The platform's own usage bookkeeping, which billing reads back.
+            "authoring_usage_reports",
+            "harness_spend",
+            "sandbox_runtime",
+            "usage_limit",
+            "usage_reports",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(

@@ -7223,24 +7223,37 @@ def _ledger_measure(ledger: Any) -> _LedgerMeasure:
     (zero_priced, cost_usd), unbilled = authoring_bill_measure(ledger)
     try:
         total = float(ledger.get("total_usd") or 0.0)
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, OverflowError, TypeError, ValueError):
         total = 0.0
     return _LedgerMeasure(zero_priced, cost_usd, total, unbilled)
+
+
+# The fewest credits one US dollar of priced cost bills: billing charges a cost times
+# the AI markup, never below one, over a credit price of one cent
+# (``BillingConfig.calculate_ai_credits``). The runner cannot read the markup itself.
+_MIN_CREDITS_PER_USD = 100.0
 
 
 def _bills_at_least(reading: _LedgerMeasure, kept: _LedgerMeasure) -> bool:
     """Whether a later reading may replace a kept one: it never bills less.
 
     Billing charges a priced stage costing zero one credit and any other stage its
-    cost times a markup the runner cannot read. So neither the number of the first
-    nor the summed cost of the others may fall: a reading lower in either could bill
-    less under some markup. A reading higher in one and no lower in the other bills
-    more and is kept whatever total it states. Where both are equal the two bill the
-    same, and the larger stated total wins.
+    cost times a markup the runner cannot read, which is at least one. A reading
+    whose summed cost falls could bill less under a large enough markup, so it is
+    not kept. Otherwise its bill grows with the markup at least as fast as the kept
+    one's, so it bills at least as much under every markup when it does under the
+    smallest (``_MIN_CREDITS_PER_USD``): fewer stages costing zero are made up by
+    enough added cost. Such a reading that differs in either part is kept whatever
+    total it states. Where both parts are equal the two bill the same, and the
+    larger stated total wins.
     """
-    if reading.zero_priced < kept.zero_priced or reading.cost_usd < kept.cost_usd:
+    added_cost = reading.cost_usd - kept.cost_usd
+    if added_cost < 0:
         return False
-    if reading.zero_priced > kept.zero_priced or reading.cost_usd > kept.cost_usd:
+    gained = reading.zero_priced - kept.zero_priced + added_cost * _MIN_CREDITS_PER_USD
+    if gained < 0:
+        return False
+    if reading.zero_priced != kept.zero_priced or reading.cost_usd > kept.cost_usd:
         return True
     return reading.total_usd >= kept.total_usd
 
@@ -7296,10 +7309,10 @@ def _record_harness_spend(
     attempt each ledger only grows, so a reset ledger cannot erase an earlier read.
     Growth is measured on what billing charges (``_bills_at_least``): a reading whose
     priced stages could bill less is never kept, whatever total it states, nor is one
-    that could lower what the two snapshots bill together. A reading not kept is
-    logged, and the stages it leaves unbilled are kept on the attempt
-    (``unpriced_stages``) for the seal to list. The attempt's figure combines the two
-    snapshots.
+    that could lower what the two snapshots bill together, nor one whose total with
+    the other snapshot is not a finite number. A reading not kept is logged, and the
+    stages it leaves unbilled are kept on the attempt (``unpriced_stages``) for the
+    seal to list. The attempt's figure combines the two snapshots.
     """
     fresh = {
         name: snapshot
@@ -7343,7 +7356,10 @@ def _record_harness_spend(
             # Billing prices the two ledgers together, so check the combination too.
             trial = {**sources, name: snapshot}
             combined = _ledger_measure(_spend_of(trial))
-            if not _bills_at_least(combined, current):
+            # Two finite totals can add up past what a float holds, which the job's
+            # JSON cannot store.
+            fits = math.isfinite(combined.total_usd)
+            if not fits or not _bills_at_least(combined, current):
                 _log_refused_reading(job, key, f"{name}+combined", combined, current)
                 carried = _carry_unbilled(carried, reading.unbilled)
                 continue
@@ -7367,11 +7383,16 @@ def _record_harness_spend(
         }
         if carried:
             attempts[key]["unpriced_stages"] = carried
+        overall = sum(float(one.get("total_usd") or 0.0) for one in attempts.values())
+        if not math.isfinite(total) or not math.isfinite(overall):
+            logger.error(
+                "harness spend total is not a finite number job=%s attempt_number=%s",
+                job.id,
+                key,
+            )
+            return
         metadata["harness_spend"] = {
-            "total_usd": round(
-                sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
-                6,
-            ),
+            "total_usd": round(overall, 6),
             "unpriced_turns": sum(
                 int(one.get("unpriced_turns") or 0) for one in attempts.values()
             ),

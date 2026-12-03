@@ -13,7 +13,12 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
     register_attempt,
 )
-from simulate.services.hosted_harness_gateway import _record_harness_spend
+from simulate.services.hosted_harness_gateway import (
+    _MIN_CREDITS_PER_USD,
+    _bills_at_least,
+    _LedgerMeasure,
+    _record_harness_spend,
+)
 from simulate.services.hosted_sandbox import SandboxFileNotFoundError
 from simulate.tests.test_hosted_harness_channels import _payload
 from tfc.ee_loader import has_ee
@@ -731,3 +736,164 @@ def test_a_stage_with_an_unbounded_token_count_is_set_aside(
         {"stage": "s", "code": "authoring_usage_invalid"}
     ]
     assert [event.amount for event in billed] == [expected["credits"]]
+
+
+def _measure(zero_priced, cost_usd, total_usd=0.0):
+    return _LedgerMeasure(zero_priced, cost_usd, total_usd, [])
+
+
+@pytest.mark.parametrize(
+    "reading, kept, replaces",
+    [
+        pytest.param(_measure(0, 4.5), _measure(1, 0.0), True, id="lost zero, big"),
+        pytest.param(_measure(0, 0.01), _measure(1, 0.0), True, id="lost zero, cent"),
+        pytest.param(_measure(0, 0.004), _measure(1, 0.0), False, id="too little"),
+        pytest.param(_measure(3, 0.5), _measure(1, 0.6), False, id="cost fell"),
+        pytest.param(_measure(2, 0.6), _measure(1, 0.6), True, id="one more zero"),
+        pytest.param(_measure(1, 0.7), _measure(1, 0.6), True, id="more cost"),
+        pytest.param(
+            _measure(1, 0.6, 0.1), _measure(1, 0.6, 0.2), False, id="lower total"
+        ),
+        pytest.param(
+            _measure(1, 0.6, 0.2), _measure(1, 0.6, 0.2), True, id="same total"
+        ),
+    ],
+)
+def test_a_reading_replaces_the_kept_one_only_if_it_bills_as_much_at_any_markup(
+    reading, kept, replaces
+):
+    """A stage costing zero bills one credit; a cent of cost bills at least one."""
+    assert _bills_at_least(reading, kept) is replaces
+
+
+@pytest.mark.requires_ee
+def test_the_credit_floor_is_what_billing_charges_at_the_least_markup():
+    from decimal import Decimal
+
+    from ee.usage.schemas.billing_config import BillingConfigSchema
+    from ee.usage.services.config import BillingConfig
+
+    markup = BillingConfigSchema.model_fields["ai_cost_markup"]
+    floors = [item.ge for item in markup.metadata if hasattr(item, "ge")]
+    assert floors == [Decimal("1.0")]
+    least = BillingConfig.get()._schema.model_copy(
+        update={"ai_cost_markup": Decimal("1.0")}
+    )
+
+    assert BillingConfig(least).calculate_ai_credits(1.0) == _MIN_CREDITS_PER_USD
+
+
+_ZERO_PRICED_UNDERSTANDING = {**_ZERO_PRICED_STAGE, "stage": "understand-agent"}
+# The same stage naming two models, so it can no longer be priced.
+_UNPRICEABLE_UNDERSTANDING = {
+    **_ZERO_PRICED_UNDERSTANDING,
+    "models": ["gpt-oss-20b", "gemini-3.7-flash"],
+}
+_LARGE_STAGE = {**_PRICED_STAGE, "tokens_in": 1_000_000, "tokens_out": 1_000_000}
+
+
+@pytest.mark.django_db
+def test_a_reading_with_fewer_zero_priced_stages_but_enough_cost_is_kept(
+    organization, monkeypatch
+):
+    """Losing a stage costing zero drops one credit; a cent or more of added cost
+    bills at least that back under any markup, so the reading is kept."""
+    from simulate.tests.test_hosted_harness_runner_billing_guard import (
+        block_ee_usage,
+    )
+
+    zero = harness_usage._authoring_stage_cost(_ZERO_PRICED_UNDERSTANDING)
+    assert zero["cost_usd"] == 0
+    assert harness_usage._authoring_stage_cost(_LARGE_STAGE)["cost_usd"] >= 0.01
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    later = _ledger(4.5, _UNPRICEABLE_UNDERSTANDING, _LARGE_STAGE)
+    with block_ee_usage():
+        _record_harness_spend(job, 1, cli=_ledger(0.0, _ZERO_PRICED_UNDERSTANDING))
+        _record_harness_spend(job, 1, cli=later)
+        # A later reading still higher in cost keeps replacing it.
+        grown = {**_LARGE_STAGE, "tokens_out": 2_000_000}
+        _record_harness_spend(job, 1, cli=_ledger(8.25, grown))
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [grown]
+    assert kept["total_usd"] == 8.25
+
+
+@pytest.mark.django_db
+def test_a_reading_with_fewer_zero_priced_stages_and_too_little_cost_is_not_kept(
+    organization, monkeypatch
+):
+    """Under a cent of added cost can bill less than the credit the lost stage did."""
+    from simulate.tests.test_hosted_harness_runner_billing_guard import (
+        block_ee_usage,
+    )
+
+    cost = harness_usage._authoring_stage_cost(_PRICED_STAGE)["cost_usd"]
+    assert 0 < cost < 0.01
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    with block_ee_usage():
+        _record_harness_spend(job, 1, cli=_ledger(0.0, _ZERO_PRICED_UNDERSTANDING))
+        _record_harness_spend(
+            job, 1, cli=_ledger(1.0, _UNPRICEABLE_UNDERSTANDING, _PRICED_STAGE)
+        )
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_ZERO_PRICED_UNDERSTANDING]
+    assert kept["unpriced_stages"] == [
+        {"stage": "understand-agent", "code": "authoring_usage_invalid"}
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_the_seal_bills_a_kept_reading_that_lost_a_zero_priced_stage(
+    organization, billed, django_capture_on_commit_callbacks
+):
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.0, _ZERO_PRICED_UNDERSTANDING))
+    _record_harness_spend(
+        job, 1, cli=_ledger(4.5, _UNPRICEABLE_UNDERSTANDING, _LARGE_STAGE)
+    )
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_LARGE_STAGE)
+    assert expected["credits"] > 1
+    assert report["records"] == [expected]
+    assert report["unpriced_stages"] == [
+        {"stage": "understand-agent", "code": "authoring_usage_invalid"}
+    ]
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+@pytest.mark.django_db
+def test_two_ledgers_whose_totals_add_past_a_float_keep_the_first(organization):
+    """Each total is finite, but their sum is not and could not be stored."""
+    job = _job(organization)
+    _record_harness_spend(job, 1, cli=_ledger(1e308), builder=_ledger(1e308))
+
+    spend = _spend(job)
+    attempt = spend["attempts"]["1"]
+    assert sorted(attempt["sources"]) == ["cli"]
+    # The stored number may come back as an integer of the same value.
+    assert float(attempt["total_usd"]) == 1e308
+    assert float(spend["total_usd"]) == 1e308
+
+
+@pytest.mark.django_db
+def test_attempts_whose_totals_add_past_a_float_leave_the_job_as_it_was(organization):
+    """Each attempt's total is finite, but the job's sum of them is not."""
+    job = _job(organization)
+    _record_harness_spend(job, 1, cli=_ledger(1e308))
+    before = _row(job)
+
+    _record_harness_spend(job, 2, cli=_ledger(1e308))
+
+    after = _row(job)
+    assert sorted(_spend(job)["attempts"]) == ["1"]
+    assert float(_spend(job)["total_usd"]) == 1e308
+    assert (after.payload, after.updated_at) == (before.payload, before.updated_at)
