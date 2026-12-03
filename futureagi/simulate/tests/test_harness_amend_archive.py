@@ -400,7 +400,10 @@ def _run_environment(user, workspace, key):
     payload = dict(environment.payload)
     payload["metadata"] = {
         **(payload.get("metadata") or {}),
-        "authoring_object_key": f"harness/environments/{key}.tar.gz",
+        "authoring_object_key": (
+            f"harness-authoring/{environment.organization_id}/{environment.id}/"
+            f"{key}.tar.gz"
+        ),
     }
     environment.payload = payload
     environment.state = HostedHarnessJob.State.COMPLETED

@@ -2218,6 +2218,12 @@ def rerun_calls_in_run(
             "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
             status_code=503,
         )
+    if not base_url.startswith("https://"):
+        raise HostedHarnessError(
+            "public_base_url_invalid",
+            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
+            status_code=503,
+        )
     if not call_execution_ids:
         raise HostedHarnessError(
             "call_selection_empty", "select at least one call", status_code=400
