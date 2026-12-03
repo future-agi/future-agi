@@ -27,6 +27,7 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
+import { runSummaryKey } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -79,7 +80,10 @@ import RunReport from "./RunReport";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
-import { debugFailuresBlockedReason } from "src/sections/test-detail/debugFailuresRule";
+import {
+  UNKNOWN_COUNTS_REASON,
+  debugFailuresBlockedReason,
+} from "src/sections/test-detail/debugFailuresRule";
 
 /**
  * The designer-style run/execution detail page.
@@ -174,7 +178,11 @@ export default function RunDetail({
     if (!executionStatus || was?.executionId !== executionId) return;
     const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
       !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
-    if (finished || (was.scoringPending && !scoringPending)) {
+    const gradingChanged = was.executionStatus !== executionStatus &&
+      (was.executionStatus === "evaluating" ||
+        ["completed", "failed", "cancelled"].includes(executionStatus));
+    if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
@@ -198,12 +206,16 @@ export default function RunDetail({
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
-  // is the guard, and the drawer shows it.
+  // is the guard, and the drawer shows it. An unknown connected count fails closed
+  // here, even if a cached KPI read says a call failed; the shared rule stays open.
   const ruleBlocked = identity
-    ? debugFailuresBlockedReason({
-        connectedCalls: stats.connected,
-        failingCalls: stats.failed,
-      })
+    ? stats.connected == null
+      ? UNKNOWN_COUNTS_REASON
+      : debugFailuresBlockedReason({
+          connectedCalls: stats.connected,
+          failingCalls: stats.failingCalls,
+        }) ??
+        (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {

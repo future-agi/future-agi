@@ -71,6 +71,7 @@ from simulate.services.hosted_harness_gateway import (
     _known_simulator_egress_inputs,
     _normalize_egress_domains,
     _platform_simulator_material,
+    _postgres_json_safe,
     _provider_egress_domains,
     _provider_import_authoring_material,
     _read_harness_spend,
@@ -561,6 +562,7 @@ def test_provider_import_authoring_gets_only_the_matching_target_key():
     assert material == {"RETELL_API_KEY": "retell-target-secret"}
     assert _provider_egress_domains({"RETELL_API_KEY": "opaque"}) == {
         "api.retellai.com",
+        "turn.retellai.com",
         "*.livekit.cloud",
         "*.turn.livekit.cloud",
     }
@@ -795,6 +797,7 @@ def test_retell_connector_includes_default_livekit_cloud_egress(settings):
         "*.livekit.cloud",
         "*.turn.livekit.cloud",
         "api.retellai.com",
+        "turn.retellai.com",
     }
 
 
@@ -811,6 +814,7 @@ def test_retell_job_allowlists_platform_simulator_livekit_signaling_and_turn(set
         "*.livekit.cloud",
         "*.turn.livekit.cloud",
         "api.retellai.com",
+        "turn.retellai.com",
         "livekit-eu.futureagi.com",
         "coturn.turn-eu.futureagi.com",
         "turn-eu.futureagi.com",
@@ -1004,6 +1008,18 @@ def test_fresh_authoring_archive_rejects_missing_scenarios(tmp_path):
         pack_authoring_archive(tmp_path)
 
 
+def test_postgres_json_safe_removes_nested_nul_bytes():
+    assert _postgres_json_safe({"output": ["SQLite\x00data"]}) == {
+        "output": ["SQLitedata"]
+    }
+
+
+def test_postgres_json_safe_removes_nul_bytes_from_keys_and_tuples():
+    assert _postgres_json_safe(
+        {"tool\x00name": {"out\x00": ("a\x00b", ["c\x00"])}}
+    ) == {"toolname": {"out": ("ab", ["c"])}}
+
+
 @pytest.mark.django_db
 def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monkeypatch):
     job, _ = create_hosted_job(
@@ -1014,6 +1030,7 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
         "/work/authoring/contract.json": b'{"modality":"voice"}',
         "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
         "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/authoring/harness-events.jsonl": b'{"event_id":"one","payload":{"text":"SQLite\\u0000data"}}\n',
         "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
         "/tmp/authoring-rerun.tar.gz": b"frozen-authoring",
     }
@@ -1034,6 +1051,9 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 
     store.assert_called_once_with(job, b"frozen-authoring", advance_lifecycle=False)
+    job.refresh_from_db()
+    assert "\x00" not in json.dumps(job.stage_outputs)
+    assert "SQLitedata" in json.dumps(job.stage_outputs)
 
 
 @pytest.mark.django_db
@@ -5964,11 +5984,13 @@ def _authoring_document(monkeypatch, events=None):
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
 
 
-def _chat_document(monkeypatch, events=None):
+def _chat_document(monkeypatch, events=None, source=None):
     job = _unbound_job()
     monkeypatch.setattr(
         "simulate.services.harness_reviewed_builds.has_chat_sources", lambda _job: False
     )
+    if source is not None:
+        job.payload["source"] = source
     client = _Daytona() if events is None else _OrderedDaytona(events)
     client.sandbox.fs = _StoppingFilesystem()
     gateway = object.__new__(HostedHarnessGateway)
@@ -5990,6 +6012,39 @@ def _chat_document(monkeypatch, events=None):
             endpoint_base_url="https://platform.example.com",
         )
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
+
+
+@pytest.mark.parametrize(
+    "source, reaches",
+    [
+        ({"kind": "archive", "archive_artifact_id": "a", "visibility": "public"}, True),
+        (
+            {
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "visibility": "public",
+            },
+            True,
+        ),
+        (None, False),  # a remote agent
+        ({"kind": "provider", "visibility": "public"}, False),
+    ],
+)
+def test_a_chat_sandbox_with_code_reaches_the_package_indexes_the_builder_installs_from(
+    monkeypatch, source, reaches
+):
+    """The builder installs and starts the agent's own code in its chat sandbox to check the
+    environment, so a job with code reaches PyPI and GitHub as the build does: without them an
+    agent's `pip install` fails when the sandbox drops the connection. A provider or remote
+    agent's chat keeps its own list."""
+    document, _job = _chat_document(monkeypatch, source=source)
+    reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
+        document["metadata"]["egress_allowed_hosts"]
+    )
+    assert reached == (
+        {"pypi.org", "files.pythonhosted.org", "github.com"} if reaches else set()
+    )
 
 
 def test_a_build_and_a_chat_send_every_key_the_environment_gave(monkeypatch):
