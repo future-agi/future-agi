@@ -1004,13 +1004,15 @@ function LiveRun() {
           : "failed",
       finishedAt: new Date().toISOString(),
       /* What the limit did: used, why it stopped, what never started. */
-      ...(spend?.cap && {
+      ...((spend?.cap || notStartedIds.length > 0) && {
         budget: {
           ...(recorded?.budget || {}),
-          cap: spend.cap,
-          alertAt: runBudget?.alertAt || 0.8,
-          used: spend.used,
-          stoppedBy: spend.reached || null,
+          ...(spend?.cap && {
+            cap: spend.cap,
+            alertAt: runBudget?.alertAt || 0.8,
+            used: spend.used,
+          }),
+          stoppedBy: spend?.reached || null,
           notStarted: notStartedIds,
         },
       }),
