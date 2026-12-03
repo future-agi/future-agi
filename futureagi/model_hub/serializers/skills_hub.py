@@ -126,7 +126,7 @@ class DraftRequest(HubSerializer):
     revision = s.IntegerField(min_value=0)
 
 
-class DiscardDraftRequest(HubSerializer):
+class DiscardDraftQuery(HubSerializer):
     # Same compare-and-swap as a save: zero means "I hold no live draft".
     revision = s.IntegerField(min_value=0)
 

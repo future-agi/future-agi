@@ -188,7 +188,7 @@ def test_full_authoring_lifecycle(client, make_skill_files):
         == 204
     )
     assert (
-        client.delete(path + "draft/", {"revision": 0}, format="json").status_code
+        client.delete(path + "draft/?revision=0", {}, format="json").status_code
         == 204
     )
     assert client.delete(path, {}, format="json").status_code == 204
@@ -419,7 +419,7 @@ SCOPED = [
     ("delete", "labels/history/", {}),
     ("get", "draft/", {}),
     ("put", "draft/", {"files": [], "revision": 0, "base_version": None}),
-    ("delete", "draft/", {"revision": 0}),
+    ("delete", "draft/?revision=0", {}),
     ("post", "draft/publish/", {}),
     ("get", "usage/", {}),
 ]
@@ -723,19 +723,32 @@ def test_stale_discard_keeps_newer_draft(client, hub_skill, make_skill_files):
             format="json",
         )
     )
-    missing = client.delete(path, {}, format="json")
-    assert missing.status_code == 400 and missing.data["code"] == "invalid_selector"
-    stale = client.delete(path, {"revision": seen}, format="json")
+    # The revision is a required query parameter; the body stays empty.
+    for bad in ("", "?revision=", "?revision=abc", "?revision=-1"):
+        refused = client.delete(path + bad, {}, format="json")
+        assert refused.status_code == 400, (bad, refused.data)
+        assert refused.data["code"] == "invalid_selector"
+    # A revision in the body is refused even next to a valid query revision.
+    in_body = client.delete(
+        f"{path}?revision={newer['revision']}",
+        {"revision": newer["revision"]},
+        format="json",
+    )
+    assert in_body.status_code == 400 and in_body.data["code"] == "invalid_selector"
+    still = result(client.get(path))
+    assert still["revision"] == newer["revision"]
+    assert still["files"] == make_skill_files()
+    stale = client.delete(f"{path}?revision={seen}", {}, format="json")
     assert stale.status_code == 409 and stale.data["code"] == "draft_conflict"
     assert stale.data["detail"]["revision"] == newer["revision"]
     kept = result(client.get(path))
     assert kept["revision"] == newer["revision"]
     assert kept["files"] == make_skill_files()
-    current = client.delete(path, {"revision": newer["revision"]}, format="json")
+    current = client.delete(f"{path}?revision={newer['revision']}", {}, format="json")
     assert current.status_code == 204
     assert client.get(path).data["code"] == "draft_not_found"
     # Retrying after a lost 204 finds no live draft to erase, so it stays harmless.
-    retry = client.delete(path, {"revision": newer["revision"]}, format="json")
+    retry = client.delete(f"{path}?revision={newer['revision']}", {}, format="json")
     assert retry.status_code == 204
 
 

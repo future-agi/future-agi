@@ -147,7 +147,7 @@ describe('mutations', () => {
     axios.delete.mockResolvedValue({});
     const { result } = renderHook(() => api.useDiscardSkillDraft('id'), { wrapper });
     await act(() => result.current.mutateAsync({ revision: 4 }));
-    expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/id/draft/', { headers, data: { revision: 4 } });
+    expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/id/draft/', { headers, params: { revision: 4 }, data: {} });
   });
   it('sends publish warning acknowledgment and force explicitly', async () => {
     axios.post.mockResolvedValue(envelope({ version: { number: 2 }, unchanged: false }));

@@ -648,12 +648,12 @@ class SkillDraftView(SkillsView):
         )
         return self.output(request, s.DraftOut, result)
 
-    @contract(body=s.DiscardDraftRequest, status=204)
+    @contract(body=s.EmptyRequest, query=s.DiscardDraftQuery, status=204)
     def delete(self, request, skill_id):
         drafts.discard_draft(
             skill=self.skill(request, skill_id),
             user=request.user,
-            **request.validated_data,
+            **request.validated_query_data,
         )
         return Response(status=204)
 

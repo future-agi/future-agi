@@ -247,7 +247,7 @@ def test_user_bound_principals_keep_private_authoring(
     )
     assert (
         client.delete(
-            url + "draft/", {"revision": restarted["revision"]}, format="json"
+            f"{url}draft/?revision={restarted['revision']}", {}, format="json"
         ).status_code
         == 204
     )
