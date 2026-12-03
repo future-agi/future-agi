@@ -5,6 +5,7 @@ import {
   fireEvent,
   waitFor,
   within,
+  cleanup,
 } from "src/utils/test-utils";
 import React from "react";
 import ObserveTabBar, { typingInto } from "../ObserveTabBar";
@@ -298,6 +299,8 @@ describe("ObserveTabBar — Insights hub link-out", () => {
   });
 
   afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
     setInsightsHubOverride(null);
   });
 
@@ -328,14 +331,48 @@ describe("ObserveTabBar — Insights hub link-out", () => {
     ).toBeNull();
   });
 
-  it("keeps the locked Insights tab apart from the link", () => {
+  it("is marked, like the locked Insights tab, when Reports is denied", () => {
     setInsightsHubOverride(true);
     capabilities.denied = new Set(["insights"]);
     renderWithCtx();
     expect(
       screen.getByRole("button", { name: "Insights, Enterprise feature" }),
     ).toBeInTheDocument();
-    expect(hubLink()).toBeInTheDocument();
+    expect(hubLink()).toBeNull();
+    const locked = screen.getByRole("link", {
+      name: "Open in Insights hub, Enterprise feature",
+    });
+    expect(locked).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+    expect(
+      within(locked).getByRole("img", { name: "Enterprise feature" }),
+    ).toBeInTheDocument();
+  });
+
+  it("is not marked when only Instant eval is denied", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx();
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+  });
+
+  // Voice projects have no Reports in the hub (and no Insights tab here), so
+  // the link opens Ask, marked only when Instant eval is denied.
+  it("opens a voice project's Ask in the hub", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+  });
+
+  it("is marked for a voice project when Instant eval is denied", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(
+      screen.getByRole("link", {
+        name: "Open in Insights hub, Enterprise feature",
+      }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
   });
 });
 

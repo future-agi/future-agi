@@ -256,6 +256,8 @@ describe("Insights hub nav item", () => {
   });
 
   afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
     setInsightsHubOverride(null);
   });
 

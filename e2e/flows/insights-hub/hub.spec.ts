@@ -40,7 +40,8 @@ const NAV_ITEM = /^Insights/;
 const ENTERPRISE = 'Enterprise';
 // components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out, and the
 // Observe Insights tab it sits beside (FixedTab names a denied tab "<label>, Enterprise feature").
-const LINK_OUT = 'Open in Insights hub';
+// The link-out opens Reports, which is denied here, so it carries the same mark in its name.
+const LINK_OUT = 'Open in Insights hub, Enterprise feature';
 const OBSERVE_INSIGHTS_TAB = 'Insights, Enterprise feature';
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
 const PICK_TITLE = 'Pick a project';
@@ -93,7 +94,8 @@ async function pickProject(page: Page, name: string): Promise<void> {
 
 /** Opens the hub from the left nav, as a user does, from any dashboard page. */
 async function openHubFromNav(page: Page): Promise<void> {
-  const item = page.getByRole('link', { name: NAV_ITEM });
+  // Scoped to the nav landmarks, so a link in page content that starts with "Insights" cannot match.
+  const item = page.getByRole('navigation').getByRole('link', { name: NAV_ITEM });
   await ui(item).toHaveAttribute('href', HUB);
   await ui(item.getByText(ENTERPRISE, { exact: true })).toBeVisible();
   await item.click();
@@ -125,7 +127,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       'the Ask tab opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker keeps the Ask tab when it opens the second project',
       'opening the hub from the nav again lands on the second project',
-      'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out opens /dashboard/insights/:id/reports',
+      'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/reports',
       'a link to a missing project shows the not-found page and neither upgrade page',
       'the browser never requests an Instant eval or Insights endpoint',
     ],
