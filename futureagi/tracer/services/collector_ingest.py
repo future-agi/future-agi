@@ -22,6 +22,10 @@ _SYSTEM_KEY_NAME = "system_org_key"
 # Names an agent's sandbox key for operators reading the table or the logs.
 _EXPORT_KEY_NAME = "simulation_export_key"
 
+# Per-workspace key the platform sends one workspace's spans with.
+_WORKSPACE_EMIT_KEY_NAME = "platform_emit_key"
+_WORKSPACE_EMIT_KEY_TYPE = "platform_emit"
+
 
 class ExportCredentials(NamedTuple):
     api_key: str
@@ -66,6 +70,61 @@ def resolve_system_emit_credentials(
     if key is None:
         return None
     return key.api_key, key.secret_key
+
+
+def resolve_workspace_emit_credentials(
+    organization_id: str, workspace_id: str | None
+) -> tuple[str, str] | None:
+    """Resolve the (api_key, secret_key) for one workspace's platform spans.
+
+    The collector files spans under the key's workspace, or the org's default
+    workspace when the key has none, and creates a missing project name there.
+    The org's system key is one per org, so a project in any other workspace
+    needs this key, which names the project's own workspace. It cannot call the
+    API and is never listed to users.
+    """
+    if not organization_id or not workspace_id:
+        return None
+    from django.db import IntegrityError
+
+    from accounts.models.user import OrgApiKey
+
+    # IntegrityError catch re-fetches the winner of a create/create race.
+    # Disabled keys are returned as-is so the collector surfaces the misconfig.
+    lookup = {
+        "organization_id": organization_id,
+        "workspace_id": workspace_id,
+        "type": _WORKSPACE_EMIT_KEY_TYPE,
+        "deleted": False,
+    }
+    key: OrgApiKey | None
+    try:
+        key, _ = OrgApiKey.no_workspace_objects.get_or_create(
+            defaults={"name": _WORKSPACE_EMIT_KEY_NAME, "user": None},
+            **lookup,
+        )
+    except IntegrityError:
+        key = (
+            OrgApiKey.no_workspace_objects.filter(**lookup)
+            .order_by("created_at")
+            .first()
+        )
+    if key is None:
+        return None
+    return key.api_key, key.secret_key
+
+
+def _default_workspace_id(organization_id: str) -> str | None:
+    from accounts.models.workspace import Workspace
+
+    workspace_id = (
+        Workspace.objects.filter(
+            organization_id=organization_id, is_default=True, is_active=True
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    return str(workspace_id) if workspace_id else None
 
 
 def get_or_create_export_credentials(
@@ -130,11 +189,23 @@ def emit_spans_to_collector(
     organization_id: str,
     workspace_id: str | None,
     service_name: str = "fi-simulation",
+    workspace_key: bool = False,
 ) -> int:
-    """Export ``spans`` to the collector. Best-effort: returns count exported, 0 on failure."""
+    """Export ``spans`` to the collector; returns the count exported, 0 on failure.
+
+    Best-effort. With ``workspace_key``, the spans go with the key of
+    ``workspace_id`` (or of the org's default workspace when it is None), so
+    the collector resolves ``project_name`` in that workspace; otherwise with
+    the org's system key.
+    """
     if not spans:
         return 0
-    credentials = resolve_system_emit_credentials(organization_id, workspace_id)
+    if workspace_key:
+        # A project with no workspace belongs to the org's default workspace.
+        workspace_id = workspace_id or _default_workspace_id(organization_id)
+        credentials = resolve_workspace_emit_credentials(organization_id, workspace_id)
+    else:
+        credentials = resolve_system_emit_credentials(organization_id, workspace_id)
     if credentials is None:
         logger.warning("collector_emit_no_credentials", organization_id=organization_id)
         return 0

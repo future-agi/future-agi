@@ -116,6 +116,12 @@ def _authenticate_and_set_context(
     if org_api_key.type == "ingest":
         logger.warning("mcp_auth_ingest_key_refused", org=str(org_api_key.organization))
         return None
+    # The platform's own per-workspace key only sends spans to the collector.
+    if org_api_key.type == "platform_emit":
+        logger.warning(
+            "mcp_auth_platform_emit_key_refused", org=str(org_api_key.organization)
+        )
+        return None
     # A coding agent's key may make only the simulate calls its loop needs, and no
     # MCP tool is one of them.
     if org_api_key.type == "coding_agent":
@@ -166,10 +172,15 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from accounts.models.organization import Organization
     from accounts.models.user import User
     from accounts.models.workspace import Workspace
+    from mcp_server.oauth_provider import access_token_is_revoked
     from mcp_server.oauth_utils import decrypt_oauth_token
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
+        return None
+    # The token decrypts until it expires, so a revoked one is refused here.
+    if access_token_is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
 
     try:

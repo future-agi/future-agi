@@ -374,8 +374,13 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
-      "sha256": "674edfe923e198209e909f1579bde79d0af4028dc98c9d38a594b1f4d6e69afd"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
+      "sha256": "380296074028267689938d1834932767fd27a7957da94b2c0d978e1211a77b9b"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",

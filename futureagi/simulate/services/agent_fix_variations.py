@@ -45,7 +45,7 @@ from simulate.selectors.agent_fix import (
     VARIATIONS_LABEL,
     fresh_draft_pieces,
     scenario_results,
-    split_held_back,
+    unlocked_held_back,
     unsaved_changes,
     variations_minutes,
     variations_source_moved,
@@ -653,7 +653,17 @@ def _settle(
     kept = {key: parent for key, parent in variations.items() if results.get(key)}
     failing = {**parents, **{key: results[key] for key in kept}}
     if request.locked_version_id is None:
-        held_back = split_held_back(str(fix_run.source_run_id), failing, kept)
+        # What the launch held back (an earlier lock's test cases, however few) stays
+        # held back with its variations. A sample of the other failing cases joins it,
+        # taking only what those leave of one in three of every failing case, and never
+        # the last case left to search on for a failing sub-goal. A lock since the
+        # launch changes nothing.
+        held_back = unlocked_held_back(
+            str(fix_run.source_run_id),
+            failing,
+            request.held_back_scenario_keys,
+            kept,
+        )
     else:
         # The launch held back the locked version's failing test cases. Their
         # variations go with them, and an unlock since then changes nothing.

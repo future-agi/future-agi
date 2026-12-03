@@ -268,7 +268,9 @@ import {
   EVIDENCE_ACTION_ID,
   EVIDENCE_COPY,
 } from "src/sections/simulate/environments/evidence/evidence.constants";
-import { MAX_EVIDENCE_SOURCES } from "src/api/simulate-environments/evidenceImports";
+import { HANDOFF_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
@@ -382,11 +384,8 @@ CompareAgentGraph.propTypes = {
 };
 
 // Lazy load conditionally rendered components (modals, drawers)
-const CreateEnvironmentTestDialog = lazyWithRetry(
-  () =>
-    import(
-      "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog"
-    ),
+const ObserveHandoff = lazyWithRetry(
+  () => import("src/sections/simulate/environments/evidence/ObserveHandoff"),
 );
 const CallLogsGrid = lazy(loadCallLogsGrid);
 const AddDataset = lazy(
@@ -873,11 +872,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   );
   const applyPanelCompareExtraFilters = useCallback(
     (next) =>
-      applyReconciledFilters(
-        compareExtraFilters,
-        next,
-        setCompareExtraFilters,
-      ),
+      applyReconciledFilters(compareExtraFilters, next, setCompareExtraFilters),
     [applyReconciledFilters, compareExtraFilters, setCompareExtraFilters],
   );
   const metricFilters = useMemo(() => {
@@ -895,7 +890,21 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  // The environment test's hand-off, anchored on the bulk action.
+  const [evidenceAnchor, setEvidenceAnchor] = useState(null);
+  const { canEdit: canAddScenarios } = useSimulationAccess();
+  // Any selection goes, select-all included: drafting runs 20 at a time.
+  const evidenceAction = {
+    id: EVIDENCE_ACTION_ID,
+    label: EVIDENCE_COPY.action,
+    icon: "solar:test-tube-linear",
+    disabled: !observeId || !canAddScenarios,
+    disabledReason: !observeId
+      ? EVIDENCE_COPY.actionNoProject
+      : !canAddScenarios
+        ? HANDOFF_COPY.viewer
+        : null,
+  };
   const {
     primaryProjectId: primaryAgentGraphProjectId,
     compareProjectId: compareAgentGraphProjectId,
@@ -3556,7 +3565,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     const [start, end] = primaryTraceDateFilter?.dateFilter || [];
     const from = start ? new Date(start) : null;
     const to = end ? new Date(end) : null;
-    if (!from || !to || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    if (
+      !from ||
+      !to ||
+      Number.isNaN(from.getTime()) ||
+      Number.isNaN(to.getTime())
+    ) {
       return null;
     }
     return { from: from.toISOString(), to: to.toISOString() };
@@ -3579,8 +3593,17 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         skillLink.signature === extraFiltersSignature &&
         skillLink.dateKey === currentDateKey,
     );
-  const runtimeLatencySort = showSkillSourceBar && !skillLink.unreadable && selectedTab === "trace" &&
-    supportsRuntimeLatencySort(observeId, skillLink.sort, primaryTraceListFilters) ? skillLink.sort : null;
+  const runtimeLatencySort =
+    showSkillSourceBar &&
+    !skillLink.unreadable &&
+    selectedTab === "trace" &&
+    supportsRuntimeLatencySort(
+      observeId,
+      skillLink.sort,
+      primaryTraceListFilters,
+    )
+      ? skillLink.sort
+      : null;
   // The source bar's before/after switch. Navigating to the same route does
   // not remount this view, so re-seed the filters, dates and source from the
   // other side's §6.6 link here, then put its URL in the address bar so Back
@@ -3613,8 +3636,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         }));
         return;
       }
-      const dateFilter = link.sort?.column_id === "latency" && link.sort.direction === "desc"
-        ? [link.from, link.to] : [formatDate(from), formatDate(to)];
+      const dateFilter =
+        link.sort?.column_id === "latency" && link.sort.direction === "desc"
+          ? [link.from, link.to]
+          : [formatDate(from), formatDate(to)];
       setExtraFilters(rows);
       setPrimaryTraceDateFilter((prev) => ({
         ...prev,
@@ -4255,7 +4280,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           {effectiveViewMode === "graph" && !isUserMode && (
             <>
               <PrimaryGraph
-                allowSkillSplit={skillTracesEnabled && selectedTab === "trace" && traceGraphObserveType !== "voice"}
+                allowSkillSplit={
+                  skillTracesEnabled &&
+                  selectedTab === "trace" &&
+                  traceGraphObserveType !== "voice"
+                }
                 filters={
                   selectedTab === "trace"
                     ? primaryTraceValidatedFilters
@@ -4294,7 +4323,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               />
               {showCompare && (
                 <PrimaryGraph
-                  allowSkillSplit={skillTracesEnabled && selectedTab === "trace" && traceGraphObserveType !== "voice"}
+                  allowSkillSplit={
+                    skillTracesEnabled &&
+                    selectedTab === "trace" &&
+                    traceGraphObserveType !== "voice"
+                  }
                   filters={
                     selectedTab === "trace"
                       ? compareTraceValidatedFilters
@@ -4649,6 +4682,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                   return withoutReplayForRestrictedOrgs(
                     [
+                      // First, and shown to every organization,
+                      // environment-only ones included.
+                      evidenceAction,
                       {
                         id: REPLAY_ACTION_ID,
                         label: "Replay Calls",
@@ -4676,27 +4712,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         disabledReason:
                           "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
                       },
-                      // Shown to every organization, environment-only ones
-                      // included; calls are named one by one.
-                      (() => {
-                        const picked = (selectedCallIds || []).filter(
-                          Boolean,
-                        ).length;
-                        const reason = !observeId
-                          ? EVIDENCE_COPY.actionNoProject
-                          : simCallFilterSelectionMode
-                            ? EVIDENCE_COPY.actionAll
-                            : picked > MAX_EVIDENCE_SOURCES
-                              ? EVIDENCE_COPY.actionTooMany
-                              : null;
-                        return {
-                          id: EVIDENCE_ACTION_ID,
-                          label: EVIDENCE_COPY.action,
-                          icon: "solar:test-tube-linear",
-                          disabled: Boolean(reason),
-                          disabledReason: reason,
-                        };
-                      })(),
                     ],
                     restrictSimulateToEnvironments,
                   );
@@ -4724,10 +4739,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     requiresSingle: true,
                   },
                 ];
-                // Annotate requires a span — hide on trace tab
+                // Annotate requires a span — hide on trace tab. A test is
+                // made from whole conversations: first on the trace tab, and
+                // off on the spans tab, with the reason.
                 return selectedTab === "trace"
-                  ? all.filter((a) => a.id !== "annotate")
-                  : all;
+                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
+                  : [
+                      {
+                        ...evidenceAction,
+                        disabled: true,
+                        disabledReason: HANDOFF_COPY.notSpans,
+                      },
+                      ...all,
+                    ];
               })()}
               selectedCount={
                 projectSource === PROJECT_SOURCE.SIMULATOR
@@ -4778,7 +4802,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // Voice/calls path: route only its own actions.
                 if (isSimulator) {
                   if (actionId === EVIDENCE_ACTION_ID) {
-                    setEvidenceOpen(true);
+                    setEvidenceAnchor(anchor);
                   } else if (actionId === "annotation-queue") {
                     setQueueAnchorEl(anchor);
                   } else if (actionId === "dataset") {
@@ -4849,6 +4873,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       })
                       .finally(() => setTagsFetching(false));
                   }
+                  return;
+                }
+                if (actionId === EVIDENCE_ACTION_ID) {
+                  setEvidenceAnchor(anchor);
                   return;
                 }
                 const isSelectAll =
@@ -5286,14 +5314,51 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 bulkItems={tagsBulkItems}
               />
             </Suspense>
-            {evidenceOpen ? (
+            {evidenceAnchor ? (
               <Suspense fallback={null}>
-                <CreateEnvironmentTestDialog
-                  open
-                  onClose={() => setEvidenceOpen(false)}
+                <ObserveHandoff
+                  anchorEl={evidenceAnchor}
+                  onClose={() => setEvidenceAnchor(null)}
                   projectId={observeId}
-                  sourceKind="call"
-                  ids={(selectedCallIds || []).filter(Boolean)}
+                  {...(() => {
+                    // Select-all travels as the grid's own filter, as the
+                    // queue's filter mode sends it; its toggled rows are the
+                    // ones left out.
+                    const gridFilter = toBackendFilters([
+                      ...primaryCombinedFilters,
+                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
+                      ...(extraFilters || []),
+                      ...(metricFilters || []),
+                    ]);
+                    if (projectSource === PROJECT_SOURCE.SIMULATOR) {
+                      if (simCallFilterSelectionMode)
+                        return {
+                          kind: "call",
+                          selection: observeSelection(
+                            "call",
+                            observeId,
+                            gridFilter,
+                            [],
+                            !!excludeSimulationCalls,
+                          ),
+                        };
+                      return {
+                        kind: "call",
+                        ids: (selectedCallIds || []).filter(Boolean),
+                      };
+                    }
+                    if (allTracesSelected || filterSelectionMode)
+                      return {
+                        kind: "trace",
+                        selection: observeSelection(
+                          "trace",
+                          observeId,
+                          gridFilter,
+                          selectedTraceIds,
+                        ),
+                      };
+                    return { kind: "trace", ids: selectedTraceIds };
+                  })()}
                 />
               </Suspense>
             ) : null}
