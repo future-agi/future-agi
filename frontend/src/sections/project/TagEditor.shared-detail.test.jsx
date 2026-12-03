@@ -85,7 +85,7 @@ const renderHeader = () =>
   render(
     <QueryClientProvider client={queryClient}>
       <ProjectDetailProbe projectId={PROJECT_ID} />
-      <TagEditor projectId={PROJECT_ID} variant="header" />
+      <TagEditor projectId={PROJECT_ID} />
     </QueryClientProvider>,
   );
 
