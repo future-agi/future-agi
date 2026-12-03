@@ -225,12 +225,12 @@ class OTelContextMiddleware:
             or str(uuid.uuid4())
         )
 
-        # Bind context to structlog (flows through all logs in this request)
+        # Bind context to structlog (flows through all logs in this request).
+        # The client address is not a log field.
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
             http_path=request.path,
-            client_ip=self._get_client_ip(request),
         )
 
         # Set OTel span context
@@ -418,11 +418,8 @@ class OTelContextMiddleware:
             organization_name=org_name,
         )
 
-        # Bind to structlog
-        structlog.contextvars.bind_contextvars(
-            user_id=str(user.id),
-            user_email=getattr(user, "email", None),
-        )
+        # Bind to structlog: user_id only, never the email address
+        structlog.contextvars.bind_contextvars(user_id=str(user.id))
 
     def _extract_headers(self, request: HttpRequest) -> dict:
         """Extract safe headers from request."""

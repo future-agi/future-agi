@@ -2,9 +2,14 @@ import pyotp
 import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
+from structlog.testing import capture_logs
 
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
-from accounts.services.two_factor_challenge import create_challenge, validate_challenge
+from accounts.services.two_factor_challenge import (
+    PER_EMAIL_MAX_ATTEMPTS,
+    create_challenge,
+    validate_challenge,
+)
 
 
 @pytest.mark.django_db
@@ -104,6 +109,24 @@ class TestLoginWith2FA:
         # 6th attempt should return None (rate limited)
         result = validate_challenge(challenge_id)
         assert result is None
+
+    def test_per_email_rate_limit_logs_user_id_not_address(self, user):
+        """The per-address limit line names the account by id only."""
+        challenge_id = create_challenge(user, ["totp", "recovery"])
+        rate_key = f"2fa_rate:{user.email}"
+        cache.set(rate_key, PER_EMAIL_MAX_ATTEMPTS, timeout=60)
+        try:
+            with capture_logs() as logs:
+                result = validate_challenge(challenge_id)
+        finally:
+            cache.delete(rate_key)
+            cache.delete(f"2fa_challenge:{challenge_id}")
+
+        assert result is None
+        limited = [e for e in logs if e["event"] == "2fa_per_email_rate_limited"]
+        assert len(limited) == 1
+        assert limited[0]["user_id"] == str(user.id)
+        assert user.email not in repr(logs)
 
     def test_full_login_with_totp(self, user):
         """Full login flow: email+password -> challenge -> TOTP -> tokens."""

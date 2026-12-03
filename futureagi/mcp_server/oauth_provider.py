@@ -204,7 +204,9 @@ class FutureAGIOAuthProvider:
             {"registered_at": int(time.time()), "source": source},
             CLIENT_TTL,
         )
-        logger.info("oauth_client_registered", client_id=client_id, source=source)
+        # The source hash is derived from the client address: kept in the
+        # cache for the owner check, not logged.
+        logger.info("oauth_client_registered", client_id=client_id)
 
     # ── Authorization ────────────────────────────────────────────────
 

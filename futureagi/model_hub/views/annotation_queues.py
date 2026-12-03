@@ -1004,12 +1004,15 @@ def _send_annotation_discussion_email(*, item, comment, thread, recipient_emails
             comment_id=str(comment.id),
             recipient_count=len(recipient_emails),
         )
-    except Exception:
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - best-effort notification, type logged
+        # Error type only, no traceback: a refused-recipient error names the
+        # address.
+        logger.error(
             "annotation_discussion_email_failed",
             queue_id=str(item.queue_id),
             item_id=str(item.id),
             comment_id=str(comment.id),
+            error_type=type(exc).__name__,
         )
 
 

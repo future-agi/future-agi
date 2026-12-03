@@ -194,18 +194,20 @@ def email_helper(
                     text_footer=f"Unsubscribe from these emails: {url}",
                 )
                 delivered += 1
-            except Exception as exc:  # mail backend: best-effort per recipient
+            except Exception as exc:  # noqa: BLE001 - best-effort per recipient
                 last_error = exc
                 # An SMTP server that dropped the session fails every later
                 # send on it; closing makes the next send open a fresh one.
                 # Closing a dead session can itself fail; the reopen is the point.
                 with contextlib.suppress(OSError, smtplib.SMTPException):
                     connection.close()
-                logger.exception(
+                # Error type only: the error text and traceback can name the
+                # recipient.
+                logger.error(
                     "notification_email_send_failed",
                     category=notification_category,
                     template=template_name,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
     if last_error is not None and delivered == 0:
         raise last_error

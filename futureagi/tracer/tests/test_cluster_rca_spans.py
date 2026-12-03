@@ -7,6 +7,10 @@ CHSpan-folded (``_chspan_to_agent_dict``) paths must emit the identical key set
 
 from datetime import datetime
 
+from clickhouse_driver.errors import ServerException
+from structlog.testing import capture_logs
+
+from tracer.services.clickhouse import cluster_rca_spans
 from tracer.services.clickhouse.cluster_rca_spans import (
     _AGENT_SPAN_KEYS,
     _chspan_to_agent_dict,
@@ -64,3 +68,31 @@ def test_aliasing_maps_id_trace_name_and_stringifies_times():
     assert d["trace_name"] == "my-trace"  # trace-level denormalized field
     assert d["start_time"] == "2026-06-22 01:02:03"  # stringified, prior shape
     assert d["end_time"] == "2026-06-22 01:02:04"
+
+
+def test_read_failure_logs_error_type_and_code_without_driver_text(monkeypatch):
+    """Driver error text can repeat bound values; the log line keeps only the
+    error type and code."""
+    literal = "literal-value-5d1e"
+    address = "someone@example.com"
+
+    def refuse(*args, **kwargs):
+        raise ServerException(
+            f"Cannot parse input: expected '{literal}' near '{address}'", code=27
+        )
+
+    monkeypatch.setattr(cluster_rca_spans._analytics, "execute_ch_query", refuse)
+    with capture_logs() as logs:
+        rows = cluster_rca_spans._execute_read(
+            "SELECT 1 WHERE x = %(v)s", {"v": literal}
+        )
+
+    assert rows == []
+    failed = [e for e in logs if e["event"] == "cluster_rca_ch_span_read_failed"]
+    assert len(failed) == 1
+    assert failed[0]["error_type"] == "ServerException"
+    assert failed[0]["error_code"] == 27
+    assert "error" not in failed[0]
+    for entry in logs:
+        assert literal not in repr(entry)
+        assert address not in repr(entry)

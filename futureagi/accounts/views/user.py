@@ -59,6 +59,7 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
+from tfc.logging.error_fields import error_location_fields
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -214,11 +215,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # password has been verified, so every account answers a wrong
             # password the same way.
             if not user.is_active:
-                logger.warning(
-                    "login_deactivated_user",
-                    email=email,
-                    user_id=str(user.id),
-                )
+                logger.warning("login_deactivated_user", user_id=str(user.id))
                 return self._gm.bad_request(
                     {
                         "error": "Account deactivated",
@@ -230,7 +227,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 user.update_config(remember_me=remember_me)
             except Exception:
-                logger.exception("login_config_save_failed", email=email)
+                logger.exception("login_config_save_failed", user_id=str(user.id))
 
             # --- 2FA check ---
             if user.has_2fa_enabled:
@@ -395,27 +392,27 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
         except INFRASTRUCTURE_ERRORS as exc:
             # The cache may be what is down, so don't touch the attempt counter.
-            logger.exception(
+            # No error text: database error text (DatabaseError covers
+            # integrity and data errors) can repeat the address. The class
+            # names, SQLSTATE and raising frame keep the failure traceable.
+            logger.error(
                 "login_infrastructure_unavailable",
-                email=request.data.get("email", "").lower(),
-                error_type=type(exc).__name__,
+                **error_location_fields(exc),
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 login_service_unavailable_result(),
             )
 
-        except Exception:
-            # Log the full traceback so masked login errors are debuggable.
-            # Previously this returned "Invalid credentials" for every
-            # exception, hiding the real cause (TH-3463).
+        except Exception as exc:  # noqa: BLE001 - counted as a failed attempt below
+            # Log where the error was raised so masked login errors are
+            # debuggable: the reply is "Invalid credentials" for every
+            # exception and would otherwise hide the real cause.
             email = request.data.get("email", "").lower()
-            client_ip, _ = get_client_ip(request)
-            logger.exception(
-                "login_unexpected_error",
-                email=email,
-                client_ip=client_ip,
-            )
+            # Personal fields (email, client address) stay out of the log line.
+            # The error text and traceback can repeat the address, so only the
+            # class names and the raising frame are logged.
+            logger.error("login_unexpected_error", **error_location_fields(exc))
 
             block_key = f"user_blocked_{email}"
             attempts_key = f"login_attempts_{email}"

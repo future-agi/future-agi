@@ -41,12 +41,12 @@ def start_sos_session(
     """
     tokens = issue_sos_tokens(target)
 
+    # The ids identify both accounts; their email addresses are personal
+    # fields and stay out of the log.
     logger.warning(
         "sos_login_started",
         operator_id=str(operator.id) if operator is not None else None,
-        operator_email=getattr(operator, "email", None),
         target_user_id=str(target.id),
-        target_email=target.email,
         target_organization=getattr(target.organization, "name", None),
         source=source,
     )

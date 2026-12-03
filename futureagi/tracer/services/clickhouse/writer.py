@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 import structlog
 from django.conf import settings
 
+from tfc.utils.sql_fingerprint import error_log_fields
 from tracer.services.clickhouse.client import (
     ClickHouseClient,
     get_clickhouse_client,
@@ -284,13 +285,13 @@ class ClickHouseWriter:
                 )
                 return
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - retried, then counted as failed
                 self._metrics["retries"] += 1
                 logger.warning(
                     "ClickHouse write failed, retrying",
                     table=table,
                     attempt=attempt + 1,
-                    error=str(e),
+                    **error_log_fields(e),
                 )
 
                 if attempt < self.max_retries - 1:

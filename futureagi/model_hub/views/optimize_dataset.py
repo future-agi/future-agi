@@ -60,6 +60,7 @@ from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.sql_fingerprint import error_log_fields
 from tfc.utils.types import Environments
 
 logger = structlog.get_logger(__name__)
@@ -120,11 +121,11 @@ def _validate_request(serializer_class, data):
 def _execute_clickhouse_read_or_empty(clickhouse_client, query, *, operation):
     try:
         return clickhouse_client.execute_read(query)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - degrades to empty, error type logged
         logger.warning(
             "legacy_optimize_dataset_clickhouse_read_failed",
             operation=operation,
-            error=str(exc),
+            **error_log_fields(exc),
         )
         return []
 

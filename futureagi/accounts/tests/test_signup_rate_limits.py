@@ -17,6 +17,7 @@ from django.test import override_settings
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework import status
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from structlog.testing import capture_logs
 
 from accounts.views.signup import (
@@ -131,7 +132,10 @@ class TestSignupIpCap:
         assert len(events) == 1
         assert events[0]["reason"] == "ip"
         assert events[0]["domain"] == DOMAIN
-        assert events[0]["ip"] == IP
+        # Intended change: the client address is a personal field and is no
+        # longer logged; the reason and the domain identify the refusal.
+        assert "ip" not in events[0]
+        assert IP not in repr(events[0])
 
     @override_settings(SIGNUP_MAX_PER_IP_PER_DAY=3)
     def test_refused_at_cap_leaves_the_counter_unchanged(self, db, api_client):
@@ -445,6 +449,38 @@ class TestCapKeys:
     def test_internationalised_domain_matches_its_punycode(self):
         assert _signup_email_domain("a@Bücher.de") == "xn--bcher-kva.de"
         assert _signup_email_domain("a@xn--bcher-kva.de") == "xn--bcher-kva.de"
+
+    @pytest.mark.parametrize("value", ["john.smith.gmail.com", "john@", ""])
+    def test_value_without_a_domain_has_none(self, value):
+        assert _signup_email_domain(value) is None
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestSignupFailureLogs:
+    def test_validation_failure_never_logs_a_value_without_at(self, db, api_client):
+        raw = "john.smith.gmail.com"
+        # Request validation answers 400 before the view for such a value, so
+        # let it through to reach the view's own validation-failure path.
+        passed = MagicMock(validated_data={"email": raw, "full_name": "Cap Test"})
+        refusal = DRFValidationError({"email": ["Enter a valid email address."]})
+
+        with (
+            patch(
+                "tfc.utils.api_contracts._validate_serializer",
+                return_value=(passed, {}, True),
+            ),
+            patch("accounts.views.signup.is_oss", return_value=True),
+            patch("accounts.views.signup.first_signup", side_effect=refusal),
+            capture_logs() as logs,
+        ):
+            response = _signup(api_client, raw)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        failed = [e for e in logs if e["event"] == "signup_validation_failed"]
+        assert len(failed) == 1
+        assert failed[0]["domain"] is None
+        assert raw not in repr(logs)
 
 
 @pytest.mark.unit

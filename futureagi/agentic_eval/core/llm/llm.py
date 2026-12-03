@@ -139,8 +139,11 @@ def log_to_clickhouse(log_data: LogData) -> None:
                 "ResponseTime": log_data["ResponseTime"],
             },
         )
-    except Exception as e:
-        logger.exception("Error logging to ClickHouse: %s", str(e))
+    except Exception as e:  # noqa: BLE001 - usage logging must not break the call
+        from tfc.utils.sql_fingerprint import error_log_fields
+
+        # Error type and code only: driver error text can repeat the values.
+        logger.error("Error logging to ClickHouse", **error_log_fields(e))
         # Don't raise the exception to prevent disrupting the main flow
         # but log it for monitoring purposes
 

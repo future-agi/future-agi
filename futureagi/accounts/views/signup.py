@@ -79,6 +79,7 @@ from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
+from tfc.logging.error_fields import error_location_fields
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
@@ -102,6 +103,21 @@ _THROTTLED_ERROR_RESPONSES = {
     **ACCOUNTS_ERROR_RESPONSES,
     503: AccountsErrorResponseSerializer,
 }
+
+# Field names the signup_request log line may list. Only names are logged,
+# never values; any other name the client sends is counted, not listed.
+_SIGNUP_LOG_FIELD_NAMES = frozenset(
+    {
+        "email",
+        "full_name",
+        "company_name",
+        "password",
+        "allow_email",
+        "recaptcha_response",
+        "update_true",
+        "old_email",
+    }
+)
 
 
 def oss_reset_unavailable_message() -> str:
@@ -301,8 +317,16 @@ def _signup_ip_bucket(client_ip):
 
 
 def _signup_email_domain(email):
-    """The lowercased domain of ``email``; internationalised names as punycode."""
+    """The lowercased domain of ``email``; internationalised names as punycode.
+
+    None when ``email`` has no "@" or nothing after it, so a malformed value
+    is never mistaken for a domain and logged whole.
+    """
+    if "@" not in email:
+        return None
     domain = email.rsplit("@", 1)[-1].lower()
+    if not domain:
+        return None
     try:
         return domain.encode("idna").decode("ascii")
     except UnicodeError:
@@ -363,9 +387,8 @@ def _reserve_signup_slots(request, email):
                 # them back a second time.
                 taken, reserved = reserved, []
                 _refund_signup_slots(taken)
-                logger.warning(
-                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
-                )
+                # The client address is not logged; the domain is enough.
+                logger.warning("signup_rate_limited", reason=reason, domain=domain)
                 message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
                     _gm.custom_error_response(
@@ -438,32 +461,25 @@ def user_signup(request):
     try:
         data = request.validated_data
         recaptcha_token = data.get("recaptcha_response", "")
+        sent = list(request.data) if isinstance(request.data, dict) else []
         logger.info(
             "signup_request",
             host=request.get_host(),
-            payload={
-                k: v
-                for k, v in request.data.items()
-                if k not in ("password", "recaptcha_response")
-            },
+            fields=sorted(name for name in sent if name in _SIGNUP_LOG_FIELD_NAMES),
+            other_field_count=sum(
+                1 for name in sent if name not in _SIGNUP_LOG_FIELD_NAMES
+            ),
         )
 
         email = data.get("email", "")
         email = email.lower()
 
-        # Log and reject deprecated account-update parameters (security hardening)
+        # Log and reject deprecated account-update parameters
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=(
-                    get_client_ip(request)[0]
-                    if trusted_proxies_configured()
-                    else request.META.get(
-                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
-                    )
-                ),
-                email=email,
-                old_email=bool(request.data.get("old_email")),
+                domain=_signup_email_domain(email),
+                old_email_sent=bool(request.data.get("old_email")),
             )
 
         is_local = os.getenv("ENV_TYPE") == "local"
@@ -517,7 +533,7 @@ def user_signup(request):
             raise
 
         if is_oss():
-            logger.info("signup_auto_login", email=email, user_id=str(user.id))
+            logger.info("signup_auto_login", user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -541,7 +557,7 @@ def user_signup(request):
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
-            email=request.data.get("email", "").lower(),
+            domain=_signup_email_domain(str(request.data.get("email") or "")),
         )
         return _gm.bad_request(
             {
@@ -554,7 +570,7 @@ def user_signup(request):
     except DRFValidationError as exc:
         logger.info(
             "signup_validation_failed",
-            email=request.data.get("email", "").lower(),
+            domain=_signup_email_domain(str(request.data.get("email") or "")),
             errors=exc.detail,
         )
         return _gm.bad_request(
@@ -565,8 +581,11 @@ def user_signup(request):
             }
         )
 
-    except Exception:
-        logger.exception("Error during signup")
+    except Exception as exc:  # noqa: BLE001 - generic reply, error type logged
+        # No error text or traceback: database error text (for example a
+        # unique-key detail) can repeat the address. The class names and the
+        # raising frame keep the failure traceable.
+        logger.error("Error during signup", **error_location_fields(exc))
         return _gm.bad_request("An error occurred during signup.")
 
 
@@ -828,17 +847,29 @@ def initiate_password_reset(request):
                         }
                     )
 
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+                try:
+                    email_helper(
+                        "Reset Password",
+                        "reset_password.html",
+                        {
+                            "uid": str(uidb64),
+                            "token": token,
+                            "app_url": settings.APP_URL,
+                            "ssl": ssl,
+                        },
+                        [user.email],
+                    )
+                except Exception as exc:  # noqa: BLE001 - same reply either way
+                    # The reply is the same whether or not the mail went out, so
+                    # the endpoint does not show which addresses have accounts.
+                    # Error type only: a refused-recipient error names the
+                    # address, and so would a traceback.
+                    logger.error(
+                        "password_reset_email_failed",
+                        user_id=str(user.id),
+                        reset_token_id=str(access_token.id),
+                        error_type=type(exc).__name__,
+                    )
 
                 return _gm.success_response(
                     {
@@ -1255,7 +1286,7 @@ def resend_invitation_emails(request):
             )
 
             if user:
-                logger.info(f"Resending invitation email to {user.email}")
+                logger.info("invitation_email_resending", user_id=str(user.id))
 
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
@@ -1282,16 +1313,20 @@ def resend_invitation_emails(request):
                 )
 
                 if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
+                    logger.info("invitation_email_resent", user_id=str(user.id))
 
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception:
-            logger.exception(
-                "Failed to resend invitation email for user_id=%s", user_id
+        except Exception as exc:  # noqa: BLE001 - per-user result, error type logged
+            # Error type only: mail error text and the traceback can name the
+            # recipient.
+            logger.error(
+                "invitation_email_resend_failed",
+                user_id=str(user_id),
+                error_type=type(exc).__name__,
             )
             responses.append(
                 {"user_id": user_id, "error": "Failed to send invitation."}

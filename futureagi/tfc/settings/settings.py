@@ -938,10 +938,12 @@ HOSTED_RUNNER_LEASED_ROOM_MAX_WALLCLOCK_SECONDS = _admission_env_int(
 # This provides:
 # - JSON output in production, colored console in development
 # - Automatic request_id (correlation ID) on every log
-# - user_id, user_email, organization_id, workspace_id after authentication
+# - user_id, organization_id, workspace_id after authentication
 # - OpenTelemetry trace_id/span_id for distributed tracing
 # - Process ID and thread ID for debugging
+# Personal fields (email address, client address) are never logged.
 LOGGING = get_logging_config(str(BASE_DIR))
+DJANGO_STRUCTLOG_IP_LOGGING_ENABLED = False
 
 # Airbyte configurations
 AIRBYTE_HOST = os.getenv("AIRBYTE_HOST")

@@ -29,7 +29,7 @@ import structlog
 import temporalio.activity
 import temporalio.workflow
 
-from ..processors import add_otel_context, add_pid_and_tid
+from ..processors import add_otel_context, add_pid_and_tid, drop_personal_fields
 from ..sentry import with_sentry_log_fields
 from .context import get_temporal_activity_context, get_temporal_workflow_context
 
@@ -95,6 +95,7 @@ def configure_temporal_logging():
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context,
+        drop_personal_fields,
     ]
 
     renderer = (
@@ -135,7 +136,6 @@ def bind_context(**kwargs):
     Example:
         bind_context(
             user_id="123",
-            user_email="user@example.com",
             organization_id="org_456",
             workspace_id="ws_789",
         )

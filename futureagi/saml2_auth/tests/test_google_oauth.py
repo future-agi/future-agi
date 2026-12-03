@@ -791,7 +791,7 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
             assert marker not in rendered
 
 
-def test_request_logging_preserves_non_sso_queries_and_callback_input():
+def test_request_logging_drops_every_query_and_keeps_callback_input():
     from django.test import RequestFactory
 
     from tfc.logging.middleware import CallbackRequestMiddleware
@@ -802,6 +802,6 @@ def test_request_logging_preserves_non_sso_queries_and_callback_input():
     )
     assert request.GET["code"] == CODE
     ordinary = RequestFactory().get("/health/", {"detail": "true"})
-    assert CallbackRequestMiddleware.format_request(ordinary) == (
-        "GET /health/?detail=true"
-    )
+    # The query is dropped on every path, not only on SSO callbacks.
+    assert CallbackRequestMiddleware.format_request(ordinary) == "GET /health/"
+    assert ordinary.GET["detail"] == "true"

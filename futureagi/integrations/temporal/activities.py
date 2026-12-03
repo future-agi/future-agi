@@ -981,13 +981,14 @@ def check_integration_error_alerts():
             if not claimed:
                 continue
             _send_error_notification(conn, recipients)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - stamp is given back, type logged
             # email_helper raises only when no admin was reached, so the stamp
-            # is given back below and a later pass retries.
+            # is given back below and a later pass retries. Error type only:
+            # a refused-recipient error names the address.
             logger.warning(
                 "Failed to send error notification",
                 connection_id=str(conn.id),
-                error=str(e),
+                error_type=type(e).__name__,
             )
             if claimed:
                 _release_error_notified_at(conn, notified_at)

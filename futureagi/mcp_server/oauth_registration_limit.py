@@ -58,12 +58,13 @@ def _take(key: str, limit: int) -> bool:
 
 def admit(source: str) -> bool:
     """Count one registration attempt; False once a limit is reached."""
+    # The source hash is derived from the client address, so it is not logged.
     if not _take(f"{_SOURCE_KEY}{source}", PER_SOURCE_LIMIT):
-        logger.warning("mcp_oauth_registration_limited", limit="source", source=source)
+        logger.warning("mcp_oauth_registration_limited", limit="source")
         return False
     if not _take(_TOTAL_KEY, TOTAL_LIMIT):
         # New MCP clients cannot register anywhere until the window ends.
-        logger.error("mcp_oauth_registration_limited", limit="total", source=source)
+        logger.error("mcp_oauth_registration_limited", limit="total")
         return False
     return True
 

@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 import structlog
 
+from tfc.utils.sql_fingerprint import error_log_fields
 from tracer.services.clickhouse.client import (
     ClickHouseClient,
     get_clickhouse_client,
@@ -198,10 +199,10 @@ def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
             timeout_ms=_READ_TIMEOUT_MS,
             settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
         logger.warning(
             "ch_trace_attributes_lookup_failed",
-            error=str(e),
+            **error_log_fields(e),
             trace_id=trace_id,
         )
         return []
@@ -273,10 +274,10 @@ def list_attribute_keys_for_traces(
             timeout_ms=_READ_TIMEOUT_MS,
             settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
         logger.warning(
             "ch_batch_attribute_keys_failed",
-            error=str(e),
+            **error_log_fields(e),
             trace_count=len(ids),
         )
         return []
@@ -359,10 +360,10 @@ def scoped_trace_ids(
             timeout_ms=_READ_TIMEOUT_MS,
             settings=_read_settings(max_result_rows=max(1, len(ids))),
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to None, error type logged
         logger.warning(
             "ch_scoped_trace_ids_failed",
-            error=str(e),
+            **error_log_fields(e),
             project_id=project_id,
         )
         return None
@@ -447,10 +448,10 @@ def aggregate_attribute_over_traces(
             timeout_ms=_READ_TIMEOUT_MS,
             settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
         logger.warning(
             "ch_attribute_aggregation_failed",
-            error=str(e),
+            **error_log_fields(e),
             attr_key=attr_key,
         )
         return []
@@ -513,10 +514,10 @@ def trace_ids_with_simulator_call_execution_id(
             settings=_read_settings(max_result_rows=max(1, len(trace_id_list))),
         )
         return {row[0] for row in rows}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
         logger.warning(
             "ch_simulator_lookup_failed",
-            error=str(e),
+            **error_log_fields(e),
             trace_count=len(trace_id_list),
         )
         return set()
@@ -575,10 +576,10 @@ def spans_by_eval_attribute_call_execution_ids(
                 }
             )
         return out
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
         logger.warning(
             "ch_eval_attr_lookup_failed",
-            error=str(e),
+            **error_log_fields(e),
             call_execution_count=len(ids),
         )
         return {}
@@ -637,10 +638,10 @@ def span_id_by_provider_log_id(
             settings=_read_settings(max_result_rows=1),
         )
         return rows[0][0] if rows else None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - degrades to None, error type logged
         logger.warning(
             "ch_provider_log_lookup_failed",
-            error=str(e),
+            **error_log_fields(e),
             provider_log_id=provider_log_id,
         )
         return None

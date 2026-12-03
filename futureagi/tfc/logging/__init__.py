@@ -3,7 +3,7 @@ FutureAGI Structured Logging System
 
 A production-grade logging system with:
 - Request tracing via request_id (correlation ID)
-- User/org context: user_id, user_email, organization_id, workspace_id
+- User/org context: user_id, organization_id, workspace_id
 - OpenTelemetry integration: trace_id, span_id
 - JSON output in production, colored console in development
 
@@ -29,8 +29,7 @@ Usage:
 
 Context fields are automatically added:
 - request_id: Unique ID per HTTP request
-- user_id: Authenticated user ID
-- user_email: User's email
+- user_id: Authenticated user ID (personal fields such as email are not logged)
 - organization_id: User's organization
 - workspace_id: From X-Workspace-Id header
 - trace_id, span_id: OpenTelemetry trace context

@@ -54,6 +54,26 @@ def crm_receiver(settings, monkeypatch):
         thread.join(timeout=5)
 
 
+def _assert_failure_logged_without_address(
+    caplog, sentry_transport, event, status, email
+):
+    """The failure line carries the status and error type, never the address.
+
+    The HTTPError text ends with the contact URL, which holds the address.
+    """
+    records = [r for r in caplog.records if r.name == utils.__name__]
+    fields = [r.msg for r in records if isinstance(r.msg, dict)]
+    failed = [f for f in fields if f.get("event") == event]
+    assert len(failed) == 1
+    assert failed[0]["status_code"] == status
+    assert failed[0]["error_type"] == "HTTPError"
+    assert "error" not in failed[0]
+    rendered = repr([(r.msg, r.args) for r in records])
+    for value in (email, quote(email, safe="@"), quote(email, safe="")):
+        assert value not in rendered
+        assert value not in repr(sentry_transport.events)
+
+
 @pytest.fixture
 def sentry_transport():
     with sentry_capture(
@@ -92,6 +112,13 @@ def test_create_failure_remains_actionable(
         r.levelno >= logging.ERROR for r in caplog.records if r.name == utils.__name__
     )
     assert any(e.get("level") == "error" for e in sentry_transport.events)
+    _assert_failure_logged_without_address(
+        caplog,
+        sentry_transport,
+        "Failed to Create Contact in HubSpot",
+        status,
+        user.email,
+    )
 
 
 @pytest.mark.parametrize("status", [401, 403, 500, 503])
@@ -108,6 +135,13 @@ def test_conflict_then_update_failure_remains_actionable(
         r.levelno >= logging.ERROR for r in caplog.records if r.name == utils.__name__
     )
     assert any(e.get("level") == "error" for e in sentry_transport.events)
+    _assert_failure_logged_without_address(
+        caplog,
+        sentry_transport,
+        "Failed to Update Contact in HubSpot",
+        status,
+        user.email,
+    )
 
 
 def test_conflict_without_update_configuration_remains_actionable(

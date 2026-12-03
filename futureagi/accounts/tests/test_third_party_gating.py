@@ -347,6 +347,35 @@ class TestLoginHubspotUpdate:
     @override_settings(
         HUBSPOT_API_TOKEN=HUBSPOT_TOKEN, HUBSPOT_UPDATE_URL=HUBSPOT_UPDATE_URL
     )
+    def test_a_refused_update_logs_status_not_the_contact_url(self):
+        """The HTTPError text ends with the request URL, which holds the
+        address; the log line keeps the status code and error type only."""
+        from accounts.utils import record_hubspot_login
+
+        address = "lead@example.com"
+        refused = requests.Response()
+        refused.status_code = 404
+        refused.reason = "Not Found"
+        refused.url = HUBSPOT_UPDATE_URL.format(address)
+
+        with (
+            patch("accounts.utils.requests.patch", return_value=refused),
+            _threads(_SyncThread),
+            capture_logs() as records,
+        ):
+            record_hubspot_login(_mock_user(address))
+
+        failed = [r for r in records if r["event"] == "hubspot_login_update_failed"]
+        assert len(failed) == 1
+        assert failed[0]["error_type"] == "HTTPError"
+        assert failed[0]["status_code"] == 404
+        assert "error" not in failed[0]
+        assert address not in repr(records)
+        assert "lead%40example.com" not in repr(records)
+
+    @override_settings(
+        HUBSPOT_API_TOKEN=HUBSPOT_TOKEN, HUBSPOT_UPDATE_URL=HUBSPOT_UPDATE_URL
+    )
     def test_never_raises_into_the_login(self):
         from accounts.utils import record_hubspot_login
 
