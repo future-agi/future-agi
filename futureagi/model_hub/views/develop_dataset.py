@@ -85,7 +85,7 @@ from model_hub.constants import (
     get_curl_ts_code,
 )
 from model_hub.db_routing import DATABASE_FOR_DATASET_LIST
-from model_hub.models.api_key import ApiKey, SecretModel
+from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     BooleanChoices,
     CellStatus,
@@ -266,6 +266,19 @@ from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
     or_text_filter_q,
+)
+from model_hub.utils.api_column_request import (
+    ApiColumnError,
+    check_client_address,
+    check_weaviate_address,
+    conditional_api_config_error,
+    dataset_for_cell,
+    redirect_message,
+    resolve_secret_value,
+    response_text,
+    scoped_secrets,
+    send_api_request,
+    vector_db_config_error,
 )
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
@@ -10485,8 +10498,20 @@ class AddApiColumnView(APIView):
                     logger.error(f"Error replacing variable: {str(e)}")
         return value
 
-    def _make_api_call(self, cell, config):
-        """Make API call for a single cell and return the result"""
+    def _make_api_call(self, cell, config, dataset=None, raise_errors=False):
+        """Make API call for a single cell and return the result.
+
+        Secrets resolve only within ``dataset`` (the cell's dataset when not
+        given), and the request goes only to a checked public address. With
+        ``raise_errors``, a refused address, an unresolved host or a missing
+        secret raises ``ApiColumnError`` so the caller can mark the cell as an
+        error; otherwise its message is returned as the value.
+        """
+
+        def secret_value(secret_id):
+            scope = dataset if dataset is not None else dataset_for_cell(cell)
+            return resolve_secret_value(secret_id, scope)
+
         try:
             # Process parameters
             processed_params = {}
@@ -10494,9 +10519,7 @@ class AddApiColumnView(APIView):
                 if param_config["type"] == "PlainText":
                     processed_params[param_name] = param_config["value"]
                 elif param_config["type"] == "Secret":
-                    processed_params[param_name] = SecretModel.objects.get(
-                        id=param_config["value"]
-                    ).actual_key
+                    processed_params[param_name] = secret_value(param_config["value"])
                 elif param_config["type"] == "Variable":
                     try:
                         param_cell = Cell.objects.get(
@@ -10515,10 +10538,9 @@ class AddApiColumnView(APIView):
                 if header_config["type"] == "PlainText":
                     processed_headers[header_name] = header_config["value"]
                 elif header_config["type"] == "Secret":
-                    # secret = get_object_or_404(Secret, id=header_config['value'])
-                    processed_headers[header_name] = SecretModel.objects.get(
-                        id=header_config["value"]
-                    ).actual_key
+                    processed_headers[header_name] = secret_value(
+                        header_config["value"]
+                    )
                 elif header_config["type"] == "Variable":
                     try:
                         header_cell = Cell.objects.get(
@@ -10543,32 +10565,39 @@ class AddApiColumnView(APIView):
             # Process URL
             url = config["url"]
 
-            # Make the API call
-            response = requests.request(
+            # Make the API call (checked address, redirects not followed)
+            response = send_api_request(
                 method=config["method"],
                 url=url,
                 params=processed_params,
                 headers=processed_headers,
-                json=body if isinstance(body, dict) else None,
-                data=body if isinstance(body, str) else None,
-                timeout=30,
+                body=body,
             )
+            if 300 <= response.status_code < 400:
+                return redirect_message(response.status_code), {
+                    "response_status": response.status_code
+                }
             response.raise_for_status()
+            text = response_text(response)
 
             # Process response based on output_type
             if config["output_type"] == "string":
-                return str(response.text), {"response_status": response.status_code}
+                return str(text), {"response_status": response.status_code}
             elif config["output_type"] == "object":
-                return response.json(), {"response_status": response.status_code}
+                return json.loads(text), {"response_status": response.status_code}
             elif config["output_type"] == "array":
-                return json.dumps(response.json()), {
+                return json.dumps(json.loads(text)), {
                     "response_status": response.status_code
                 }
             elif config["output_type"] == "number":
-                return str(response.text), {"response_status": response.status_code}
+                return str(text), {"response_status": response.status_code}
             else:
-                return response.text, {"response_status": response.status_code}
+                return text, {"response_status": response.status_code}
 
+        except ApiColumnError as e:
+            if raise_errors:
+                raise
+            return str(e), {"response_status": 400}
         except Exception as e:
             logger.exception(f"API call error: {str(e)}")
             return str(e), {"response_status": 400}
@@ -10655,6 +10684,9 @@ class AddApiColumnView(APIView):
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     view = AddApiColumnView()
+    # Loaded once so secrets are not looked up through each cell's dataset.
+    datasets = Dataset.no_workspace_objects.select_related("workspace")
+    dataset = datasets.filter(id=dataset_id).first()
     # Process all rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
     new_cells = []
@@ -10662,8 +10694,10 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
+    # A refused address or a missing secret raises, so the cell is an error.
+    make_api_call = partial(view._make_api_call, raise_errors=True)
     # Wrap function with OTel context propagation for thread safety
-    wrapped_make_api_call = wrap_for_thread(view._make_api_call)
+    wrapped_make_api_call = wrap_for_thread(make_api_call)
 
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         # Create a cell for each row and submit API calls
@@ -10672,7 +10706,8 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
             cell = Cell(
                 dataset_id=dataset_id, column_id=new_column_id, row=row, value=None
             )
-            future_to_cell[executor.submit(wrapped_make_api_call, cell, config)] = cell
+            future = executor.submit(wrapped_make_api_call, cell, config, dataset)
+            future_to_cell[future] = cell
 
         # Process results as they complete
         for future in as_completed(future_to_cell):
@@ -10683,6 +10718,12 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
                 cell.value_infos = json.dumps(value_infos) if value_infos else None
                 new_cells.append(cell)
                 total_processed += 1
+            except ApiColumnError as e:
+                failed_cells += 1
+                cell.value = None
+                cell.value_infos = json.dumps({"reason": str(e)})
+                cell.status = CellStatus.ERROR.value
+                new_cells.append(cell)
             except Exception as e:
                 failed_cells += 1
                 logger.error(f"Error processing cell: {str(e)}")
@@ -11046,9 +11087,13 @@ class ConditionalColumnView(APIView):
             elif output_type == "api_call":
                 executor = AddApiColumnView()
                 if not source_column:
-                    return executor._make_api_call(cell=None, config=config)
+                    return executor._make_api_call(
+                        cell=None, config=config, dataset=row.dataset
+                    )
                 return executor._make_api_call(
-                    cell=Cell.objects.get(column=source_column, row=row), config=config
+                    cell=Cell.objects.get(column=source_column, row=row),
+                    config=config,
+                    dataset=row.dataset,
                 )
 
             elif output_type == "run_prompt":
@@ -11158,6 +11203,11 @@ class ConditionalColumnView(APIView):
                 )
 
             dataset = Dataset.objects.get(id=dataset_id)
+
+            # Same branch checks as the dynamic_columns view.
+            config_error = conditional_api_config_error(config, dataset)
+            if config_error:
+                return self._gm.bad_request(config_error)
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset_id, deleted=False
@@ -11297,8 +11347,19 @@ class AddVectorDBColumnView(APIView):
             )
         return api_key_entry.actual_key
 
-    def _query_vector_db(self, text_input, config, organization_id, workspace_id=None):
+    @staticmethod
+    def _secret_key(secret_id, dataset):
+        """The stored key, looked up only among the secrets ``dataset`` may use;
+        a secret owned elsewhere reads as missing."""
+        return scoped_secrets(dataset).get(id=secret_id).actual_key
+
+    def _query_vector_db(
+        self, text_input, config, organization_id, workspace_id=None, dataset=None
+    ):
         """Query vector database using text input"""
+        # Read before the try: the error log below names it even when the
+        # embedding step fails first.
+        sub_type = config.get("sub_type") if isinstance(config, dict) else None
         try:
             # 1. Set up the embedding model based on config
             embedding_config = config.get("embedding_config", {})
@@ -11363,27 +11424,33 @@ class AddVectorDBColumnView(APIView):
                 logger.info(f"First 5 values: {embedding_vector[:5]}")
 
             # 3. Initialize vector store based on type
-            sub_type = config.get("sub_type")
-
             if sub_type == "pinecone":
-                return self._query_pinecone(embedding_vector, config)
+                return self._query_pinecone(embedding_vector, config, dataset)
 
             elif sub_type == "qdrant":
-                return self._query_qdrant(embedding_vector, config)
+                return self._query_qdrant(embedding_vector, config, dataset)
 
             elif sub_type == "weaviate":
                 return self._query_weaviate(
-                    embedding_vector, text_input, config, organization_id, workspace_id
+                    embedding_vector,
+                    text_input,
+                    config,
+                    organization_id,
+                    workspace_id,
+                    dataset=dataset,
                 )
 
             else:
                 raise ValueError(f"Unsupported vector database type: {sub_type}")
 
+        except ApiColumnError:
+            # A refused or unresolved address fails the cell with its message.
+            raise
         except Exception as e:
             logger.exception("vector_embedding_database_error", sub_type=sub_type)
             return str(e)
 
-    def _query_pinecone(self, query, config):
+    def _query_pinecone(self, query, config, dataset=None):
         """
                 {
             "indexName": "apicall2",
@@ -11404,7 +11471,7 @@ class AddVectorDBColumnView(APIView):
 
         Pinecone = load_extra("pinecone", "vectordb").Pinecone
 
-        pc = Pinecone(api_key=SecretModel.objects.get(id=config["api_key"]).actual_key)
+        pc = Pinecone(api_key=self._secret_key(config["api_key"], dataset))
         index = pc.Index(config["index_name"])
         query_object = {}
 
@@ -11444,7 +11511,7 @@ class AddVectorDBColumnView(APIView):
         # Return both ID and full match info including metadata
         return metadata
 
-    def _query_qdrant(self, query, config):
+    def _query_qdrant(self, query, config, dataset=None):
         """Query Qdrant vector database
 
                 {
@@ -11490,9 +11557,12 @@ class AddVectorDBColumnView(APIView):
 
             QdrantClient = load_extra("qdrant_client", "vectordb").QdrantClient
 
+            # The client resolves the host again when it connects, so this
+            # narrows but does not fully close a DNS change in between.
+            qdrant_url = check_client_address(config["url"])
             client = QdrantClient(
-                url=config["url"],
-                api_key=SecretModel.objects.get(id=config["api_key"]).actual_key,
+                url=qdrant_url,
+                api_key=self._secret_key(config["api_key"], dataset),
             )
             # query=[0.2, 0.1, 0.9, 0.7]
 
@@ -11519,11 +11589,20 @@ class AddVectorDBColumnView(APIView):
                 metadata_list.append(metadata)
             return metadata_list
 
+        except ApiColumnError:
+            raise
         except Exception as e:
             logger.error(f"Error querying Qdrant: {str(e)}")
             raise ValueError(f"Failed to query Qdrant: {str(e)}")  # noqa: B904
 
-    def get_client(self, config, organization_id, workspace_id=None, use_hybrid=False):
+    def get_client(
+        self,
+        config,
+        organization_id,
+        workspace_id=None,
+        use_hybrid=False,
+        dataset=None,
+    ):
         from tfc.utils.lazy_extras import load_extra
 
         weaviate = load_extra("weaviate", "vectordb")
@@ -11537,21 +11616,28 @@ class AddVectorDBColumnView(APIView):
                 organization_id, workspace_id, embedding_type
             )
 
-        auth = AuthApiKey(
-            api_key=SecretModel.objects.get(id=config["api_key"]).actual_key
-        )
+        auth = AuthApiKey(api_key=self._secret_key(config["api_key"], dataset))
         connect_kwargs = {"auth_client_secret": auth}
         if key and use_hybrid:
             connect_kwargs["additional_headers"] = {"X-OpenAI-Api-Key": key}
 
+        # The client resolves both its hosts again when it connects, so this
+        # narrows but does not fully close a DNS change in between.
+        cluster_url = check_weaviate_address(config["url"])
         return weaviate.connect_to_wcs(
-            cluster_url=config["url"],
+            cluster_url=cluster_url,
             auth_credentials=auth,
             # additional_headers=additional_headers or None
         )
 
     def _query_weaviate(
-        self, query, text_input, config, organization_id, workspace_id=None
+        self,
+        query,
+        text_input,
+        config,
+        organization_id,
+        workspace_id=None,
+        dataset=None,
     ):
         try:
             client = self.get_client(
@@ -11559,6 +11645,7 @@ class AddVectorDBColumnView(APIView):
                 organization_id,
                 workspace_id,
                 config.get("search_type") == "hybrid",
+                dataset=dataset,
             )
 
             search_type = config.get("search_type", "semantic_search")
@@ -11601,6 +11688,8 @@ class AddVectorDBColumnView(APIView):
             ]
             return results
 
+        except ApiColumnError:
+            raise
         except Exception as e:
             logger.error("Error in _query_weaviate", exc_info=True)
             raise ValueError(f"Failed to query Weaviate: {e}")  # noqa: B904
@@ -11610,12 +11699,13 @@ class AddVectorDBColumnView(APIView):
             input_cell = Cell.objects.get(row=row, column=column)
             query = input_cell.value
             result_info = self._query_vector_db(
-                query, config, organization_id, workspace_id
+                query, config, organization_id, workspace_id, dataset=row.dataset
             )
             return result_info, {}
         except Exception as e:
-            logger.error("traceback : ", traceback.format_exc())
-            logger.error(f"Error processing row: {str(e)}")
+            # One structured call: a positional arg with no %s in the event
+            # could make the logger itself raise and replace this row's reason.
+            logger.exception("vector_db_row_failed", error=str(e))
             return str(e), {"reason": str(e)}
 
     def post(self, request, dataset_id, *args, **kwargs):
@@ -11632,6 +11722,10 @@ class AddVectorDBColumnView(APIView):
                 return self._gm.bad_request(
                     get_error_message("MISSING_COLUMN_ID_SUB_TYPE_AND_API_KEY")
                 )
+
+            address_error = vector_db_config_error(config)
+            if address_error:
+                return self._gm.bad_request(address_error)
 
             input_column = get_object_or_404(
                 Column, id=column_id, dataset_id=dataset_id
