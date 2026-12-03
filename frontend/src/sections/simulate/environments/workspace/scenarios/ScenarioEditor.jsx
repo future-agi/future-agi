@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Autocomplete,
   Box,
+  IconButton,
   Stack,
   Typography,
   Button,
@@ -14,7 +15,6 @@ import {
 } from "@mui/material";
 
 import { ConfirmDialog } from "src/components/custom-dialog";
-import StatusBadge from "src/components/status-badge/StatusBadge";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import {
@@ -22,27 +22,48 @@ import {
   subscribeBuilderChatFocus,
 } from "../../buildEnvironment/console/builderChatFocusBus";
 import { SCENARIO_SHAPE } from "./scenarios.shapes";
+import { genderLabel } from "./personaLabels";
 import {
   EDITOR_COPY,
   noiseKey,
   noiseValue,
+  normaliseSubTasks,
   subTasksToText,
 } from "./scenarioEditor.constants";
+import MustPassButton from "./MustPassButton";
 import TestConditionsEditor from "./TestConditionsEditor";
 import StartingRecords from "./StartingRecords";
+import BuilderEditCommands from "./BuilderEditCommands";
+import NegativeControlsEditor from "./NegativeControlsEditor";
+import {
+  hasInvalidNegativeControls,
+  normaliseNegativeControls,
+  serializeNegativeControls,
+} from "./negativeControlsUtils";
 import {
   TEST_CONDITIONS_COPY,
   fileFault,
   storedFault,
 } from "./testConditions.constants";
 
-// The server names which fields may be written, in `scenario_editing`
-// (editable_fields + persona_fields), and which force a re-proof (rework_fields).
-// The drawer renders every field but disables the ones the server does not name,
-// so the read-only set is the server's answer, never a hardcoded list.
+const READ_ONLY_NAME_HINT =
+  "Read-only — set when the scenario was written. Ask the builder to change it.";
+const READ_ONLY_USE_CASE_HINT =
+  "Read-only — the use case comes from the scenario pack. Ask the builder to change it.";
+const READ_ONLY_BRANCH_HINT =
+  "Read-only — the branch identifies which sibling this row is inside its use case. Ask the builder to change it.";
 const READ_ONLY_HINT =
-  "Set when the scenario was written; ask the builder to change it.";
+  "Read-only — set when the scenario was written. Ask the builder to change it.";
 const REPROOF_HINT = "Editing this re-proves the scenario.";
+
+const PERSONA_FIELD_SPECS = [
+  ["Accent", "accent", "accent"],
+  ["Communication style", "communicationStyle", "communication_style"],
+  ["Personality", "personality", "personality"],
+  ["Occupation", "occupation", "occupation"],
+  ["Location", "location", "location"],
+  ["Languages", "languages", "languages"],
+];
 
 export default function ScenarioEditor({
   open,
@@ -105,6 +126,8 @@ export default function ScenarioEditor({
       maxTurns: row.maxTurns ?? "",
       backgroundNoise: noiseKey(row.backgroundNoise),
       keywords: asList(row.keywords),
+      mustPass: Boolean(row.critical),
+      negativeControls: normaliseNegativeControls(row.negativeControls),
       faults: Array.isArray(row.faults) ? row.faults.map(storedFault) : [],
       persona: {
         name: p.name ?? "",
@@ -158,7 +181,7 @@ export default function ScenarioEditor({
         "keywords",
         String(draft.keywords || "")
           .split(",")
-          .map((k) => k.trim())
+          .map((keyword) => keyword.trim())
           .filter(Boolean),
       );
     }
@@ -169,6 +192,22 @@ export default function ScenarioEditor({
       setField("background_noise", noiseValue(draft.backgroundNoise));
     }
     const filed = (faults) => (faults || []).map(fileFault);
+    if (
+      canEdit("must_pass") &&
+      Boolean(draft.mustPass) !== Boolean(base.mustPass)
+    ) {
+      setField("must_pass", Boolean(draft.mustPass));
+    }
+    const serializedControls = serializeNegativeControls(
+      draft.negativeControls || [],
+    );
+    const baseControls = serializeNegativeControls(base.negativeControls || []);
+    if (
+      canEdit("negative_controls") &&
+      JSON.stringify(serializedControls) !== JSON.stringify(baseControls)
+    ) {
+      setField("negative_controls", serializedControls);
+    }
     if (
       canEdit("faults") &&
       JSON.stringify(filed(draft.faults)) !== JSON.stringify(filed(base.faults))
@@ -189,15 +228,15 @@ export default function ScenarioEditor({
     const persona = {};
     for (const [draftKey, serverKey] of Object.entries(PERSONA_MAP)) {
       if (!canEditPersona(serverKey)) continue;
-      const dv = draft.persona?.[draftKey];
-      const bv = base.persona?.[draftKey];
-      if (dv === bv) continue;
+      const draftValue = draft.persona?.[draftKey];
+      const baseValue = base.persona?.[draftKey];
+      if (draftValue === baseValue) continue;
       persona[serverKey] = LIST_KEYS.has(draftKey)
-        ? String(dv || "")
+        ? String(draftValue || "")
             .split(",")
-            .map((s) => s.trim())
+            .map((entry) => entry.trim())
             .filter(Boolean)
-        : dv;
+        : draftValue;
       changedFields.push(serverKey);
     }
     if (Object.keys(persona).length) {
@@ -206,12 +245,11 @@ export default function ScenarioEditor({
 
     return {
       changes: ops,
-      rework: changedFields.some((f) => reworkFields.includes(f)),
+      rework: changedFields.some((field) => reworkFields.includes(field)),
     };
   }, [draft, base, row, canEdit, canEditPersona, reworkFields]);
 
   // Asked to show a builder chat message, the editor steps aside so the chat can be used; unsaved edits ask first.
-  // The message the chat was asked to show, while the person decides whether to discard their edits.
   const [leaving, setLeaving] = useState(null);
   const discarded = useRef(false);
   const unsaved = changes.length > 0;
@@ -232,9 +270,13 @@ export default function ScenarioEditor({
 
   if (!row) return null;
 
-  const set = (k) => (v) => setDraft((d) => ({ ...d, [k]: v }));
-  const setPersona = (k) => (v) =>
-    setDraft((d) => ({ ...d, persona: { ...(d.persona || {}), [k]: v } }));
+  const set = (key) => (value) =>
+    setDraft((previous) => ({ ...previous, [key]: value }));
+  const setPersona = (key) => (value) =>
+    setDraft((previous) => ({
+      ...previous,
+      persona: { ...(previous.persona || {}), [key]: value },
+    }));
 
   const save = async () => {
     if (!changes.length || saving) return;
@@ -247,10 +289,7 @@ export default function ScenarioEditor({
     setSaving(false);
     if (answer.failed) return;
     if (answer.refused.length) {
-      // Any refused receipt keeps the editor open with the edits. A fault's problems sit under the fault and
-      // field each names; anything else is said in the receipt's own words.
       const faults = answer.refused.find((one) => one.field === "faults");
-      // Each problem tied to the condition it was about, so removing another one never moves it.
       if (faults?.problems?.length)
         setFaultProblems(
           faults.problems.map((one) => ({ ...one, fault: sent[one.index] })),
@@ -265,179 +304,250 @@ export default function ScenarioEditor({
     onClose();
   };
 
-  // Both sit under How it's marked when only the grader reads them.
-  const testsField = (
-    <TextField
-      size="small"
-      label="Passes when"
-      multiline
-      minRows={2}
-      value={draft.tests || ""}
-      disabled={!canEdit("tests")}
-      onChange={(e) => set("tests")(e.target.value)}
-      helperText={
-        canEdit("tests")
-          ? "What a pass looks like. Evals grade against this."
-          : READ_ONLY_HINT
-      }
-    />
+  const testsEditable = canEdit("tests");
+  const keywordsEditable = canEdit("keywords");
+  const visiblePersonaSpecs = PERSONA_FIELD_SPECS.filter(
+    ([, draftKey, serverKey]) =>
+      canEditPersona(serverKey) || Boolean(draft.persona?.[draftKey]),
   );
-  const subGoalsField = (
-    <TextField
-      size="small"
-      label="Sub-goals"
-      multiline
-      minRows={3}
-      value={draft.subGoalsText || ""}
-      disabled
-      helperText={READ_ONLY_HINT}
-    />
+  const callerSummaryParts = [
+    draft.persona?.name,
+    genderLabel(draft.persona?.gender),
+    draft.persona?.ageGroup,
+  ].filter(Boolean);
+  const showCallerSection = Boolean(
+    callerSummaryParts.length > 0 ||
+      visiblePersonaSpecs.length > 0 ||
+      keywordsEditable ||
+      draft.keywords,
   );
+  const readOnlyLabelProps = { shrink: true, sx: { color: "text.disabled" } };
+  const readOnlyInputProps = {
+    readOnly: true,
+    sx: {
+      bgcolor: "transparent",
+      "& .MuiInputBase-input": { color: "text.disabled" },
+    },
+  };
 
   return (
-    <SideDrawer open={open} onClose={onClose} width={620}>
+    <SideDrawer open={open} onClose={onClose} width={640} hideClose>
       <Stack sx={{ height: "100%" }}>
-        <Box
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={2}
           sx={{
-            px: 3,
+            px: 2.5,
             py: 2,
             borderBottom: "1px solid",
             borderColor: "divider",
             flexShrink: 0,
           }}
         >
-          <Typography sx={{ typography: "m1", fontWeight: "fontWeightMedium" }}>
-            {EDITOR_COPY.title}
-          </Typography>
-          <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
-            {EDITOR_COPY.subtitle}
-          </Typography>
-        </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Typography
+                sx={{
+                  typography: "m1",
+                  fontWeight: "fontWeightSemiBold",
+                  color: "text.primary",
+                }}
+              >
+                {EDITOR_COPY.title}
+              </Typography>
+              {canEdit("must_pass") && (
+                <MustPassButton
+                  variant="pill"
+                  showLabel={false}
+                  active={Boolean(draft.mustPass)}
+                  scenarioName={draft.name || row.name}
+                  onToggle={() => set("mustPass")(!draft.mustPass)}
+                />
+              )}
+            </Stack>
+            <Typography
+              sx={{ typography: "s2", color: "text.tertiary", mt: 0.25 }}
+            >
+              {EDITOR_COPY.subtitle}
+            </Typography>
+          </Box>
+          <IconButton
+            size="small"
+            aria-label="Close"
+            onClick={onClose}
+            sx={{ color: "text.tertiary" }}
+          >
+            <Iconify icon="solar:close-circle-linear" width={20} />
+          </IconButton>
+        </Stack>
 
-        <Stack spacing={3} sx={{ flex: 1, overflow: "auto", p: 3 }}>
-          <SectionHeader title={EDITOR_COPY.scenarioSection} />
+        <Stack spacing={2.5} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
+          <SectionHeader
+            title={EDITOR_COPY.directlyEditableSection}
+            hint={EDITOR_COPY.directlyEditableHint}
+            tag={EDITOR_COPY.gradingOnly}
+            tagHint={EDITOR_COPY.gradingOnlyHint}
+            tagIcon="solar:lock-keyhole-linear"
+          />
+
           <TextField
             size="small"
             label="Name"
-            value={draft.name || ""}
-            disabled
-            helperText={READ_ONLY_HINT}
+            value={draft.name || "—"}
+            helperText={READ_ONLY_NAME_HINT}
+            InputLabelProps={readOnlyLabelProps}
             InputProps={{
-              sx: { fontFamily: "ui-monospace, Menlo, monospace" },
+              readOnly: true,
+              sx: {
+                bgcolor: "transparent",
+                fontFamily: "ui-monospace, Menlo, monospace",
+                "& .MuiInputBase-input": { color: "text.disabled" },
+              },
             }}
           />
+
           <TextField
             size="small"
             label="Use case"
-            value={draft.useCase || ""}
-            disabled
-            helperText={READ_ONLY_HINT}
+            value={draft.useCase || "—"}
+            helperText={READ_ONLY_USE_CASE_HINT}
+            InputLabelProps={readOnlyLabelProps}
+            InputProps={readOnlyInputProps}
           />
+
           <TextField
             size="small"
             label="Branch"
-            value={draft.branch || ""}
-            disabled
-            helperText={READ_ONLY_HINT}
+            value={draft.branch || "—"}
+            helperText={READ_ONLY_BRANCH_HINT}
+            InputLabelProps={readOnlyLabelProps}
+            InputProps={readOnlyInputProps}
           />
+
           <TextField
             size="small"
-            label="What the caller wants"
+            label="Passes when"
             multiline
             minRows={2}
-            value={draft.instruction || ""}
-            disabled
-            helperText={READ_ONLY_HINT}
-          />
-          {!isPrivate("tests") && testsField}
-          {!isPrivate("sub_goals") && subGoalsField}
-          {(isPrivate("tests") || isPrivate("sub_goals")) && (
-            <>
-              <SectionHeader
-                title={EDITOR_COPY.markedSection}
-                tag={EDITOR_COPY.gradingOnly}
-                tagHint={EDITOR_COPY.gradingOnlyHint}
-                tagIcon="solar:lock-keyhole-linear"
-              />
-              {isPrivate("tests") && testsField}
-              {isPrivate("sub_goals") && subGoalsField}
-            </>
-          )}
-
-          <SectionHeader
-            title={EDITOR_COPY.personaSection}
-            hint="Who is on the other end of the run."
-            tag={EDITOR_COPY.simulatedPeopleSee}
-            tagHint={EDITOR_COPY.simulatedPeopleSeeHint}
-          />
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-            <TextField
-              size="small"
-              label="Name"
-              fullWidth
-              value={draft.persona?.name || ""}
-              disabled
-              helperText={READ_ONLY_HINT}
-            />
-            <TextField
-              size="small"
-              label="Age group"
-              fullWidth
-              value={draft.persona?.ageGroup || ""}
-              disabled
-              helperText={READ_ONLY_HINT}
-            />
-            <TextField
-              size="small"
-              label="Gender"
-              fullWidth
-              value={draft.persona?.gender || ""}
-              disabled
-              helperText={READ_ONLY_HINT}
-            />
-          </Stack>
-          {[
-            ["Accent", "accent", "accent"],
-            [
-              "Communication style",
-              "communicationStyle",
-              "communication_style",
-            ],
-            ["Personality", "personality", "personality"],
-            ["Occupation", "occupation", "occupation"],
-            ["Location", "location", "location"],
-            ["Languages", "languages", "languages"],
-          ]
-            .filter(
-              ([, , serverKey]) =>
-                serverKey !== "accent" || canEditPersona("accent"),
-            )
-            .map(([label, k, serverKey]) => (
-              <PersonaField
-                key={serverKey}
-                label={label}
-                k={k}
-                serverKey={serverKey}
-                draft={draft}
-                onChange={setPersona}
-                canEditPersona={canEditPersona}
-                reworkFields={reworkFields}
-                choices={scenarioEditing?.persona_choices?.[serverKey] ?? []}
-                multiple={serverKey === "languages"}
-              />
-            ))}
-          <TextField
-            size="small"
-            label="Keywords"
-            value={draft.keywords || ""}
-            disabled={!canEdit("keywords")}
-            onChange={(e) => set("keywords")(e.target.value)}
+            value={testsEditable ? draft.tests || "" : draft.tests || "—"}
+            InputLabelProps={testsEditable ? { shrink: true } : readOnlyLabelProps}
+            InputProps={testsEditable ? undefined : readOnlyInputProps}
+            onChange={(event) => {
+              if (testsEditable) set("tests")(event.target.value);
+            }}
             helperText={
-              canEdit("keywords")
-                ? "Comma-separated, how the scenario is found."
+              testsEditable
+                ? "What a pass looks like. Evals grade against this."
                 : READ_ONLY_HINT
             }
           />
+
+          {(canEdit("negative_controls") ||
+            (draft.negativeControls || []).length > 0) && (
+            <NegativeControlsEditor
+              controls={draft.negativeControls || []}
+              subGoals={normaliseSubTasks(row.subTasks)
+                .map((item) => item.label)
+                .filter(Boolean)}
+              disabled={!canEdit("negative_controls")}
+              onChange={(nextControls) => set("negativeControls")(nextControls)}
+            />
+          )}
+
+          {showCallerSection && (
+            <>
+              <SectionHeader
+                title={EDITOR_COPY.callerSection}
+                hint="Who is on the other end of the run."
+                tag={EDITOR_COPY.simulatedPeopleSee}
+                tagHint={EDITOR_COPY.simulatedPeopleSeeHint}
+                tagIcon="solar:users-group-rounded-linear"
+              />
+              {callerSummaryParts.length > 0 && (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={1}
+                  sx={{
+                    px: 1.5,
+                    py: 1,
+                    borderRadius: "6px",
+                    border: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Iconify
+                    icon="solar:user-rounded-linear"
+                    width={14}
+                    sx={{ color: "text.tertiary", flexShrink: 0 }}
+                  />
+                  <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                    <Box
+                      component="span"
+                      sx={{
+                        color: "text.primary",
+                        fontWeight: "fontWeightMedium",
+                      }}
+                    >
+                      {callerSummaryParts[0]}
+                    </Box>
+                    {callerSummaryParts.length > 1
+                      ? ` · ${callerSummaryParts.slice(1).join(" · ")}`
+                      : ""}
+                  </Typography>
+                </Stack>
+              )}
+              {visiblePersonaSpecs.length > 0 && (
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: {
+                      xs: "1fr",
+                      sm: "repeat(2, minmax(0, 1fr))",
+                    },
+                    gap: 2,
+                  }}
+                >
+                  {visiblePersonaSpecs.map(([label, draftKey, serverKey]) => (
+                    <PersonaField
+                      key={serverKey}
+                      label={label}
+                      k={draftKey}
+                      serverKey={serverKey}
+                      draft={draft}
+                      onChange={setPersona}
+                      canEditPersona={canEditPersona}
+                      reworkFields={reworkFields}
+                      choices={
+                        scenarioEditing?.persona_choices?.[serverKey] ?? []
+                      }
+                      multiple={serverKey === "languages"}
+                    />
+                  ))}
+                </Box>
+              )}
+              {(keywordsEditable || draft.keywords) && (
+                <TextField
+                  size="small"
+                  label="Keywords"
+                  value={draft.keywords || ""}
+                  InputLabelProps={
+                    keywordsEditable ? { shrink: true } : readOnlyLabelProps
+                  }
+                  InputProps={keywordsEditable ? undefined : readOnlyInputProps}
+                  onChange={(event) => {
+                    if (keywordsEditable) set("keywords")(event.target.value);
+                  }}
+                  helperText={
+                    keywordsEditable
+                      ? "Comma-separated, how the scenario is found."
+                      : READ_ONLY_HINT
+                  }
+                />
+              )}
+            </>
+          )}
 
           {/* Hidden where the server takes no test conditions and the scenario has none. */}
           {(canEdit("faults") || draft.faults?.length > 0) && (
@@ -459,6 +569,7 @@ export default function ScenarioEditor({
               />
             </>
           )}
+
           {env?.id && (
             <StartingRecords envId={env.id} scenarioKey={row.scenarioKey} />
           )}
@@ -468,6 +579,9 @@ export default function ScenarioEditor({
               <SectionHeader
                 title={EDITOR_COPY.constraintsSection}
                 hint="Editing these re-proves the scenario."
+                tag={EDITOR_COPY.simulatedPeopleSee}
+                tagHint={EDITOR_COPY.simulatedPeopleSeeHint}
+                tagIcon="solar:users-group-rounded-linear"
               />
               {canEdit("max_turns") && (
                 <Box>
@@ -475,7 +589,7 @@ export default function ScenarioEditor({
                     <Typography
                       sx={{
                         typography: "s1",
-                        fontWeight: "fontWeightMedium",
+                        fontWeight: "fontWeightSemiBold",
                         flex: 1,
                       }}
                     >
@@ -495,9 +609,9 @@ export default function ScenarioEditor({
                     min={2}
                     max={20}
                     value={Number(draft.maxTurns) || 0}
-                    onChange={(_, v) => set("maxTurns")(v)}
+                    onChange={(_, value) => set("maxTurns")(value)}
                   />
-                  <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
                     How long the run is allowed to go before it is called off.{" "}
                     {REPROOF_HINT}
                   </Typography>
@@ -508,8 +622,8 @@ export default function ScenarioEditor({
                   <Typography
                     sx={{
                       typography: "s1",
-                      fontWeight: "fontWeightMedium",
-                      mb: 1,
+                      fontWeight: "fontWeightSemiBold",
+                      mb: 0.75,
                     }}
                   >
                     Background noise
@@ -517,13 +631,14 @@ export default function ScenarioEditor({
                   <ToggleButtonGroup
                     size="small"
                     exclusive
-                    fullWidth
                     value={draft.backgroundNoise || ""}
-                    onChange={(_, v) => v && set("backgroundNoise")(v)}
+                    onChange={(_, value) =>
+                      value && set("backgroundNoise")(value)
+                    }
                   >
-                    {noiseChoices.map((n) => (
-                      <ToggleButton key={n} value={n}>
-                        {levelLabels[n] ?? n}
+                    {noiseChoices.map((choice) => (
+                      <ToggleButton key={choice} value={choice}>
+                        {levelLabels[choice] ?? choice}
                       </ToggleButton>
                     ))}
                   </ToggleButtonGroup>
@@ -531,6 +646,21 @@ export default function ScenarioEditor({
               )}
             </>
           )}
+
+          <BuilderEditCommands
+            scenarioName={base?.name || row.name || ""}
+            values={{
+              caller_goal: draft.instruction || "",
+              setup: [
+                draft.persona?.name,
+                draft.persona?.occupation,
+                draft.persona?.location,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              measure: draft.subGoalsText || draft.tests || "",
+            }}
+          />
         </Stack>
 
         <Stack
@@ -538,8 +668,8 @@ export default function ScenarioEditor({
           justifyContent="flex-end"
           spacing={1}
           sx={{
-            px: 3,
-            py: 1.5,
+            px: 2.5,
+            py: 1.75,
             borderTop: "1px solid",
             borderColor: "divider",
             flexShrink: 0,
@@ -548,8 +678,9 @@ export default function ScenarioEditor({
           <Button
             onClick={onClose}
             size="small"
-            variant="outlined"
+            variant="text"
             color="inherit"
+            sx={{ color: "text.secondary" }}
           >
             {EDITOR_COPY.cancel}
           </Button>
@@ -557,7 +688,12 @@ export default function ScenarioEditor({
             variant="contained"
             color="primary"
             size="small"
-            disabled={!changes.length || saving}
+            disabled={
+              !changes.length ||
+              saving ||
+              (changes.some((change) => change.field === "negative_controls") &&
+                hasInvalidNegativeControls(draft.negativeControls || []))
+            }
             onClick={save}
           >
             {EDITOR_COPY.save}
@@ -629,6 +765,24 @@ function PersonaField({
   const editable = canEditPersona(serverKey);
   const reproof = reworkFields.includes(serverKey);
   const raw = draft.persona?.[k] || "";
+  if (!editable) {
+    return (
+      <TextField
+        size="small"
+        label={label}
+        value={raw || "—"}
+        InputLabelProps={{ shrink: true, sx: { color: "text.disabled" } }}
+        InputProps={{
+          readOnly: true,
+          sx: {
+            bgcolor: "transparent",
+            "& .MuiInputBase-input": { color: "text.disabled" },
+          },
+        }}
+        helperText={READ_ONLY_HINT}
+      />
+    );
+  }
   const value = multiple
     ? String(raw)
         .split(",")
@@ -652,6 +806,7 @@ function PersonaField({
         <TextField
           {...params}
           label={label}
+          InputLabelProps={{ ...params.InputLabelProps, shrink: true }}
           helperText={
             editable ? (reproof ? REPROOF_HINT : undefined) : READ_ONLY_HINT
           }
@@ -675,11 +830,16 @@ PersonaField.propTypes = {
 function SectionHeader({ title, hint, tag, tagHint, tagIcon }) {
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ mb: hint ? 0.375 : 0 }}
+      >
         <Typography
           sx={{
-            typography: "m3",
-            fontWeight: "fontWeightMedium",
+            typography: "s1",
+            fontWeight: "fontWeightSemiBold",
             color: "text.primary",
           }}
         >
@@ -687,33 +847,30 @@ function SectionHeader({ title, hint, tag, tagHint, tagIcon }) {
         </Typography>
         {tag && (
           <Tooltip arrow title={tagHint || ""}>
-            <Stack
+            <Box
               component="span"
-              direction="row"
-              alignItems="center"
-              spacing={0.5}
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.5,
+                px: 0.75,
+                height: 20,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "4px",
+                typography: "s3",
+                color: "text.secondary",
+                flexShrink: 0,
+              }}
             >
-              {tagIcon && (
-                <Iconify
-                  icon={tagIcon}
-                  width={12}
-                  sx={{ color: "text.secondary" }}
-                />
-              )}
-              <StatusBadge
-                status="audience"
-                role="neutral"
-                variant="badge"
-                label={tag}
-                size="sm"
-                dot={false}
-              />
-            </Stack>
+              {tagIcon && <Iconify icon={tagIcon} width={12} />}
+              {tag}
+            </Box>
           </Tooltip>
         )}
       </Stack>
       {hint && (
-        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {hint}
         </Typography>
       )}

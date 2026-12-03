@@ -746,6 +746,8 @@ def add_members(
     suite_version: HarnessSuiteVersion,
     paired: list[tuple[HostedHarnessScenario, dict[str, Any]]],
 ) -> None:
+    from simulate.services.harness_scenario_batches import record_suite_version_batches
+
     HarnessSuiteMember.no_workspace_objects.bulk_create(
         [
             HarnessSuiteMember(
@@ -757,6 +759,10 @@ def add_members(
             )
             for row, document in paired
         ]
+    )
+    record_suite_version_batches(
+        suite_version=suite_version,
+        paired_rows=[row for row, _ in paired],
     )
 
 

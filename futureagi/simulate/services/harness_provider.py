@@ -24,7 +24,7 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.db import DatabaseError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -3633,6 +3633,7 @@ class HostedHarnessProvider:
 
         # The unsaved scenarios when the environment has them, numbered as Save will.
         drafted = draft_rows(job)
+        unfiltered_drafted = drafted
         queryset = HostedHarnessScenario.no_workspace_objects.filter(
             job=job
         ).select_related("scenario", "call_execution")
@@ -3661,14 +3662,25 @@ class HostedHarnessProvider:
                 queryset = HostedHarnessScenario.no_workspace_objects.filter(
                     job=job
                 ).select_related("scenario", "call_execution")
+        validated_query = getattr(request, "validated_query_data", None) or {}
         lifecycle = _lifecycle_for_list(job, request.query_params)
         if isinstance(lifecycle, Response):
             return lifecycle
         queryset, drafted = _narrow_by_lifecycle(
-            job, queryset, drafted, lifecycle, request.query_params
+            job,
+            queryset,
+            drafted,
+            lifecycle,
+            request.query_params,
+            must_pass_filter=validated_query.get("must_pass"),
         )
         # Filter choices are counted before filtering, or picking one value would hide the others.
-        queryset = apply_search(queryset, request.query_params.get("search", ""))
+        search_term = (
+            validated_query.get("search")
+            if "search" in validated_query
+            else request.query_params.get("search", "")
+        )
+        queryset = apply_search(queryset, search_term or "")
         offerable = queryset
         queryset = apply_filters(queryset, request.query_params)
         from simulate.services.harness_scenario_tags import (
@@ -3678,14 +3690,60 @@ class HostedHarnessProvider:
         )
 
         queryset = filter_by_tags(job, queryset, request.query_params)
-        queryset = apply_ordering(queryset, request.query_params.get("ordering", ""))
+        if job.environment_id is None:
+            from simulate.selectors.harness_named_suites import filter_by_named_suite
+            from simulate.selectors.harness_quality_review import (
+                filter_by_quality_review,
+            )
+
+            named_suite_filter = (
+                validated_query.get("named_suite_id")
+                if "named_suite_id" in validated_query
+                else request.query_params.get("named_suite_id")
+            )
+            quality_review_filter = (
+                validated_query.get("quality_review")
+                if "quality_review" in validated_query
+                else request.query_params.getlist("quality_review")
+            )
+            queryset = filter_by_named_suite(
+                environment=job,
+                rows=queryset,
+                suite_id=named_suite_filter,
+            )
+            queryset = filter_by_quality_review(
+                environment=job,
+                rows=queryset,
+                statuses=quality_review_filter or (),
+            )
+        from simulate.services.harness_scenarios import DEFAULT_GROUP_BY, ScenarioRows
+
+        asked = (
+            validated_query.get("group_by")
+            if "group_by" in validated_query
+            else request.query_params.get("group_by")
+        )
+        group_by = DEFAULT_GROUP_BY if asked is None else asked
+        ordering_value = (
+            validated_query.get("ordering")
+            if "ordering" in validated_query
+            else request.query_params.get("ordering", "")
+        )
+        if (
+            group_by == "batch"
+            and not ordering_value
+            and not isinstance(queryset, ScenarioRows)
+        ):
+            queryset = queryset.order_by(
+                F("batch__created_at").desc(nulls_last=True),
+                "batch_id",
+                "number",
+            )
+        else:
+            queryset = apply_ordering(queryset, ordering_value or "")
 
         paginator = ExtendedPageNumberPagination()
         page = paginator.paginate_queryset(queryset, request)
-        from simulate.services.harness_scenarios import DEFAULT_GROUP_BY
-
-        asked = request.query_params.get("group_by")
-        group_by = DEFAULT_GROUP_BY if asked is None else asked
         from simulate.services.harness_actor_rules import (
             actor_rules,
             private_scenario_fields,
@@ -3708,10 +3766,76 @@ class HostedHarnessProvider:
         door = targets if door_reach(contract) else None
         labels = scenario_labels(job)
 
-        tagged = tags_by_key(job, [one.scenario_key for one in page])
+        from simulate.selectors.harness_named_suites import (
+            current_scenario_revisions,
+            named_suites_by_scenario,
+        )
+        from simulate.selectors.harness_quality_review import (
+            quality_review_counts,
+            quality_reviews_by_scenario,
+        )
+        from simulate.selectors.harness_scenario_batches import (
+            batch_groups_by_scenario,
+        )
+        from simulate.selectors.harness_scenario_provenance import (
+            scenario_provenance_by_key,
+        )
+        from simulate.selectors.harness_scenario_runs import recent_runs_by_scenario
+        from simulate.services.harness_scenarios import PROVENANCE_GROUP_BY
         from simulate.services.harness_source_citations import visible_citations
 
+        page_keys = [one.scenario_key for one in page]
+        tagged = tags_by_key(job, page_keys)
         citations = visible_citations(request, job, page)
+        is_environment = job.environment_id is None
+        all_filtered_keys = (
+            list(queryset.values_list("scenario_key", flat=True))
+            if is_environment
+            else []
+        )
+        current_suite_id = (
+            lifecycle["suite"].id
+            if lifecycle is not None and lifecycle.get("suite") is not None
+            else job.suite_version_id
+        )
+        recent_runs = (
+            recent_runs_by_scenario(
+                job, page_keys, current_suite_version_id=current_suite_id
+            )
+            if is_environment and page_keys
+            else {}
+        )
+        shared_revisions = (
+            current_scenario_revisions(environment=job, scenario_keys=page_keys)
+            if is_environment and page_keys
+            else {}
+        )
+        named_suites = (
+            named_suites_by_scenario(
+                environment=job,
+                scenario_keys=page_keys,
+                current_revisions=shared_revisions,
+            )
+            if is_environment and page_keys
+            else {}
+        )
+        quality_reviews = (
+            quality_reviews_by_scenario(
+                environment=job,
+                scenario_keys=page_keys,
+                current_revisions=shared_revisions,
+            )
+            if is_environment and page_keys
+            else {}
+        )
+        provenance_scope_keys = (
+            all_filtered_keys if group_by in PROVENANCE_GROUP_BY else page_keys
+        )
+        provenance = (
+            scenario_provenance_by_key(job, provenance_scope_keys)
+            if is_environment
+            else {}
+        )
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
@@ -3721,15 +3845,30 @@ class HostedHarnessProvider:
                 actor_cast=actor_cast,
                 label=labels.get(one.scenario_key),
             )
+            scenario_provenance = provenance.get(one.scenario_key) or {
+                "batch": None,
+                "provenance_source": None,
+                "added_by": None,
+                "added_at": None,
+            }
             row = {
                 **row,
                 "tags": tagged.get(one.scenario_key, []),
                 "source_citations": citations.get(one.scenario_key, []),
+                "recent_runs": recent_runs.get(one.scenario_key, []),
+                "provenance_source": scenario_provenance["provenance_source"],
+                "added_by": scenario_provenance["added_by"],
+                "added_at": scenario_provenance["added_at"],
+                "batch": scenario_provenance["batch"],
+                "named_suites": named_suites.get(one.scenario_key, []),
+                "quality_review": quality_reviews.get(one.scenario_key),
             }
             return _with_lifecycle(
                 row if drafted is None else {**row, "draft_change": one.draft_change},
                 lifecycle,
                 draft_sources=getattr(one, "draft_sources", None),
+                draft_must_pass=getattr(one, "draft_must_pass", None),
+                draft_negative_controls=getattr(one, "draft_negative_controls", None),
             )
 
         rows = grouped([row_of(one) for one in page], group_by)
@@ -3741,10 +3880,38 @@ class HostedHarnessProvider:
             queryset,
             group_by,
             labels,
-            tags_by_key(job, queryset.values_list("scenario_key", flat=True))
-            if group_by == "tag"
-            else None,
+            tags_by_key(job, all_filtered_keys)
+            if is_environment and group_by == "tag"
+            else (
+                tags_by_key(job, queryset.values_list("scenario_key", flat=True))
+                if group_by == "tag"
+                else None
+            ),
+            provenance=provenance if group_by in PROVENANCE_GROUP_BY else None,
+            batch_groups=(
+                batch_groups_by_scenario(
+                    environment=job,
+                    scenario_keys=all_filtered_keys,
+                )
+                if is_environment and group_by == "batch"
+                else None
+            ),
         )
+        if is_environment:
+            if lifecycle is not None:
+                quality_review_scope_keys = list(
+                    _effective_lifecycle_views(lifecycle, unfiltered_drafted).keys()
+                )
+            else:
+                quality_review_scope_keys = list(
+                    HostedHarnessScenario.no_workspace_objects.filter(
+                        job=job, archived_at__isnull=True
+                    ).values_list("scenario_key", flat=True)
+                )
+            response.data["quality_review_counts"] = quality_review_counts(
+                environment=job,
+                scenario_keys=quality_review_scope_keys,
+            )
         response.data["group_by"] = group_by
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 
@@ -3763,8 +3930,12 @@ class HostedHarnessProvider:
         response.data["private_fields"] = private_scenario_fields(rules)
         from simulate.services.harness_scenarios import GROUPINGS
 
+        environment_only_groupings = {"batch", "source", "added_by"}
         response.data["groupings"] = [
-            dict(one) for one in GROUPINGS if spoken or one["value"] != "accent"
+            dict(one)
+            for one in GROUPINGS
+            if (spoken or one["value"] != "accent")
+            and (is_environment or one["value"] not in environment_only_groupings)
         ]
         from simulate.services.harness_scenarios import level_labels_for
 
@@ -3773,11 +3944,37 @@ class HostedHarnessProvider:
             from simulate.services.harness_scenario_lifecycle import (
                 dropped_cases,
                 lifecycle_counts,
+                must_pass_summary,
             )
 
             response.data["lifecycle_counts"] = lifecycle_counts(
                 list(lifecycle["views"].values()) + lifecycle["archived"]
             )
+            if is_environment:
+                effective_views = _effective_lifecycle_views(
+                    lifecycle, unfiltered_drafted
+                )
+                must_pass_keys = [
+                    key
+                    for key, view in effective_views.items()
+                    if view.get("must_pass")
+                ]
+                missing_must_pass_keys = [
+                    key for key in must_pass_keys if key not in recent_runs
+                ]
+                latest_must_pass_runs = dict(recent_runs)
+                if missing_must_pass_keys:
+                    latest_must_pass_runs.update(
+                        recent_runs_by_scenario(
+                            job,
+                            missing_must_pass_keys,
+                            current_suite_version_id=current_suite_id,
+                            limit_per_scenario=1,
+                        )
+                    )
+                response.data["must_pass_summary"] = must_pass_summary(
+                    effective_views, latest_must_pass_runs
+                )
             dropped, restored = dropped_cases(lifecycle["suite"], lifecycle["views"])
             response.data["dropped"] = dropped
             response.data["restored"] = restored
@@ -5161,7 +5358,9 @@ def _matches(view: LifecycleView, wanted: str) -> bool:
     return view["state"] == wanted
 
 
-def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
+def _narrow_by_lifecycle(
+    job, queryset, drafted, lifecycle, params, *, must_pass_filter: bool | None = None
+):
     """Narrow the list's source before paging: archived rows only on request, else by state."""
     from simulate.services.harness_scenario_lifecycle import (
         DRAFT_CHANGES,
@@ -5181,6 +5380,13 @@ def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
             content, _ = archived_snapshot(row)
             rows.append(as_member(row, content) if content else row)
         return rows, None
+    if isinstance(must_pass_filter, bool):
+        want_must_pass: bool | None = must_pass_filter
+    else:
+        must_pass_raw = str(params.get("must_pass") or "").strip().lower()
+        want_must_pass = (
+            must_pass_raw == "true" if must_pass_raw in {"true", "false"} else None
+        )
     if drafted is not None:
         kept = ScenarioRows(
             one
@@ -5195,6 +5401,11 @@ def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
                     wanted,
                 )
             )
+            and (
+                want_must_pass is None
+                or _effective_draft_must_pass(one, lifecycle, DRAFT_CHANGES)
+                is want_must_pass
+            )
         )
         kept.draft = drafted.draft
         return kept, kept
@@ -5204,7 +5415,60 @@ def _narrow_by_lifecycle(job, queryset, drafted, lifecycle, params):
             key for key, view in lifecycle["views"].items() if _matches(view, wanted)
         ]
         queryset = queryset.filter(scenario_key__in=matching)
+    if want_must_pass is not None:
+        matching_must_pass_keys = [
+            key
+            for key, view in lifecycle["views"].items()
+            if bool(view.get("must_pass")) is want_must_pass
+        ]
+        queryset = queryset.filter(scenario_key__in=matching_must_pass_keys)
     return queryset, drafted
+
+
+def _effective_draft_must_pass(
+    row: HostedHarnessScenario,
+    lifecycle: ListLifecycle,
+    draft_changes: frozenset[str],
+) -> bool:
+    if getattr(row, "draft_change", None) in draft_changes:
+        return bool(getattr(row, "draft_must_pass", False))
+    view = lifecycle["views"].get(row.scenario_key)
+    if view is not None:
+        return bool(view.get("must_pass"))
+    return bool(getattr(row, "draft_must_pass", False))
+
+
+def _effective_lifecycle_views(
+    lifecycle: ListLifecycle,
+    drafted: Any,
+) -> dict[str, LifecycleView]:
+    """Overlay unsaved draft rows onto published lifecycle views for must-pass rollups."""
+    if drafted is None:
+        return lifecycle["views"]
+    from simulate.services.harness_scenario_lifecycle import (
+        DRAFT_CHANGES,
+        in_draft_view,
+    )
+
+    archived_keys = set(lifecycle["archived_views"])
+    effective_views: dict[str, LifecycleView] = {}
+    for row in drafted:
+        key = row.scenario_key
+        if key in archived_keys:
+            continue
+        if getattr(row, "draft_change", None) in DRAFT_CHANGES:
+            draft_view = in_draft_view()
+            draft_view["must_pass"] = bool(getattr(row, "draft_must_pass", False))
+            effective_views[key] = draft_view
+        else:
+            existing_view = lifecycle["views"].get(key)
+            if existing_view is not None:
+                effective_views[key] = existing_view
+            else:
+                draft_view = in_draft_view()
+                draft_view["must_pass"] = bool(getattr(row, "draft_must_pass", False))
+                effective_views[key] = draft_view
+    return effective_views
 
 
 def _with_lifecycle(
@@ -5212,6 +5476,8 @@ def _with_lifecycle(
     lifecycle: ListLifecycle | None,
     *,
     draft_sources: list[Any] | None = None,
+    draft_must_pass: bool | None = None,
+    draft_negative_controls: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     from simulate.services.harness_scenario_lifecycle import (
         DRAFT_CHANGES,
@@ -5225,13 +5491,29 @@ def _with_lifecycle(
         view = lifecycle["archived_views"][key]
     elif row.get("draft_change") in DRAFT_CHANGES:
         view = in_draft_view()
+        if draft_must_pass is not None:
+            view["must_pass"] = bool(draft_must_pass)
+        if draft_negative_controls is not None:
+            view["negative_controls"] = [
+                dict(control) for control in draft_negative_controls
+            ]
         if draft_sources:
             # An unsaved case still shows what it cites, read against the version in view.
             view["sources"] = list(
                 lifecycle["resolve_sources"]({key: draft_sources}).get(key) or []
             )
     else:
-        view = lifecycle["views"].get(key) or in_draft_view()
+        existing_view = lifecycle["views"].get(key)
+        if existing_view is not None:
+            view = existing_view
+        else:
+            view = in_draft_view()
+            if draft_must_pass is not None:
+                view["must_pass"] = bool(draft_must_pass)
+            if draft_negative_controls is not None:
+                view["negative_controls"] = [
+                    dict(control) for control in draft_negative_controls
+                ]
     return {**row, "lifecycle": view}
 
 

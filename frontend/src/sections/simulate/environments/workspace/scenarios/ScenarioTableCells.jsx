@@ -204,41 +204,57 @@ export function ClampCell({ text, lines = 3 }) {
 }
 ClampCell.propTypes = { text: PropTypes.string, lines: PropTypes.number };
 
-// Sub-tasks column body: up to `limit` inline (from the row height), anything
-// past that summarised as "+ N more". Hovering the row reveals the full list.
-export function SubTasksCell({ subTasks, limit = 3 }) {
+// Compact Prototype Sub-goals cell: right-aligned tabular "passed/N" or "–/N"
+// with the full numbered list on hover.
+export function SubTasksCell({ subTasks }) {
   const list = normaliseSubTasks(subTasks);
   if (!list.length) {
-    return <Typography sx={{ typography: "s1", color: "text.subtitle" }}>-</Typography>;
+    return (
+      <Typography sx={{ typography: "s3", color: "text.subtitle" }}>—</Typography>
+    );
   }
+  const rawItems = Array.isArray(subTasks) ? subTasks : [];
+  const gradedItems = rawItems.filter(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof item.held === "boolean",
+  );
+  const hasGraded = gradedItems.length > 0;
+  const passedCount = gradedItems.filter((item) => item.held).length;
+  const isPartial = hasGraded && passedCount < list.length;
   const fullList = list.map((st, i) => `${i + 1}. ${st.label}`).join("\n");
+
   return (
     <TruncTooltip title={fullList}>
-      <Stack spacing={0.375}>
-        {list.slice(0, limit).map((st, i) => (
-          <Stack key={st.id} direction="row" spacing={0.75} alignItems="flex-start">
-            <Typography
+      <Typography
+        sx={{
+          typography: "s3",
+          color: "text.secondary",
+          fontVariantNumeric: "tabular-nums",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {hasGraded ? (
+          <>
+            <Box
+              component="span"
               sx={{
-                typography: "s1",
-                color: "text.subtitle",
-                fontVariantNumeric: "tabular-nums",
-                flexShrink: 0,
+                fontWeight: isPartial
+                  ? "fontWeightSemiBold"
+                  : "fontWeightRegular",
+                color: isPartial ? "text.primary" : "text.secondary",
               }}
             >
-              {i + 1}.
-            </Typography>
-            <Typography noWrap sx={{ typography: "s1", color: "text.secondary", minWidth: 0 }}>
-              {st.label}
-            </Typography>
-          </Stack>
-        ))}
-        {list.length > limit && (
-          <Typography sx={{ typography: "s3", color: "text.subtitle", pl: 1.75 }}>
-            + {list.length - limit} more
-          </Typography>
+              {passedCount}
+            </Box>
+            {`/${list.length}`}
+          </>
+        ) : (
+          `–/${list.length}`
         )}
-      </Stack>
+      </Typography>
     </TruncTooltip>
   );
 }
-SubTasksCell.propTypes = { subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE), limit: PropTypes.number };
+SubTasksCell.propTypes = { subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE) };

@@ -60,7 +60,7 @@ def known_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
     return found
 
 
-def _require_known(environment: HostedHarnessJob, keys: Iterable[str]) -> None:
+def require_known_scenarios(environment: HostedHarnessJob, keys: Iterable[str]) -> None:
     wanted = {str(one) for one in keys}
     unknown = sorted(wanted - known_keys(environment, wanted))
     if unknown:
@@ -79,6 +79,17 @@ def _labels(environment: HostedHarnessJob) -> QuerySet[HarnessScenarioLabel]:
     return HarnessScenarioLabel.no_workspace_objects.filter(environment=environment)
 
 
+def _normalized_stored_tags(tags: Iterable[Any] | None) -> list[str]:
+    normalized: list[str] = []
+    for one in tags or ():
+        if not isinstance(one, str):
+            continue
+        cleaned = one.strip()
+        if cleaned and cleaned not in normalized:
+            normalized.append(cleaned)
+    return normalized
+
+
 def tags_by_key(
     environment: HostedHarnessJob, keys: Iterable[str]
 ) -> dict[str, list[str]]:
@@ -89,7 +100,7 @@ def tags_by_key(
             "scenario_key", "tags"
         ):
             held = merged.setdefault(key, [])
-            for tag in tags or []:
+            for tag in _normalized_stored_tags(tags):
                 if tag not in held:
                     held.append(tag)
     return {key: tags for key, tags in merged.items() if tags}
@@ -98,12 +109,13 @@ def tags_by_key(
 def environment_tags(environment: HostedHarnessJob) -> list[str]:
     """Every tag the environment's scenarios carry, for the picker and the filter."""
     seen: set[str] = set()
-    for tags in _rows(environment).values_list("tags", flat=True):
-        seen.update(one for one in tags or [] if isinstance(one, str))
+    for source in (_labels(environment), _rows(environment)):
+        for tags in source.values_list("tags", flat=True):
+            seen.update(_normalized_stored_tags(tags))
     return sorted(seen, key=str.casefold)
 
 
-def _hold(environment: HostedHarnessJob) -> None:
+def hold_environment(environment: HostedHarnessJob) -> None:
     list(
         HostedHarnessJob.no_workspace_objects.select_for_update()
         .filter(id=environment.id)
@@ -122,11 +134,18 @@ def _store(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
         _rows(environment).filter(scenario_key=key).delete()
 
 
+def _store_label_tags(
+    environment: HostedHarnessJob, key: str, tags: list[str]
+) -> None:
+    _labels(environment).filter(scenario_key=key).update(tags=tags)
+
+
 def set_tags(environment: HostedHarnessJob, key: str, tags: Iterable[Any]) -> list[str]:
     cleaned = clean_tags(tags)
-    _require_known(environment, [key])
+    require_known_scenarios(environment, [key])
     with transaction.atomic():
-        _hold(environment)
+        hold_environment(environment)
+        _labels(environment).filter(scenario_key=key).exclude(tags=[]).update(tags=[])
         _store(environment, key, cleaned)
     return cleaned
 
@@ -150,23 +169,37 @@ def change_tags(
     dropping = set(clean_tags(remove))
     if not adding and not dropping:
         raise _invalid("Say which tags to add or remove")
-    _require_known(environment, wanted)
+    require_known_scenarios(environment, wanted)
     changed: dict[str, list[str]] = {}
     with transaction.atomic():
-        _hold(environment)
-        held = dict(
+        hold_environment(environment)
+        label_held = dict(
+            _labels(environment)
+            .filter(scenario_key__in=wanted)
+            .values_list("scenario_key", "tags")
+        )
+        row_held = dict(
             _rows(environment)
             .filter(scenario_key__in=wanted)
             .values_list("scenario_key", "tags")
         )
         for key in wanted:
-            before = list(held.get(key) or [])
-            after = clean_tags(
-                [one for one in before if one not in dropping]
-                + [one for one in adding if one not in before]
-            )
-            if after != before:
-                _store(environment, key, after)
+            label_before = _normalized_stored_tags(label_held.get(key))
+            row_before = _normalized_stored_tags(row_held.get(key))
+            combined_before = list(dict.fromkeys([*label_before, *row_before]))
+            remaining = [one for one in combined_before if one not in dropping]
+            next_tags = remaining + [one for one in adding if one not in remaining]
+            if adding:
+                after = clean_tags(next_tags)
+            else:
+                after = next_tags
+            label_after = [one for one in label_before if one not in dropping]
+            if label_after != list(label_held.get(key) or []):
+                _store_label_tags(environment, key, label_after)
+            label_after_set = set(label_after)
+            row_after = [one for one in after if one not in label_after_set]
+            if row_after != list(row_held.get(key) or []):
+                _store(environment, key, row_after)
             changed[key] = after
     return changed
 

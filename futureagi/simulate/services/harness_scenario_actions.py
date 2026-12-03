@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, Required, TypedDict
 
 import structlog
@@ -258,12 +258,31 @@ def nothing_to_prove(live: Mapping[str, LifecycleView]) -> str:
     )
 
 
+ARCHIVE_KEYS_MAX = 50
+
+
+BulkArchiveSkipCode = Literal[
+    "scenario_archived", "scenario_unsaved", "scenario_not_found"
+]
+
+
 class LifecycleAnswer(TypedDict):
     """An archive's or a restore's answer: the case's lifecycle after it, and on restore whether it runs at once."""
 
     scenario_key: str
     lifecycle: LifecycleView
     live: NotRequired[bool]
+
+
+class BulkArchiveSkipped(TypedDict):
+    scenario_key: str
+    code: BulkArchiveSkipCode
+    message: str
+
+
+class BulkArchiveAnswer(TypedDict):
+    archived: list[LifecycleAnswer]
+    skipped: list[BulkArchiveSkipped]
 
 
 class ScenarioRevision(TypedDict):
@@ -658,27 +677,109 @@ def archived_snapshot(row: HostedHarnessScenario) -> tuple[dict[str, Any], str |
     return snapshot or {}, None
 
 
+def _prepare_archive_snapshots(
+    environment: HostedHarnessJob,
+    candidate_rows: list[HostedHarnessScenario],
+) -> dict[str, list[Any]]:
+    """Pack and upload content-addressed folder archives outside any DB row lock."""
+    from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning import archives
+    from simulate.services.harness_versioning.drafts import (
+        archived_folder_files,
+        edit_side,
+        scenario_folder_files,
+    )
+    from simulate.services.harness_versioning.versions import suite_documents
+
+    if not candidate_rows:
+        return {}
+    files, _ = edit_side(environment, "suite")
+    suite_by_token = {
+        scenario_token(one.get("scenario_key")): one for one in suite_documents(files)
+    }
+    missing_keys = [
+        row.scenario_key
+        for row in candidate_rows
+        if scenario_token(row.scenario_key) not in suite_by_token
+    ]
+    fallback_members = (
+        dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=environment.suite_version_id,
+                scenario_key__in=missing_keys,
+            ).values_list("scenario_key", "content")
+        )
+        if missing_keys and environment.suite_version_id
+        else {}
+    )
+    snapshots: dict[str, list[Any]] = {}
+    for row in candidate_rows:
+        content = suite_by_token.get(scenario_token(row.scenario_key))
+        if content is None:
+            content = dict(fallback_members.get(row.scenario_key) or {})
+            folder = archived_folder_files(environment, row.scenario_key)
+        else:
+            folder = scenario_folder_files(files, row.scenario_key)
+        body = archives.pack_archive(folder)
+        folder_key = archives.suite_key(environment.organization_id, environment.id, body)
+        archives.put_archive(folder_key, body)
+        snapshots[row.scenario_key] = [content, folder_key]
+    return snapshots
+
+
+def _suite_snapshot_marker(
+    environment: HostedHarnessJob,
+) -> tuple[Any, Any, int, str]:
+    """State stamp of the suite files `_prepare_archive_snapshots` reads."""
+    from simulate.services.harness_versioning.drafts import fresh_draft
+
+    draft = fresh_draft(environment, "suite")
+    return (
+        environment.suite_version_id,
+        draft.id if draft is not None else None,
+        draft.revision if draft is not None else 0,
+        str(getattr(draft, "archive_object_key", "") or "")
+        if draft is not None
+        else "",
+    )
+
+
+def _rows_by_token(
+    environment: HostedHarnessJob, tokens: set[str]
+) -> dict[str, HostedHarnessScenario]:
+    from simulate.services.harness_starting_records import scenario_token
+
+    found: dict[str, HostedHarnessScenario] = {}
+    for row in HostedHarnessScenario.no_workspace_objects.filter(
+        job=environment, deleted=False
+    ):
+        token = scenario_token(row.scenario_key)
+        if token in tokens and token not in found:
+            found[token] = row
+    return found
+
+
 def archive_scenario(
     environment: HostedHarnessJob, key: str, *, reason: str, user: Any
 ) -> LifecycleAnswer:
     """Take a case out of future selection, keeping its identity, runs and evidence."""
     from simulate.services.harness_starting_records import scenario_token
-    from simulate.services.harness_versioning import archives
     from simulate.services.harness_versioning import read as version_reads
-    from simulate.services.harness_versioning.drafts import (
-        archived_folder_files,
-        draft_rows,
-        edit_side,
-        scenario_folder_files,
-    )
-    from simulate.services.harness_versioning.versions import (
-        lock_environment,
-        suite_documents,
-    )
+    from simulate.services.harness_versioning.drafts import draft_rows
+    from simulate.services.harness_versioning.versions import lock_environment
 
     version_reads.require_versioning()
+    pre_marker = _suite_snapshot_marker(environment)
+    candidate = _row(environment, key)
+    prepacked = (
+        _prepare_archive_snapshots(environment, [candidate])
+        if candidate is not None and candidate.archived_at is None
+        else {}
+    )
     with transaction.atomic():
         locked = lock_environment(environment)
+        if _suite_snapshot_marker(locked) != pre_marker:
+            prepacked = {}
         row = _row(locked, key)
         drafted = draft_rows(locked)
         if row is None:
@@ -698,39 +799,15 @@ def archive_scenario(
             )
         if row.archived_at is not None:
             raise _error("scenario_archived", "This scenario is already archived", 409)
-        files, _ = edit_side(locked, "suite")
-        suite = suite_documents(files)
-        content = next(
-            (
-                one
-                for one in suite
-                if scenario_token(one.get("scenario_key"))
-                == scenario_token(row.scenario_key)
-            ),
-            None,
-        )
-        if content is None:
-            member = (
-                HarnessSuiteMember.no_workspace_objects.filter(
-                    suite_version_id=locked.suite_version_id,
-                    scenario_key=row.scenario_key,
-                )
-                .values_list("content", flat=True)
-                .first()
-            )
-            content = dict(member or {})
-            folder = archived_folder_files(locked, row.scenario_key)
-        else:
-            folder = scenario_folder_files(files, row.scenario_key)
-        body = archives.pack_archive(folder)
-        folder_key = archives.suite_key(locked.organization_id, locked.id, body)
-        archives.put_archive(folder_key, body)
-        # No draft change: selection holds an archived case back at once, and the next Save
-        # leaves it out of the suite version it makes.
-        row.archived_at = timezone.now()
+        snapshot = prepacked.get(row.scenario_key)
+        if snapshot is None:
+            snapshot = _prepare_archive_snapshots(locked, [row])[row.scenario_key]
+        now = timezone.now()
+        row.archived_at = now
         row.archived_by = user if getattr(user, "is_authenticated", False) else None
         row.archive_reason = (reason or "")[:255]
-        row.archived_content = [content, folder_key]
+        row.archived_content = snapshot
+        row.updated_at = now
         row.save(
             update_fields=[
                 "archived_at",
@@ -748,6 +825,146 @@ def archive_scenario(
     return LifecycleAnswer(
         scenario_key=row.scenario_key,
         lifecycle=_lifecycle_of(environment, row.scenario_key),
+    )
+
+
+def archive_scenarios(
+    environment: HostedHarnessJob, keys: Iterable[str], *, reason: str, user: Any
+) -> BulkArchiveAnswer:
+    """Archive up to ``ARCHIVE_KEYS_MAX`` scenarios in one transaction with per-key skips."""
+    from simulate.services.harness_scenario_lifecycle import (
+        in_draft_view,
+        scenario_lifecycle,
+    )
+    from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning import read as version_reads
+    from simulate.services.harness_versioning.drafts import draft_rows
+    from simulate.services.harness_versioning.versions import lock_environment
+
+    version_reads.require_versioning()
+    wanted = list(dict.fromkeys(str(one) for one in keys if str(one).strip()))
+    if not wanted or len(wanted) > ARCHIVE_KEYS_MAX:
+        raise _error(
+            "keys_invalid",
+            f"Pick between 1 and {ARCHIVE_KEYS_MAX} scenarios to archive",
+            400,
+        )
+
+    pre_marker = _suite_snapshot_marker(environment)
+    wanted_tokens = {scenario_token(key) for key in wanted}
+    pre_rows = _rows_by_token(environment, wanted_tokens)
+    live_candidates = [
+        row for row in pre_rows.values() if row.archived_at is None
+    ]
+    prepacked = _prepare_archive_snapshots(environment, live_candidates)
+
+    archived_keys: list[str] = []
+    skipped: list[BulkArchiveSkipped] = []
+    with transaction.atomic():
+        locked = lock_environment(environment)
+        if _suite_snapshot_marker(locked) != pre_marker:
+            prepacked = {}
+        drafted = draft_rows(locked) or []
+        added_tokens = {
+            scenario_token(one.scenario_key)
+            for one in drafted
+            if one.draft_change == "added"
+        }
+        rows_by_token = _rows_by_token(locked, wanted_tokens)
+        now = timezone.now()
+        actor = user if getattr(user, "is_authenticated", False) else None
+        cleaned_reason = (reason or "")[:255]
+        to_update: list[HostedHarnessScenario] = []
+        seen_archived_tokens: set[str] = set()
+        for key in wanted:
+            token = scenario_token(key)
+            if token in seen_archived_tokens:
+                skipped.append(
+                    BulkArchiveSkipped(
+                        scenario_key=key,
+                        code="scenario_archived",
+                        message="This scenario is already archived",
+                    )
+                )
+                continue
+            row = rows_by_token.get(token)
+            if row is None:
+                if token in added_tokens:
+                    skipped.append(
+                        BulkArchiveSkipped(
+                            scenario_key=key,
+                            code="scenario_unsaved",
+                            message="This scenario isn't saved yet; remove it instead.",
+                        )
+                    )
+                else:
+                    skipped.append(
+                        BulkArchiveSkipped(
+                            scenario_key=key,
+                            code="scenario_not_found",
+                            message="No scenario of that key in this environment",
+                        )
+                    )
+                continue
+            if row.archived_at is not None:
+                skipped.append(
+                    BulkArchiveSkipped(
+                        scenario_key=key,
+                        code="scenario_archived",
+                        message="This scenario is already archived",
+                    )
+                )
+                continue
+            to_update.append(row)
+            seen_archived_tokens.add(token)
+            archived_keys.append(row.scenario_key)
+        unpacked = [row for row in to_update if row.scenario_key not in prepacked]
+        if unpacked:
+            prepacked.update(_prepare_archive_snapshots(locked, unpacked))
+        for row in to_update:
+            row.archived_at = now
+            row.archived_by = actor
+            row.archive_reason = cleaned_reason
+            row.archived_content = prepacked[row.scenario_key]
+            row.updated_at = now
+        if to_update:
+            HostedHarnessScenario.no_workspace_objects.bulk_update(
+                to_update,
+                [
+                    "archived_at",
+                    "archived_by",
+                    "archive_reason",
+                    "archived_content",
+                    "updated_at",
+                ],
+            )
+
+    environment.refresh_from_db()
+    views = (
+        scenario_lifecycle(
+            environment,
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            keys=archived_keys,
+        )
+        if archived_keys
+        else {}
+    )
+    if archived_keys:
+        logger.info(
+            "harness_scenarios_bulk_archived",
+            environment_id=str(environment.id),
+            count=len(archived_keys),
+            skipped=len(skipped),
+        )
+    return BulkArchiveAnswer(
+        archived=[
+            LifecycleAnswer(
+                scenario_key=key, lifecycle=views.get(key) or in_draft_view()
+            )
+            for key in archived_keys
+        ],
+        skipped=skipped,
     )
 
 

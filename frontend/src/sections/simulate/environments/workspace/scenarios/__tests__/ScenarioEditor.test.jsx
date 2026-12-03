@@ -299,10 +299,10 @@ describe("ScenarioEditor test conditions", () => {
   it("says a fixed field was set when the scenario was written, not that it was proved", () => {
     openEditor();
     expect(
-      screen.getAllByText(
-        "Set when the scenario was written; ask the builder to change it.",
-      ).length,
-    ).toBeGreaterThan(0);
+      screen.getByText(
+        "Read-only — set when the scenario was written. Ask the builder to change it.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Proved/)).toBeNull();
     expect(screen.queryByText(/proved, not described/)).toBeNull();
   });
@@ -645,7 +645,7 @@ describe("ScenarioEditor test conditions", () => {
 });
 
 describe("ScenarioEditor grading-only fields", () => {
-  it("groups only the fields the environment keeps for grading under one badge", () => {
+  it("shows Grading only badge on Directly editable and omits duplicate read-only brief/sub-goals textareas", () => {
     render(
       <ScenarioEditor
         open
@@ -658,11 +658,13 @@ describe("ScenarioEditor grading-only fields", () => {
       />,
     );
     expect(screen.getAllByText("Grading only")).toHaveLength(1);
-    const marked = screen.getByText("How it's marked");
-    const after = (field) =>
-      marked.compareDocumentPosition(screen.getByLabelText(field)) &
-      Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(after("Passes when")).toBeTruthy();
-    expect(after("Sub-goals")).toBeFalsy();
+    const directlyEditable = screen.getByText("Directly editable");
+    expect(
+      directlyEditable.compareDocumentPosition(
+        screen.getByLabelText("Passes when"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Sub-goals")).toBeNull();
+    expect(screen.queryByLabelText("What the caller wants")).toBeNull();
   });
 });
