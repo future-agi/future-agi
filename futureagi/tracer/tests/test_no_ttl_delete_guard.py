@@ -152,6 +152,25 @@ MUTATION_ALLOWLIST = {
     ),
 }
 
+# EE sources (the separate future-agi/ee repository, checked out at
+# futureagi/ee/cloud in CI only). They are changed and reviewed in that
+# repository, so these are ceilings ({statement kind: at most n}), not exact
+# counts: removing a delete there must not break this repository's CI, while a
+# new one still fails. Checked only when futureagi/ee/cloud is present.
+EE_CLOUD_PREFIX = "futureagi/ee/cloud/"
+EE_MUTATION_CEILINGS = {
+    "futureagi/ee/cloud/internal/scripts/agentcc_rollback_0024_0025.sql": (
+        {_DELETE_FROM: 1},
+        "PostgreSQL: manual rollback script deletes django_migrations "
+        "bookkeeping rows only; no data table",
+    ),
+    "futureagi/ee/cloud/tasks/retention.py": (
+        {_DELETE_FROM: 1},
+        "PostgreSQL: batched delete in hard_delete_expired_data, which "
+        "future-agi/ee#287 turns into a no-op (soft delete only)",
+    ),
+}
+
 # --------------------------------------------------------------------------
 # Scanner
 # --------------------------------------------------------------------------
@@ -788,6 +807,12 @@ def test_clickhouse_hard_deletes_stay_inside_the_allowlist():
         if rel in ERASURE_EXEMPT_FILES:
             continue
         found = mutation_counts(text)
+        if rel.startswith(EE_CLOUD_PREFIX):
+            ceiling = EE_MUTATION_CEILINGS.get(rel, ({}, ""))[0]
+            over = {k: n for k, n in found.items() if n > ceiling.get(k, 0)}
+            if over:
+                problems.append(f"{rel}: found {found}, EE ceiling {ceiling}")
+            continue
         allowed = MUTATION_ALLOWLIST.get(rel, ({}, ""))[0]
         if found != allowed:
             problems.append(f"{rel}: found {found}, allowlist permits {allowed}")
@@ -801,7 +826,13 @@ def test_clickhouse_hard_deletes_stay_inside_the_allowlist():
 def test_allowlists_name_existing_files_and_give_reasons():
     for rel in (*MUTATION_ALLOWLIST, *ERASURE_EXEMPT_FILES):
         assert (REPO_ROOT / rel).is_file(), f"allowlisted file {rel} does not exist"
-    for _counts, reason in MUTATION_ALLOWLIST.values():
+    if (REPO_ROOT / EE_CLOUD_PREFIX).is_dir():
+        for rel in EE_MUTATION_CEILINGS:
+            assert (REPO_ROOT / rel).is_file(), f"EE ceiling file {rel} does not exist"
+    for _counts, reason in (
+        *MUTATION_ALLOWLIST.values(),
+        *EE_MUTATION_CEILINGS.values(),
+    ):
         assert reason.strip()
     for table in (
         FROZEN_TTL_FILES,
