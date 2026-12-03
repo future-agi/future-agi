@@ -81,29 +81,17 @@ _FIXTURE_STATUS = "Nullable(String)"
 
 # ``test_span_physical_identity_latest.SPANS_DDL`` with ONE change: ``status``
 # takes its deployed CH25 type, ``LowCardinality(String) DEFAULT ''``
-# (v2/schema/002_spans_v2.sql). Keep every other column in step with that
-# constant.
-_DEPLOYED_STATUS_SPANS_DDL = """CREATE TABLE spans (
-    project_id UUID, observation_type LowCardinality(String),
-    service_name LowCardinality(String), start_time DateTime64(6, 'UTC'),
-    trace_id String, id String, parent_span_id Nullable(String),
-    name String DEFAULT '', status LowCardinality(String) DEFAULT '',
-    trace_name String MATERIALIZED '',
-    end_time Nullable(DateTime64(6, 'UTC')), latency_ms Nullable(Int64),
-    cost Float64 DEFAULT 0, total_tokens Int64 DEFAULT 0,
-    prompt_tokens Int64 DEFAULT 0, completion_tokens Int64 DEFAULT 0,
-    model String DEFAULT '', provider String DEFAULT '',
-    project_version_id Nullable(UUID), end_user_id Nullable(UUID),
-    created_at DateTime64(6, 'UTC') DEFAULT start_time,
-    attrs_string Map(String, String), attrs_number Map(String, Float64),
-    attrs_bool Map(String, UInt8), attributes_extra String DEFAULT '{}',
-    input String DEFAULT '', output String DEFAULT '',
-    is_deleted UInt8 DEFAULT 0, _version UInt64
-) ENGINE = ReplacingMergeTree(_version, is_deleted)
-  PARTITION BY toDate(start_time)
-  PRIMARY KEY (project_id, observation_type, service_name, toStartOfHour(start_time))
-  ORDER BY (project_id, observation_type, service_name,
-            toStartOfHour(start_time), trace_id, id)"""
+# (v2/schema/002_spans_v2.sql). Derived from the shared constant so every
+# other column follows it; the count check fails loudly if the shared
+# ``status`` declaration ever changes shape.
+_FIXTURE_STATUS_DECL = f"status {_FIXTURE_STATUS}"
+_DEPLOYED_STATUS_DECL = f"status {_DEPLOYED_STATUS} DEFAULT ''"
+assert SPANS_DDL.count(_FIXTURE_STATUS_DECL) == 1, (
+    "shared SPANS_DDL must declare `status Nullable(String)` exactly once"
+)
+_DEPLOYED_STATUS_SPANS_DDL = SPANS_DDL.replace(
+    _FIXTURE_STATUS_DECL, _DEPLOYED_STATUS_DECL
+)
 
 
 @pytest.fixture
