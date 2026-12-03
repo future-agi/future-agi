@@ -103371,6 +103371,41 @@ export const SimulateV3TestExecutionAskCheckResponse = zod.object({
   }),
 });
 
+export const SimulateV3TestExecutionAskEvaluationsParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const SimulateV3TestExecutionAskEvaluationsResponse = zod.object({
+  evaluations: zod.array(
+    zod.object({
+      name: zod.string().min(1),
+      description: zod.string(),
+      eval_config_id: zod.string().uuid(),
+      inputs: zod.array(
+        zod.object({
+          key: zod.string().min(1),
+          label: zod.string().min(1),
+          kind: zod.enum([
+            "transcript",
+            "agent_instructions",
+            "scenario",
+            "tool_calls",
+            "world_changes",
+            "world_state_end",
+            "world_state_start",
+            "check_results",
+            "agent_traces",
+          ]),
+        }),
+      ),
+    }),
+  ),
+  unavailable: zod.object({
+    code: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
+});
+
 export const SimulateV3TestExecutionAskDetailParams = zod.object({
   test_execution_id: zod.string(),
   ask_id: zod.string(),
