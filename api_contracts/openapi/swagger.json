@@ -42298,53 +42298,13 @@
         "/model-hub/prompt-folders/": {
             "get": {
                 "operationId": "model-hub_prompt-folders_list",
-                "description": "List all prompt folders for the user's organization",
-                "parameters": [
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "description": "A page number within the paginated result set.",
-                        "required": false,
-                        "type": "integer"
-                    },
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "description": "Number of results to return per page.",
-                        "required": false,
-                        "type": "integer"
-                    }
-                ],
+                "description": "List root prompt folders visible in the active workspace, including global samples. The result is not paginated.",
+                "parameters": [],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/PromptFolder"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/PromptFolderListResponse"
                         }
                     },
                     "default": {
@@ -157407,8 +157367,30 @@
                 },
                 "created_by": {
                     "title": "Created by",
+                    "description": "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
                     "type": "string",
-                    "readOnly": true
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptFolderListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PromptFolder"
+                    }
                 }
             }
         },

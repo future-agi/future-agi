@@ -23346,45 +23346,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: false,
         runtimeResponseValidation: false,
         requestBody: null,
-        queryParameters: {
-          page: {
-            required: false,
-            schema: {
-              type: "integer",
-            },
-          },
-          limit: {
-            required: false,
-            schema: {
-              type: "integer",
-            },
-          },
-        },
+        queryParameters: {},
         responses: {
           200: {
-            required: ["count", "results"],
-            type: "object",
-            properties: {
-              count: {
-                type: "integer",
-              },
-              next: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              previous: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              results: {
-                type: "array",
-                items: {
-                  $ref: "#/definitions/PromptFolder",
-                },
-              },
-            },
+            $ref: "#/definitions/PromptFolderListResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -100191,8 +100156,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         created_by: {
           title: "Created by",
+          description:
+            "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
           type: "string",
           readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    PromptFolderListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PromptFolder",
+          },
         },
       },
     },

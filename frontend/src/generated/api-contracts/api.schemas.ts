@@ -15090,7 +15090,19 @@ export interface PromptFolderApi {
   readonly updated_at?: string;
   readonly is_sample?: boolean;
   parent_folder?: string;
+  /**
+     *
+  Return the name of the user who created this folder.
+  Returns None if created_by is None.
+
+     * @minLength 1
+     */
   readonly created_by?: string;
+}
+
+export interface PromptFolderListResponseApi {
+  status: boolean;
+  result: PromptFolderApi[];
 }
 
 export type PromptHistoryExecutionApiOutput = { [key: string]: unknown };
@@ -59807,24 +59819,6 @@ export type ModelHubPromptExecutionsList200 = {
   next?: string;
   previous?: string;
   results: PromptExecutionApi[];
-};
-
-export type ModelHubPromptFoldersListParams = {
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type ModelHubPromptFoldersList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: PromptFolderApi[];
 };
 
 export type ModelHubPromptHistoryExecutionsListParams = {

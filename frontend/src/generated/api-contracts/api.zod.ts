@@ -29839,39 +29839,32 @@ export const ModelHubPromptExecutionsReadResponse = zod.object({
 });
 
 /**
- * List all prompt folders for the user's organization
+ * List root prompt folders visible in the active workspace, including global samples. The result is not paginated.
  */
-export const ModelHubPromptFoldersListQueryParams = zod.object({
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
-  limit: zod
-    .number()
-    .optional()
-    .describe("Number of results to return per page."),
-});
-
-export const modelHubPromptFoldersListResponseResultsItemNameMax = 255;
+export const modelHubPromptFoldersListResponseResultItemNameMax = 255;
 
 export const ModelHubPromptFoldersListResponse = zod.object({
-  count: zod.number(),
-  next: zod.string().url().optional(),
-  previous: zod.string().url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.string().uuid().optional(),
       name: zod
         .string()
         .min(1)
-        .max(modelHubPromptFoldersListResponseResultsItemNameMax),
+        .max(modelHubPromptFoldersListResponseResultItemNameMax),
       organization: zod.string().uuid().optional(),
       workspace: zod.string().uuid().optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       is_sample: zod.boolean().optional(),
       parent_folder: zod.string().uuid().optional(),
-      created_by: zod.string().optional(),
+      created_by: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+        ),
     }),
   ),
 });
@@ -29904,7 +29897,13 @@ export const ModelHubPromptFoldersReadResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -29932,7 +29931,13 @@ export const ModelHubPromptFoldersUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -29963,7 +29968,13 @@ export const ModelHubPromptFoldersPartialUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
