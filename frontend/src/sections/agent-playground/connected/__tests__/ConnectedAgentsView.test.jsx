@@ -338,7 +338,29 @@ describe("ConnectedAgentsView", () => {
     expect(deleteButton()).toBeDisabled();
     expect(
       screen.getByLabelText(
-        "Customer support line is still used in environments. Delete those environments first.",
+        "Delete: Customer support line is still used in environments. Delete those environments first.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("will not delete an agent still tested by an environment its row doesn't count", async () => {
+    const rows = CONNECTED_AGENTS_FIXTURE.map((row) => ({
+      ...row,
+      environment_count: 0,
+      environments: [],
+      tested_by_environment: row.agent_name === "Customer support line",
+    }));
+    axios.get.mockImplementation((_, { params }) =>
+      Promise.resolve({ data: pageOf(rows, params) }),
+    );
+    renderView();
+    await screen.findByText("Customer support line");
+    tickRow("Customer support line");
+
+    expect(deleteButton()).toBeDisabled();
+    expect(
+      screen.getByLabelText(
+        "Delete: Customer support line is still used in an environment, so it can't be deleted.",
       ),
     ).toBeInTheDocument();
   });
@@ -453,7 +475,9 @@ describe("ConnectedAgentsView", () => {
 
     expect(deleteButton()).toBeDisabled();
     expect(
-      screen.getByLabelText("You don't have permission to delete agents."),
+      screen.getByLabelText(
+        "Delete: You don't have permission to delete agents.",
+      ),
     ).toBeInTheDocument();
     expect(axios.delete).not.toHaveBeenCalled();
   });

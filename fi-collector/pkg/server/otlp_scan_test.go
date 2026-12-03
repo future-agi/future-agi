@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -333,6 +335,199 @@ func TestScanCoversEdgeCases(t *testing.T) {
 			}
 			checkCovers(t, c.body, c.json)
 		})
+	}
+}
+
+// derivedMetadataJSON is a "metadata" attribute value from which the adapter
+// derives derivedMetadataMaxKeys typed entries: distinct eligible keys of
+// keyLen bytes (at least 3), each with the value literal value.
+func derivedMetadataJSON(keyLen int, value string) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for k := 0; k < derivedMetadataMaxKeys; k++ {
+		if k > 0 {
+			b.WriteByte(',')
+		}
+		key := fmt.Sprintf("k%02d", k)
+		key += strings.Repeat("x", keyLen-len(key))
+		b.WriteString(`"` + key + `":` + value)
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// worstJSONFloat is a float64 that encoding/json writes in the most bytes: a
+// negative value between 1e-6 and 1e-5 whose shortest form has 17 significant
+// digits, in 'f' format. It looks for that length, not for numberJSON, so a
+// bound one byte short cannot pick a shorter value.
+func worstJSONFloat() float64 {
+	want := len("-0.0000012345678901234567")
+	f := -1.2345678901234567e-06
+	for i := 0; i < 1000; i++ {
+		if b, _ := json.Marshal(f); len(b) == want {
+			return f
+		}
+		f = math.Nextafter(f, 0)
+	}
+	panic("no float64 near -1.2345678901234567e-06 is written in 25 bytes")
+}
+
+// worstDerivedFloat is worstJSONFloat as a literal in a "metadata" string.
+func worstDerivedFloat() string {
+	return strconv.FormatFloat(worstJSONFloat(), 'g', -1, 64)
+}
+
+// TestNumberJSONCoversWorstFloat pins numberJSON and derivedValueJSON at the
+// longest JSON encoding/json writes for a float64.
+func TestNumberJSONCoversWorstFloat(t *testing.T) {
+	b, err := json.Marshal(worstJSONFloat())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > numberJSON || len(b) > derivedValueJSON {
+		t.Errorf("%s is %d JSON bytes, over numberJSON %d or derivedValueJSON %d",
+			b, len(b), numberJSON, derivedValueJSON)
+	}
+}
+
+// derivedMetadataEntries counts the metadata.* entries of a converted row's
+// typed maps.
+func derivedMetadataEntries(t *testing.T, row map[string]any) int {
+	t.Helper()
+	numbers, ok1 := row["attrs_number"].(map[string]float64)
+	bools, ok2 := row["attrs_bool"].(map[string]uint8)
+	if !ok1 || !ok2 {
+		t.Fatalf("test setup: row typed maps are %T and %T", row["attrs_number"], row["attrs_bool"])
+	}
+	n := 0
+	for k := range numbers {
+		if strings.HasPrefix(k, "metadata.") {
+			n++
+		}
+	}
+	for k := range bools {
+		if strings.HasPrefix(k, "metadata.") {
+			n++
+		}
+	}
+	return n
+}
+
+// Conversion derives typed entries from a span's "metadata" string that the
+// request does not carry. The protobuf, JSON and final-shape scans cover the
+// rows' JSON with them, at the most entries with the longest keys and values.
+func TestScanCoversDerivedMetadata(t *testing.T) {
+	worst := worstDerivedFloat()
+	// One-byte keys whose 4-byte literal is written in 21 bytes: where the
+	// bound is tightest against its source length (1,120 bytes written
+	// against a bound of 1,377).
+	var oneByteKeys strings.Builder
+	oneByteKeys.WriteByte('{')
+	for k, key := range "abcdefghijklmnopqrstuvwxyzABCDEF" {
+		if k > 0 {
+			oneByteKeys.WriteByte(',')
+		}
+		oneByteKeys.WriteString(`"` + string(key) + `":1e20`)
+	}
+	oneByteKeys.WriteByte('}')
+	for _, c := range []struct {
+		name string
+		meta string
+	}{
+		{"short keys, integers", derivedMetadataJSON(3, "1")},
+		{"short keys, longest floats", derivedMetadataJSON(3, worst)},
+		{"one-byte keys, long-encoding literals", oneByteKeys.String()},
+		{"longest keys, longest floats", derivedMetadataJSON(derivedMetadataMaxKeyLen, worst)},
+		{"longest keys, booleans", derivedMetadataJSON(derivedMetadataMaxKeyLen, "true")},
+		{"longest keys, largest integers", derivedMetadataJSON(derivedMetadataMaxKeyLen, "-9007199254740992")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			meta := c.meta
+			td := calTraces(1, 1, 3, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.Attributes().PutStr("metadata", meta)
+			})
+			// A span that derives nothing would pass vacuously.
+			rows, _, err := chexp.ConvertWithIdentities(context.Background(), td, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 3 {
+				t.Fatalf("test setup: %d rows, want 3", len(rows))
+			}
+			for _, row := range rows {
+				if got := derivedMetadataEntries(t, row); got != derivedMetadataMaxKeys {
+					t.Fatalf("test setup: a row holds %d metadata.* entries, want %d", got, derivedMetadataMaxKeys)
+				}
+			}
+			req := ptraceotlp.NewExportRequestFromTraces(td)
+			pb, err := req.MarshalProto()
+			if err != nil {
+				t.Fatal(err)
+			}
+			js, err := req.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkCovers(t, pb, false)
+			checkCovers(t, js, true)
+			for _, body := range []struct {
+				name     string
+				b        []byte
+				jsonBody bool
+			}{{"protobuf", pb, false}, {"JSON", js, true}} {
+				shape, err := scanBody(body.b, body.jsonBody)
+				if err != nil {
+					t.Fatalf("%s scan: %v", body.name, err)
+				}
+				if shape.derivedEntries != 3*derivedMetadataMaxKeys {
+					t.Errorf("%s scan: %d derived entries bounded, want %d", body.name, shape.derivedEntries, 3*derivedMetadataMaxKeys)
+				}
+			}
+			shape, err := scanPreparedTraces(td)
+			if err != nil {
+				t.Fatalf("final-shape scan: %v", err)
+			}
+			total, largest := rowJSON(t, td)
+			if shape.rowJSONBytes < total || shape.maxRowJSON < largest {
+				t.Errorf("final-shape row JSON: scan %d (largest %d), rows wrote %d (largest %d)", shape.rowJSONBytes, shape.maxRowJSON, total, largest)
+			}
+		})
+	}
+}
+
+// derivedMetadataBound is the arithmetic its comment gives, and never less
+// than what the adapter can derive from a string of that length.
+func TestDerivedMetadataBound(t *testing.T) {
+	for _, c := range []struct {
+		raw, entries, keyBytes, jsonBytes int64
+	}{
+		{0, 0, 0, 0},
+		{4, 0, 0, 0},
+		// One entry; {"a":1} needs 7 bytes, so this only over-counts.
+		{5, 1, 1 + 9, 1 + 38},
+		// {"user":"x"}
+		{12, 2, 4 + 18, 4 + 76},
+		// {"k00":1,...,"k31":1}
+		{257, 32, 129 + 288, 129 + 1216},
+		// 32 keys of 128 bytes, one-byte values
+		{4257, 32, 4096 + 288, 4096 + 1216},
+		// the cap
+		{64 << 10, 32, 4096 + 288, 4096 + 1216},
+	} {
+		n, keyBytes, jsonBytes := derivedMetadataBound(c.raw)
+		if n != c.entries || keyBytes != c.keyBytes || jsonBytes != c.jsonBytes {
+			t.Errorf("R=%d: got %d entries, %d key bytes, %d JSON; want %d, %d, %d",
+				c.raw, n, keyBytes, jsonBytes, c.entries, c.keyBytes, c.jsonBytes)
+		}
+	}
+	// What the fixtures write is within the bound of their own length.
+	worst := worstDerivedFloat()
+	for _, keyLen := range []int{3, 64, derivedMetadataMaxKeyLen} {
+		meta := derivedMetadataJSON(keyLen, worst)
+		_, _, bound := derivedMetadataBound(int64(len(meta)))
+		if wrote := int64(derivedMetadataMaxKeys * (keyLen + derivedMemberJSON)); bound < wrote {
+			t.Errorf("keys of %d bytes: bound %d, the entries write up to %d", keyLen, bound, wrote)
+		}
 	}
 }
 

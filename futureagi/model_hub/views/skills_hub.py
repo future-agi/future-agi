@@ -251,7 +251,7 @@ def zip_response(request, bundles, *, skipped=None):
 
 
 class SkillListView(SkillsView):
-    @contract(s.SkillPage, query=s.LibraryQuery)
+    @contract(s.SkillPage, query=s.SkillLibraryQuery)
     def get(self, request):
         query = request.validated_query_data
         filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
@@ -838,7 +838,8 @@ class SkillImportView(SkillsView):
                     files=item["files"],
                     note="",
                     labels=data["labels"],
-                    tags=existing.tags if existing else [],
+                    # Tags omitted: an existing skill keeps its tags under the
+                    # row lock, and a new skill starts untagged.
                     acknowledge_warnings=data["acknowledge_warnings"],
                     expected_release_revision=data["expected_release_revisions"].get(
                         key, MISSING

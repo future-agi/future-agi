@@ -604,6 +604,8 @@ def get_user_info(request):
         "onboarding", {}
     ).get("completed", False)
     data = user_serializer.data
+    if data["goals"] is None:
+        data["goals"] = []
     data["remember_me"] = remember_me
     data["get_started_completed"] = get_started_completed
     data["onboarding_completed"] = onboarding_completed
@@ -1083,7 +1085,7 @@ def user_onboarding(request):
                 properties["goals"] = user.goals
                 track_mixpanel_event("Onboarding Completed", properties)
             except Exception as e:
-                logger.warning(f"Failed to track onboarding in Mixpanel: {e}")
+                logger.warning("onboarding_event_track_failed", error=str(e))
 
             return _gm.success_response(
                 {

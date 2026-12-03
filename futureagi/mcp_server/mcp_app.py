@@ -178,6 +178,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
     except User.DoesNotExist:
         return None
+    if not user.is_active:
+        logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
+        return None
 
     # Resolve the tenant from the token claim, not from mutable user state: a
     # token minted for one organization must not silently authenticate as
@@ -488,11 +491,15 @@ def get_mcp_oauth_app():
             scopes_supported=list(TOOL_GROUPS.keys()),
         )
 
-        _oauth_app = Starlette(routes=auth_routes + resource_routes)
+        from mcp_server.oauth_registration_limit import RegistrationLimit
+
+        app = Starlette(routes=auth_routes + resource_routes)
         for route in auth_routes:
             if route.path == "/register":
                 route.app = _OAuthRegistrationJSONErrorMiddleware(route.app)
                 break
+        # The limiter wraps the whole app, so malformed registrations count too.
+        _oauth_app = RegistrationLimit(app)
     return _oauth_app
 
 

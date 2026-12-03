@@ -993,6 +993,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="usage_apicalllog",
         ),
     },
+    "tracer.management.commands.eval_sampling_overflow_audit": {
+        "residency_statement": filed(
+            NOT_A_USER_READ,
+            why="operator-only sampling audit: counts attribute residency in one explicitly scoped project and time slice",
+        ),
+    },
     "tracer.management.commands.recreate_clickhouse_mv": {
         "Command._run_backfill": filed(
             NO_SPAN_TABLE,
@@ -1792,6 +1798,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_LIVE_SESSION_SPANS_TEMPLATE": filed(
             BY_ID_ALONE, why="session detail by session id"
         ),
+        "_PAGE_TRACE_SPANS_TEMPLATE": filed(
+            BY_ID_ALONE, why="session detail hydration by project and page trace IDs"
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_list": {
         (
@@ -1942,7 +1951,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.roots_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
-        "CHSpanReader.session_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
@@ -2624,11 +2633,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.EvalTask",
         ),
-        "live_scan_windows": filed(
+        "live_scan_statement": filed(
             ROW_DRIVEN,
             why=(
-                "arrival-day discovery called only by reconcile_policy for the "
-                "stored EvalTask's project; simulation never creates that task row"
+                "arrival-day discovery runs for a stored EvalTask; simulation never "
+                "creates that task row. Operator audit compiles it only for size"
             ),
             row="tracer.EvalTask",
         ),
@@ -2781,6 +2790,7 @@ TOKEN_FILES = {
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
+    "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

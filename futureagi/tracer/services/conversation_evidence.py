@@ -140,6 +140,25 @@ def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _is_redaction_token(value: str) -> bool:
+    """Whether *value* is a redaction token such as ``<PHONE_NUMBER>``, which a
+    redacting project stores in place of any number it masks."""
+    return value.startswith("<") and value.endswith(">")
+
+
+def _call_numbers(raw_log: Mapping[str, Any]) -> set[object]:
+    """The caller's and the callee's own numbers.
+
+    A redaction token is no number: on a redacted call every masked number holds
+    the same token, so it would mark a configured line as a participant's.
+    """
+    return {
+        number
+        for number in (raw_log.get("from_number"), raw_log.get("to_number"))
+        if isinstance(number, str) and number and not _is_redaction_token(number)
+    }
+
+
 def _without_call_numbers(variables: object, numbers: set[object]) -> dict[str, Any]:
     """Variables with the caller's and the callee's own numbers masked.
 
@@ -157,7 +176,7 @@ def _retell_dossier(raw_log: Mapping[str, Any]) -> dict[str, Any] | None:
     if turns is None:
         return None
     analysis = _mapping(raw_log.get("call_analysis"))
-    numbers = {raw_log.get("from_number"), raw_log.get("to_number")} - {None, ""}
+    numbers = _call_numbers(raw_log)
     duration_ms = _seconds(raw_log.get("duration_ms"))
     return {
         "call": {

@@ -36,8 +36,18 @@ function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
   return useSkillV11Query({ parts: ['legacy', ...queryKey.slice(1)], url, mapper, params, enabled });
 }
 
+// Frontmatter params travel only with a key; the server rejects an op or value alone.
+const listParams = ({ frontmatterKey, frontmatterOp, frontmatterValue, ...params } = {}) => ({
+  ...pageParams(params),
+  ...(frontmatterKey ? {
+    frontmatter_key: frontmatterKey,
+    ...(frontmatterOp ? { frontmatter_op: frontmatterOp } : {}),
+    ...(frontmatterValue ? { frontmatter_value: frontmatterValue } : {}),
+  } : {}),
+});
+
 export function useSkillsList(params = {}) {
-  return useSkillsQuery(skillsKeys.list(params), endpoints.list, (data) => mapPage(data, mapSkill), pageParams(params));
+  return useSkillsQuery(skillsKeys.list(params), endpoints.list, (data) => mapPage(data, mapSkill), listParams(params));
 }
 export function useSkill(id) {
   return useSkillsQuery(skillsKeys.detail(id), () => endpoints.detail(id), mapSkill, undefined, Boolean(id));
@@ -161,14 +171,14 @@ export function useArchiveSkill() {
 export function useSetSkillLabel(id) {
   return useSkillV11Mutation({
     send: async ({ label, version, expectedVersion, note, ...release }, config) => mapLabel(result(await axios.put(endpoints.label(id, label), { version, note, ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}), ...releaseInput(release) }, config))),
-    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection']], invalidateLegacy: () => releaseKeys(id),
+    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection'], [id, 'runtimeComparison']], invalidateLegacy: () => releaseKeys(id),
     refreshOnError: refreshReleaseOnError(id),
   });
 }
 export function useRemoveSkillLabel(id) {
   return useSkillV11Mutation({
     send: async ({ label, expectedVersion, expectedReleaseRevision }, config) => { await axios.delete(endpoints.label(id, label), { ...config, data: { ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}), ...releaseInput({ expectedReleaseRevision }) } }); },
-    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection']], invalidateLegacy: () => releaseKeys(id),
+    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection'], [id, 'runtimeComparison']], invalidateLegacy: () => releaseKeys(id),
     refreshOnError: refreshReleaseOnError(id),
   });
 }
@@ -185,7 +195,7 @@ export function useDiscardSkillDraft(id) {
 export function usePublishSkillDraft(id) {
   return useSkillV11Mutation({
     send: async ({ note, labels, acknowledgeWarnings, force, revision, ...release }, config) => mapPublish(result(await axios.post(endpoints.publishDraft(id), { note, labels, acknowledge_warnings: acknowledgeWarnings, force, revision, ...releaseInput(release) }, config))),
-    invalidate: () => [...evidenceParts(id), [id, 'source'], [id, 'adoption'], [id, 'protection']], invalidateLegacy: () => releaseKeys(id),
+    invalidate: () => [...evidenceParts(id), [id, 'source'], [id, 'adoption'], [id, 'protection'], [id, 'runtimeComparison']], invalidateLegacy: () => releaseKeys(id),
     refreshOnError: refreshReleaseOnError(id),
   });
 }

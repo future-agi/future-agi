@@ -11,7 +11,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import models
+from django.db import DatabaseError, InterfaceError, models
 from django.db.models import (
     Avg,
     BooleanField,
@@ -2158,13 +2158,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             TraceDetailReadUnavailable,
         )
 
+        query = getattr(request, "validated_query_data", {})
         try:
             trace_id = kwargs.get("pk")
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
 
-            query = getattr(request, "validated_query_data", {})
             handler = TraceDetailHandlerV2(
                 view=self,
                 request=request,
@@ -2175,7 +2175,20 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 call_execution_id=query.get("call_execution_id"),
             )
             return self._gm.success_response(handler.fetch())
-        except Trace.DoesNotExist:
+        except Trace.DoesNotExist as exc:
+            hint = exc.args[0] if exc.args else None
+            logger.info(
+                "trace_detail_not_found",
+                trace_id=str(kwargs.get("pk") or ""),
+                outcome="not_found",
+                scope=(
+                    hint if hint in ("scope_empty", "scope_searched") else "unspecified"
+                ),
+                project_pinned=bool(query.get("project_id")),
+                run_scoped=bool(
+                    query.get("test_execution_id") or query.get("call_execution_id")
+                ),
+            )
             return self._gm.bad_request(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
@@ -2183,6 +2196,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             logger.warning(
                 "trace_detail_bounded_read_incomplete",
                 trace_id=str(kwargs.get("pk") or ""),
+                outcome="unavailable",
                 error_code=exc.code,
             )
             return self._gm.custom_error_response(
@@ -2194,6 +2208,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(
                 "trace_detail_request_failed",
                 trace_id=str(kwargs.get("pk") or ""),
+                outcome="server_error",
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Trace details could not be loaded")
@@ -5350,9 +5365,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         tasks: dict[str, Any] = {}
 
-        def _probe_skill_links(client):
+        def _probe_skill_links(client, compiler):
             # Discover across the project, not just this page's traces. Only an
             # elected load inside the *full* time filter proves availability.
+            # ``compiler`` arrives with its B7 denials already resolved on the
+            # request thread, so this worker thread never touches Postgres.
             from tracer.services.clickhouse.application_read_policy import (
                 application_read_context,
             )
@@ -5363,9 +5380,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             from tracer.services.clickhouse.skill_replay_errors import (
                 SkillReplayBudgetExceeded,
             )
-            from tracer.services.clickhouse.v2.query_builders.filters import (
-                ClickHouseFilterBuilderV2,
-            )
             from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
                 iter_runtime_load_replays,
             )
@@ -5373,7 +5387,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             start, end = builder.parse_time_range(filters)
             assert start is not None and end is not None
             window = SkillEvidenceWindow.from_bounds(start, end, filters)
-            compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
             calls = rows = payload_bytes = 0
             expires_at = read_deadline.started + read_deadline.total_ms / 1000
 
@@ -6062,10 +6075,32 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             if getattr(
                 analytics, "supports_per_query_read_settings", False
             ) and isinstance(client, ClickHouseClient):
+                from tracer.services.clickhouse.v2.query_builders.filters import (
+                    ClickHouseFilterBuilderV2,
+                )
+
+                probe_compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
                 probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                 try:
                     read_deadline.remaining_ms()
-                    future = probe_pool.submit(_probe_skill_links, client)
+                    # B7 workspace denials read Postgres. Resolve them here on the
+                    # request thread, not on the throwaway probe thread. A failed
+                    # read degrades this optional hint and fails closed: the
+                    # project takes every workspace's denials.
+                    try:
+                        probe_compiler.prime_skill_load_via_exclusions()
+                    except (DatabaseError, InterfaceError) as exc:
+                        logger.warning(
+                            "trace_list_skill_links_denylist_degraded",
+                            error_type=type(exc).__name__,
+                            project_id=str(project_id),
+                            page_number=page_number,
+                            exc_info=True,
+                        )
+                        probe_compiler.deny_every_workspace_skill_load_via()
+                    future = probe_pool.submit(
+                        _probe_skill_links, client, probe_compiler
+                    )
                     wait_ms = max(
                         0, read_deadline.total_ms - read_deadline.elapsed_ms()
                     )

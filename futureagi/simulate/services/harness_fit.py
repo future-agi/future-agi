@@ -165,7 +165,12 @@ def _solution_tools(
 
 def agent_of(agent_version) -> dict[str, Any]:
     """The agent as its provider defines it: its own tools (bindable), its platform actions,
-    its instructions and the digest of the profile they were read from."""
+    its instructions and the digest of the profile they were read from. A code agent is defined
+    by the reading of its code."""
+    from simulate.services import harness_code_agents
+
+    if harness_code_agents.is_code_agent(agent_version):
+        return harness_code_agents.agent_of(agent_version)
     definition = agent_version.agent_definition
     connector = str(definition.provider or "").strip().lower()
     provider = CONNECTOR_PROVIDERS.get(connector)

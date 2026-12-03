@@ -14,6 +14,7 @@ a structured JSON result.
 """
 
 import asyncio
+import base64
 import json
 import math
 import os
@@ -21,6 +22,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
+from io import BytesIO
 from typing import Any, Optional
 
 import httpx
@@ -86,7 +88,10 @@ logger = structlog.get_logger(__name__)
 from agentic_eval.core.utils.jinja_utils import nest_dotted_value
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
-from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from agentic_eval.core_evals.fi_utils.exceptions import (  # noqa: E402
+    EvalConfigError,
+    MediaNotAccessibleError,
+)
 
 # ── User-facing error message ────────────────────────────────────────────
 #
@@ -372,6 +377,7 @@ def _build_openai_media_blocks(
     image_urls: Optional[list],
     url_media_types: Optional[dict],
     url_to_key: Optional[dict] = None,
+    strict_audio: bool = False,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
     blocks. One shape for every caller — any model-specific shaping
@@ -397,13 +403,19 @@ def _build_openai_media_blocks(
             continue
         url = img_url.strip()
         url_type = media_types.get(url, media_types.get(img_url, "image"))
+        key = (url_to_key or {}).get(url) or (url_to_key or {}).get(img_url)
 
         try:
             if url.startswith("data:"):
-                match = _re.match(r"data:([\w/+\-.]+);base64,(.+)", url)
+                match = _re.match(
+                    r"data:([\w/+\-.]+)(?:;[\w\-.]+=[^;,]*)*;base64,(.+)", url
+                )
                 if match:
-                    blocks.append(
-                        _openai_media_block(url_type, match.group(1), match.group(2))
+                    block = _openai_media_block(url_type, *match.groups())
+                    blocks.append(_require_readable_audio(block, key, strict_audio))
+                elif strict_audio and url_type == "audio":
+                    raise EvalConfigError(
+                        f"Audio input '{key or 'audio'}' could not be read."
                     )
                 continue
 
@@ -420,17 +432,34 @@ def _build_openai_media_blocks(
                 .strip()
                 .lower()
             )
-            blocks.append(_openai_media_block(url_type, content_type, b64_data))
+            block = _openai_media_block(url_type, content_type, b64_data)
+            blocks.append(_require_readable_audio(block, key, strict_audio))
+        except EvalConfigError:
+            raise
         except Exception as dl_err:
             logger.warning(
                 "media_download_failed",
-                key=(url_to_key or {}).get(url),
+                key=key,
                 url=url[:200],
                 media_type=url_type,
                 error=str(dl_err),
             )
-            raise MediaNotAccessibleError(key=(url_to_key or {}).get(url)) from dl_err
+            raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
+
+
+def _require_readable_audio(block: dict, key: str | None, strict: bool) -> dict:
+    from tfc.utils.lazy_extras import av, extra_available
+
+    if not strict or block.get("type") != "input_audio" or not extra_available("av"):
+        return block
+    try:
+        with av.open(BytesIO(base64.b64decode(block["input_audio"]["data"]))) as media:
+            if media.streams.audio:
+                return block
+    except (ValueError, EOFError, OSError, av.error.FFmpegError) as exc:
+        logger.warning("media_audio_unreadable", key=key, error=str(exc))
+    raise EvalConfigError(f"Audio input '{key or 'audio'}' could not be read.")
 
 
 def _openai_media_block(url_type: str, content_type: str, b64_data: str) -> dict:
@@ -1378,7 +1407,7 @@ class AgentEvaluator:
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
             )
-        except MediaNotAccessibleError:
+        except (MediaNotAccessibleError, EvalConfigError):
             raise
         except ManagedGatewayRequiredError:
             # Managed-only model on a deployment without the gateway: a clean
@@ -2287,7 +2316,7 @@ class AgentEvaluator:
         # Media is always downloaded and base64-inlined (remote URL
         # fetchers are unreliable against private S3/Vapi buckets).
         file_images = _build_openai_media_blocks(
-            image_urls, url_media_types, url_to_key
+            image_urls, url_media_types, url_to_key, strict_audio=True
         )
         # Kept separate from file_images so GT lands before the case prompt.
         gt_blocks = getattr(self, "_ground_truth_blocks", None) or []

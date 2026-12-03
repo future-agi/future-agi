@@ -7,8 +7,6 @@ import {
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
 
-const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
-
 let initialized = false;
 
 export const initPostHog = () => {
@@ -23,7 +21,7 @@ export const initPostHog = () => {
 
   try {
     posthog.init(POSTHOG_KEY, {
-      api_host: posthogHost,
+      api_host: POSTHOG_HOST || "https://us.i.posthog.com",
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
       cross_subdomain_cookie: true,
       cookie_domain: ".futureagi.com",
@@ -119,10 +117,11 @@ export const identifyPostHogUser = (userData = {}) => {
       Object.keys(setOnce).length ? setOnce : undefined,
     );
 
-    // Group: Organization (type 0)
+    // Group: Organization (type 0). A rename sets only display_name, so it
+    // wins over name, as on the backend (analytics/product_events.py).
     if (organization?.id) {
       posthog.group("organization", organization.id, {
-        name: organization.name || organization.display_name,
+        name: organization.display_name || organization.name,
       });
     }
 

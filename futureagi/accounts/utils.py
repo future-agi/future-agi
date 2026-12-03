@@ -26,11 +26,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
     mixpanel_slack_notfy,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
@@ -205,6 +205,16 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
     {
         "insight-travel.my.id",
         "uberip.com",
+        # Used only for bulk throwaway sign-ups, never by a customer.
+        "acme-corp.io",
+        "euploading.com",
+        "futureagi-probe.com",
+        "securitytest.net",
+        # Inboxes of email-testing services: receive-only test addresses.
+        "ethereal.email",
+        "inbox.mailtrap.io",
+        "mailosaur.net",
+        "testmail.app",
     }
 )
 

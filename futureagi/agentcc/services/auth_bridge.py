@@ -11,6 +11,11 @@ from agentcc.services.gateway_client import (
     _stringify_metadata,
     get_gateway_client,
 )
+from agentcc.services.key_metadata import (
+    PLATFORM_SPEECH_RELAY,
+    platform_key_metadata,
+    platform_speech_relay,
+)
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -50,8 +55,17 @@ def gateway_key_payload(key):
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
     raw key never leaves Django.
     """
-    metadata = _stringify_metadata(key.metadata or {})
-    metadata.setdefault("org_id", str(key.organization_id))
+    # A stored org_id or reserved name never reaches the gateway: org_id is
+    # always the key's own organization. The platform's speech marker is the
+    # one reserved entry sent, and only when the stored value is the
+    # platform's own for this key.
+    metadata = _stringify_metadata(
+        platform_key_metadata(
+            key.metadata or {},
+            key.organization_id,
+            speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
+        )
+    )
     return {
         "id": key.gateway_key_id,
         "name": key.name,
@@ -95,9 +109,7 @@ def provision_key(
     """
     org = organization or (user.organization if user else None)
 
-    gw_metadata = dict(metadata or {})
-    if org:
-        gw_metadata["org_id"] = str(org.id)
+    gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
     client = get_gateway_client()
     result = client.create_key(
@@ -163,6 +175,22 @@ def update_key(api_key, **kwargs):
     Update an API key on the Go gateway and update the local record.
     Accepted kwargs: name, owner, models, providers, metadata.
     """
+    if "metadata" in kwargs:
+        # The gateway merges metadata into the key, so every update re-sends
+        # the key's own org_id and never a reserved name. A platform speech
+        # marker already on the key stays; the caller cannot add or drop it.
+        # The gateway is sent "true"; the row keeps the platform's own value.
+        marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
+        gw_metadata = platform_key_metadata(
+            kwargs["metadata"], api_key.organization_id, speech_relay=marked
+        )
+        kwargs["metadata"] = platform_key_metadata(
+            kwargs["metadata"], api_key.organization_id
+        )
+        if marked:
+            kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
+                PLATFORM_SPEECH_RELAY
+            ]
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
@@ -175,6 +203,8 @@ def update_key(api_key, **kwargs):
     for local_field, gw_field in field_map.items():
         if local_field in kwargs:
             gw_kwargs[gw_field] = kwargs[local_field]
+    if "metadata" in kwargs:
+        gw_kwargs["metadata"] = gw_metadata
 
     if gw_kwargs:
         client.update_key(api_key.gateway_key_id, **gw_kwargs)

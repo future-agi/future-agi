@@ -449,6 +449,8 @@ routing:
 #     o1-mini: 180s
 #     claude-3-opus-20240229: 120s
 #   mirror:                                 # Traffic mirroring for shadow testing
+#     # Mirror targets are configured providers, so requests from byok and
+#     # managed keys are not mirrored.
 #     enabled: true
 #     max_concurrent: 64                    # In-flight mirrors; beyond this, mirrors are dropped (default 64)
 #     rules:
@@ -542,6 +544,15 @@ logging:
 #       mode: "sync"
 #       action: "warn"
 #       threshold: 0.7
+#     - name: "granite-guardian"
+#       stage: "pre"
+#       mode: "sync"
+#       action: "block"
+#       config:
+#         provider: "ibm_ai"
+#         api_key: "${IBM_API_KEY}"
+#         project_id: "${IBM_PROJECT_ID}"
+#         max_new_tokens: 20            # Generation token limit (default: 20)
 #     - name: "usage-logger"
 #       stage: "pre"
 #       mode: "async"                   # Async guardrails don't block the pipeline
