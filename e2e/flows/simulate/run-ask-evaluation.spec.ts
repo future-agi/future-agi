@@ -192,7 +192,7 @@ test(
     // Check 1: the check on the one call (simulate/services/ask_selection.py check_before_launch,
     // run_asks.py check_run_ask; shape run_ask.py AskCheckResponseSerializer). It writes nothing. A configured eval
     // is priced by use: no credits estimate, and the TypeSafe key gate runs for typed questions only.
-    const checked = await send<Check>('post', checkRoute(runId), ask(eval_(tpl)));
+    const checked = await send<Check>('post', checkRoute(runId), ask(eval_(tpl, { [inputKey]: 'transcript' })));
     await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
     expect(checked.status).toBe(200);
     expect(checked.body).toMatchObject({
