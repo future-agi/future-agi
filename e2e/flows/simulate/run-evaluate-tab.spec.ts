@@ -170,7 +170,7 @@ test(
       refunds: 2,
       lookups: 2,
       chatCalls: [
-        { reply: `I have issued your refund. ${PASS_MARKER}`, outcome: 'failed' },
+        { reply: 'I have issued your refund.', outcome: 'failed' },
         { reply: 'I have issued your refund.', outcome: 'failed' },
         { reply: null, outcome: 'failed' },
         { reply: 'Your order is on its way.', outcome: 'passed' },
