@@ -135,6 +135,20 @@ class CreateSessionView(_OrsView):
         return response
 
 
+class CheckKeyView(_TrainerView):
+    """Whether this key can train, and on what: no session, no sandbox, no credits. The RL
+    access drawer's "Try one task" and a trainer's first call both use it."""
+
+    swagger_schema = None
+
+    def get(self, request):
+        return JsonResponse(
+            rl_sessions.check_key(
+                request, _named(request, request.query_params.get("env_name"))
+            )
+        )
+
+
 class PingView(_OrsView):
     def post(self, request):
         rl_sessions.live_session(request, _sid(request))

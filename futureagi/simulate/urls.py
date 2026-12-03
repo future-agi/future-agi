@@ -32,6 +32,7 @@ from simulate.views.prompt_simulation import (
     PromptSimulationScenariosView,
 )
 from simulate.views.rl_front_door import (
+    CheckKeyView,
     CreateSessionView,
     CreateView,
     DeleteSessionView,
@@ -314,6 +315,7 @@ urlpatterns = [
         name="rl-create-session",
     ),
     re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
+    re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
     re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
     re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",

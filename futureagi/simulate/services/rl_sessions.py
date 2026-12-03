@@ -1212,6 +1212,43 @@ def charge_abandoned_episode(session_id) -> bool:
     return True
 
 
+def check_key(request, env_name: str | None) -> dict[str, Any]:
+    """What the calling key can train on, without opening a session: the environments it
+    reaches, and for ``env_name`` how many train tasks it would get and the release and lock
+    they come from. The key was already checked (authenticated, RL turned on for its
+    organization); an environment it can't reach is the usual 404."""
+    body: dict[str, Any] = {
+        "ok": True,
+        "bound_environment_id": (
+            str(_bound_environment_id(request))
+            if _bound_environment_id(request)
+            else None
+        ),
+        "environments": list_environments(request),
+        "environment": None,
+    }
+    if not env_name:
+        return body
+    playable = resolve_playable(request, env_name)
+    body["environment"] = {
+        "env_name": playable.name,
+        "train_tasks": len(playable.train_tasks()),
+        "lock": playable.lock.label,
+        "release": {
+            "environment": {
+                "name": playable.environment_release.name,
+                "digest": playable.environment_release.digest,
+            },
+            "suite": {
+                "name": playable.suite_release.name,
+                "digest": playable.suite_release.digest,
+            },
+        },
+        "reward_version": REWARD_VERSION,
+    }
+    return body
+
+
 def session_view(session: RlSession) -> dict[str, Any]:
     """What the trainer and the user read back about one session. The grading block is the
     one the trainer already received; no hidden check or test answer is ever stored."""
