@@ -561,7 +561,7 @@ describe("step rows", () => {
       "2 of up to 4 candidates · best so far 67% on 6 target scenarios",
     ]);
     expect(rows[3].lines).toEqual([
-      "Checks the best candidate on 2 held-back scenarios it never saw and 9 must-pass scenarios, including the 1 you protected",
+      "Checks the best candidate on 2 held-back scenarios it never saw and 9 must-pass scenarios, including the 1 you marked must-pass",
     ]);
   });
 
@@ -794,7 +794,7 @@ describe("held to", () => {
     expect(value(archive, "Allowed changes")).toBe("Instructions");
     expect(value(archive, "Time cap")).toBe("2 h 30 min");
     expect(value(archive, "Budget")).toBe("1,500 credits");
-    expect(value(archive, "Protected cases")).toBe("1 protected");
+    expect(value(archive, "Must-pass cases")).toBe("1 must-pass");
     expect(value(archive, "Locked files")).toBeUndefined();
     const github = byId("fix-ready-github");
     expect(value(github, "Allowed changes")).toBe("Instructions, Code");

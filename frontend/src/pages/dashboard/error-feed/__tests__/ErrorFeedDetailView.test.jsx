@@ -70,7 +70,9 @@ vi.mock("../components/ClusterHeadlineCard", () => ({ default: () => null }));
 vi.mock("../components/AnalyzeTab", () => ({ default: () => null }));
 vi.mock("../epoch/IssueEpochAction", () => ({ default: () => null }));
 vi.mock("../epoch/IssueEpochStrip", () => ({ default: () => null }));
-vi.mock("../epoch/RunEpochDrawer", () => ({ default: () => null }));
+vi.mock("../epoch/RunEpochDrawer", () => ({
+  default: ({ open }) => (open ? <div data-testid="run-epoch-open" /> : null),
+}));
 
 describe("Error Feed detail: Copy cluster ID", () => {
   beforeEach(() => {
@@ -175,5 +177,18 @@ describe("Error Feed detail: Export", () => {
       "## Suggested change\n\nRead the region from the current request.",
     );
     expect(markdown).toContain("### t-1");
+  });
+});
+
+describe("Error Feed detail: openEpoch query param (C4)", () => {
+  it("auto-opens RunEpochDrawer when ?openEpoch=1 is present and clears the param", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/dashboard/error-feed/${CLUSTER_ID}?openEpoch=1`,
+    );
+    render(<ErrorFeedDetailView />);
+    expect(await screen.findByTestId("run-epoch-open")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.search).toBe(""));
   });
 });

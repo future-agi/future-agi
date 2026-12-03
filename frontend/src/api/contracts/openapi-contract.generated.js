@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1416,
+  endpointCount: 1418,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -38932,6 +38932,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/agent-fix-runs/verify-change/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_verify_change",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixVerifyCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/verify-options/": {
+      get: {
+        operationId: "simulate_api_agent-fix-runs_verify_options",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          environment_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          source_run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixVerifyOptions",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-fix-runs/{id}/": {
       get: {
         operationId: "simulate_api_agent-fix-runs_read",
@@ -64782,6 +64833,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxItems: 20,
           minItems: 1,
         },
+        diagnosis_override: {
+          title: "Diagnosis override",
+          type: "string",
+          maxLength: 4000,
+          "x-nullable": true,
+        },
       },
     },
     AgentFixIssueJobDetail: {
@@ -64861,6 +64918,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "issue_scenarios",
         "defaults",
         "ship",
+        "project_linked",
+        "linked_agent",
+        "agent_editable",
+        "diagnosis",
+        "fit_warnings",
       ],
       type: "object",
       properties: {
@@ -64890,6 +64952,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         ship: {
           $ref: "#/definitions/AgentFixShipReadiness",
+        },
+        project_linked: {
+          title: "Project linked",
+          type: "boolean",
+        },
+        linked_agent: {
+          $ref: "#/definitions/AgentFixIssueLinkedAgent",
+        },
+        agent_editable: {
+          title: "Agent editable",
+          type: "boolean",
+        },
+        diagnosis: {
+          $ref: "#/definitions/AgentFixIssueDiagnosis",
+        },
+        fit_warnings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixIssueFitWarning",
+          },
         },
       },
     },
@@ -64962,6 +65044,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           maxItems: 20,
           minItems: 1,
+        },
+        diagnosis_override: {
+          title: "Diagnosis override",
+          type: "string",
+          maxLength: 4000,
+          "x-nullable": true,
         },
       },
     },
@@ -65151,6 +65239,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        must_pass_summary: {
+          $ref: "#/definitions/AgentFixMustPassSummary",
+        },
       },
     },
     AgentFixMakeDefault: {
@@ -65186,13 +65277,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "plan",
         "diagnosis",
         "request",
-        "spent_credits",
-        "committed_credits",
         "report",
         "failure",
         "retried_from_id",
         "attempt_of_id",
-        "candidates",
       ],
       type: "object",
       properties: {
@@ -65206,6 +65294,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Number",
           type: "integer",
           "x-nullable": true,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["epoch", "verify"],
+          readOnly: true,
+        },
+        baseline_run: {
+          $ref: "#/definitions/AgentFixBaselineRun",
+        },
+        checked_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
         },
         environment_id: {
           title: "Environment id",
@@ -65274,10 +65374,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         spent_credits: {
           title: "Spent credits",
           type: "number",
+          readOnly: true,
         },
         committed_credits: {
           title: "Committed credits",
           type: "number",
+          readOnly: true,
         },
         report: {
           $ref: "#/definitions/AgentFixReport",
@@ -65341,6 +65443,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AgentFixCandidate",
           },
+          readOnly: true,
         },
         started_at: {
           title: "Started at",
@@ -65372,13 +65475,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "plan",
         "diagnosis",
         "request",
-        "spent_credits",
-        "committed_credits",
         "report",
         "failure",
         "retried_from_id",
         "attempt_of_id",
-        "candidates",
       ],
       type: "object",
       properties: {
@@ -65392,6 +65492,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Number",
           type: "integer",
           "x-nullable": true,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["epoch", "verify"],
+          readOnly: true,
+        },
+        baseline_run: {
+          $ref: "#/definitions/AgentFixBaselineRun",
+        },
+        checked_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
         },
         environment_id: {
           title: "Environment id",
@@ -65460,10 +65572,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         spent_credits: {
           title: "Spent credits",
           type: "number",
+          readOnly: true,
         },
         committed_credits: {
           title: "Committed credits",
           type: "number",
+          readOnly: true,
         },
         report: {
           $ref: "#/definitions/AgentFixReport",
@@ -65527,6 +65641,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AgentFixCandidateDetail",
           },
+          readOnly: true,
         },
         started_at: {
           title: "Started at",
@@ -65648,6 +65763,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
           maxLength: 2000,
+        },
+      },
+    },
+    AgentFixVerifyCreate: {
+      required: ["source_run_id", "agent_version_id"],
+      type: "object",
+      properties: {
+        source_run_id: {
+          title: "Source run id",
+          type: "string",
+          format: "uuid",
+        },
+        agent_version_id: {
+          title: "Agent version id",
+          type: "string",
+          format: "uuid",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+      },
+    },
+    AgentFixVerifyOptions: {
+      required: [
+        "environment",
+        "agent_versions",
+        "baseline_runs",
+        "selected_run_id",
+        "counts",
+        "attempts",
+        "blocked",
+      ],
+      type: "object",
+      properties: {
+        environment: {
+          $ref: "#/definitions/AgentFixLaunchEnvironment",
+        },
+        agent_versions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixVerifyAgentVersion",
+          },
+        },
+        baseline_runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixVerifyBaselineRun",
+          },
+        },
+        selected_run_id: {
+          title: "Selected run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        counts: {
+          $ref: "#/definitions/AgentFixVerifyCounts",
+        },
+        attempts: {
+          $ref: "#/definitions/AgentFixOutsideAttempts",
+        },
+        blocked: {
+          $ref: "#/definitions/AgentFixFailure",
         },
       },
     },
@@ -80214,6 +80395,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           maxItems: 6000,
           minItems: 1,
+        },
+        diagnosis_override: {
+          title: "Diagnosis override",
+          type: "string",
+          maxLength: 4000,
+          "x-nullable": true,
         },
       },
     },
@@ -119876,6 +120063,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixIssueDiagnosis: {
+      required: ["description", "fix_hypothesis", "falsifier"],
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        fix_hypothesis: {
+          title: "Fix hypothesis",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        falsifier: {
+          title: "Falsifier",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixIssueFitWarning: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    AgentFixIssueLinkedAgent: {
+      required: ["id", "name", "source_kind", "editable"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+        },
+        editable: {
+          title: "Editable",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
     AgentFixIssueSample: {
       required: ["unit", "picks", "alternates"],
       type: "object",
@@ -120168,9 +120421,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixMustPassSummary: {
+      required: ["total", "rerun_with_candidate"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        rerun_with_candidate: {
+          title: "Rerun with candidate",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixBaselineRun: {
+      required: [
+        "id",
+        "number",
+        "agent_version_id",
+        "agent_version_label",
+        "agent_version_number",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        agent_version_id: {
+          title: "Agent version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        agent_version_label: {
+          title: "Agent version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_version_number: {
+          title: "Agent version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     AgentFixCandidate: {
       required: [
-        "attempt",
         "agent_version_id",
         "version_number",
         "verdict",
@@ -120187,8 +120496,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         attempt: {
           title: "Attempt",
           type: "integer",
-          maximum: 32767,
-          minimum: 0,
+          readOnly: true,
         },
         agent_version_id: {
           title: "Agent version id",
@@ -120217,6 +120525,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentFixCheckRun",
           },
           readOnly: true,
+        },
+        cost_credits: {
+          title: "Cost credits",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
         },
         override: {
           $ref: "#/definitions/AgentFixOverride",
@@ -120259,7 +120573,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        cost_credits: {
+          title: "Cost credits",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
       },
+    },
+    AgentFixCheckedVersion: {
+      required: ["id", "version_number", "label", "ref"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        ref: {
+          title: "Ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     AgentFixEnvironment: {
       required: ["name", "version", "default_agent_version_id"],
@@ -120459,11 +120808,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         outside_candidate: {
           $ref: "#/definitions/AgentFixOutsideCandidate",
         },
+        verify_change: {
+          $ref: "#/definitions/AgentFixVerifyChangeSpec",
+        },
+        diagnosis_override: {
+          title: "Diagnosis override",
+          type: "string",
+          "x-nullable": true,
+        },
       },
     },
     AgentFixCandidateDetail: {
       required: [
-        "attempt",
         "agent_version_id",
         "version_number",
         "verdict",
@@ -120480,8 +120836,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         attempt: {
           title: "Attempt",
           type: "integer",
-          maximum: 32767,
-          minimum: 0,
+          readOnly: true,
         },
         agent_version_id: {
           title: "Agent version id",
@@ -120510,6 +120865,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentFixCheckRun",
           },
           readOnly: true,
+        },
+        cost_credits: {
+          title: "Cost credits",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
         },
         override: {
           $ref: "#/definitions/AgentFixOverride",
@@ -120585,6 +120946,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    AgentFixVerifyAgentVersion: {
+      required: [
+        "id",
+        "version_number",
+        "label",
+        "ref",
+        "is_default",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        ref: {
+          title: "Ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        is_default: {
+          title: "Is default",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    AgentFixVerifyBaselineRun: {
+      required: [
+        "id",
+        "number",
+        "agent_version_id",
+        "agent_version_label",
+        "finished_at",
+        "scenario_count",
+        "failed_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        agent_version_id: {
+          title: "Agent version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        agent_version_label: {
+          title: "Agent version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+        },
+        failed_count: {
+          title: "Failed count",
+          type: "integer",
+        },
+      },
+    },
+    AgentFixVerifyCounts: {
+      required: ["total", "held_back", "must_pass"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        held_back: {
+          title: "Held back",
+          type: "integer",
+          minimum: 0,
+        },
+        must_pass: {
+          title: "Must pass",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
     },
     AgentPromptOptimiserGraphSeries: {
       type: "object",
@@ -137686,6 +138162,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         label: {
           title: "Label",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        git_ref: {
+          title: "Git ref",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        commit_sha: {
+          title: "Commit sha",
           type: "string",
           readOnly: true,
           minLength: 1,
@@ -162545,6 +163035,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AgentFixChangedFile",
           },
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixVerifyChangeSpec: {
+      required: ["candidate_agent_version_id"],
+      type: "object",
+      properties: {
+        candidate_agent_version_id: {
+          title: "Candidate agent version id",
+          type: "string",
+          format: "uuid",
+        },
+        candidate_version_number: {
+          title: "Candidate version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          default: "",
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+          default: 1,
+          maximum: 4,
+          minimum: 1,
         },
       },
       "x-nullable": true,

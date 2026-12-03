@@ -108,13 +108,15 @@ const shipPosts = () =>
     /make-default|pull-request/.test(url),
   );
 
-// The ship button and its confirm say the same: Open pull request or Make default.
-async function confirmShip(user, button) {
-  await user.click(await screen.findByRole("button", { name: button }));
+// The ship trigger says "Ship Candidate N"; inside the drawer, confirm says Open pull request or Make default.
+async function confirmShip(user, confirmButton) {
+  await user.click(
+    await screen.findByRole("button", { name: /^Ship Candidate \d+$/ }),
+  );
   const dialog = await screen.findByRole("dialog");
   return {
     dialog,
-    confirm: within(dialog).getByRole("button", { name: button }),
+    confirm: within(dialog).getByRole("button", { name: confirmButton }),
   };
 }
 
@@ -345,6 +347,51 @@ describe("FixVerdict", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Proven on the targets only")).toBeNull();
     expect(listResult(fix).note).toMatch(/^Limited validation · /);
+  });
+
+  it("shows a positive Verified · N held back badge when ready with enough held-back scenarios", () => {
+    const fix = fixOf("fix-ready-archive", {
+      limited_validation: false,
+      request: {
+        ...fixOf("fix-ready-archive").request,
+        held_back_scenario_keys: ["h1", "h2", "h3", "h4"],
+      },
+    });
+    renderUi(<FixVerdict fix={fix} />);
+    expect(screen.getByTestId("verified-held-back-badge")).toHaveTextContent(
+      "Verified · 4 held back",
+    );
+    expect(screen.queryByText("Limited validation")).toBeNull();
+  });
+
+  it("hides the Verified badge when held-back count is below minimum or limited_validation is true", () => {
+    const { unmount } = renderUi(
+      <FixVerdict
+        fix={fixOf("fix-ready-archive", {
+          limited_validation: false,
+          request: {
+            ...fixOf("fix-ready-archive").request,
+            held_back_scenario_keys: ["h1", "h2", "h3"],
+          },
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("verified-held-back-badge")).toBeNull();
+    unmount();
+
+    renderUi(
+      <FixVerdict
+        fix={fixOf("fix-ready-archive", {
+          limited_validation: true,
+          request: {
+            ...fixOf("fix-ready-archive").request,
+            held_back_scenario_keys: ["h1", "h2", "h3", "h4"],
+          },
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("verified-held-back-badge")).toBeNull();
+    expect(screen.getByText("Limited validation")).toBeInTheDocument();
   });
 
   it("warns with each platform eval's rate pair, and says nothing when the field is absent", () => {
@@ -1143,7 +1190,7 @@ describe("FixFinishedView, candidates", () => {
 describe("Ship, while the evals grade the winner", () => {
   const shipButton = () =>
     screen.findByRole("button", {
-      name: /^(Open pull request|Make default)$/,
+      name: /^Ship Candidate \d+$/,
     });
 
   it("waits until grading finishes, and says why", async () => {
@@ -1225,8 +1272,11 @@ describe("Ship", () => {
     axios.post.mockClear();
     renderPage("fix-ready-archive");
     ({ dialog, confirm } = await confirmShip(user, "Make default"));
+    expect(within(dialog).getByText("Ship Candidate 3")).toBeInTheDocument();
     expect(
-      within(dialog).getByText("Make Candidate 3's version the default?"),
+      within(dialog).getByText(
+        "Makes Candidate 3's version the environment's default.",
+      ),
     ).toBeInTheDocument();
     expect(shipPosts()).toHaveLength(0);
     await user.click(confirm);
@@ -1291,10 +1341,10 @@ describe("Ship", () => {
     expect(
       await screen.findByText("Could not activate v11"),
     ).toBeInTheDocument();
-    // The confirm says Make default too: wait for it to close first.
+    // Wait for the drawer to close, then the trigger button stays enabled.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
-      await screen.findByRole("button", { name: "Make default" }),
+      await screen.findByRole("button", { name: "Ship Candidate 3" }),
     ).toBeEnabled();
   });
 

@@ -14,7 +14,7 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { ShareDialog } from "src/components/share-dialog";
 import { copyToClipboard } from "src/utils/utils";
@@ -162,6 +162,7 @@ export default function ErrorFeedDetailView() {
   const { id: routeId } = useParams();
   const id = shared ? shared.issue?.row?.cluster_id : routeId;
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { activeTab, setActiveTab } = useErrorFeedStore();
   const [linearPickerOpen, setLinearPickerOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -190,6 +191,14 @@ export default function ErrorFeedDetailView() {
   // Epoch on this issue: never on a shared page. Each part checks the org has Epoch
   // and reads the issue's epoch itself; the reads are shared.
   const [epochOpen, setEpochOpen] = useState(false);
+  const openEpochParam = !shared && searchParams.get("openEpoch") === "1";
+  useEffect(() => {
+    if (!openEpochParam) return;
+    setEpochOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("openEpoch");
+    setSearchParams(next, { replace: true });
+  }, [openEpochParam, searchParams, setSearchParams]);
   const updateIssue = useUpdateErrorFeedIssue();
   const exportTraces = useExportErrorFeedTraces();
   const { enqueueSnackbar } = useSnackbar();
@@ -569,6 +578,7 @@ export default function ErrorFeedDetailView() {
           <IssueEpochStrip
             clusterId={currentError.cluster_id}
             projectId={currentError.project_id}
+            projectName={currentError.project_name}
             onRunAgain={() => setEpochOpen(true)}
           />
         )}
@@ -683,6 +693,7 @@ export default function ErrorFeedDetailView() {
             clusterId={currentError.cluster_id}
             projectId={currentError.project_id}
             issueTitle={currentError.error?.name}
+            traceCount={currentError.trace_count}
           />
         </>
       )}

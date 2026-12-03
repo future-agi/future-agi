@@ -1,10 +1,12 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
   Button,
   Checkbox,
+  Chip,
   InputAdornment,
   Link,
   Radio,
@@ -24,6 +26,8 @@ import { RouterLink } from "src/routes/components";
 import { useRouter } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
 import {
+  ISSUE_EPOCH_PLAN,
+  isReadyEnvironment,
   useCodeAgentEnvironments,
   useCreateIssueEpoch,
   useIssueEpoch,
@@ -34,7 +38,12 @@ import {
 import { fixErrorOf } from "src/api/simulate-environments/fixRuns";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
+import {
+  buildEnvironmentReturnHref,
+  saveReturnToIssue,
+} from "src/sections/simulate/environments/workspace/returnToIssue";
 import EvidenceCaseCard from "src/sections/simulate/environments/evidence/EvidenceCaseCard";
+import LinkProjectModal from "src/sections/simulate/environments/evidence/LinkProjectModal";
 import { observeHref } from "src/sections/simulate/environments/evidence/evidence.constants";
 import { Row } from "src/sections/simulate/environments/workspace/improvements/LaunchLimits";
 import EpochLaunchFields from "src/sections/simulate/environments/workspace/improvements/EpochLaunchFields";
@@ -56,7 +65,14 @@ import {
   isEpochLive,
 } from "./issueEpochView";
 
-const AGENT_SOURCE = { github: "GitHub", archive: "Uploaded" };
+const AGENT_SOURCE = {
+  github: "GitHub",
+  archive: "Uploaded",
+  vapi: "Vapi",
+  retell: "Retell",
+  provider: "Hosted",
+  endpoint: "Endpoint",
+};
 const AGENT_TYPE = { voice: "Voice", chat: "Chat" };
 // Why the plan picked a trace, in words.
 const PICK_REASON = {
@@ -190,31 +206,72 @@ CenteredMessage.propTypes = {
   action: PropTypes.node,
 };
 
-// No code-agent environment exists yet: say why, and offer to build one. The build
-// opens in a new tab; the list is read again when the person comes back to this one.
-function NoEnvironment() {
+// No ready code-agent environment exists yet: save return context so once the
+// user builds one they can jump right back to this issue with Run Epoch open.
+function NoEnvironment({
+  clusterId,
+  projectId,
+  issueTitle,
+  projectLinked,
+  onLinkAgent,
+}) {
+  const router = useRouter();
+  const handleBuild = () => {
+    saveReturnToIssue({ clusterId, projectId, title: issueTitle ?? null });
+    router.push(buildEnvironmentReturnHref(clusterId, projectId));
+  };
   return (
     <CenteredMessage
       data-testid="epoch-no-environment"
       title="No environment can run an epoch yet"
       action={
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          href={paths.dashboard.simulate.environments.root}
-          target="_blank"
-          rel="noopener"
-          data-testid="epoch-build-environment"
-        >
-          Build an environment
-        </Button>
+        <Stack direction="row" spacing={1} justifyContent="center">
+          {projectLinked === false && onLinkAgent ? (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={
+                <Iconify icon="solar:link-minimalistic-2-linear" width={14} />
+              }
+              onClick={onLinkAgent}
+              data-testid="epoch-no-env-link-agent"
+            >
+              Link agent
+            </Button>
+          ) : null}
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={handleBuild}
+            data-testid="epoch-build-environment"
+          >
+            Build an environment
+          </Button>
+        </Stack>
       }
     >
       An epoch runs on a code agent, uploaded or from GitHub, in one of its
       environments. Build one for this issue&apos;s agent, then come back here.
     </CenteredMessage>
   );
+}
+NoEnvironment.propTypes = {
+  clusterId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
+  issueTitle: PropTypes.string,
+  projectLinked: PropTypes.bool,
+  onLinkAgent: PropTypes.func,
+};
+
+function hostedAgentExplanation(linkedAgent) {
+  const name = linkedAgent?.name || "This agent";
+  const source =
+    AGENT_SOURCE[String(linkedAgent?.source_kind || "").toLowerCase()] ||
+    linkedAgent?.source_kind ||
+    "";
+  const where = source ? ` (${source})` : "";
+  return `${name} runs on a hosted platform${where}, so Epoch can't edit its code or run an automated search. You can still test changes you make yourself with Verify a change on its environment's Epochs tab.`;
 }
 
 // The first time per project: which environment runs this issue's epochs. The
@@ -225,17 +282,21 @@ const TYPE_ORDER = ["Chat", "Voice", "Other"];
 const typeOf = (env) => AGENT_TYPE[env.agent_type] || "Other";
 
 function EnvironmentPicker({ environments, value, onPick }) {
+  const readyOnly = environments.filter(isReadyEnvironment);
+  // Prefer ready environments when any exist; if every code environment is still
+  // building, show them so picking one lets the plan explain the build in progress.
+  const readyEnvironments = readyOnly.length > 0 ? readyOnly : environments;
   const [picked, setPicked] = useState(value);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("All");
   const types = TYPE_ORDER.filter((t) =>
-    environments.some((env) => typeOf(env) === t),
+    readyEnvironments.some((env) => typeOf(env) === t),
   );
   const q = query.trim().toLowerCase();
   const inTab =
     tab === "All"
-      ? environments
-      : environments.filter((env) => typeOf(env) === tab);
+      ? readyEnvironments
+      : readyEnvironments.filter((env) => typeOf(env) === tab);
   const shown = q
     ? inTab.filter((env) => env.name.toLowerCase().includes(q))
     : inTab;
@@ -243,7 +304,7 @@ function EnvironmentPicker({ environments, value, onPick }) {
   // acts on an environment the person can no longer see.
   const narrow = (nextTab, nextQuery) => {
     const nq = nextQuery.trim().toLowerCase();
-    const visible = environments.filter(
+    const visible = readyEnvironments.filter(
       (env) =>
         (nextTab === "All" || typeOf(env) === nextTab) &&
         (!nq || env.name.toLowerCase().includes(nq)),
@@ -267,7 +328,7 @@ function EnvironmentPicker({ environments, value, onPick }) {
           project&apos;s next epochs use it too.
         </StepIntro>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-          {environments.length > SEARCH_FROM ? (
+          {readyEnvironments.length > SEARCH_FROM ? (
             <TextField
               size="small"
               placeholder="Search environments"
@@ -305,8 +366,9 @@ function EnvironmentPicker({ environments, value, onPick }) {
                     sx={{ ml: 0.5, color: "text.disabled" }}
                   >
                     {t === "All"
-                      ? environments.length
-                      : environments.filter((env) => typeOf(env) === t).length}
+                      ? readyEnvironments.length
+                      : readyEnvironments.filter((env) => typeOf(env) === t)
+                          .length}
                   </Box>
                 </ToggleButton>
               ))}
@@ -528,11 +590,20 @@ ShipsAsRow.propTypes = { ship: PropTypes.object.isRequired };
 
 // The slim plan: no model call. The traces it samples and why, the one builder turn
 // that drafts them, and where the epoch's budget is set.
-function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
+function PlanForm({
+  plan,
+  clusterId,
+  projectId,
+  traceCount,
+  onChangeEnvironment,
+  onLinkAgent,
+}) {
   const create = useCreateIssueEpoch();
   const { environment, blocked, sample } = plan;
   const [picks, setPicks] = useState(sample.picks);
   const [spares, setSpares] = useState(sample.alternates);
+  const [editingDiagnosis, setEditingDiagnosis] = useState(false);
+  const [diagnosisOverride, setDiagnosisOverride] = useState("");
   const failure = create.error ? fixErrorOf(create.error) : null;
   const taken = new Set(
     failure?.code === "issue_epoch_picks_in_review"
@@ -545,7 +616,26 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
     setSpares(rest);
   };
   const unit = UNIT_NOUN[sample.unit] || "trace";
+  const unitPlural = unit === "trace" ? "traces" : `${unit}s`;
+  const totalTraces = sample.total ?? plan.issue?.trace_count ?? traceCount;
+  const traceSummary = picks.length
+    ? totalTraces != null && totalTraces >= picks.length
+      ? `${plural(picks.length, "draft")} from ${picks.length} of ${totalTraces} failing ${unitPlural}`
+      : `${plural(picks.length, "draft")} from ${picks.length} failing ${unitPlural}`
+    : "No trace of this issue can be drafted in this environment.";
   const held = plan.issue_scenarios;
+  const editable = plan.agent_editable !== false;
+  const linkedAgent = plan.linked_agent ?? null;
+  const linkedSource =
+    AGENT_SOURCE[String(linkedAgent?.source_kind || "").toLowerCase()] || null;
+  const diagnosis = plan.diagnosis ?? null;
+  const hasDiagnosis = Boolean(
+    diagnosis?.description || diagnosis?.fix_hypothesis || diagnosis?.falsifier,
+  );
+  const fitWarnings = plan.fit_warnings ?? [];
+  const showBlockedAlert =
+    Boolean(blocked) && (editable || blocked.code !== "fix_agent_not_editable");
+  const trimmedOverride = diagnosisOverride.trim();
 
   return (
     <>
@@ -555,6 +645,50 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
           review next.
         </StepIntro>
         <Box sx={sheetSx}>
+          {(linkedAgent || plan.project_linked === false) && (
+            <Row k="Agent">
+              {linkedAgent ? (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={0.75}
+                  flexWrap="wrap"
+                  data-testid="epoch-linked-agent"
+                >
+                  <Typography sx={{ typography: "s2", fontWeight: 500 }}>
+                    {linkedAgent.name}
+                  </Typography>
+                  {linkedSource ? (
+                    <Chip size="small" label={linkedSource} />
+                  ) : null}
+                </Stack>
+              ) : (
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <Typography
+                    sx={{ typography: "s2", color: "text.secondary" }}
+                  >
+                    No agent linked to this project
+                  </Typography>
+                  {onLinkAgent ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={
+                        <Iconify
+                          icon="solar:link-minimalistic-2-linear"
+                          width={14}
+                        />
+                      }
+                      onClick={onLinkAgent}
+                      data-testid="epoch-plan-link-agent"
+                    >
+                      Link agent
+                    </Button>
+                  ) : null}
+                </Stack>
+              )}
+            </Row>
+          )}
           <Row k="Runs in">
             <Stack direction="row" alignItems="baseline" spacing={1}>
               <Typography sx={{ typography: "s2" }}>
@@ -576,12 +710,46 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
               </Typography>
             ) : null}
           </Row>
+          {(hasDiagnosis || editingDiagnosis) && (
+            <Row k="Diagnosis">
+              <Stack spacing={0.5} data-testid="epoch-plan-diagnosis">
+                {diagnosis?.description ? (
+                  <Typography sx={{ typography: "s2" }}>
+                    {diagnosis.description}
+                  </Typography>
+                ) : null}
+                {diagnosis?.fix_hypothesis ? (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    {`Suggested change: ${diagnosis.fix_hypothesis}`}
+                  </Typography>
+                ) : null}
+                {diagnosis?.falsifier ? (
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                    {`Wrong if: ${diagnosis.falsifier}`}
+                  </Typography>
+                ) : null}
+                {editingDiagnosis ? (
+                  <TextField
+                    fullWidth
+                    multiline
+                    minRows={2}
+                    size="small"
+                    label="Diagnosis override"
+                    placeholder="Steer what Epoch tries to fix instead of the stored diagnosis (optional)"
+                    value={diagnosisOverride}
+                    onChange={(e) => setDiagnosisOverride(e.target.value)}
+                    inputProps={{ "aria-label": "Diagnosis override" }}
+                    data-testid="epoch-diagnosis-override"
+                    sx={{ mt: 0.75 }}
+                  />
+                ) : null}
+              </Stack>
+            </Row>
+          )}
           <Row k="Traces">
-            <Typography sx={{ typography: "s2" }}>
-              {picks.length
-                ? `${plural(picks.length, unit)} from this issue, picked to vary. Each becomes a scenario the builder drafts when you start.`
-                : "No trace of this issue can be drafted in this environment."}
-            </Typography>
+            <Typography sx={{ typography: "s2" }}>{traceSummary}</Typography>
             <Box
               sx={{
                 mt: 0.75,
@@ -606,14 +774,52 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
               One builder turn, billed as authoring credits.
             </Typography>
           </Row>
-          <Row k="Budget">
-            <Typography sx={{ typography: "s2" }}>
-              {`You set the epoch's budget and limits after the review, before anything runs. It stops at your budget, ${plan.defaults.budget_credits.toLocaleString("en-US")} credits by default.`}
-            </Typography>
-          </Row>
-          {plan.ship ? <ShipsAsRow ship={plan.ship} /> : null}
+          {editable ? (
+            <Row k="Budget" data-testid="epoch-plan-budget">
+              <Typography sx={{ typography: "s2" }}>
+                {`You set the epoch's budget and limits after the review, before anything runs. It stops at your budget, ${plan.defaults.budget_credits.toLocaleString("en-US")} credits by default.`}
+              </Typography>
+            </Row>
+          ) : null}
+          {editable && plan.ship ? <ShipsAsRow ship={plan.ship} /> : null}
         </Box>
-        {!blocked && !picks.length ? (
+        {!editable ? (
+          <Alert
+            severity="info"
+            sx={{ mt: 1.5 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={onChangeEnvironment}
+              >
+                Pick another environment
+              </Button>
+            }
+            data-testid="epoch-agent-not-editable"
+          >
+            {hostedAgentExplanation(linkedAgent)}
+          </Alert>
+        ) : null}
+        {fitWarnings.length > 0 ? (
+          <Alert
+            severity="warning"
+            sx={{ mt: 1.5 }}
+            data-testid="epoch-fit-warnings"
+          >
+            <Stack spacing={0.5}>
+              {fitWarnings.map((w) => (
+                <Typography
+                  key={`${w.code}:${w.message}`}
+                  sx={{ typography: "s2" }}
+                >
+                  {w.message}
+                </Typography>
+              ))}
+            </Stack>
+          </Alert>
+        ) : null}
+        {!blocked && editable && !picks.length ? (
           <Alert
             severity="info"
             sx={{ mt: 1.5 }}
@@ -631,7 +837,7 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
             is still reviewing them.
           </Alert>
         ) : null}
-        {blocked ? (
+        {showBlockedAlert ? (
           <BlockedAlert
             blocked={blocked}
             environmentId={environment.id}
@@ -645,12 +851,28 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
         ) : null}
       </Box>
       <Footer note="You review the drafted scenarios before anything runs.">
+        {editable ? (
+          <Button
+            size="small"
+            variant="text"
+            onClick={() =>
+              setEditingDiagnosis((open) => {
+                if (open) setDiagnosisOverride("");
+                return !open;
+              })
+            }
+            sx={{ color: "text.secondary" }}
+            data-testid="epoch-edit-plan"
+          >
+            {editingDiagnosis ? "Hide diagnosis" : "Edit plan"}
+          </Button>
+        ) : null}
         <LoadingButton
           size="small"
           variant="contained"
           color="primary"
           // Once created, the issue's new job takes the drawer over.
-          disabled={!!blocked || !picks.length || create.isSuccess}
+          disabled={!editable || !!blocked || !picks.length || create.isSuccess}
           loading={create.isPending}
           onClick={() =>
             create.mutate({
@@ -658,6 +880,9 @@ function PlanForm({ plan, clusterId, projectId, onChangeEnvironment }) {
               project_id: projectId,
               environment_id: environment.id,
               member_ids: picks.map((p) => p.member_id),
+              ...(editingDiagnosis && trimmedOverride
+                ? { diagnosis_override: trimmedOverride }
+                : {}),
             })
           }
           data-testid="epoch-draft-scenarios"
@@ -672,22 +897,76 @@ PlanForm.propTypes = {
   plan: PropTypes.object.isRequired,
   clusterId: PropTypes.string.isRequired,
   projectId: PropTypes.string.isRequired,
+  traceCount: PropTypes.number,
   onChangeEnvironment: PropTypes.func.isRequired,
+  onLinkAgent: PropTypes.func,
 };
 
-function NewPlan({ clusterId, projectId }) {
+function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
+  const queryClient = useQueryClient();
   const [environmentId, setEnvironmentId] = useState(null);
   const [choosing, setChoosing] = useState(false);
+  const [linking, setLinking] = useState(false);
   const plan = useIssueEpochPlan(
     { clusterId, projectId, environmentId },
     { enabled: true },
   );
+  const handleLinked = (linkedEnvId) => {
+    setLinking(false);
+    setEnvironmentId(linkedEnvId);
+    setChoosing(false);
+    queryClient.invalidateQueries({ queryKey: [ISSUE_EPOCH_PLAN] });
+  };
+  const linkModal = linking ? (
+    <LinkProjectModal
+      projectId={projectId}
+      onClose={() => setLinking(false)}
+      onLinked={handleLinked}
+    />
+  ) : null;
   const unpicked = !!plan.data && !plan.data.environment;
+  const hostedOnly =
+    unpicked && plan.data.agent_editable === false && !!plan.data.linked_agent;
   // The plan says whether any of the caller's environments can run an epoch.
   const none = unpicked && plan.data.blocked?.code === "environment_none";
-  const picking = choosing || (unpicked && !none);
+  const picking = choosing || (unpicked && !none && !hostedOnly);
   const environments = useCodeAgentEnvironments({ enabled: picking });
-  if (none && !choosing) return <NoEnvironment />;
+  if (hostedOnly && !choosing) {
+    return (
+      <>
+        <CenteredMessage
+          data-testid="epoch-agent-not-editable"
+          title="Epoch can't edit this hosted agent"
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setChoosing(true)}
+            >
+              Pick another environment
+            </Button>
+          }
+        >
+          {hostedAgentExplanation(plan.data.linked_agent)}
+        </CenteredMessage>
+        {linkModal}
+      </>
+    );
+  }
+  if (none && !choosing) {
+    return (
+      <>
+        <NoEnvironment
+          clusterId={clusterId}
+          projectId={projectId}
+          issueTitle={issueTitle}
+          projectLinked={plan.data?.project_linked}
+          onLinkAgent={() => setLinking(true)}
+        />
+        {linkModal}
+      </>
+    );
+  }
   if (picking) {
     if (environments.isLoading) {
       return (
@@ -707,16 +986,52 @@ function NewPlan({ clusterId, projectId }) {
         </Box>
       );
     }
-    if (!environments.data?.length) return <NoEnvironment />;
+    if (!environments.data?.length) {
+      return (
+        <>
+          <NoEnvironment
+            clusterId={clusterId}
+            projectId={projectId}
+            issueTitle={issueTitle}
+            projectLinked={plan.data?.project_linked}
+            onLinkAgent={() => setLinking(true)}
+          />
+          {linkModal}
+        </>
+      );
+    }
     return (
-      <EnvironmentPicker
-        environments={environments.data}
-        value={environmentId ?? plan.data?.environment?.id ?? null}
-        onPick={(id) => {
-          setEnvironmentId(id);
-          setChoosing(false);
-        }}
-      />
+      <>
+        {plan.data?.project_linked === false ? (
+          <Alert
+            severity="info"
+            sx={{ mx: 2, mt: 2 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => setLinking(true)}
+                data-testid="epoch-picker-link-agent"
+              >
+                Link agent
+              </Button>
+            }
+            data-testid="epoch-link-agent-banner"
+          >
+            This project isn&apos;t linked to an agent yet. Link its agent so
+            future epochs pick the right environment automatically.
+          </Alert>
+        ) : null}
+        <EnvironmentPicker
+          environments={environments.data}
+          value={environmentId ?? plan.data?.environment?.id ?? null}
+          onPick={(id) => {
+            setEnvironmentId(id);
+            setChoosing(false);
+          }}
+        />
+        {linkModal}
+      </>
     );
   }
   if (plan.isLoading) {
@@ -749,18 +1064,25 @@ function NewPlan({ clusterId, projectId }) {
     );
   }
   return (
-    <PlanForm
-      key={plan.data.environment.id}
-      plan={plan.data}
-      clusterId={clusterId}
-      projectId={projectId}
-      onChangeEnvironment={() => setChoosing(true)}
-    />
+    <>
+      <PlanForm
+        key={plan.data.environment.id}
+        plan={plan.data}
+        clusterId={clusterId}
+        projectId={projectId}
+        traceCount={traceCount}
+        onChangeEnvironment={() => setChoosing(true)}
+        onLinkAgent={() => setLinking(true)}
+      />
+      {linkModal}
+    </>
   );
 }
 NewPlan.propTypes = {
   clusterId: PropTypes.string.isRequired,
   projectId: PropTypes.string.isRequired,
+  issueTitle: PropTypes.string,
+  traceCount: PropTypes.number,
 };
 
 function CaseList({ evidence, cases, dropped, onToggle }) {
@@ -854,7 +1176,12 @@ function runFailure(error, environmentId) {
 function ReviewStep({ status }) {
   const evidence = status.evidenceImport;
   const keepable = evidence.cases.filter(isKeepable);
+  const initialOverride = status.diagnosisOverride || "";
   const [dropped, setDropped] = useState([]);
+  const [editingDiagnosis, setEditingDiagnosis] = useState(
+    Boolean(initialOverride),
+  );
+  const [diagnosisOverride, setDiagnosisOverride] = useState(initialOverride);
   const kept = keepable.filter((one) => !dropped.includes(one.id));
   const launch = useLaunchForm(status.defaults);
   const run = useRunIssueEpoch(status.jobId);
@@ -863,6 +1190,7 @@ function ReviewStep({ status }) {
     setDropped((current) =>
       current.includes(id) ? current.filter((x) => x !== id) : [...current, id],
     );
+  const trimmedOverride = diagnosisOverride.trim();
   return (
     <>
       <Box sx={{ px: 2, pt: 2, pb: 2 }} data-testid="epoch-step-review">
@@ -878,6 +1206,38 @@ function ReviewStep({ status }) {
         />
         <GroupLabel>What the epoch is held to</GroupLabel>
         <EpochLaunchFields defaults={status.defaults} form={launch} />
+        <Box sx={{ mt: 1 }}>
+          <Link
+            component="button"
+            type="button"
+            underline="hover"
+            onClick={() =>
+              setEditingDiagnosis((open) => {
+                if (open) setDiagnosisOverride("");
+                return !open;
+              })
+            }
+            sx={{ typography: "s3", color: "text.secondary" }}
+            data-testid="epoch-review-edit-diagnosis"
+          >
+            {editingDiagnosis ? "Hide diagnosis override" : "Edit diagnosis"}
+          </Link>
+          {editingDiagnosis ? (
+            <TextField
+              fullWidth
+              multiline
+              minRows={2}
+              size="small"
+              label="Diagnosis override"
+              placeholder="Steer what Epoch tries to fix (optional)"
+              value={diagnosisOverride}
+              onChange={(e) => setDiagnosisOverride(e.target.value)}
+              inputProps={{ "aria-label": "Diagnosis override" }}
+              data-testid="epoch-review-diagnosis-override"
+              sx={{ mt: 1 }}
+            />
+          ) : null}
+        </Box>
         <Box sx={{ mt: 1.5 }}>
           {runFailure(run.error, status.environmentId)}
           {stop.error ? (
@@ -902,12 +1262,22 @@ function ReviewStep({ status }) {
           color="primary"
           disabled={!kept.length || !!launch.error}
           loading={run.isPending}
-          onClick={() =>
-            run.mutate({ case_ids: kept.map((one) => one.id), ...launch.body })
-          }
+          onClick={() => {
+            const overridePayload =
+              editingDiagnosis && trimmedOverride
+                ? { diagnosis_override: trimmedOverride }
+                : initialOverride
+                  ? { diagnosis_override: "" }
+                  : {};
+            run.mutate({
+              case_ids: kept.map((one) => one.id),
+              ...launch.body,
+              ...overridePayload,
+            });
+          }}
           data-testid="epoch-run"
         >
-          Run Epoch
+          {`Use ${kept.length} and run Epoch`}
         </LoadingButton>
       </Footer>
     </>
@@ -1020,7 +1390,14 @@ const planningFor = (status) => {
 };
 
 // Mounted while the drawer is open, so what it opened on decides the first view.
-function DrawerBody({ status, clusterId, projectId, issueTitle, onClose }) {
+function DrawerBody({
+  status,
+  clusterId,
+  projectId,
+  issueTitle,
+  traceCount,
+  onClose,
+}) {
   const [planFor, setPlanFor] = useState(() => planningFor(status));
   const jobId = status?.jobId ?? NO_JOB;
   const key = epochKey(status);
@@ -1060,7 +1437,14 @@ function DrawerBody({ status, clusterId, projectId, issueTitle, onClose }) {
   if (handoff) {
     body = null;
   } else if (planning) {
-    body = <NewPlan clusterId={clusterId} projectId={projectId} />;
+    body = (
+      <NewPlan
+        clusterId={clusterId}
+        projectId={projectId}
+        issueTitle={issueTitle}
+        traceCount={traceCount}
+      />
+    );
   } else if (PRE_LAUNCH[key]) {
     // The job's own read carries its drafts and defaults; the list's summary doesn't.
     if (!status.evidenceImport || !status.defaults) {
@@ -1114,6 +1498,7 @@ DrawerBody.propTypes = {
   clusterId: PropTypes.string.isRequired,
   projectId: PropTypes.string.isRequired,
   issueTitle: PropTypes.string,
+  traceCount: PropTypes.number,
 };
 
 // Run Epoch from an issue, in one drawer: the environment the first time, the slim
@@ -1124,6 +1509,7 @@ export default function RunEpochDrawer({
   clusterId,
   projectId,
   issueTitle,
+  traceCount,
 }) {
   const { allowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const { status, known } = useIssueEpoch({ clusterId, projectId });
@@ -1135,6 +1521,7 @@ export default function RunEpochDrawer({
         clusterId={clusterId}
         projectId={projectId}
         issueTitle={issueTitle}
+        traceCount={traceCount}
         onClose={onClose}
       />
     </SideDrawer>
@@ -1147,4 +1534,5 @@ RunEpochDrawer.propTypes = {
   clusterId: PropTypes.string.isRequired,
   projectId: PropTypes.string,
   issueTitle: PropTypes.string,
+  traceCount: PropTypes.number,
 };

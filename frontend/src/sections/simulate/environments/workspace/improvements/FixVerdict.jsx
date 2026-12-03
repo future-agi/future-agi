@@ -4,6 +4,7 @@ import { alpha } from "@mui/material/styles";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 
 import {
@@ -14,6 +15,7 @@ import {
   pct,
   provenOnTargetsOnly,
   verdictCards,
+  verifiedHeldBackLabel,
   winnerOf,
 } from "./fixRunView";
 import CheckLine from "./CheckLine";
@@ -291,6 +293,7 @@ export default function FixVerdict({ fix }) {
   // Too few held back to call it verified, whatever the verdict says.
   const limited = !!fix.limited_validation;
   const provenOnTargets = provenOnTargetsOnly(fix);
+  const verifiedLabel = verifiedHeldBackLabel(fix);
   return (
     <Box
       sx={{
@@ -324,6 +327,14 @@ export default function FixVerdict({ fix }) {
           >
             Limited validation
           </Box>
+        )}
+        {!limited && verifiedLabel && (
+          <StatusBadge
+            status="passed"
+            label={verifiedLabel}
+            size="sm"
+            data-testid="verified-held-back-badge"
+          />
         )}
         <Typography
           sx={{ typography: "s1", fontWeight: 600, lineHeight: 1.45 }}

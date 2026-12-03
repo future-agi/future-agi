@@ -71,6 +71,17 @@ export function issuePlan(clusterId: string, withEnvironment: boolean): Json {
     issue_scenarios: { held: 4, limit: 36 },
     defaults: DEFAULTS,
     ship: withEnvironment ? { path: 'pull_request', blocked: null } : null,
+    project_linked: withEnvironment,
+    linked_agent: withEnvironment
+      ? { id: AGENT_VERSION_ID, name: 'Support agent', source_kind: 'github', editable: true }
+      : null,
+    agent_editable: true,
+    diagnosis: {
+      description: 'The agent promises refunds outside the 30 day policy window.',
+      fix_hypothesis: 'Check the order delivery date before approving a refund.',
+      falsifier: 'Out-of-window refunds still succeed after checking delivery date.',
+    },
+    fit_warnings: [],
   };
 }
 

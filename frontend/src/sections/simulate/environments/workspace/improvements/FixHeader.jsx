@@ -24,6 +24,7 @@ import {
 import EpochMoreMenu from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
 import {
+  displayState,
   epochsBackHref,
   fixName,
   formatCredits,
@@ -206,7 +207,7 @@ export default function FixHeader({ fix, runTestId, actions }) {
           >
             {fixName(fix)}
           </Typography>
-          <FixStatusChip state={fix.state} />
+          <FixStatusChip state={displayState(fix)} />
           {/* Queued and Stopping are the status itself; a running epoch says its stage. */}
           {fix.state === "running" && stageLabel(fix) && (
             <Typography

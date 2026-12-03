@@ -23,12 +23,15 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
+import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
+
 import SideDrawer from "../../components/SideDrawer";
 
 import FixChangesTab from "./FixChangesTab";
-import { candidateGroups } from "./fixRunView";
+import FixScenariosTab from "./FixScenariosTab";
+import { candidateGroups, formatCredits } from "./fixRunView";
 
-const COLUMNS = 6;
+const COLUMNS = 7;
 const num = { fontVariantNumeric: "tabular-nums" };
 const quiet = { typography: "s2", color: "text.tertiary" };
 
@@ -50,6 +53,7 @@ interface CandidateRow {
   notes: string;
   // The candidate's own check run, for its Open run.
   run: AgentFixCheckRunApi | null;
+  costCredits: number | null;
   target: CandidateTarget | null;
   held: string | null;
   // Where it stopped, in words, and whether it broke a must-pass scenario.
@@ -134,13 +138,14 @@ export default function CandidatesTable({
   const [seeing, setSeeing] = useState<string | null>(null);
   const toggle = (id: string) => setToggled((t) => ({ ...t, [id]: !open[id] }));
   const seen = (fix.candidates || []).find((c) => c.id === seeing);
+  const verify = isVerifyChange(fix);
   return (
     <>
       <Table size="small" aria-label="Candidates">
         <TableHead>
           <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
             <TableCell>Candidate</TableCell>
-            <TableCell>What it changes</TableCell>
+            <TableCell>{verify ? "Version" : "What it changes"}</TableCell>
             <Tooltip
               arrow
               describeChild
@@ -155,6 +160,7 @@ export default function CandidatesTable({
             >
               <TableCell>Held back</TableCell>
             </Tooltip>
+            <TableCell align="right">Cost</TableCell>
             <TableCell>Result</TableCell>
             <TableCell />
           </TableRow>
@@ -253,6 +259,24 @@ export default function CandidatesTable({
                         {row.held || "Not run"}
                       </Typography>
                     </TableCell>
+                    <TableCell align="right">
+                      <Typography
+                        noWrap
+                        data-testid="candidate-cost"
+                        sx={{
+                          typography: "s2",
+                          ...num,
+                          color:
+                            row.costCredits != null
+                              ? "text.secondary"
+                              : "text.tertiary",
+                        }}
+                      >
+                        {row.costCredits != null
+                          ? formatCredits(row.costCredits)
+                          : "—"}
+                      </Typography>
+                    </TableCell>
                     <TableCell sx={{ maxWidth: 280 }}>
                       <ResultCell row={row} winner={g.id === "winner"} />
                     </TableCell>
@@ -305,9 +329,16 @@ export default function CandidatesTable({
             <Typography
               sx={{ typography: "s3", color: "text.subtitle", mb: 2 }}
             >
-              {seen.summary || "Against the version the epoch started from"}
+              {seen.summary ||
+                (verify
+                  ? `Per-scenario diff for v${seen.version_number} against the baseline run`
+                  : "Against the version the epoch started from")}
             </Typography>
-            <FixChangesTab fix={fix} candidateId={seen.id} />
+            {verify ? (
+              <FixScenariosTab fix={fix} candidateId={seen.id} />
+            ) : (
+              <FixChangesTab fix={fix} candidateId={seen.id} />
+            )}
           </Box>
         )}
       </SideDrawer>

@@ -124,6 +124,12 @@ class RunVersionLabelSerializer(serializers.Serializer):
 
     id = serializers.UUIDField(read_only=True)
     label = serializers.CharField(read_only=True, allow_null=True)
+    git_ref = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+    commit_sha = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
 
 
 class RunLockedVersionLabelSerializer(serializers.Serializer):
