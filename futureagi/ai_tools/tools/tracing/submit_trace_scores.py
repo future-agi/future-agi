@@ -83,6 +83,7 @@ class SubmitTraceScoresTool(BaseTool):
         self, params: SubmitTraceScoresInput, context: ToolContext
     ) -> ToolResult:
         from tracer.models.project import Project
+        from tracer.models.trace import Trace
         from tracer.models.trace_error_analysis import TraceErrorAnalysis
         from tracer.queries import deep_analysis_state
         from tracer.services.clickhouse.v2 import get_reader
@@ -96,21 +97,47 @@ class SubmitTraceScoresTool(BaseTool):
             )
 
         # Verify trace access. The trace lives only in CH post-cutover; resolve
-        # its project from the CH root span and check org access via the PG
-        # Project (kept).
-        with get_reader() as reader:
-            roots = reader.root_ids_by_trace_ids([str(params.trace_id)])
-        root = roots.get(str(params.trace_id))
-        project_id = root[1] if root else None
-        project = (
-            Project.objects.filter(
-                id=project_id, organization=context.organization
-            ).first()
-            if project_id
-            else None
+        # its project from the CH root span. The same trace id can be replayed
+        # into more than one project, so the root lookup only reads projects
+        # this caller can reach and never picks one by span order alone.
+        trace_id = str(params.trace_id)
+        reachable = Project.objects.filter(organization=context.organization)
+        if context.project is not None:
+            reachable = reachable.filter(id=context.project.id)
+        reachable_ids = [str(pk) for pk in reachable.values_list("id", flat=True)]
+        if not reachable_ids:
+            # An empty project list would make the root lookup unscoped.
+            return ToolResult.not_found("Trace", trace_id)
+
+        # The PG trace row names one project per trace id. It is the project
+        # submit_trace_finding and read_trace_span use, so scores land on the
+        # same analysis as the findings.
+        pinned = (
+            Trace.objects.filter(id=params.trace_id, project_id__in=reachable_ids)
+            .values_list("project_id", flat=True)
+            .first()
         )
+        candidates = [str(pinned)] if pinned is not None else reachable_ids
+        with get_reader() as reader:
+            roots = reader.root_ids_by_trace_ids([trace_id], project_ids=candidates)
+            root = roots.get(trace_id)
+            project_id = root[1] if root else None
+            if project_id not in candidates:
+                return ToolResult.not_found("Trace", trace_id)
+            # Without a PG row, a root in a second reachable project leaves
+            # the trace's project undecided; refuse rather than guess.
+            others = [pid for pid in candidates if pid != project_id]
+            extra = {}
+            if others:
+                extra = reader.root_ids_by_trace_ids([trace_id], project_ids=others)
+            if extra.get(trace_id):
+                return ToolResult.validation_error(
+                    f"Trace `{trace_id}` exists in more than one project in this "
+                    "workspace, so its project cannot be resolved."
+                )
+        project = reachable.filter(id=project_id).first()
         if project is None:
-            return ToolResult.not_found("Trace", str(params.trace_id))
+            return ToolResult.not_found("Trace", trace_id)
 
         # Find the analysis record. The same trace id can exist in more than
         # one project, so only this project's analyses are candidates.

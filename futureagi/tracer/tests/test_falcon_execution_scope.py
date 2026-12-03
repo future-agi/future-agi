@@ -1,5 +1,6 @@
 """A legacy context can still be constructed; it cannot authorize background execution."""
 
+from contextlib import nullcontext
 from dataclasses import fields, replace
 from datetime import timedelta
 from unittest.mock import Mock
@@ -390,7 +391,11 @@ def test_interactive_tools_keep_creation_and_latest_selection(
         and scores.data["analysis_id"] == finding.data["analysis_id"]
     )
     assert scores.data["clustering_triggered"] is True
-    reader.root_ids_by_trace_ids.assert_called_once_with([tid])
+    # The root lookup is limited to the PG trace row's project: an unscoped
+    # lookup returns whichever project's root comes first for a shared trace id.
+    reader.root_ids_by_trace_ids.assert_called_once_with(
+        [tid], project_ids=[str(project.pk)]
+    )
     clear, ingest, cluster = scoring_followups
     clear.assert_called_once_with(tid)
     ingest.assert_called_once_with(tid, project_id=str(project.pk))
@@ -518,6 +523,179 @@ def test_finding_with_analysis_id_from_another_project_starts_own_analysis(
     assert own.total_errors == 1
     assert rows.values().get(pk=other.pk) == other_before
     assert not TraceErrorDetail.objects.filter(analysis=other).exists()
+
+
+class OrderedRoots:
+    """Root spans of one trace id in several projects, in ClickHouse read order."""
+
+    def __init__(self, trace_id, *projects):
+        self.trace_id = trace_id
+        self.order = [str(p.pk) for p in projects]
+        self.scopes = []
+
+    def root_ids_by_trace_ids(self, trace_ids, project_ids=None):
+        assert project_ids, "Root lookup without a project scope"
+        self.scopes.append(sorted(project_ids))
+        for pid in self.order:
+            if pid in project_ids and self.trace_id in trace_ids:
+                return {self.trace_id: (f"root-{pid}", pid)}
+        return {}
+
+
+def install_ordered_roots(monkeypatch, trace_id, *projects):
+    reader = OrderedRoots(trace_id, *projects)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+    )
+    return reader
+
+
+@pytest.fixture(params=["other_workspace", "same_workspace"])
+def replayed_trace(request, trace, observe_project, user, monkeypatch):
+    """One trace id replayed into projects A and B of one organization.
+
+    B's root span comes first in read order and B holds the newest analysis.
+    With B in another workspace the trace id has no PG trace row, so A is found
+    from the roots the caller can reach; in the same workspace the PG trace row
+    names A.
+    """
+    project = trace.project
+    if request.param == "other_workspace":
+        workspace = Workspace.objects.create(
+            name="Other workspace",
+            organization=project.organization,
+            created_by=user,
+            is_default=False,
+        )
+        other_project = Project.objects.create(
+            name="Other project",
+            organization=project.organization,
+            workspace=workspace,
+            model_type=project.model_type,
+            trace_type=project.trace_type,
+        )
+        tid = str(uuid4())
+    else:
+        other_project = observe_project
+        tid = str(trace.pk)
+    assert other_project.organization_id == project.organization_id
+    reader = install_ordered_roots(monkeypatch, tid, other_project, project)
+    rows = TraceErrorAnalysis.objects.filter(trace_id=tid)
+    own = rows.create(project=project, trace_id=tid, insights="Own notes")
+    other = rows.create(
+        project=other_project,
+        trace_id=tid,
+        overall_score=4.0,
+        insights="Other project notes",
+    )
+    # Keep the other project's analysis the newest for this trace id.
+    rows.filter(pk=own.pk).update(
+        analysis_date=other.analysis_date - timedelta(minutes=1)
+    )
+    ctx = ToolContext(user, project.organization, project.workspace)
+    return ctx, reader, rows, own, other
+
+
+@pytest.mark.django_db
+def test_scores_for_replayed_trace_resolve_to_callers_project(
+    replayed_trace, scoring_followups
+):
+    from ai_tools.registry import registry
+
+    ctx, reader, rows, own, other = replayed_trace
+    tid = str(own.trace_id)
+    assert rows.latest("analysis_date").pk == other.pk
+    own_before = rows.values().get(pk=own.pk)
+    other_before = rows.values().get(pk=other.pk)
+
+    result = registry.get("submit_trace_scores").run(score_params(tid), ctx)
+
+    assert not result.is_error
+    assert result.data["analysis_id"] == str(own.pk)
+    own_after = rows.values().get(pk=own.pk)
+    changed = {k for k, v in own_before.items() if own_after[k] != v}
+    assert changed == SCORE_FIELDS
+    assert rows.values().get(pk=other.pk) == other_before
+    assert rows.count() == 2
+    _, ingest, cluster = scoring_followups
+    ingest.assert_called_once_with(tid, project_id=str(own.project_id))
+    cluster.assert_called_once_with(str(own.project_id))
+
+    # An explicit reference to the other project's analysis is refused.
+    for call in scoring_followups:
+        call.reset_mock()
+    before = list(rows.order_by("pk").values())
+    denied = registry.get("submit_trace_scores").run(
+        score_params(tid) | {"analysis_id": str(other.pk)}, ctx
+    )
+    assert denied.is_error and denied.error_code == "NOT_FOUND"
+    assert denied.data is None
+    assert list(rows.order_by("pk").values()) == before
+    for call in scoring_followups:
+        call.assert_not_called()
+
+    # The root lookup never read B's project, so B's earlier root never won.
+    assert reader.scopes
+    assert all(str(other.project_id) not in scope for scope in reader.scopes)
+
+
+@pytest.mark.django_db
+def test_scores_refuse_trace_rooted_in_two_reachable_projects(
+    project, observe_project, user, monkeypatch, scoring_followups
+):
+    from ai_tools.registry import registry
+
+    tid = str(uuid4())  # No PG trace row names either project.
+    reader = install_ordered_roots(monkeypatch, tid, observe_project, project)
+    rows = TraceErrorAnalysis.objects.filter(trace_id=tid)
+    for owner in (project, observe_project):
+        rows.create(project=owner, trace_id=tid, insights=owner.name)
+    before = list(rows.order_by("pk").values())
+    ctx = ToolContext(user, project.organization, project.workspace)
+
+    for args in ({}, {"analysis_id": str(rows.get(project=project).pk)}):
+        result = registry.get("submit_trace_scores").run(score_params(tid) | args, ctx)
+        assert result.is_error and result.error_code == "VALIDATION_ERROR"
+        assert result.data is None
+
+    assert list(rows.order_by("pk").values()) == before
+    for call in scoring_followups:
+        call.assert_not_called()
+    assert reader.scopes
+
+
+@pytest.mark.django_db
+def test_scores_with_context_project_read_only_that_project(
+    project, observe_project, user, monkeypatch, scoring_followups
+):
+    from ai_tools.registry import registry
+
+    tid = str(uuid4())  # No PG trace row names either project.
+    reader = install_ordered_roots(monkeypatch, tid, observe_project, project)
+    rows = TraceErrorAnalysis.objects.filter(trace_id=tid)
+    own = rows.create(project=project, trace_id=tid, insights="Own notes")
+    other = rows.create(
+        project=observe_project, trace_id=tid, insights="Other project notes"
+    )
+    own_before = rows.values().get(pk=own.pk)
+    other_before = rows.values().get(pk=other.pk)
+    ctx = ToolContext(user, project.organization, project.workspace)
+
+    result = registry.get("submit_trace_scores").run(
+        score_params(tid), replace(ctx, project=project)
+    )
+
+    assert not result.is_error
+    assert result.data["analysis_id"] == str(own.pk)
+    own_after = rows.values().get(pk=own.pk)
+    changed = {k for k, v in own_before.items() if own_after[k] != v}
+    assert changed == SCORE_FIELDS
+    assert rows.values().get(pk=other.pk) == other_before
+    assert rows.count() == 2
+    assert reader.scopes == [[str(project.pk)]]
+    _, ingest, cluster = scoring_followups
+    ingest.assert_called_once_with(tid, project_id=str(project.pk))
+    cluster.assert_called_once_with(str(project.pk))
 
 
 @pytest.fixture
