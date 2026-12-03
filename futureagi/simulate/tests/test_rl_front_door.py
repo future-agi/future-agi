@@ -1385,6 +1385,21 @@ class TestBuiltEnvironments:
         assert session.failure["code"] == "sandbox_serve_failed"
         assert "secrets" in provider.server.served
         assert self.VALUE not in caplog.text
+        # Redacted, not withheld: the operator still reads what the sandbox refused.
+        assert "status=422" in caplog.text and "[REDACTED]" in caplog.text
+
+    def test_an_operator_reads_why_the_lanes_did_not_start_with_secrets_present(
+        self, trainer, with_secret, provider, caplog
+    ):
+        provider.serve_refusal = lambda request: (
+            "the runtime lanes could not be started: build/build_failed (agent)"
+        )
+        with caplog.at_level("DEBUG"):
+            sid = _open(trainer)
+            response = _create(trainer, sid, {"split": "train", "index": 0})
+        assert "build/build_failed (agent)" in caplog.text
+        # The trainer gets the public code only: a sandbox's detail may quote hidden checks.
+        assert "build_failed" not in response.content.decode()
 
     def test_an_agent_without_secrets_sends_the_field_to_no_one(
         self, trainer, built, provider

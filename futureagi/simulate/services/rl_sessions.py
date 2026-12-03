@@ -849,12 +849,21 @@ def _boot(session_id) -> None:
     )
     # A fresh sandbox serves once, so its 409 "already serving" is never ours to accept.
     if served.status_code != 200 or served.json().get("environment") != name:
+        from simulate.services.hosted_harness_diagnostics import (
+            _redact,
+            _secret_fragments,
+        )
+
         logger.warning(
             "rl serve refused session=%s status=%s detail=%s",
             session.id,
             served.status_code,
-            # A refusal may quote the request, and the request carried secret values.
-            "withheld" if secrets else served.text[:300],
+            # A refusal may quote the request, which carried secret values: redacted
+            # whole, before the cut, so no secret's prefix survives it.
+            _redact(
+                served.text,
+                _secret_fragments(one["value"] for one in secrets.values()),
+            )[:600],
         )
         raise _refuse(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
