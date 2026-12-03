@@ -45,6 +45,14 @@ from simulate.selectors.agent_fix_outside import (
     hidden_launch_options,
     run_held_back,
 )
+from simulate.selectors.agent_fix_verify import (
+    collapse_verify_chains,
+    is_verify_mode,
+    must_pass_summary,
+    preload_epoch_context,
+    verify_chain,
+    verify_options,
+)
 from simulate.selectors.held_back import coding_agent_key, coding_agent_reader
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_fix import (
@@ -69,6 +77,9 @@ from simulate.serializers.agent_fix import (
     AgentFixRunListSerializer,
     AgentFixRunSerializer,
     AgentFixShipSerializer,
+    AgentFixVerifyCreateSerializer,
+    AgentFixVerifyOptionsQuerySerializer,
+    AgentFixVerifyOptionsSerializer,
 )
 from simulate.services import agent_fix_engine, agent_fix_models
 from simulate.services.agent_fix_github import open_pull_request
@@ -79,6 +90,7 @@ from simulate.services.agent_fix_runs import (
     request_stop,
     retry_fix_run,
 )
+from simulate.services.agent_fix_verify import start_verify_change
 from simulate.services.harness_provider import (
     _usage_limit_response,
     declared_length_over,
@@ -263,7 +275,14 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def _epoch(self, request, fix_run, serializer=AgentFixRunSerializer, **context):
         """An epoch's read. Only a person's signed-in session sees which cases were held
         back, so the Epoch page can mark them; a coding agent, the CLI or MCP never."""
-        return serializer(fix_run, context={**self._hiding(request), **context}).data
+        return serializer(
+            fix_run,
+            context={
+                **self._hiding(request),
+                **preload_epoch_context([fix_run]),
+                **context,
+            },
+        ).data
 
     @validated_request(
         query_serializer=AgentFixListQuerySerializer,
@@ -279,22 +298,26 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             environments = environments.filter(id=query["environment_id"])
             if not environments.exists():
                 return _not_found()
-        fixes = listed_epochs(
-            environments, states=query.get("state"), search=query.get("search")
+        fixes = collapse_verify_chains(
+            listed_epochs(
+                environments, states=query.get("state"), search=query.get("search")
+            )
         )
         paginator = _FixRunPages()
         page = paginator.paginate_queryset(fix_runs_for_list(fixes), request, view=self)
+        page_items = list(page or [])
         response = paginator.get_paginated_response(
             AgentFixRunSerializer(
-                page,
+                page_items,
                 many=True,
                 context={
-                    "issue_links": jobs_of_epochs(page or []),
+                    "issue_links": jobs_of_epochs(page_items),
+                    **preload_epoch_context(page_items),
                     **self._hiding(request),
                 },
             ).data
         )
-        counts = epoch_counts(fixes, {fix.environment_id for fix in page or []})
+        counts = epoch_counts(fixes, {fix.environment_id for fix in page_items})
         response.data["environment_counts"] = {
             str(env_id): n for env_id, n in counts.items()
         }
@@ -317,14 +340,99 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if source_run is None:
             return _not_found()
         options = launch_options(source_run)
-        if not is_browser_session(request):
+        browser = is_browser_session(request)
+        if not browser:
             hidden = run_held_back(source_run, options.scenarios)
             # A coding agent reads none of the cases its environment holds back.
             readable = cases_readable(request, source_run.environment)
             if readable is not None:
                 hidden |= {one.key for one in options.scenarios} - readable
             options = hidden_launch_options(options, hidden)
-        return Response(AgentFixLaunchOptionsSerializer(options).data)
+        summary = (
+            must_pass_summary(source_run, options.suggested.protected_scenario_keys)
+            if browser
+            else None
+        )
+        return Response(
+            AgentFixLaunchOptionsSerializer(
+                options, context={"must_pass_summary": summary}
+            ).data
+        )
+
+    @validated_request(
+        query_serializer=AgentFixVerifyOptionsQuerySerializer,
+        responses={200: AgentFixVerifyOptionsSerializer},
+    )
+    @action(detail=False, methods=["get"], url_path="verify-options")
+    def verify_options(self, request):
+        """Selectable agent versions, finished baseline runs, and scenario split counts
+        for verifying a change without a coding sandbox."""
+        query = request.validated_query_data
+        source_run = None
+        if "source_run_id" in query:
+            source_run = self._source_run(request, query["source_run_id"])
+            if source_run is None or source_run.environment is None:
+                return _not_found()
+            environment = (
+                self._jobs(request)
+                .filter(id=source_run.environment_id, environment__isnull=True)
+                .select_related(
+                    "agent_version__agent_definition",
+                    "run_test__agent_definition",
+                    "environment_version",
+                )
+                .first()
+            )
+            if environment is None:
+                return _not_found()
+            if "environment_id" in query and environment.id != query["environment_id"]:
+                return _not_found()
+        else:
+            environment = (
+                self._jobs(request)
+                .filter(id=query["environment_id"], environment__isnull=True)
+                .select_related(
+                    "agent_version__agent_definition",
+                    "run_test__agent_definition",
+                    "environment_version",
+                )
+                .first()
+            )
+            if environment is None:
+                return _not_found()
+        return Response(
+            AgentFixVerifyOptionsSerializer(
+                verify_options(
+                    environment,
+                    source_run=source_run,
+                    held_back_visible=is_browser_session(request),
+                )
+            ).data
+        )
+
+    @validated_request(
+        request_serializer=AgentFixVerifyCreateSerializer,
+        responses={201: AgentFixRunSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="verify-change")
+    def verify_change(self, request):
+        """Verify a user-selected agent version (code or hosted) against a finished
+        baseline run without spinning up a coding sandbox."""
+        data = request.validated_data
+        source_run = self._source_run(request, data["source_run_id"])
+        if source_run is None:
+            return _not_found()
+        fix_run = start_verify_change(
+            source_run,
+            agent_version_id=data["agent_version_id"],
+            summary=data["summary"],
+            user=request.user,
+        )
+        return Response(
+            self._epoch(request, self._fix_run(request, fix_run.id)),
+            status=status.HTTP_201_CREATED,
+        )
 
     @validated_request(
         query_serializer=AgentFixCodingAgentBriefQuerySerializer,
@@ -497,11 +605,18 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return None
+        chain_ids = (
+            [run.id for run in verify_chain(fix_run)]
+            if is_verify_mode(fix_run)
+            else [fix_run.id]
+        )
         return (
             AgentFixCandidate.no_workspace_objects.filter(
-                fix_run=fix_run, id=candidate_id
+                fix_run_id__in=chain_ids, id=candidate_id
             )
-            .select_related("fix_run__environment", "agent_version")
+            .select_related(
+                "fix_run__environment", "fix_run__base_agent_version", "agent_version"
+            )
             .first()
         )
 

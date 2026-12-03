@@ -13,10 +13,14 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   useRunCalls: () => ({ tasks: [], groups: [], isLoading: false }),
 }));
-const useFeatureAllowed = vi.fn();
+const featureState = vi.hoisted(() => ({ allowed: false }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureAllowed: (...args: unknown[]) => useFeatureAllowed(...args),
+  useFeatureAllowed: () => ({
+    allowed: featureState.allowed,
+    isLoading: false,
+    isError: false,
+  }),
 }));
 
 // The mocked transport: only `get` and `post` exist on it.
@@ -26,7 +30,7 @@ const { default: FixMyAgentDrawer } = await import("../FixMyAgentDrawer");
 
 const TOO_FEW = "You need at least 15 connected calls to debug failures.";
 
-const renderDrawer = () => {
+const renderDrawer = (overrides: { diagnosisOnly?: boolean } = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -38,6 +42,7 @@ const renderDrawer = () => {
         executionId="ex1"
         stats={{ failed: 1 }}
         blockedReason={null}
+        diagnosisOnly={overrides.diagnosisOnly ?? false}
         onLaunch={() => {}}
         onViewCalls={() => {}}
       />
@@ -48,13 +53,9 @@ const renderDrawer = () => {
 };
 
 beforeEach(() => {
+  featureState.allowed = false;
   axios.get.mockReset();
   axios.post.mockReset();
-  useFeatureAllowed.mockReturnValue({
-    allowed: false,
-    isLoading: false,
-    isError: false,
-  });
 });
 
 describe("FixMyAgentDrawer request errors", () => {
@@ -132,11 +133,7 @@ describe("FixMyAgentDrawer request errors", () => {
   });
 
   it("surfaces the tool-call scoring warning above Run Epoch", async () => {
-    useFeatureAllowed.mockReturnValue({
-      allowed: true,
-      isLoading: false,
-      isError: false,
-    });
+    featureState.allowed = true;
     axios.get.mockResolvedValue({
       data: {
         status: "completed",
@@ -205,5 +202,51 @@ describe("FixMyAgentDrawer request errors", () => {
           Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);
+  });
+});
+
+describe("FixMyAgentDrawer diagnosis-only gating (A7)", () => {
+  const completedAnalysis = {
+    status: "completed",
+    summary: {
+      measured_call_count: 20,
+      broken_goal_count: 1,
+      broken_call_count: 3,
+    },
+    goals: [
+      {
+        goal: "g1",
+        label: "Verify caller",
+        criteria: "Pass when: caller is verified",
+        broken_call_ids: ["c1", "c2", "c3"],
+        tested_call_count: 20,
+        ways: [],
+      },
+    ],
+    one_offs: [],
+  };
+
+  it("hides Run Epoch and shows diagnosis-only note for hosted/non-code agents", async () => {
+    featureState.allowed = true;
+    axios.get.mockResolvedValue({ data: completedAnalysis });
+    renderDrawer({ diagnosisOnly: true });
+
+    expect(await screen.findByTestId("diagnosis-only-note")).toHaveTextContent(
+      "Diagnosis only — this agent runs outside Future AGI. Apply changes where it is hosted.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Run Epoch" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Run Epoch when diagnosisOnly is false and feature is allowed", async () => {
+    featureState.allowed = true;
+    axios.get.mockResolvedValue({ data: completedAnalysis });
+    renderDrawer({ diagnosisOnly: false });
+
+    expect(
+      await screen.findByRole("button", { name: "Run Epoch" }),
+    ).toBeVisible();
+    expect(screen.queryByTestId("diagnosis-only-note")).not.toBeInTheDocument();
   });
 });

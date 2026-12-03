@@ -52,6 +52,17 @@ class AgentFixIssueLook:
 
 
 @dataclass(frozen=True)
+class AgentFixVerifyInput:
+    fix_run_id: str
+
+
+@dataclass(frozen=True)
+class AgentFixVerifyLook:
+    # True once the verify-change run scored its candidate or ended.
+    done: bool
+
+
+@dataclass(frozen=True)
 class AgentFixLaunch:
     # RUNNING when an engine was started; otherwise why the run gets no sandbox.
     observation: Observation

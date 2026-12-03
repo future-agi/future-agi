@@ -76,6 +76,9 @@ import { FIX_WITH_CODING_AGENT_HINT } from "./fixmyagent/codingAgentBrief";
 import FixWithCodingAgentButton from "./fixmyagent/FixWithCodingAgentButton";
 import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
+import { isCodeSource } from "../../overview/agentLine";
+import { formatAgentVersionLabel } from "../agentVersionLabel";
+import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
 import RunReport from "./RunReport";
@@ -255,18 +258,28 @@ export default function RunDetail({
     !live &&
     !fixRun &&
     !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
-  const canOfferEpoch = fixAllowed && fixable;
+  // Non-code / hosted platform agents (Vapi, Retell, endpoint) cannot run Epoch;
+  // Debug failures remains available for diagnosis only.
+  const diagnosisOnly =
+    fixOptions?.blocked?.code === "fix_agent_not_editable" ||
+    env?.agentMode === "connect_only" ||
+    Boolean(env?.source?.kind && !isCodeSource(env.source));
+  const canOfferEpoch = fixAllowed && fixable && !diagnosisOnly;
   // A person's own coding agent fixes a finished run from its brief, gated as the
   // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
   // failures charges for a diagnosis, and the brief needs none.
   const codingAgentOn = useCodingAgentAttemptsEnabled();
-  const canOfferCodingAgent = codingAgentOn && fixable;
+  const canOfferCodingAgent = codingAgentOn && fixable && !diagnosisOnly;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
-  // The agent version this run was pinned to, else the one it was recorded with.
+  // The agent version this run was pinned to (including branch @ sha for GitHub
+  // agents), else the one it was recorded with.
   const agentLabel =
-    identity?.pinnedAgentVersion?.label ?? identity?.agentVersion ?? "-";
+    formatAgentVersionLabel(
+      identity?.pinnedAgentVersion,
+      identity?.agentVersion,
+    ) ?? "-";
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
@@ -381,7 +394,7 @@ export default function RunDetail({
                     color="inherit"
                     underline="always"
                   >
-                    this fix
+                    this Epoch
                   </Link>
                 </>
               ) : identity ? (
@@ -519,23 +532,20 @@ export default function RunDetail({
             </Button>
           </ViewerLock>
         )}
-        {hasTickableCalls === false && !fixRun && (
+        {!!identity && !live && !fixRun && onStartRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!access.canRun || live || runStarting}
-              startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-              onClick={() =>
-                onStartRun?.(
-                  identity?.scenarioIds || undefined,
-                  identity?.trials || 1,
-                  rerunOptions,
-                )
+            <RunAgainMenu
+              executionId={executionId}
+              canRun={access.canRun}
+              runStarting={runStarting}
+              hasTickableCalls={hasTickableCalls}
+              trials={identity?.trials || 1}
+              scenarioIds={identity?.scenarioIds}
+              statsFailed={stats?.failed}
+              onStartRun={(keys, trials) =>
+                onStartRun(keys, trials, rerunOptions)
               }
-            >
-              Run again
-            </Button>
+            />
           </ViewerLock>
         )}
         {canOfferEpoch && (
@@ -872,6 +882,7 @@ export default function RunDetail({
         canRegrade={executionStatus === "completed"}
         stats={stats}
         blockedReason={ruleBlocked}
+        diagnosisOnly={diagnosisOnly}
         onLaunch={() => {
           setDebugging(false);
           setFixTargets(null);
@@ -927,6 +938,10 @@ RunDetail.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    agentMode: PropTypes.string,
+    source: PropTypes.shape({
+      kind: PropTypes.string,
+    }),
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
