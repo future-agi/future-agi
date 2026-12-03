@@ -439,6 +439,14 @@ PickAgent.propTypes = {
 const NO_PICK = { agent: null, versionId: "" };
 
 // Why a connect was refused, for the codes the request can answer with.
+// The server's reasons are lowercase clauses joined by "; ". Shown as sentences.
+const asSentences = (text) =>
+  text
+    .split("; ")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(". ")
+    .replace(/([^.])$/, "$1.");
+
 const refusalCopy = (error, word) =>
   ({
     environment_run_in_progress:
@@ -447,11 +455,24 @@ const refusalCopy = (error, word) =>
     environment_not_connectable:
       "Only a finished Build from scratch environment can take an agent this way.",
     environment_not_found: "This environment no longer exists.",
+    // Its reason says what to do about this agent, so it's shown as is.
     adaptation_agent_unsupported:
-      "This kind of agent can't be connected to an environment yet. Pick another agent.",
+      typeof error?.message === "string" && error.message
+        ? asSentences(error.message)
+        : "This kind of agent can't be connected to an environment yet. Pick another agent.",
+    environment_connect_in_progress:
+      "Another agent is being connected to this environment. Wait for it to finish, then try again.",
     agent_tools_unavailable:
       "This agent's tools haven't been read from its code yet. Confirm them on its Definition tab, then try again.",
   })[error?.error] || errorMessage(error);
+
+// Where the GitHub install sends the browser back: this page, with the drawer open at GitHub.
+const githubReturnTo = ({ pathname, search }) => {
+  const query = new URLSearchParams(search);
+  query.delete("github");
+  query.set(CONNECT_PARAM, "github");
+  return `${pathname}?${query}`;
+};
 
 /**
  * Connect agent on an environment built from a design: pick a connected agent
@@ -462,14 +483,6 @@ const refusalCopy = (error, word) =>
  * Retell, Vapi, GitHub and upload; the other ways are still UI only and add a
  * sample agent.
  */
-// Where the GitHub install sends the browser back: this page, with the drawer open at GitHub.
-const githubReturnTo = ({ pathname, search }) => {
-  const query = new URLSearchParams(search);
-  query.delete("github");
-  query.set(CONNECT_PARAM, "github");
-  return `${pathname}?${query}`;
-};
-
 export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   const reduce = usePrefersReducedMotion();
   const modality =

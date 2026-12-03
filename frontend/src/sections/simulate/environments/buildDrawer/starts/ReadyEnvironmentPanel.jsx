@@ -526,7 +526,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     Boolean(blocked) ||
     submitting;
   const runTip = none
-    ? "Nothing can be measured yet — pair a world tool, or choose another world"
+    ? "Nothing can be measured yet. Pair a world tool, or choose another world."
     : "";
 
   return (
@@ -603,7 +603,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           />
           <Line
             label="Visibility"
-            value="Private to this workspace — the release stays unchanged"
+            value="Private to this workspace. The release stays unchanged."
           />
         </Stack>
         {error && (
