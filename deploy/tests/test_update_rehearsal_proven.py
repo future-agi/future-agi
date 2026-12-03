@@ -69,7 +69,7 @@ COMPONENTS = {
         "digest": "sha256:" + "1" * 64,
     },
     "frontend": {
-        "image": "docker.io/futureagi/frontend:v1.59.0-slim",
+        "image": "docker.io/futureagi/frontend:v1.59.0",
         "digest": "sha256:" + "2" * 64,
     },
 }
@@ -1120,7 +1120,7 @@ class ProvenProbeTest(ProvenTestCase):
         w["registry"][FRONTEND] = index("sha256:" + "3" * 64)
         self.assertNotProven(
             self.probe(w)[0],
-            "docker.io/futureagi/frontend:v1.59.0-slim no longer resolves to the digest",
+            "docker.io/futureagi/frontend:v1.59.0 no longer resolves to the digest",
         )
 
         w = self.world()
