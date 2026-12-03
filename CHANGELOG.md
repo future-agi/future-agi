@@ -20,6 +20,46 @@ Epoch now labels results with no held-back cases “Proven on the targets only�
 
 The update does not rewrite existing pull requests. Those opened by the old backend keep “Limited validation” for results with no held-back cases, or “Verified by Epoch” and the “Verdict: Verified” heading for verified results. The underlying results do not change.
 
+## [1.62.0](https://github.com/future-agi/future-agi/compare/v1.61.0...v1.62.0) (2026-12-03)
+
+
+### Features
+
+* **collector:** resolve each project's PII redaction setting ([becd9f6](https://github.com/future-agi/future-agi/commit/becd9f6731ab5f1114bc90918e819a807da2135f))
+* **simulate:** approve an agent's design before every build, World & tools tab, scenario tags ([afdd9b0](https://github.com/future-agi/future-agi/commit/afdd9b086d3569bd1e10c620cac3f45645aa848a))
+* **skills:** let operators exclude skill loads from a chosen source per workspace ([5033a50](https://github.com/future-agi/future-agi/commit/5033a50d960f40871e412d9ef46789ccd50bda1d))
+
+
+### Bug Fixes
+
+* **accounts:** hold two-factor verification limits per account and under concurrent requests ([760a1e2](https://github.com/future-agi/future-agi/commit/760a1e2e6508de57006b977428045bb3a9205fa4))
+* **collector:** count failed dead-letter writes and lost rows ([1fbac8e](https://github.com/future-agi/future-agi/commit/1fbac8e89af8129049dafc8bac0db9398e917566))
+* **evals:** read audio data URLs with parameters and test the strict path end to end ([f4e5a16](https://github.com/future-agi/future-agi/commit/f4e5a1607ef44e20cd2e1cff38e0710be3a0067b))
+* **filter-panel:** reopen negated text filters and __ field names ([cc85f79](https://github.com/future-agi/future-agi/commit/cc85f7971228288b82c83da53ffd8f9714d83557))
+* **frontend:** keep read-only and write-only markers on nullable contract fields ([b880837](https://github.com/future-agi/future-agi/commit/b8808377c24de96ff8385e8bd4bdea4298064f74))
+* **gateway:** let a platform-marked key use the platform's speech credentials ([77ae77e](https://github.com/future-agi/future-agi/commit/77ae77ef361bad8f68431c87aeb2f6dbeab5d47c))
+* **model-hub:** document the prompt folder list response envelope ([c1c3e1f](https://github.com/future-agi/future-agi/commit/c1c3e1f73d135d74d9b250e11e2a2d773d8407ef))
+* **simulate:** group dataset-column rows from the run's own calls only ([15f5791](https://github.com/future-agi/future-agi/commit/15f5791dbcce2baffa1ba773aa0b6d8fcb20d4f3))
+* **simulate:** keep probe tracebacks out of the credential probe log ([0749ace](https://github.com/future-agi/future-agi/commit/0749ace1fcd1785102e43d13ccddfe94907d2c9a))
+* **simulate:** keep scenario archive rewrites byte-identical and skip same-value field edits ([3c14dee](https://github.com/future-agi/future-agi/commit/3c14dee3e4caea630ea9c253d913eb0cb0febe5d))
+* **simulate:** never start a replayed or retried build without an approved design ([33528f1](https://github.com/future-agi/future-agi/commit/33528f1ed01f94c1cdc3fed2530d9c67026abcd6))
+* **simulate:** read a kept pair as a mapping before checking its keys ([f80f827](https://github.com/future-agi/future-agi/commit/f80f82731a30817975a6b90d6b9f25bc0b04f8ec))
+* **simulate:** read harness archives only from the job's own storage paths ([acc1ae4](https://github.com/future-agi/future-agi/commit/acc1ae474ebbd5366e07c4ae949b66e083bfe1e4))
+* **simulate:** record one text call usage event per prompt chat simulation ([b94d3ba](https://github.com/future-agi/future-agi/commit/b94d3ba75521209f5065b1fb80fe12430a352d99))
+* **simulate:** reserve design keys at job creation and scope design review lookups ([f0d6fa3](https://github.com/future-agi/future-agi/commit/f0d6fa34fb5dbd7f20ac4a3e3ed3aa91a2e1bf74))
+* **simulate:** reserve design keys at job creation and scope review lookups ([e9273f3](https://github.com/future-agi/future-agi/commit/e9273f39df1de68ea3bb9ce5d4986d6ad85c08eb))
+* **simulate:** reserve design_review and read only the job's own contract keys ([06d892f](https://github.com/future-agi/future-agi/commit/06d892fd88c0c769c6894d870fa5907b72395bf4))
+* **simulate:** show each call's graded outcome in the conversation run detail ([a1fa5db](https://github.com/future-agi/future-agi/commit/a1fa5dbe5d790b0d4a9c3f89f00aa6d259813624))
+* **skills:** keep a skill's tags when a publish request omits tags ([ae7f1d6](https://github.com/future-agi/future-agi/commit/ae7f1d6be5d496f7adb6b27cfcccf63c64af4027))
+* **skills:** show the latest move in the skill page's move chip ([db6cb25](https://github.com/future-agi/future-agi/commit/db6cb2560949ed3b079583bedfce36c1007a26d4))
+* **tracer:** resolve each project's PII setting by its identity, not its name ([328a8f5](https://github.com/future-agi/future-agi/commit/328a8f59363f89e9aee17521cbcc6bbc57097cfb))
+* **tracer:** scrub the input and output keys conversion stores, on batch ingest ([62eff32](https://github.com/future-agi/future-agi/commit/62eff326e2d5b74dfb4c34121b9c58816e0da88d))
+
+
+### Performance Improvements
+
+* **observe:** start the LLM tracing trace list before project detail arrives ([2a91370](https://github.com/future-agi/future-agi/commit/2a91370c355c4622e1161aa4de3ab8d06fe00e3e))
+
 ## [1.61.0](https://github.com/future-agi/future-agi/compare/v1.60.0...v1.61.0) (2026-12-02)
 
 
