@@ -939,12 +939,13 @@ class TestAdaptationReplay:
     def test_an_agent_connected_on_the_agents_page_is_adapted_as_imported(
         self, submit, auth_client, retail, organization, workspace, settings
     ):
+        from contextlib import ExitStack
         from unittest.mock import patch
 
         from simulate.models import HarnessAgentVersionRuntime
         from simulate.services.agent_versions import connected_payload
         from simulate.services.harness_agent_versions import create_agent_version
-        from simulate.tests.test_harness_agent_versions import _preflight
+        from simulate.tests.test_harness_agent_versions import _passing, _preflight
 
         settings.HARNESS_VERSIONING_ENABLED = True
         definition = AgentDefinition.no_workspace_objects.create(
@@ -973,16 +974,19 @@ class TestAdaptationReplay:
         ):
             _preflight(connected)
 
-        response = auth_client.post(
-            f"{ADAPTATIONS}/",
-            {
-                "suite_id": str(retail.id),
-                "agent_version_id": str(connected.id),
-                "name": "Retail",
-                "idempotency_key": "adapt-once",
-            },
-            format="json",
-        )
+        with ExitStack() as stack:
+            for stub in _passing():
+                stack.enter_context(stub)
+            response = auth_client.post(
+                f"{ADAPTATIONS}/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(connected.id),
+                    "name": "Retail",
+                    "idempotency_key": "adapt-once",
+                },
+                format="json",
+            )
 
         assert response.status_code == 202, response.content
         job = HostedHarnessJob.no_workspace_objects.get(idempotency_key="adapt-once")
