@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import os
 import tempfile
@@ -106,6 +107,27 @@ class EligibleRunTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(fetcher.rejected(run, "owner/repo"), reasons)
                 self.assertFalse(fetcher.eligible(run, "owner/repo"))
+        # Every combination of these fields, good or bad: eligible() accepts
+        # exactly the runs rejected() has no reason for, so the two cannot drift.
+        variants = {
+            "event": ["push", "pull_request", "merge_group", None],
+            "head_branch": ["dev", "main", None],
+            "conclusion": ["success", "failure", "cancelled", None],
+            "path": [".github/workflows/backend-ci.yml", ".github/workflows/x.yml"],
+            "head_repository": [
+                {"full_name": "owner/repo"},
+                {"full_name": "f/r"},
+                None,
+            ],
+            "repository": [{"full_name": "owner/repo"}, {"full_name": "o/r"}, None],
+        }
+        for values in itertools.product(*variants.values()):
+            run = run_row(1, **dict(zip(variants, values)))
+            with self.subTest(run=values):
+                self.assertEqual(
+                    fetcher.eligible(run, "owner/repo"),
+                    fetcher.rejected(run, "owner/repo") == [],
+                )
         # Another workflow's dumps: the same rule, with its own path.
         e2e = ".github/workflows/e2e-ci.yml"
         self.assertEqual(fetcher.rejected(run_row(1, path=e2e), "owner/repo", e2e), [])
