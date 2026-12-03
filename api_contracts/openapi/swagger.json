@@ -88425,7 +88425,7 @@
                     "403": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
+                            "$ref": "#/definitions/ViewerReadOnlyError"
                         }
                     },
                     "200": {
@@ -88566,7 +88566,7 @@
                     "403": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
+                            "$ref": "#/definitions/ViewerReadOnlyError"
                         }
                     },
                     "200": {
@@ -88653,6 +88653,12 @@
                     }
                 ],
                 "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
                     "200": {
                         "description": "",
                         "schema": {
@@ -88666,12 +88672,6 @@
                         }
                     },
                     "402": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
-                        }
-                    },
-                    "403": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -88741,7 +88741,7 @@
                     "403": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
+                            "$ref": "#/definitions/ViewerReadOnlyError"
                         }
                     },
                     "200": {
@@ -88826,7 +88826,7 @@
                     "403": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
+                            "$ref": "#/definitions/ViewerReadOnlyError"
                         }
                     },
                     "200": {
@@ -88989,6 +88989,12 @@
                     }
                 ],
                 "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
                     "200": {
                         "description": "",
                         "schema": {
@@ -89002,12 +89008,6 @@
                         }
                     },
                     "402": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ApiErrorResponse"
-                        }
-                    },
-                    "403": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"

@@ -99105,7 +99105,7 @@ export type simulateV3TestExecutionsInsightsConfigsCreateResponse402 = {
 };
 
 export type simulateV3TestExecutionsInsightsConfigsCreateResponse403 = {
-  data: ApiErrorResponseApi;
+  data: ViewerReadOnlyErrorApi;
   status: 403;
 };
 
@@ -99292,7 +99292,7 @@ export type simulateV3TestExecutionsInsightsConfigsDeleteResponse402 = {
 };
 
 export type simulateV3TestExecutionsInsightsConfigsDeleteResponse403 = {
-  data: ApiErrorResponseApi;
+  data: ViewerReadOnlyErrorApi;
   status: 403;
 };
 
@@ -99388,7 +99388,7 @@ export type simulateV3TestExecutionsInsightsEstimateCreateResponse402 = {
 };
 
 export type simulateV3TestExecutionsInsightsEstimateCreateResponse403 = {
-  data: ApiErrorResponseApi;
+  data: ViewerReadOnlyErrorApi;
   status: 403;
 };
 
@@ -99483,7 +99483,7 @@ export type simulateV3TestExecutionsInsightsPreviewCreateResponse402 = {
 };
 
 export type simulateV3TestExecutionsInsightsPreviewCreateResponse403 = {
-  data: ApiErrorResponseApi;
+  data: ViewerReadOnlyErrorApi;
   status: 403;
 };
 
@@ -99578,7 +99578,7 @@ export type simulateV3TestExecutionsInsightsRunsCreateResponse402 = {
 };
 
 export type simulateV3TestExecutionsInsightsRunsCreateResponse403 = {
-  data: ApiErrorResponseApi;
+  data: ViewerReadOnlyErrorApi;
   status: 403;
 };
 
@@ -99765,7 +99765,7 @@ export type simulateV3TestExecutionsInsightsRunsAskCreateResponse402 = {
 };
 
 export type simulateV3TestExecutionsInsightsRunsAskCreateResponse403 = {
-  data: ApiErrorResponseApi;
+  data: ViewerReadOnlyErrorApi;
   status: 403;
 };
 

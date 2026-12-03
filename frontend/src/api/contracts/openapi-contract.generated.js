@@ -47201,7 +47201,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           403: {
-            $ref: "#/definitions/ApiErrorResponse",
+            $ref: "#/definitions/ViewerReadOnlyError",
           },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -47276,7 +47276,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               $ref: "#/definitions/ApiErrorResponse",
             },
             403: {
-              $ref: "#/definitions/ApiErrorResponse",
+              $ref: "#/definitions/ViewerReadOnlyError",
             },
             404: {
               $ref: "#/definitions/ApiErrorResponse",
@@ -47316,7 +47316,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           403: {
-            $ref: "#/definitions/ApiErrorResponse",
+            $ref: "#/definitions/ViewerReadOnlyError",
           },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -47356,7 +47356,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           403: {
-            $ref: "#/definitions/ApiErrorResponse",
+            $ref: "#/definitions/ViewerReadOnlyError",
           },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -47396,7 +47396,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorResponse",
           },
           403: {
-            $ref: "#/definitions/ApiErrorResponse",
+            $ref: "#/definitions/ViewerReadOnlyError",
           },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -47476,7 +47476,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               $ref: "#/definitions/ApiErrorResponse",
             },
             403: {
-              $ref: "#/definitions/ApiErrorResponse",
+              $ref: "#/definitions/ViewerReadOnlyError",
             },
             404: {
               $ref: "#/definitions/ApiErrorResponse",
