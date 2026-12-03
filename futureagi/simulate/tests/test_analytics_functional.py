@@ -3349,7 +3349,8 @@ class TestRunResultsV3Views:
         assert not {"wpm", "stop", "talk", "turn_count"} & metrics.keys()
         assert {key: metrics[key]["label"] for key in metrics} == {
             "pass_rate": "Chats passed",
-            "trial_pass": "Trials passed",
+            # Trial reliability, labelled as such so it never reads as a second pass rate.
+            "trial_pass": "Reliability (errors excluded)",
             "total": "Total chats",
             "ran_cleanly": "Chats ran cleanly",
             "connected_rate": "Chats connected (%)",

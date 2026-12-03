@@ -5055,6 +5055,10 @@ class HostedHarnessGateway:
                 job, attempt.attempt_number, cli=cli_spend, builder=builder_spend
             )
         from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.archives import (
+            AUTHORING_KEY_ROOTS,
+            own_key,
+        )
 
         # Certifying prunes the suite index; a run reads the suite it was assembled with.
         scenarios = _json(
@@ -5083,13 +5087,14 @@ class HostedHarnessGateway:
         # A chat "add scenarios" extend re-authors the SAME RunTest up to N+delta, so it must
         # re-freeze even though a key already exists — gated on its one-shot marker.
         # freeze_authoring_archive clears that marker in the same save.
+        # A key not written for this job counts as none, so the build freezes its own.
         attempt_number = int(getattr(attempt, "attempt_number", None) or 1)
+        frozen_key = own_key(
+            job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS
+        )
         if (
             authoring_complete
-            and (
-                not metadata.get("authoring_object_key")
-                or metadata.get("scenario_extend")
-            )
+            and (not frozen_key or metadata.get("scenario_extend"))
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
             try:
@@ -6685,8 +6690,18 @@ def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
     its schema/scenarios and deterministically derives runtime topology from the newly acquired
     source. It never trusts or forwards an old manifest.
     """
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
     metadata = (job.payload or {}).get("metadata") or {}
-    object_key = str(metadata.get("authoring_object_key") or "").strip()
+    named = str(metadata.get("authoring_object_key") or "").strip()
+    object_key = own_authoring_key(job) if named else ""
+    if named and not object_key:
+        # Only an archive the platform wrote for this job or its environment is read.
+        raise HostedHarnessError(
+            "authoring_artifacts_not_found",
+            "the frozen ALK authoring artifacts could not be loaded",
+            status_code=422,
+        )
     if object_key:
         response = None
         try:
@@ -8110,11 +8125,16 @@ def rewrite_authoring_scenarios(
             code=SCENARIO_EDIT_ON_RUN,
             status_code=409,
         )
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
     versioned = is_versioned(job)
     metadata = (job.payload or {}).get("metadata") or {}
-    object_key = str(metadata.get("authoring_object_key") or "").strip()
-    if not object_key:
+    if not str(metadata.get("authoring_object_key") or "").strip():
         return None
+    object_key = own_authoring_key(job)
+    if not object_key:
+        # Only an archive the platform wrote for this environment takes the edit.
+        raise AuthoringArchiveKept("the saved scenarios could not be read")
     client = get_storage_client()
     response = None
     try:
