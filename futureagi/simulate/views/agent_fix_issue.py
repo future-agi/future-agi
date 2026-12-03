@@ -340,6 +340,8 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return _not_found()
-        traces = self._asked(request, job)
+        # Stopped first, unlike the other writes (_asked): a stop reads nothing of
+        # Observe and must take effect while Observe cannot answer. Only the reply
+        # is then refused (503), and its read marks nothing; asking again is safe.
         stop_issue_job(job)
-        return self._detail(request, pk, traces=traces)
+        return self._detail(request, pk)

@@ -262,8 +262,9 @@ def resolve_import_readable(
 ) -> None:
     """Ask Observe now, into ``traces``, what import_readable of ``evidence_import``
     asks it, marking nothing: a call that stores something before it reads the import
-    back is refused before it stores anything when Observe cannot say. Without a
-    suite version it asks nothing: import_readable refuses that read as before."""
+    back is refused before it stores anything when Observe cannot say. A stop does
+    not ask first: it is stored, and only its reply is refused. Without a suite
+    version it asks nothing: import_readable refuses that read as before."""
     if coding_agent_reader(request) is None:
         return
     chosen = preview_held_back(environment)

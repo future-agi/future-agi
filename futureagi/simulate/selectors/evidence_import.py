@@ -945,7 +945,8 @@ def tied_case_ids(
     set would let a read show a case it should hide. ``traces``: what Observe said
     earlier in the same request, for this environment; a project it was asked about
     is not asked again. A call that marks or stores anything asks it first
-    (agent_fix_outside.import_readable), so a refusal leaves nothing behind."""
+    (agent_fix_outside.import_readable), so a refusal leaves nothing behind; a stop
+    is stored first, and a refusal then marks nothing."""
     found = list(cases.exclude(id__in=apart).values_list(*_TIE_FIELDS))
     tied: set[UUID] = set()
     if traces is None:

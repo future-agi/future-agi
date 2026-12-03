@@ -1779,11 +1779,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         evidence_import = _editable_import(job, identifier)
-        traces = _asked(request, job, evidence_import)
+        # Stopped first, unlike the other writes (_asked): a stop reads nothing of
+        # Observe and must take effect while Observe cannot answer. Only the reply
+        # is then refused (503), and its read marks nothing; asking again is safe.
         stop_batches(evidence_import)
-        return self._review(
-            request, job, identifier, status.HTTP_202_ACCEPTED, traces=traces
-        )
+        return self._review(request, job, identifier, status.HTTP_202_ACCEPTED)
 
     def _review(
         self, request, job, identifier, code=status.HTTP_200_OK, *, traces=None

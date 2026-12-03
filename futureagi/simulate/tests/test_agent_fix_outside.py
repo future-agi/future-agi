@@ -4709,6 +4709,45 @@ class TestATraceOfAHeldBackSession:
         environment.refresh_from_db()
         assert held_back(environment) == before
 
+    def test_an_issue_epoch_stops_while_observe_cannot_say(
+        self, user, workspace, environment, project, ids
+    ):
+        """A stop reads nothing of Observe, so the sign-in's stop takes effect while
+        Observe cannot say which session a trace is in: the job ends and its import
+        is discarded. Only the reply is refused, and it marks nothing."""
+        self._held_session(user, environment, project, ids)
+        # A person's trace of the project that the stop keeps: the reply still asks.
+        kept = {ids.second: _exchanges(ids.second, self.SECOND)}
+        self._persons(user, environment, project, "trace", kept)
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+        job = AgentFixIssueJob.no_workspace_objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            evidence_import=self._persons(user, environment, project, "trace", trace),
+        )
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        with (
+            patch("simulate.views.agent_fix_issue.check_ee_feature"),
+            patch(
+                "simulate.selectors.evidence_import.traces_in_sessions",
+                side_effect=RuntimeError("unreachable"),
+            ) as lookup,
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            _tool(user, workspace, "stop_issue_epoch", _grant(), id=str(job.id))
+
+        assert lookup.called
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        job.refresh_from_db()
+        assert job.ending["code"] == "stopped"
+        assert EvidenceImport.all_objects.get(id=job.evidence_import_id).deleted
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
 
 def _lock(environment, *, test, train):
     """A lock of the environment's default pair with ``test`` and ``train`` splits."""
