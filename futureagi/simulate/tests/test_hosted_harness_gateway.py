@@ -4271,6 +4271,101 @@ def test_a_result_that_lands_before_cleanup_is_not_run_again(organization):
     assert attempt.terminal_reason == "terminal_event_lost"
 
 
+def _completed_run_with_a_lost_result(organization, key: str, *, lost: bool):
+    """A two-call Run whose guest started both calls, then ended completed with its
+    manifest acknowledged. With ``lost``, scenario-2's result never reached the
+    platform, so the manifest's backfill records it as the platform's failure."""
+    from simulate.models import HostedHarnessEvent
+    from simulate.services.hosted_harness_ingestion import _backfill_missing_receipts
+
+    attempt = _delivered_run(organization, key, receipts=1 if lost else 2)
+    for sequence, name in enumerate(["scenario-1:0", "scenario-2:0"], start=1):
+        payload = {"scenario_key": name, "world_index": 0, "scenario_attempt": 1}
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"{key}-started-{sequence}",
+            attempt=attempt,
+            sequence=sequence,
+            stage="running",
+            event_type="scenario_started",
+            payload=payload,
+            digest=canonical_digest(payload),
+            emitted_at=timezone.now(),
+        )
+    _deliver_terminal(attempt, "completed")
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        manifest_acked=True
+    )
+    attempt.refresh_from_db()
+    _backfill_missing_receipts(attempt)
+    return attempt
+
+
+def _assert_the_lost_result_is_the_platforms(job: HostedHarnessJob) -> None:
+    """Never charged, and not the agent's failure on the run page."""
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(
+        job=job, execution__execution_key="scenario-2:0"
+    )
+    failure = receipt.body["failure"]
+    assert receipt.status == "errored"
+    assert failure["domain"] == "platform_sync"
+    assert failure["code"] == "result_not_received"
+    assert not harness_usage.is_billable_receipt(
+        receipt.status, receipt.body.get("call"), failure["domain"]
+    )
+    call = receipt.execution.call_execution
+    call.refresh_from_db()
+    assert call.status == CallExecution.CallStatus.FAILED
+    assert call.call_metadata["hosted_harness_receipt"]["failure"]["domain"] == (
+        "platform_sync"
+    )
+
+
+@pytest.mark.django_db
+def test_a_completed_run_with_a_lost_result_settles_completed_without_a_rerun(
+    organization, monkeypatch
+):
+    attempt = _completed_run_with_a_lost_result(
+        organization, "run-lost-result-exit0", lost=True
+    )
+    gateway, captured = _exited_cleanly(monkeypatch)
+
+    job = gateway.reconcile_completed(attempt)
+
+    assert captured["retry_pending"] is False
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    _assert_the_lost_result_is_the_platforms(job)
+
+
+@pytest.mark.django_db
+@override_settings(ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS=0)
+@pytest.mark.parametrize(
+    "lost, settled",
+    [
+        (False, HostedHarnessJob.State.COMPLETED),
+        # Deliberate: a started call has no result, so the Run is not reported
+        # completed even though its guest said it was.
+        (True, HostedHarnessJob.State.FAILED),
+    ],
+    ids=["all-delivered", "one-lost"],
+)
+def test_an_unreachable_sandbox_with_no_retry_left_fails_only_a_run_with_a_lost_result(
+    organization, monkeypatch, lost, settled
+):
+    attempt = _completed_run_with_a_lost_result(
+        organization, f"run-unreachable-lost-{lost}", lost=lost
+    )
+    gateway = _lost_by(monkeypatch, "sandbox_unreachable")
+    monkeypatch.setattr(gateway, "_should_retry", lambda *args: False)
+
+    job = gateway.reconcile_completed(attempt)
+
+    assert job.state == settled
+    if lost:
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == "sandbox_unreachable"
+        _assert_the_lost_result_is_the_platforms(job)
+
+
 def _retried_after_a_loss(organization, monkeypatch, name: str, code: str):
     """A two-call Run whose first attempt ran one call (100 tokens) before ``code``
     ended it, and whose retry ran what it was sent (10 tokens per call)."""

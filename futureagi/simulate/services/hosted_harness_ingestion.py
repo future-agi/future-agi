@@ -1658,7 +1658,7 @@ def _read_hosted_tool_trace(
         # These calls are stored in provider_call_data. Malformed lines are skipped
         # above; text Postgres cannot store is stored cleaned, as for the transcript,
         # so it does not refuse the graded receipt. The sealed artifact is unchanged.
-        return storable_jsonb_strings(calls)
+        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
     finally:
         if response is not None:
             response.close()

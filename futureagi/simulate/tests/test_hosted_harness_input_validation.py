@@ -26,7 +26,6 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
     create_hosted_job,
-    record_cleanup,
     register_attempt,
     request_cancellation,
 )
@@ -752,9 +751,8 @@ def _post_attempt_events(capability, events):
     [
         ({"message": "private-tool \x00 output"}, {"message": "private-tool  output"}),
         (BAD_JSON[0], {"nested": [{"text": "private-transcript"}]}),
-        (BAD_JSON[1], {"nested": [{"private-key": "text"}]}),
     ],
-    ids=["log-message", "nested-value", "nested-key"],
+    ids=["log-message", "nested-value"],
 )
 @pytest.mark.parametrize("via_api", [False, True])
 def test_attempt_event_batch_stores_nul_payload_text_cleaned(
@@ -789,10 +787,19 @@ def test_attempt_event_batch_stores_nul_payload_text_cleaned(
     }
 
 
-@pytest.mark.parametrize("bad", BAD_JSON[2:], ids=["surrogate-value", "surrogate-key"])
+@pytest.mark.parametrize(
+    "bad, code",
+    [
+        # Cleaning a key could merge it with another, so it is refused, not cleaned.
+        (BAD_JSON[1], "event_payload_invalid"),
+        (BAD_JSON[2], "invalid_jsonb_string"),
+        (BAD_JSON[3], "invalid_jsonb_string"),
+    ],
+    ids=["nul-key", "surrogate-value", "surrogate-key"],
+)
 @pytest.mark.parametrize("via_api", [False, True])
-def test_attempt_event_batch_rejects_only_the_event_with_a_lone_surrogate(
-    attempt_channel, bad, via_api
+def test_attempt_event_batch_rejects_only_the_event_it_cannot_store(
+    attempt_channel, bad, code, via_api
 ):
     capability = attempt_channel
     attempt = capability.attempt
@@ -812,7 +819,7 @@ def test_attempt_event_batch_rejects_only_the_event_with_a_lone_surrogate(
     assert events == original
     assert result["acked_through_sequence"] == 3
     assert [(item["sequence"], item["code"]) for item in result["rejected"]] == [
-        (2, "invalid_jsonb_string")
+        (2, code)
     ]
     stored = HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt)
     assert list(
@@ -875,9 +882,11 @@ def test_attempt_terminal_failure_with_nul_crash_output_arrives(attempt_channel)
     "payload",
     [
         {"stage": "failed", "stage\x00": "completed", "reason": None},
+        # Same value: only the key guard refuses it, not the cleaned-payload check.
+        {"stage": "completed", "stage\x00": "completed", "reason": None},
         {"stage": "completed", "reason\x00": "anything"},
     ],
-    ids=["colliding-stage", "unlisted-reason"],
+    ids=["colliding-stage", "equal-collision", "unlisted-reason"],
 )
 def test_attempt_terminal_event_whose_keys_need_cleaning_is_rejected(
     attempt_channel, payload
@@ -1209,7 +1218,7 @@ def test_a_started_call_whose_result_was_refused_is_a_platform_failure(
     call.refresh_from_db()
     if started:
         # The call ran: its lost result is the platform's failure, not a skip that
-        # counts as delivered, so the call runs again.
+        # counts as delivered.
         assert receipt.status == "errored"
         assert receipt.body["failure"]["domain"] in PLATFORM_FAILURE_DOMAINS
         assert receipt.body["failure"]["code"] == "result_not_received"
@@ -1230,87 +1239,6 @@ def _assert_a_platform_loss_not_the_agents(receipt, call):
     assert not is_billable_receipt(receipt.status, receipt.body.get("call"), domain)
     # The run page reads this domain: anything but "agent" is not the agent failing.
     assert call.call_metadata["hosted_harness_receipt"]["failure"]["domain"] == domain
-
-
-def _lose_a_started_calls_result(capability, objects, body):
-    _start_scenario(capability)
-    content = b'{"messages": [{"role": "user", "content": "hello", "at": 1e999}]}'
-    digest = _upload(capability, objects, content, "transcript")
-    body["call"]["transcript_artifact"] = f"sha256:{digest}"
-    response = _post_receipt(capability, objects, body, via_api=True)
-    assert response.status_code == 400, response.content
-    _complete_attempt(capability, 2)
-
-
-def test_a_completed_run_with_a_lost_result_settles_completed_without_a_rerun(
-    receipt_channel,
-):
-    job, capability, body = receipt_channel
-    _lose_a_started_calls_result(capability, {}, body)
-
-    record_cleanup(
-        capability.attempt.id,
-        provider_ref="sandbox-1",
-        verified_absent=True,
-        retry_pending=False,
-    )
-
-    job.refresh_from_db()
-    assert job.state == HostedHarnessJob.State.COMPLETED
-    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
-    call = job.scenario_registrations.get().call_execution
-    call.refresh_from_db()
-    assert call.status == CallExecution.CallStatus.FAILED
-    _assert_a_platform_loss_not_the_agents(receipt, call)
-
-
-def test_an_unreachable_sandbox_with_a_lost_result_and_no_retry_left_fails_the_run(
-    receipt_channel, monkeypatch
-):
-    """Deliberate: a started call has no result, so the run is not reported as
-    completed even though the guest said it was."""
-    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
-    from simulate.services.hosted_sandbox.base import SandboxProviderError
-    from simulate.tests.test_hosted_harness_gateway import _Daytona
-
-    job, capability, body = receipt_channel
-    _lose_a_started_calls_result(capability, {}, body)
-    attempt = capability.attempt
-    attempt.refresh_from_db()
-    attempt.provider_ref = "sandbox-1"
-    attempt.heartbeat_at = datetime.now(UTC) - timedelta(minutes=30)
-    attempt.save(update_fields=["provider_ref", "heartbeat_at", "updated_at"])
-    gateway = object.__new__(HostedHarnessGateway)
-    gateway.client = _Daytona()
-    monkeypatch.setattr(
-        gateway,
-        "inspect",
-        lambda _: (_ for _ in ()).throw(
-            SandboxProviderError("toolbox unavailable", status_code=502)
-        ),
-    )
-    monkeypatch.setattr(gateway, "_should_retry", lambda *args: False)
-
-    def _delete(stale_attempt, *, retry_pending=False):
-        assert retry_pending is False
-        return record_cleanup(
-            stale_attempt.id,
-            provider_ref=str(stale_attempt.provider_ref),
-            verified_absent=True,
-            retry_pending=retry_pending,
-        )
-
-    monkeypatch.setattr(gateway, "_delete_and_record", _delete)
-
-    reconciled = gateway.reconcile_completed(attempt)
-
-    assert reconciled.state == HostedHarnessJob.State.FAILED
-    attempt.refresh_from_db()
-    assert attempt.terminal_failure["code"] == "sandbox_unreachable"
-    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
-    call = job.scenario_registrations.get().call_execution
-    call.refresh_from_db()
-    _assert_a_platform_loss_not_the_agents(receipt, call)
 
 
 @pytest.mark.parametrize(
@@ -1450,6 +1378,25 @@ def test_storable_jsonb_strings_handles_deep_nesting():
         assert isinstance(cleaned, list)
         cleaned = cleaned[0]
     assert cleaned == "x"
+
+
+@pytest.mark.parametrize(
+    "value, storable",
+    [
+        ({"stage": "failed"}, True),
+        # Only keys are judged; values are cleaned on store.
+        ({"message": "private-\x00"}, True),
+        ("private-\x00", True),
+        ({"stage\x00": "completed"}, False),
+        ({"nested": [{"deep": {"key\ud800": 1}}]}, False),
+        ([{"ok": 1}, {"bad\udfff": 2}], False),
+    ],
+    ids=["clean", "nul-value", "bare-text", "nul-key", "nested-surrogate", "in-list"],
+)
+def test_jsonb_keys_storable(value, storable):
+    from simulate.services.hosted_harness_validation import jsonb_keys_storable
+
+    assert jsonb_keys_storable(value) is storable
 
 
 @pytest.mark.parametrize("kind", ["transcript", "tool_trace"])
