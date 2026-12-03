@@ -109,7 +109,7 @@ def test_every_answer_column_is_named_by_the_ask_code():
 
 # --- 1b: a new migration, with no ee app ------------------------------------------------
 
-MIGRATION = "simulate.migrations.0139_simulate_ask_and_eval_result"
+MIGRATION = "simulate.migrations.0140_simulate_ask_and_eval_result"
 
 
 def test_the_ask_tables_come_in_one_new_migration_that_needs_no_ee_app():
