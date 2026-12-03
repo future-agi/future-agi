@@ -452,8 +452,10 @@ def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path)
     # saw SIGTERM: bash defers its trap until the child exits, so the pod was
     # SIGKILLed with requests in flight at the end of the grace period.
     stub = tmp_path / "granian"
+    argv = tmp_path / "granian-argv"
     stub.write_text(
         "#!/bin/bash\n"
+        f'printf "%s\\n" "$@" > {argv}\n'
         "trap 'echo GRANIAN_TERM; exit 0' TERM\n"
         "echo GRANIAN_UP\n"
         "for _ in $(seq 1 50); do sleep 0.1; done\n"
@@ -484,3 +486,8 @@ def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path)
     assert "GRANIAN_TERM" in output
     assert "GRANIAN_EXITED_UNSIGNALLED" not in output
     assert process.returncode == 0
+    # A worker still busy after the drain window is stopped by Granian, so
+    # the drain ends inside the pod's grace period rather than at SIGKILL.
+    args = argv.read_text().splitlines()
+    timeout = args[args.index("--workers-kill-timeout") + 1]
+    assert int(timeout) == 40

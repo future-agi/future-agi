@@ -421,7 +421,10 @@ case "$SERVICE_TYPE" in
         # On TERM Granian finishes in-flight requests but closes idle
         # keep-alive connections and leaves new ones unanswered, so the pod
         # needs a preStop delay to leave the load balancer first. The gRPC
-        # server has no TERM handler and exits at once.
+        # server has no TERM handler and exits at once. In production a worker
+        # still busy 40 s after TERM (a long WebSocket or stream) is stopped by
+        # Granian, so the drain ends before the pod's grace period (60 s, after
+        # a 15 s preStop) and its SIGKILL.
         cleanup() {
             echo "Shutting down services..."
             if [ ! -z "$HTTP_PID" ]; then
@@ -466,7 +469,8 @@ case "$SERVICE_TYPE" in
                     --port 80 \
                     --log-level warning \
                     --access-log \
-                    --respawn-failed-workers &
+                    --respawn-failed-workers \
+                    --workers-kill-timeout 40 &
             else
                 echo "Starting development backend server with Granian..."
                 # Use Granian's native --reload with ignore patterns for logs/media/static
