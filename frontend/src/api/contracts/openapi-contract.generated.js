@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1416,
+  endpointCount: 1417,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -37543,6 +37543,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/agent-definitions/{agent_id}/tracing-pr/": {
+      post: {
+        operationId: "simulate_agent-definitions_tracing-pr_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentTracingPullRequestResponse",
+          },
+          201: {
+            $ref: "#/definitions/AgentTracingPullRequestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentTracingPullRequestForbidden",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/agent-definitions/{agent_id}/versions/": {
       get: {
         operationId: "simulate_agent-definitions_versions_list",
@@ -66180,6 +66226,142 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Archive artifact id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    AgentTracingPullRequestForbidden: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["viewer_read_only", "tracing_pr_github_no_write_access"],
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        action: {
+          title: "Action",
+          type: "string",
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+      },
+    },
+    AgentTracingPullRequestResponse: {
+      required: [
+        "pr_url",
+        "pr_number",
+        "branch",
+        "created",
+        "language",
+        "files_changed",
+      ],
+      type: "object",
+      properties: {
+        pr_url: {
+          title: "Pr url",
+          description:
+            "GitHub URL of the opened or existing draft pull request.",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+        },
+        pr_number: {
+          title: "Pr number",
+          description: "Pull request number on the agent's GitHub repository.",
+          type: "integer",
+          minimum: 1,
+        },
+        branch: {
+          title: "Branch",
+          description:
+            "Deterministic branch name holding the traceAI setup commit.",
+          type: "string",
+          minLength: 1,
+        },
+        created: {
+          title: "Created",
+          description:
+            "True when a new pull request was opened; false when an existing open PR on the branch was returned.",
+          type: "boolean",
+        },
+        language: {
+          title: "Language",
+          description:
+            "Detected repository language used to tailor traceAI setup files.",
+          type: "string",
+          enum: ["python", "node", "go", "java", "dotnet", "ruby", "unknown"],
+        },
+        files_changed: {
+          description:
+            "Repository-relative file paths included in the draft pull request.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
