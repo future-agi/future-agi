@@ -4029,9 +4029,9 @@ def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
 
 def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
     """Give a repository agent the type its code was authored as, while nothing has
-    fixed it yet: no reading of it is stored and no call has run on it. True when the
-    agent has that type now. A reading sets the type itself; a provider agent, an
-    environment's own agent, a read agent or one that has run calls keeps its type,
+    fixed it yet: no reading of another type is stored and no call has run on it.
+    True when the agent has that type now. A provider agent, an environment's own
+    agent, an agent read as another type or one that has run calls keeps its type,
     so a run of another type is refused."""
     from django.db.models import JSONField
     from django.db.models.expressions import RawSQL
@@ -4065,11 +4065,17 @@ def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
         ).exists()
         if definition.provider or not repository_agent:
             return False
-        if AgentVersionSetup.all_objects.filter(
+        readings = AgentVersionSetup.all_objects.filter(
             agent_version__agent_definition_id=definition.id,
             status=AgentVersionSetup.Status.STORED,
             origin=AgentVersionSetup.Origin.READING,
-        ).exists():
+        )
+        read_as_other = (
+            readings.exclude(agent_type=Types.VOICE)
+            if wanted == Types.VOICE
+            else readings.filter(agent_type=Types.VOICE)
+        )
+        if read_as_other.exists():
             return False
         if CallExecution.all_objects.filter(
             test_execution__agent_definition_id=definition.id

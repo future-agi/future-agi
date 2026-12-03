@@ -1606,6 +1606,37 @@ class TestOneAgentPerRepository:
         version = AgentVersion._base_manager.get(id=version_id)
         assert version.configuration_snapshot["agent_type"] == "text"
 
+    @pytest.mark.parametrize(
+        ("read_as", "modality", "made_as"),
+        [("voice", "voice", "text"), ("chat", "text", "voice")],
+    )
+    def test_a_reading_of_the_runs_own_type_never_stops_the_retype(
+        self, client, user, workspace, gates, read_as, modality, made_as
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        version_id = job.agent_version_id
+        definition_id = job.agent_version.agent_definition_id
+        AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+            agent_type=made_as
+        )
+        AgentVersionSetup.no_workspace_objects.create(
+            agent_version_id=version_id,
+            status=AgentVersionSetup.Status.STORED,
+            origin=AgentVersionSetup.Origin.READING,
+            agent_type=read_as,
+        )
+        _authored_as(job, modality)
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        provision_scenarios(attempt, {**_voice_provision(), "modality": modality})
+
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == modality
+        version = AgentVersion._base_manager.get(id=version_id)
+        assert version.configuration_snapshot["agent_type"] == modality
+
     def test_a_guest_saying_voice_never_retypes_a_text_repository_agent(
         self, client, user, workspace, gates
     ):
