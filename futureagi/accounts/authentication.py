@@ -1446,6 +1446,12 @@ def decode_token(token: str, *, transport: str = "http"):
         # Already a credential refusal with its own message; do not wrap it.
         raise
     except Exception as e:
+        # An unexpected fault, not a bad token: record its type before refusing.
+        logger.warning(
+            "auth_bearer_unexpected_error",
+            error_type=type(e).__name__,
+            transport=transport,
+        )
         raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
     finally:

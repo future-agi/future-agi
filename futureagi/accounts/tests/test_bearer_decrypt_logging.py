@@ -102,7 +102,9 @@ def test_unexpected_error_still_becomes_authentication_failed():
 
     assert str(exc_info.value.detail).startswith("Invalid Token parsed:")
     assert isinstance(exc_info.value.__cause__, RuntimeError)
-    auth_logger.warning.assert_not_called()
+    auth_logger.warning.assert_called_once_with(
+        "auth_bearer_unexpected_error", error_type="RuntimeError", transport="http"
+    )
 
 
 def test_http_authentication_refuses_without_a_traceback_or_second_prefix():
@@ -152,3 +154,25 @@ def test_unexpected_error_in_decode_token_is_a_401_response():
         response = _Protected.as_view()(request)
 
     assert response.status_code == 401
+
+
+def test_http_authentication_logs_an_unexpected_error_type():
+    from django.test import RequestFactory
+
+    from accounts.authentication import APIKeyAuthentication
+
+    request = RequestFactory().get("/", HTTP_AUTHORIZATION="Bearer some-bearer-value")
+    with (
+        patch(
+            "accounts.authentication.decode_token",
+            side_effect=RuntimeError("unexpected"),
+        ),
+        patch("accounts.authentication.logger") as auth_logger,
+        pytest.raises(AuthenticationFailed) as raised,
+    ):
+        APIKeyAuthentication().authenticate(request)
+
+    assert str(raised.value.detail).startswith("Invalid Token parsed:")
+    auth_logger.warning.assert_called_once_with(
+        "auth_bearer_unexpected_error", error_type="RuntimeError"
+    )
