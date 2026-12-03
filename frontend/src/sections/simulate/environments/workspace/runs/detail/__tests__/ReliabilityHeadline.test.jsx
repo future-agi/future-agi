@@ -7,9 +7,7 @@ vi.mock("src/api/simulate-environments/runAnalytics", () => ({
   useRunReliability: (...args) => useRunReliability(...args),
 }));
 
-const { default: ReliabilityHeadline } = await import(
-  "../ReliabilityHeadline"
-);
+const { default: ReliabilityHeadline } = await import("../ReliabilityHeadline");
 
 describe("ReliabilityHeadline", () => {
   const serve = (fields) =>
@@ -20,6 +18,10 @@ describe("ReliabilityHeadline", () => {
         scenario_result_counts: { passed: 2, failed: 1, flaky: 1, scored: 4 },
         trials_passed: 9,
         trials_evaluated: 12,
+        pass_hat_1: 75,
+        pass_hat_k: 50,
+        pass_rate_interval: { low: 40, high: 90 },
+        excluded_not_comparable: 1,
         ...fields,
       },
     });
@@ -37,6 +39,12 @@ describe("ReliabilityHeadline", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("1 failed · 1 flaky")).toBeInTheDocument();
     expect(screen.getByText("75% of conversations passed")).toBeInTheDocument();
+    expect(
+      screen.getByText("pass^1 75% · pass^3 50% · 95% range 40% to 90%"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Left out of these: 1 trial not comparable"),
+    ).toBeInTheDocument();
   });
 
   it("reads plain passed and failed when each scenario ran once", async () => {

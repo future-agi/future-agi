@@ -30,11 +30,12 @@ const DASH = "-";
 // A value's change from the previous run: an arrow for the direction, green
 // when it got better and red when worse. Nothing when it didn't move.
 function Change({ delta, unit = "", higherIsBetter = true, vs }) {
-  if (!delta) return null;
-  const up = delta > 0;
+  const rounded = Math.round(delta ?? 0);
+  if (!rounded) return null;
+  const up = rounded > 0;
   const color =
     up === higherIsBetter ? "status.success.fg" : "status.danger.fg";
-  const text = `${up ? "+" : "−"}${Math.abs(Math.round(delta))}${unit}`;
+  const text = `${up ? "+" : "−"}${Math.abs(rounded)}${unit}`;
   return (
     <CustomTooltip show title={`${text} vs ${vs}`} placement="top" arrow>
       <Box

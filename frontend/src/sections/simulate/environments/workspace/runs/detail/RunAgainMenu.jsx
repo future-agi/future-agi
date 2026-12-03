@@ -23,8 +23,8 @@ const itemText = {
 };
 
 /**
- * Run again, as a menu: the run's failed or flaky scenarios first (the server
- * picks them), then the whole run.
+ * Run again, as a menu: the run's failed or flaky scenarios first, then the
+ * whole run. Each opens the run plan on its scenarios.
  */
 export default function RunAgainMenu({
   executionId,
@@ -38,7 +38,14 @@ export default function RunAgainMenu({
   const { data: reliability } = useRunReliability(executionId, {
     enabled: finished,
   });
-  const counts = reliability?.scenario_result_counts ?? {};
+  // The scenarios each re-run picks, by their result over all trials; the
+  // run plan opens on them.
+  const keysOf = (result) =>
+    (reliability?.rows ?? [])
+      .filter((row) => row.verdict === result)
+      .map((row) => row.scenario_key);
+  const failed = keysOf("failed");
+  const flaky = keysOf("flaky");
   const flakyTrials = flakyTrialsOf(runTrials);
   const pick = (start) => () => {
     setAnchor(null);
@@ -67,26 +74,26 @@ export default function RunAgainMenu({
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{ paper: { sx: { mt: 0.5, width: 340 } } }}
       >
-        {counts.failed > 0 && (
-          <MenuItem onClick={pick(() => onRerun("failed", runTrials))}>
+        {failed.length > 0 && (
+          <MenuItem onClick={pick(() => onRerun("failed", runTrials, failed))}>
             <ListItemIcon>
               <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               {...itemText}
-              primary={`Re-run ${counts.failed} failed`}
+              primary={`Re-run ${failed.length} failed`}
               secondary="Only the scenarios that failed"
             />
           </MenuItem>
         )}
-        {counts.flaky > 0 && (
-          <MenuItem onClick={pick(() => onRerun("flaky", flakyTrials))}>
+        {flaky.length > 0 && (
+          <MenuItem onClick={pick(() => onRerun("flaky", flakyTrials, flaky))}>
             <ListItemIcon>
               <Iconify icon="solar:shuffle-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               {...itemText}
-              primary={`Re-run ${counts.flaky} flaky · ${flakyTrials} trials`}
+              primary={`Re-run ${flaky.length} flaky · ${flakyTrials} trials`}
               secondary="More trials, so each settles as passed or failed"
             />
           </MenuItem>

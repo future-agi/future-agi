@@ -5,11 +5,29 @@ import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 
 const percent = (value) => `${Math.round(value)}%`;
 
-// The pass rate's hover: the counts behind it, then the conversations'.
-// pass^1, pass^k and the range live on the Analytics tab.
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// The pass rate's hover: the counts behind it, the conversations', then the
+// reliability figures (pass^1, pass^k, the range) and what they leave out.
 function PassedHelp({ reliability }) {
   const counts = reliability.scenario_result_counts;
   const k = reliability.k ?? 1;
+  const interval = reliability.pass_rate_interval;
+  const figures = [
+    reliability.pass_hat_1 != null &&
+      `pass^1 ${percent(reliability.pass_hat_1)}`,
+    k > 1 &&
+      reliability.pass_hat_k != null &&
+      `pass^${k} ${percent(reliability.pass_hat_k)}`,
+    interval &&
+      `95% range ${percent(interval.low)} to ${percent(interval.high)}`,
+  ].filter(Boolean);
+  const left = [
+    reliability.inconclusive > 0 &&
+      `${plural(reliability.inconclusive, "trial")} inconclusive`,
+    reliability.excluded_not_comparable > 0 &&
+      `${plural(reliability.excluded_not_comparable, "trial")} not comparable`,
+  ].filter(Boolean);
   const rest = [
     k > 1 && counts.failed && `${counts.failed} failed`,
     counts.flaky && `${counts.flaky} flaky`,
@@ -25,6 +43,10 @@ function PassedHelp({ reliability }) {
       {rest.length > 0 && <span>{rest.join(" · ")}</span>}
       {k > 1 && reliability.trials_evaluated > 0 && (
         <span>{`${percent((reliability.trials_passed / reliability.trials_evaluated) * 100)} of conversations passed`}</span>
+      )}
+      {figures.length > 0 && <span>{figures.join(" · ")}</span>}
+      {left.length > 0 && (
+        <span>{`Left out of these: ${left.join(" · ")}`}</span>
       )}
     </Stack>
   );

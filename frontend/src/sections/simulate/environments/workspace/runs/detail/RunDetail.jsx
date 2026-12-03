@@ -174,15 +174,19 @@ export default function RunDetail({
     const was = previous.current;
     previous.current = { executionId, executionStatus, scoringPending };
     if (!executionStatus || was?.executionId !== executionId) return;
-    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+    const finished =
+      ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
       !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
-    const gradingChanged = was.executionStatus !== executionStatus &&
+    const gradingChanged =
+      was.executionStatus !== executionStatus &&
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
@@ -213,7 +217,9 @@ export default function RunDetail({
           connectedCalls: stats.connected,
           failingCalls: stats.failingCalls,
         }) ??
-        (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
+        (stats.failingCalls == null
+          ? "Waiting for the run’s Debug counts."
+          : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {
@@ -515,8 +521,9 @@ export default function RunDetail({
                   rerunOptions,
                 )
               }
-              onRerun={(only, trials) =>
-                onStartRun(undefined, trials, {
+              onRerun={(only, trials, keys) =>
+                onStartRun(keys, trials, {
+                  ...rerunOptions,
                   rerun: { sourceRunId: executionId, only },
                 })
               }

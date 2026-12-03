@@ -1358,10 +1358,16 @@ describe("RunDetail", () => {
     expect(screen.getByText("rerun-off:Starting the run…")).toBeInTheDocument();
   });
 
-  it("re-runs the run's failed or flaky scenarios, picked by the server", async () => {
+  it("re-runs the run's failed or flaky scenarios, marked as a re-run of this run", async () => {
     const user = userEvent.setup();
     const onStartRun = vi.fn();
-    reliability = { scenario_result_counts: { failed: 2, flaky: 1 } };
+    reliability = {
+      rows: [
+        { scenario_key: "scenario-a", verdict: "failed" },
+        { scenario_key: "scenario-b", verdict: "flaky" },
+        { scenario_key: "scenario-c", verdict: "failed" },
+      ],
+    };
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
       stats: STATS,
@@ -1371,17 +1377,23 @@ describe("RunDetail", () => {
 
     await user.click(screen.getByRole("button", { name: /Run again/ }));
     await user.click(screen.getByRole("menuitem", { name: /Re-run 2 failed/ }));
-    expect(onStartRun).toHaveBeenLastCalledWith(undefined, 3, {
-      rerun: { sourceRunId: "ex1", only: "failed" },
-    });
+    expect(onStartRun).toHaveBeenLastCalledWith(
+      ["scenario-a", "scenario-c"],
+      3,
+      expect.objectContaining({
+        rerun: { sourceRunId: "ex1", only: "failed" },
+      }),
+    );
 
     await user.click(screen.getByRole("button", { name: /Run again/ }));
     await user.click(
       screen.getByRole("menuitem", { name: /Re-run 1 flaky · 5 trials/ }),
     );
-    expect(onStartRun).toHaveBeenLastCalledWith(undefined, 5, {
-      rerun: { sourceRunId: "ex1", only: "flaky" },
-    });
+    expect(onStartRun).toHaveBeenLastCalledWith(
+      ["scenario-b"],
+      5,
+      expect.objectContaining({ rerun: { sourceRunId: "ex1", only: "flaky" } }),
+    );
     reliability = null;
   });
 

@@ -313,12 +313,6 @@ export default function EnvironmentWorkspace() {
       navigate(runSimulationTarget(env));
       return;
     }
-    // A failed or flaky re-run starts at once: the server picks its scenarios
-    // and runs them on the source run's versions.
-    if (rerun) {
-      runMutation.mutate({ trials, rerun });
-      return;
-    }
     if (env?.versioning?.enabled) {
       runMutation.reset();
       runRequests.current += 1;
@@ -327,11 +321,12 @@ export default function EnvironmentWorkspace() {
         trials,
         initialPicks,
         seed,
+        rerun,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials, seed });
+    runMutation.mutate({ ids, trials, seed, rerun });
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
@@ -398,6 +393,7 @@ export default function EnvironmentWorkspace() {
           picks: resolved,
           seed,
           split,
+          rerun: runDialog.rerun,
         })
       }
       submitting={runMutation.isPending}

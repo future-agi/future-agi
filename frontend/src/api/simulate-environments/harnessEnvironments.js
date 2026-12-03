@@ -65,8 +65,8 @@ export const getHarnessEnvironment = async (id) =>
 // `picks` ({agent, environment, suite} → version id) carries only the pieces
 // the user changed; the rest run the environment's defaults. A `split` of the
 // locked version with no scenarioIds runs every scenario of that split. A
-// `rerun` ({ sourceRunId, only }) re-runs that run's failed or flaky scenarios,
-// picked by the server, on the versions it ran with.
+// `rerun` ({ sourceRunId, only }) marks a re-run of that run's failed or flaky
+// scenarios; named scenarios still win over the server's pick.
 export const runHarnessEnvironment = async (
   id,
   scenarioIds,
