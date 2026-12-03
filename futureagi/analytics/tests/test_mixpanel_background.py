@@ -1,20 +1,21 @@
 """track_mixpanel_event_in_background: same event, sent off the caller's thread.
 
-The caller must get control back before Mixpanel answers, every event must
-still be sent exactly once with the caller's properties, and no Mixpanel or
-pool failure may reach the caller. No database or network needed.
+Server-side product events go to PostHog (TH-11673); the function keeps its
+name. The caller must get control back before the tracker returns, every
+event must still be sent exactly once with the caller's properties, and no
+analytics or pool failure may reach the caller. No database or network needed.
 """
 
 from __future__ import annotations
 
-import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
-import requests
 from django.test import override_settings
+from posthog import Posthog
 from structlog.testing import capture_logs
 
 EVENT = "Eval_run_started"
@@ -34,10 +35,10 @@ def _capturable_module_loggers(monkeypatch):
     """Fresh structlog proxies, so capture_logs() sees what these modules log."""
     import structlog
 
-    import analytics.mixpanel_util as mixpanel_util
+    import analytics.product_events as product_events
     import analytics.utils as analytics_utils
 
-    for module in (mixpanel_util, analytics_utils):
+    for module in (product_events, analytics_utils):
         monkeypatch.setattr(module, "logger", structlog.get_logger(module.__name__))
 
 
@@ -59,11 +60,13 @@ def sender(monkeypatch):
 
 @pytest.fixture
 def enabled_tracker():
-    """Mixpanel on, with track_event replaced by the test."""
+    """Analytics on (a PostHog key), with track_event replaced by the test."""
     from analytics.mixpanel_util import mixpanel_tracker
+    from analytics.posthog_util import posthog_tracker
 
+    client = create_autospec(Posthog, instance=True)
     with (
-        patch.object(mixpanel_tracker, "mp", MagicMock()),
+        patch.object(posthog_tracker, "client", client),
         patch.object(mixpanel_tracker, "track_event") as track_event,
     ):
         yield track_event
@@ -79,12 +82,13 @@ def _free_slots(semaphore) -> int:
 
 
 class TestDisabled:
-    def test_without_a_token_nothing_is_queued_or_sent(self, sender):
+    def test_without_a_key_nothing_is_queued_or_sent(self, sender):
         from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.posthog_util import posthog_tracker
         from analytics.utils import track_mixpanel_event_in_background
 
         with (
-            patch.object(mixpanel_tracker, "mp", None),
+            patch.object(posthog_tracker, "client", None),
             patch.object(mixpanel_tracker, "track_event") as track_event,
             patch.object(sender, "submit") as submit,
         ):
@@ -95,7 +99,7 @@ class TestDisabled:
 
 
 class TestQueued:
-    def test_returns_before_mixpanel_answers_then_sends_once(
+    def test_returns_before_the_tracker_returns_then_sends_once(
         self, sender, enabled_tracker
     ):
         from analytics.utils import track_mixpanel_event_in_background
@@ -136,7 +140,7 @@ class TestQueued:
         import analytics.utils as analytics_utils
         from analytics.utils import track_mixpanel_event_in_background
 
-        enabled_tracker.side_effect = RuntimeError("mixpanel down")
+        enabled_tracker.side_effect = RuntimeError("analytics down")
         with capture_logs() as records:
             futures = [
                 track_mixpanel_event_in_background(EVENT, PROPERTIES) for _ in range(3)
@@ -148,7 +152,8 @@ class TestQueued:
         assert enabled_tracker.call_count == 3
         errors = [r for r in records if r.get("log_level") == "error"]
         assert len(errors) == 3
-        assert all("mixpanel down" in r["event"] for r in errors)
+        assert all(r["event"] == "product_event_track_failed" for r in errors)
+        assert all(r["error"] == "analytics down" for r in errors)
         assert (
             _free_slots(analytics_utils._background_slots)
             == analytics_utils.MIXPANEL_BACKGROUND_BACKLOG
@@ -208,58 +213,38 @@ class TestNotQueued:
         assert [r["event"] for r in records] == ["mixpanel_background_track_failed"]
 
 
-class TestOnTheWire:
-    def test_same_three_requests_and_payload_as_inline(self, sender, monkeypatch):
-        """Real Mixpanel client, HTTP stubbed: the queued send makes the same
-        group, people and track requests the inline call makes."""
-        from mixpanel import Consumer, Mixpanel
-
+class TestOnTheClient:
+    def test_same_client_calls_as_inline(self, sender, monkeypatch):
+        """PostHog client autospecced from the installed SDK: the queued send
+        makes the same calls the inline one makes, with the caller's event."""
         import analytics.utils as analytics_utils
-        from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.posthog_util import posthog_tracker
+        from analytics.product_events import product_event_tracker
         from analytics.utils import (
             track_mixpanel_event,
             track_mixpanel_event_in_background,
         )
 
-        calls: list[tuple[str, dict]] = []
-
-        def fake_request(self, method, url, *args, **kwargs):
-            calls.append((str(url), json.loads(kwargs["data"]["data"])))
-            response = requests.Response()
-            response.status_code = 200
-            response._content = b'{"status": 1}'
-            return response
-
-        monkeypatch.setattr(requests.sessions.Session, "request", fake_request)
-        client = Mixpanel("tok", consumer=Consumer(retry_limit=0))
+        client = create_autospec(Posthog, instance=True)
         clock = MagicMock()
         clock.time.return_value = 1234.5
         monkeypatch.setattr(analytics_utils, "time", clock)
 
-        with patch.object(mixpanel_tracker, "mp", client):
+        with patch.object(posthog_tracker, "client", client):
             track_mixpanel_event(EVENT, {**PROPERTIES, "time": 1234.5})
-            inline = list(calls)
-            calls.clear()
+            inline = list(client.mock_calls)
+            client.reset_mock()
+            # Profiles are written once per process; forget the inline ones.
+            product_event_tracker.reset_profile_cache()
             track_mixpanel_event_in_background(EVENT, dict(PROPERTIES)).result(5)
-            queued = list(calls)
+            queued = list(client.mock_calls)
 
-        def comparable(sent):
-            out = []
-            for url, body in sent:
-                body = json.loads(json.dumps(body))
-                body.get("properties", {}).pop("$insert_id", None)
-                body.pop("$time", None)
-                out.append((url, body))
-            return out
-
-        assert [url for url, _ in queued] == [
-            "https://api.mixpanel.com/groups",
-            "https://api.mixpanel.com/engage",
-            "https://api.mixpanel.com/track",
-        ]
-        assert comparable(queued) == comparable(inline)
-        track = queued[-1][1]
-        assert track["event"] == EVENT
-        assert track["properties"]["time"] == 1234.5
-        for key, value in PROPERTIES.items():
-            assert track["properties"][key] == value
+        assert queued == inline
+        # The enqueue time is the event time, as it was on Mixpanel.
+        client.capture.assert_called_once_with(
+            EVENT,
+            distinct_id="user-1",
+            properties={**PROPERTIES, "time": 1234.5},
+            groups={"organization": "org-1"},
+            timestamp=datetime.fromtimestamp(1234.5, tz=UTC),
+        )

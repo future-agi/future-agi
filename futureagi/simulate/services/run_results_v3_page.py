@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from django.core.cache import cache
-from django.db.models import Count, Func, JSONField, QuerySet
+from django.db.models import Count, F, Func, JSONField, QuerySet
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.call_provider import call_agent_provider_expression
@@ -65,6 +65,7 @@ CALL_VALUE_FIELDS = (
     "ai_interruption_count",
     "result_goal",
     *dict.fromkeys(GROUP_FIELDS.values()),
+    "result_environment_error",
     "result_persona_name",
     "result_scenario_name",
     "result_situation",
@@ -85,7 +86,7 @@ CONFIG_KEY_FIELDS = ("id", "updated_at", "config", "eval_template__updated_at")
 CACHE_TIMEOUT = 5 * 60
 # Compare's facts derive from a run's whole-run rows and hold the stamp those
 # rows were cached with; rows cached again under a new stamp drop them.
-COMPARE_FACTS_SHAPE = "compare-facts:v7"
+COMPARE_FACTS_SHAPE = "compare-facts:v8"
 
 
 def _score_expressions(
@@ -115,7 +116,13 @@ def _call_values(
     # counts cost no second pass. A cached row holds that state, never a status:
     # the scoring clocks move with no write, so each request derives from it.
     fields = [field for field in CALL_VALUE_FIELDS if field != "id"]
-    for values in scoring_values(queryset.annotate(**scores), *fields, *scores):
+    for values in scoring_values(
+        queryset.annotate(
+            result_environment_error=F("result_environment_error"), **scores
+        ),
+        *fields,
+        *scores,
+    ):
         row = {field: values[field] for field in CALL_VALUE_FIELDS}
         row["id"] = str(row["id"])
         row["scores"] = {
@@ -134,7 +141,7 @@ def _cache_key(
     *,
     configs: list[tuple[Any, ...]] | None = None,
     calls: int | None = None,
-    shape: str = "calls:v5",
+    shape: str = "calls:v6",
 ) -> str | None:
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
@@ -297,7 +304,7 @@ def cached_execution_rows(
             )
             for execution in missed
         },
-        shape="calls:v5",
+        shape="calls:v6",
         columns_by_run=columns_by_run,
         key_inputs=key_inputs,
         stamps={} if stamps is None else stamps,
@@ -351,6 +358,11 @@ def _aggregate_values(
     values: dict[str, Any] = {
         "total": len(rows),
         "measured": sum(outcome in EVALUATED_OUTCOMES for outcome in outcomes),
+        "environment_errors": sum(
+            1
+            for row in rows
+            if row["result_outcome"] == "error" and row.get("result_environment_error")
+        ),
         "tokens_total_value": _total([row["result_tokens"] for row in rows]),
         "cost_cents_total_value": _total([row["result_cost_cents"] for row in rows]),
         "csat_average": _average([row["result_csat"] for row in rows]),
@@ -386,6 +398,8 @@ def summarize_call_values(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def run_outcome_summaries(
     executions: list[TestExecution],
+    *,
+    exclude_call_ids: set[uuid.UUID] | None = None,
 ) -> dict[Any, dict[str, Any]]:
     """Each run's graded summary, counted as the v3 calls page counts it.
 
@@ -395,6 +409,7 @@ def run_outcome_summaries(
         execution
         for execution in executions
         if execution.status == TestExecution.ExecutionStatus.COMPLETED
+        and not exclude_call_ids
     ]
     keys: dict[Any, str | None] = {}
     if completed:
@@ -406,7 +421,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v2",
+                shape="run-summary:v3",
             )
             for execution in completed
         }
@@ -422,13 +437,15 @@ def run_outcome_summaries(
         if execution.id not in summaries:
             missed.setdefault(execution.run_test_id, []).append(execution)
     if missed:
+        calls_qs = run_calls_queryset(
+            next(iter(missed.values()))[0],
+            [execution.id for group in missed.values() for execution in group],
+            live_evals_by_run_test=live_eval_specs_by_run_test(missed),
+        )
+        if exclude_call_ids:
+            calls_qs = calls_qs.exclude(pk__in=exclude_call_ids)
         rows = (
-            run_calls_queryset(
-                next(iter(missed.values()))[0],
-                [execution.id for group in missed.values() for execution in group],
-                live_evals_by_run_test=live_eval_specs_by_run_test(missed),
-            )
-            .order_by()
+            calls_qs.order_by()
             .values("test_execution_id")
             .annotate(**_aggregate_expressions(include_percentiles=False))
         )
