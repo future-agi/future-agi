@@ -344,6 +344,44 @@ describe("TagEditor", () => {
     expect(headerTags()).toEqual(["x"]);
   });
 
+  it("rolls a header back to the earlier save's confirmed tags when the queued save fails", async () => {
+    axiosGetMock
+      .mockResolvedValueOnce({
+        data: { status: true, result: { id: "p1", tags: ["x"] } },
+      })
+      .mockReturnValue(new Promise(() => {}));
+    fetchAllObserveProjectsMock.mockResolvedValue([
+      { id: "p9", tags: ["a", "b"] },
+    ]);
+    const first = deferred();
+    const second = deferred();
+    axiosPatchMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const { container, queryClient } = renderWithClient(
+      <TagEditor projectId="p1" />,
+    );
+    const headerTags = () =>
+      queryClient.getQueryData(["project-detail", "p1"])?.data?.result?.tags;
+    await waitFor(() => expect(chipLabels(container)).toEqual(["x"]));
+    await addTagFromPopover(container, "a");
+    fireEvent.click(await screen.findByText("b"));
+    await waitFor(() => expect(headerTags()).toEqual(["x", "a", "b"]));
+
+    first.resolve({
+      data: { status: true, result: { id: "p1", tags: ["x", "a"] } },
+    });
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(2));
+    expect(headerTags()).toEqual(["x", "a", "b"]);
+    expect(detailCalls()).toHaveLength(1);
+
+    second.reject(new Error("Request failed with status 500"));
+    // The server confirmed ["x", "a"]; the failed save's "b" is dropped.
+    await waitFor(() => expect(detailCalls()).toHaveLength(2));
+    expect(headerTags()).toEqual(["x", "a"]);
+  });
+
   it("keeps the header disabled until its tags have loaded, so a save cannot drop them", async () => {
     const firstRead = deferred();
     axiosGetMock.mockReturnValueOnce(firstRead.promise);
@@ -487,6 +525,45 @@ describe("TagEditor", () => {
     );
     expect(queryClient.getQueryData(LIST_KEY)).toEqual(freshRows);
     expect(chipLabels(container)).toEqual(["prod", "staging"]);
+  });
+
+  it("re-runs a page's first list read that was in flight when a placeholder row saved", async () => {
+    axiosPatchMock.mockResolvedValue({
+      data: { status: true, result: { id: "p1", tags: ["prod", "staging"] } },
+    });
+    const queryClient = makeClient();
+    const NEXT_PAGE = ["observe-projects", { page: 1 }];
+    const firstRead = deferred();
+    const freshPage = { rows: [{ id: "p1", tags: ["prod", "staging"] }] };
+    const pageFn = vi
+      .fn()
+      .mockReturnValueOnce(firstRead.promise)
+      .mockResolvedValue(freshPage);
+    // The next page loading (no data yet) while the row on screen is the
+    // previous page's, kept as placeholder data.
+    const NextPage = () => {
+      useQuery({ queryKey: NEXT_PAGE, queryFn: pageFn, staleTime: Infinity });
+      return null;
+    };
+    const placeholderTags = ["prod"];
+
+    const { container } = renderWithClient(
+      <>
+        <NextPage />
+        <TagEditor projectId="p1" tags={placeholderTags} />
+      </>,
+      queryClient,
+    );
+    await waitFor(() => expect(pageFn).toHaveBeenCalledTimes(1));
+
+    await addTagFromPopover(container, "staging");
+    // The read that started before the save is sent again after it.
+    await waitFor(() => expect(pageFn).toHaveBeenCalledTimes(2));
+    firstRead.resolve({ rows: [{ id: "p1", tags: ["prod"] }] });
+    await waitFor(() =>
+      expect(queryClient.isFetching({ queryKey: NEXT_PAGE })).toBe(0),
+    );
+    expect(queryClient.getQueryData(NEXT_PAGE)).toEqual(freshPage);
   });
 
   it("drops a list refetch started before the save so it cannot restore the old tags", async () => {

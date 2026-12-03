@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
@@ -63,6 +63,13 @@ const patchListPages = (queryClient, projectId, tags) => {
   });
 };
 
+// Header only: per project, the detail the server last confirmed while saves
+// are pending, so a failed save rolls back to it even when an earlier queued
+// save failed too. Module level, so an editor remounted for the same project
+// (callers key it by project) shares it; cleared when a project's last save
+// settles.
+const confirmedByProject = new Map();
+
 const TagEditor = ({ projectId, tags: listTags }) => {
   const [opened, setOpened] = useState(false);
   const queryClient = useQueryClient();
@@ -100,19 +107,18 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // page's rows on screen as placeholder data, which no cache patch reaches),
   // the saved tags are the newer truth.
   const [saved, setSaved] = useState(null);
-  // Header only: the detail the server last confirmed for this project, so a
-  // failed save rolls back to it even when an earlier queued save failed too.
-  const confirmedDetail = useRef(undefined);
-
   // Every save carries the project it was made for. Options of a pending
   // mutation follow the latest render, so reading the project from the render
-  // could send a queued save to another project after a switch.
+  // could send a queued save to another project after a switch. Callers key
+  // the editor by project (the header does), so the queue scope below stays
+  // per project too.
   const scopeFor = (id) => `project-tags-${id}`;
   // Saves for a project still pending, including the one settling now (it
-  // counts as pending until its callbacks finish).
+  // counts as pending until its callbacks finish). Counted by the save's own
+  // variables, which never change.
   const countSaves = (id) =>
     queryClient.isMutating({
-      predicate: (m) => m.options.scope?.id === scopeFor(id),
+      predicate: (m) => m.state.variables?.projectId === id,
     });
 
   const mutation = useMutation({
@@ -132,7 +138,7 @@ const TagEditor = ({ projectId, tags: listTags }) => {
         await queryClient.cancelQueries({ queryKey: key, exact: true });
       }
       const prev = queryClient.getQueryData(key);
-      if (countSaves(id) <= 1) confirmedDetail.current = prev;
+      if (countSaves(id) <= 1) confirmedByProject.set(id, prev);
       // Optimistically set new tags on the cached project detail
       queryClient.setQueryData(key, (current) =>
         withProjectTags(current, newTags),
@@ -141,10 +147,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
     },
     onSuccess: async (savedTags, { projectId: id, fromList, base }) => {
       if (!fromList) {
-        confirmedDetail.current = withProjectTags(
-          confirmedDetail.current,
-          savedTags,
-        );
+        if (confirmedByProject.has(id)) {
+          confirmedByProject.set(
+            id,
+            withProjectTags(confirmedByProject.get(id), savedTags),
+          );
+        }
         // The header already shows these tags (onMutate). Only the cached
         // list pages need them.
         patchListPages(queryClient, id, savedTags);
@@ -184,7 +192,7 @@ const TagEditor = ({ projectId, tags: listTags }) => {
       if (!fromList && countSaves(id) <= 1) {
         queryClient.setQueryData(
           projectDetailQueryKey(id),
-          confirmedDetail.current ?? context?.prev,
+          confirmedByProject.get(id) ?? context?.prev,
         );
       }
       enqueueSnackbar("Failed to update tags", { variant: "error" });
@@ -194,6 +202,7 @@ const TagEditor = ({ projectId, tags: listTags }) => {
       // are on screen; a refetch now would show this save's older result and
       // a further click would build on it. The last save refreshes.
       if (countSaves(id) > 1) return;
+      confirmedByProject.delete(id);
       queryClient.invalidateQueries({
         queryKey: projectDetailQueryKey(id),
         exact: true,
