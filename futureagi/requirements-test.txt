@@ -517,8 +517,6 @@ mdurl==0.1.2
     # via markdown-it-py
 minio==7.2.15
     # via core-backend (pyproject.toml)
-mixpanel==4.10.1
-    # via core-backend (pyproject.toml)
 msgpack==1.1.1
     # via channels-redis
 multidict==6.8.0
@@ -945,7 +943,6 @@ requests==2.32.4
     #   langchain-community
     #   langfuse
     #   langsmith
-    #   mixpanel
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
     #   pysaml2
@@ -987,7 +984,6 @@ simple-websocket==1.1.0
     # via python-engineio
 six==1.17.0
     # via
-    #   mixpanel
     #   python-dateutil
     #   rouge-score
 slack-sdk==3.35.0
@@ -1156,7 +1152,6 @@ urllib3==2.8.0
     #   daytona-toolbox-api-client
     #   django-anymail
     #   minio
-    #   mixpanel
     #   requests
     #   sentry-sdk
     #   types-requests

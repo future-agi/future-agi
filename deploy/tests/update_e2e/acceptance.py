@@ -34,7 +34,8 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
 
-from deploy.tests.update_e2e.real_automatic import CONTEXT, home_path, native_ci, redacted_tail
+from deploy.tests.update_e2e.real_automatic import (
+    CONTEXT, failed_command_tail, home_path, native_ci, redacted_tail, tail_operation)
 from deploy.tests.update_e2e.oci_registry import DockerHubMirror, MIRROR_HOST, OCIRegistry, REGISTRY_IMAGE
 from deploy.update.manifest import (COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, PRODUCT,
                                     canonical_json, deployment_hashes, hash_path, parse_version,
@@ -179,10 +180,14 @@ class NativeAcceptance:
             raise
         finally:
             entry['seconds'] = round(time.monotonic()-started, 3)
-            if entry['outcome'] != 'passed' and stderr.is_file():
-                with stderr.open('rb') as source:
-                    source.seek(max(0, stderr.stat().st_size-32768))
-                    entry['stderr_tail'] = redacted_tail(source.read(32768), self._secret_values)
+            # This file is uploaded publicly, so it follows the real harness's rules
+            # (tail_operation): a tail only for a docker tool with a fixed operation
+            # other than exec or run, filtered, at most 20 lines and 4 KiB. Other
+            # failures, including env-wrapped commands, keep outcome and exit code.
+            if entry['outcome'] != 'passed' and tail_operation(args) is not None:
+                tail = failed_command_tail(stderr, self._secret_values)
+                if tail is not None:
+                    entry['stderr_tail'] = tail
             self.diagnostics.append(entry)
             (self.out/'command-diagnostics.json').write_bytes(canonical_json(dict(
                 schema_version=1, qualification_evidence=False, commands=self.diagnostics)))

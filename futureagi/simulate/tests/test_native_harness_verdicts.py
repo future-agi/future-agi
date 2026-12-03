@@ -42,6 +42,45 @@ from simulate.services.run_results_v3_queries import (
 def test_native_check_rows_filters_and_counts_agree(
     organization, workspace, native, metadata, call_status, expected
 ):
+    _assert_rows_filters_and_counts_agree(
+        organization, workspace, native, metadata, call_status, expected
+    )
+
+
+@pytest.mark.django_db
+def test_native_check_only_scores_when_required_evals_judge_the_call(
+    settings, organization, workspace
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    _assert_rows_filters_and_counts_agree(
+        organization,
+        workspace,
+        {"output": False},
+        {"harness_outcome_status": "passed"},
+        "completed",
+        "passed",
+        required=True,
+    )
+
+
+@pytest.mark.django_db
+def test_a_run_without_a_required_eval_keeps_its_grading_once_the_rule_is_on(
+    settings, organization, workspace
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    _assert_rows_filters_and_counts_agree(
+        organization,
+        workspace,
+        {"output": False},
+        {"harness_outcome_status": "passed"},
+        "completed",
+        "failed",
+    )
+
+
+def _assert_rows_filters_and_counts_agree(
+    organization, workspace, native, metadata, call_status, expected, required=False
+):
     run = RunTest.objects.create(
         name="Native checks", organization=organization, workspace=workspace
     )
@@ -59,7 +98,10 @@ def test_native_check_rows_filters_and_counts_agree(
         config={"output": "Pass/Fail"},
     )
     config = SimulateEvalConfig.objects.create(
-        name="Quality", run_test=run, eval_template=template
+        name="Quality",
+        run_test=run,
+        eval_template=template,
+        config={"required": True} if required else {},
     )
     call = CallExecution.objects.create(
         test_execution=execution,

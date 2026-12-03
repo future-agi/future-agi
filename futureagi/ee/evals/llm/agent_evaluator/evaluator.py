@@ -403,14 +403,20 @@ def _build_openai_media_blocks(
             continue
         url = img_url.strip()
         url_type = media_types.get(url, media_types.get(img_url, "image"))
-        key = (url_to_key or {}).get(url)
+        key = (url_to_key or {}).get(url) or (url_to_key or {}).get(img_url)
 
         try:
             if url.startswith("data:"):
-                match = _re.match(r"data:([\w/+\-.]+);base64,(.+)", url)
+                match = _re.match(
+                    r"data:([\w/+\-.]+)(?:;[\w\-.]+=[^;,]*)*;base64,(.+)", url
+                )
                 if match:
                     block = _openai_media_block(url_type, *match.groups())
                     blocks.append(_require_readable_audio(block, key, strict_audio))
+                elif strict_audio and url_type == "audio":
+                    raise EvalConfigError(
+                        f"Audio input '{key or 'audio'}' could not be read."
+                    )
                 continue
 
             if not url.startswith(("http://", "https://")):
@@ -433,12 +439,12 @@ def _build_openai_media_blocks(
         except Exception as dl_err:
             logger.warning(
                 "media_download_failed",
-                key=(url_to_key or {}).get(url),
+                key=key,
                 url=url[:200],
                 media_type=url_type,
                 error=str(dl_err),
             )
-            raise MediaNotAccessibleError(key=(url_to_key or {}).get(url)) from dl_err
+            raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
 
 
