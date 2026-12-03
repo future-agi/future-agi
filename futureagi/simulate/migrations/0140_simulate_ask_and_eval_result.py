@@ -7,7 +7,7 @@
 # parent table (simulate_call_execution, accounts_organization,
 # accounts_workspace and the user table). On a busy call table that lock waits
 # behind long transactions and writes queue behind it: run with a short
-# lock_timeout and retry, or off-peak. Rollback: migrate simulate 0138 drops
+# lock_timeout and retry, or off-peak. Rollback: migrate simulate 0139 drops
 # both tables, and nothing else reads them.
 
 import uuid
@@ -20,7 +20,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0033_merge_workspace_admins_and_api_key_expiry"),
-        ("simulate", "0138_merge_evidence_import_and_scenario_tags"),
+        ("simulate", "0139_release_backed_versions"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

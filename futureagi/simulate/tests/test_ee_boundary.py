@@ -27,7 +27,7 @@ ASK_MODULES = (
     "views/run_asks.py",
     "models/ask.py",
     "models/eval_result_store.py",
-    "migrations/0139_simulate_ask_and_eval_result.py",
+    "migrations/0140_simulate_ask_and_eval_result.py",
 )
 
 
