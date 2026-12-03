@@ -348,6 +348,20 @@ class TestProductionProjectAndWorkspaceGuard:
                 agent_definition=agent, project_id=project.id, workspace=ws
             )
 
+        # Hosted-provider agent with no stored AgentVersionSetup (kind=None) is also refused.
+        vapi_agent = AgentDefinition.objects.create(
+            agent_name="VapiHostedAgent",
+            organization=_org,
+            workspace=ws,
+            inbound=True,
+            provider="vapi",
+        )
+        with pytest.raises(ProductionProjectError, match="Only a code agent"):
+            link_production_project(
+                agent_definition=vapi_agent, project_id=project.id, workspace=ws
+            )
+        assert observe_project(vapi_agent, None) is None
+
     def test_workspace_allow_production_scenarios_enforces_403_for_prod_only(self):
         _user, _org, ws, project, _agent, _rt, env = self._fixtures()
         ws.allow_production_scenarios = False

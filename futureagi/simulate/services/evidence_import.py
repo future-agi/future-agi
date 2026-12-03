@@ -357,7 +357,7 @@ def create_failing_case_import(
     probe_cases = [
         EvidenceImportCase(
             source_id=failing_case_source_id(run.id, key),
-            source_run=run,
+            source_run_id=run.id,
             source_scenario_key=key,
         )
         for key in keys
@@ -388,7 +388,7 @@ def create_failing_case_import(
                     position=position,
                     source_id=sid,
                     source_ref=key[:SOURCE_REF_CHARS],
-                    source_run=run,
+                    source_run_id=run.id,
                     source_scenario_key=key,
                     variant=variant_num,
                 )

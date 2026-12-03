@@ -279,14 +279,10 @@ class EvidenceImportCase(BaseModel):
         blank=True,
         related_name="+",
     )
-    # Per-case failing run and scenario key for failing-case imports.
-    source_run = models.ForeignKey(
-        "simulate.TestExecution",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
-    )
+    # Per-case failing run ID and scenario key for failing-case imports.
+    # Stored as a plain UUID rather than an FK to high-volume TestExecution so
+    # migrations never lock simulate_test_execution and provenance degrades cleanly.
+    source_run_id = models.UUIDField(null=True, blank=True, db_index=True)
     source_scenario_key = models.CharField(
         max_length=255, blank=True, default="", db_default=""
     )

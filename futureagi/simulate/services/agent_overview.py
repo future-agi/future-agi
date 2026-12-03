@@ -38,11 +38,21 @@ from simulate.selectors.agent_environments import (
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import environment_name, run_summaries
+from tracer.models.observability_provider import ProviderChoices
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 ENVIRONMENTS_PER_ROW = 5
+
+HOSTED_PROVIDERS = frozenset(
+    {
+        ProviderChoices.VAPI.value,
+        ProviderChoices.RETELL.value,
+        ProviderChoices.BLAND.value,
+        ProviderChoices.ELEVEN_LABS.value,
+    }
+)
 
 _OBSERVE_LINKED = Q(
     observability_provider__enabled=True,
@@ -169,6 +179,7 @@ def annotate_agent_rows(
             When(_OBSERVE_LINKED, then=Value(True)),
             When(
                 ~Q(_agent_kind="hosted"),
+                ~Q(_agent_kind__isnull=True, provider__in=HOSTED_PROVIDERS),
                 production_project__deleted=False,
                 then=Value(True),
             ),
@@ -216,13 +227,24 @@ def observability_on(agent: AgentDefinition) -> bool:
     return bool(row and row.enabled and not row.deleted and not row.project.deleted)
 
 
+def is_hosted_agent(agent: AgentDefinition, kind: str | None) -> bool:
+    """True for a managed hosted-voice agent whose Observe project is created by
+    the observability switch rather than linked manually."""
+    if kind == "hosted":
+        return True
+    if kind in ("source", "endpoint"):
+        return False
+    return (agent.provider or "").strip() in HOSTED_PROVIDERS
+
+
 def observe_project(agent: AgentDefinition, kind: str | None) -> dict[str, str] | None:
     """The Observe project the agent's production traces or calls land in.
 
-    Managed observability wins when enabled; otherwise a code, endpoint, or
-    unsetup agent uses the production project the user linked.
+    Managed observability wins for hosted agents or when enabled on a non-code
+    agent; otherwise a code, endpoint, or unsetup non-hosted agent uses the
+    production project the user linked.
     """
-    if kind == "hosted":
+    if is_hosted_agent(agent, kind):
         if observability_on(agent) and agent.observability_provider is not None:
             project = agent.observability_provider.project
             return {"id": str(project.id), "name": project.name}

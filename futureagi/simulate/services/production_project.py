@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition
-from simulate.services.agent_overview import observability_on
+from simulate.services.agent_overview import is_hosted_agent, observability_on
 from simulate.services.agent_setup import agent_summary
 from tracer.models.project import Project
 
@@ -35,9 +35,13 @@ def link_production_project(
 ) -> Project | None:
     """Point a code or endpoint agent at an Observe project of its workspace, or clear the link."""
     kind = agent_summary(agent_definition.id).kind
-    if kind == "hosted" or (kind != "source" and observability_on(agent_definition)):
+    if is_hosted_agent(agent_definition, kind) or (
+        kind != "source" and observability_on(agent_definition)
+    ):
         raise ProductionProjectError(
-            "A hosted agent's project is created when observability is turned on."
+            "Only a code agent or endpoint agent links its production Observe "
+            "project. A hosted agent's project is created when observability is "
+            "turned on."
         )
     project = None
     if project_id is not None:

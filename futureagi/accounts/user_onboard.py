@@ -40,8 +40,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.views.utils.utils import replace_column_ids
-
-logger = structlog.get_logger(__name__)
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -50,6 +48,8 @@ from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.utils.helper import get_default_project_version_config
 from tracer.utils.otel import AttributeDecoder
+
+logger = structlog.get_logger(__name__)
 
 
 def update_dict_values(d, func):
@@ -1119,12 +1119,17 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
         # 	},
         # ]
 
-        # Get the default workspace for the organization
-        try:
-            default_workspace = Workspace.objects.get(
+        # Get the default workspace for the organization. Project only the ID so
+        # historical migration callers (accounts.0020) never SELECT columns added
+        # by later Workspace migrations.
+        default_workspace_id = (
+            Workspace.objects.filter(
                 organization=organization, is_default=True, is_active=True
             )
-        except Workspace.DoesNotExist:
+            .values_list("id", flat=True)
+            .first()
+        )
+        if default_workspace_id is None:
             # Create default workspace if it doesn't exist
             try:
                 default_workspace = Workspace.objects.create(
@@ -1134,24 +1139,29 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
                     is_active=True,
                     created_by=user,
                 )
+                default_workspace_id = default_workspace.id
                 logger.info(
                     f"Created default workspace for organization {organization_id}"
                 )
-            except IntegrityError:
+            except IntegrityError as exc:
                 # Race condition - another process created it
-                default_workspace = Workspace.objects.filter(
-                    organization=organization, is_default=True, is_active=True
-                ).first()
-                if default_workspace is None:
+                default_workspace_id = (
+                    Workspace.objects.filter(
+                        organization=organization, is_default=True, is_active=True
+                    )
+                    .values_list("id", flat=True)
+                    .first()
+                )
+                if default_workspace_id is None:
                     raise RuntimeError(
                         f"Failed to get/create default workspace for org {organization_id}"
-                    )
+                    ) from exc
 
         for trace_type in ["experiment", "observe"]:
             project = Project.objects.create(
                 name=f"Demo SQL Agent ({trace_type.title()})",
                 organization=organization,
-                workspace=default_workspace,
+                workspace_id=default_workspace_id,
                 model_type=AIModel.ModelTypes.GENERATIVE_LLM,
                 trace_type=trace_type,
                 source=ProjectSourceChoices.DEMO.value,

@@ -541,7 +541,6 @@ def scenario_provenance(
             "evidence_import",
             "evidence_import__source_issue",
             "source_issue",
-            "source_run",
             "duplicate_of",
             "merged_into",
         )

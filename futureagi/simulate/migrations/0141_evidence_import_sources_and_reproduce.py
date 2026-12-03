@@ -3,10 +3,7 @@ import uuid
 import django.db.models.deletion
 from django.db import migrations, models
 
-UPDATE_SCOPE = (
-    "postgres:simulate_test_execution",
-    "postgres:tracer_trace_error_group",
-)
+UPDATE_SCOPE = ("postgres:tracer_trace_error_group",)
 
 
 class Migration(migrations.Migration):
@@ -89,14 +86,8 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="evidenceimportcase",
-            name="source_run",
-            field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="+",
-                to="simulate.testexecution",
-            ),
+            name="source_run_id",
+            field=models.UUIDField(blank=True, db_index=True, null=True),
         ),
         migrations.AddField(
             model_name="evidenceimportcase",
