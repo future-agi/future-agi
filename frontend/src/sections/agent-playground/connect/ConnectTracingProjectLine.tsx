@@ -201,6 +201,7 @@ function ProjectEditor({
           value={pickedOption}
           enabled
           disabled={disabled}
+          placeholder="Choose a tracing project"
           showMoveWarning
           onChange={(opt) =>
             onChange({

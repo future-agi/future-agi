@@ -380,6 +380,7 @@ export default function AgentTracingProjectNote({
             enabled={picking}
             disabled={!canEdit || link.isPending}
             currentAgentId={agent.id}
+            placeholder="Choose a tracing project"
             showMoveWarning
           />
           {conflict && (

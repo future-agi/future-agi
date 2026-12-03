@@ -334,6 +334,7 @@ export default function LinkTracingProjectPanel({
                   disabled={!canEdit || link.isPending}
                   enabled
                   currentAgentId={agent.id}
+                  placeholder="Choose a tracing project"
                   showMoveWarning
                 />
               </Stack>

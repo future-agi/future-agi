@@ -202,6 +202,7 @@ export function ConnectTracesDrawer({
               enabled={open}
               disabled={!canEdit}
               currentAgentId={agent.id}
+              placeholder="Choose a tracing project"
               showMoveWarning
               onChange={(next) => {
                 setPicked(next);

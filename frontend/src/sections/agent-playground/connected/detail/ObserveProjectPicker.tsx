@@ -35,7 +35,7 @@ export default function ObserveProjectPicker({
   enabled = true,
   id,
   currentAgentId = null,
-  placeholder = "Choose a tracing project",
+  placeholder = "Choose a project",
   showMoveWarning = false,
 }: ObserveProjectPickerProps) {
   const projects = useQuery({
