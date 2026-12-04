@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import cast
 
+from django.conf import settings
 from rest_framework import status
+from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -27,6 +29,12 @@ from simulate.selectors.run_cost import (
     get_scoped_execution_for_cost,
 )
 from simulate.selectors.run_resume import ResumeRefused, resume_plan
+from simulate.selectors.run_share import (
+    build_shared_run_report,
+    get_active_run_share_link,
+    resolve_public_run_share_link,
+    scoped_test_execution_for_share,
+)
 from simulate.selectors.runs import user_runs
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
@@ -48,6 +56,12 @@ from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.run_groups import create_run_group, get_run_group_detail
+from simulate.services.run_share import (
+    RunShareNotFinishedError,
+    create_or_refresh_run_share_link,
+    revoke_run_share_link,
+    serialize_run_share_link,
+)
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -85,6 +99,17 @@ def _not_implemented_response() -> Response:
             code="not_implemented",
         ),
         status=status.HTTP_501_NOT_IMPLEMENTED,
+    )
+
+
+def _not_found_response(detail: str) -> Response:
+    return Response(
+        build_error_envelope(
+            detail,
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="not_found",
+        ),
+        status=status.HTTP_404_NOT_FOUND,
     )
 
 
@@ -331,7 +356,17 @@ class RunShareView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = scoped_test_execution_for_share(request, test_execution_id)
+        if execution is None:
+            return _not_found_response("Test execution not found.")
+        link = get_active_run_share_link(execution)
+        if link is None:
+            return _not_found_response("Share link not found.")
+        payload = serialize_run_share_link(link, request=request)
+        return Response(
+            RunShareResponseSerializer(payload).data,
+            status=status.HTTP_200_OK,
+        )
 
     @viewer_denied("share a simulation run")
     @validated_request(
@@ -348,7 +383,29 @@ class RunShareView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = scoped_test_execution_for_share(request, test_execution_id)
+        if execution is None:
+            return _not_found_response("Test execution not found.")
+        try:
+            link = create_or_refresh_run_share_link(
+                test_execution=execution,
+                user=request.user,
+                expires_in_days=request.validated_data.get("expires_in_days"),
+            )
+        except RunShareNotFinishedError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="run_not_finished",
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+        payload = serialize_run_share_link(link, request=request)
+        return Response(
+            RunShareResponseSerializer(payload).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     @viewer_denied("revoke a simulation run share link")
     @validated_request(
@@ -359,12 +416,17 @@ class RunShareView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = scoped_test_execution_for_share(request, test_execution_id)
+        if execution is None:
+            return _not_found_response("Test execution not found.")
+        revoke_run_share_link(test_execution=execution, user=request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class SharedRunReportView(APIView):
     """GET: public read-only report for a shared finished run (no listen URLs or actions)."""
 
+    authentication_classes: list[type[BaseAuthentication]] = []
     permission_classes = [AllowAny]
 
     @validated_request(
@@ -377,13 +439,24 @@ class SharedRunReportView(APIView):
         field_inspectors=[NullableLiveViewRefInspector],
     )
     def get(self, request, token, *args, **kwargs):
-        # Runtime implementation resolves organization from the share token's TestExecution
-        # before evaluating live_view_enabled(org=execution.organization) so org-allowlist
-        # rollout works on unauthenticated share links.
-        gate = _check_live_view_gate(request, check_org=False)
-        if gate is not None:
-            return gate
-        return _not_implemented_response()
+        if not getattr(settings, "SIMULATE_LIVE_VIEW_ENABLED", False) and not getattr(
+            settings, "SIMULATE_LIVE_VIEW_ORG_IDS", frozenset()
+        ):
+            return _live_view_disabled_response()
+        link = resolve_public_run_share_link(token)
+        if link is None or not live_view_enabled(
+            org=link.test_execution.run_test.organization
+        ):
+            return _not_found_response("Shared run not found.")
+        report = build_shared_run_report(link)
+        if report is None:
+            return _not_found_response("Shared run not found.")
+        response = Response(
+            SharedRunReportResponseSerializer(report).data,
+            status=status.HTTP_200_OK,
+        )
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class SimulationRunGroupListCreateView(APIView):
