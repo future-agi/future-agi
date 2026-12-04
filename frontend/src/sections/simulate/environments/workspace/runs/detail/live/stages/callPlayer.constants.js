@@ -33,6 +33,11 @@ export const LISTEN_LIVE_STATUS = Object.freeze({
   ERROR: "error",
 });
 
+export const LISTEN_LIVE_MODE = Object.freeze({
+  VAPI_WS: "vapi_ws",
+  LIVEKIT: "livekit",
+});
+
 export const NORMAL_ENDED_REASON_CODES = new Set([
   "simulator-ended-call",
   "assistant-ended-call",
@@ -88,10 +93,12 @@ export const CALL_PLAYER_COPY = Object.freeze({
   listenLiveLabel: "Listen live",
   listeningLabel: "Stop listening",
   connectingListenLabel: "Connecting...",
-  listenLiveTooltipEnabled: "Listen live to this Vapi call",
+  listenLiveTooltipEnabled: "Listen live to this call",
   listenLiveTooltipActive: "Stop live audio",
   listenLiveTooltipUnavailable: "Plays when the call ends",
   listenLiveStreamError: "Live audio connection ended",
+  muteListenLabel: "Mute live audio",
+  unmuteListenLabel: "Unmute live audio",
   nextFlagLabel: "Next flag",
   showTranscriptLabel: "Show transcript",
   hideTranscriptLabel: "Hide transcript",

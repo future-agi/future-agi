@@ -32,8 +32,11 @@ import {
   LIVE_AGENT_CONNECTOR,
   LIVE_STAGE_TYPE,
 } from "../../stageRegistry.constants";
+import { RoomEvent, Track } from "livekit-client";
+import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
 import {
   CALL_PLAYER_COPY,
+  LISTEN_LIVE_MODE,
   LIVE_TOOL_CALL_STATUS,
   LIVE_TURN_ROLE,
 } from "../callPlayer.constants";
@@ -43,6 +46,68 @@ import { registerCallPlayerStage } from "../registerCallPlayer";
 const mockSetTime = vi.fn();
 const mockMultiTrackProps = vi.fn();
 const mockUseStereoChannels = vi.fn();
+const livekitState = vi.hoisted(() => ({
+  rooms: [],
+  nextConnectError: null,
+}));
+
+vi.mock("livekit-client", () => {
+  const MockRoomEvent = {
+    TrackPublished: "trackPublished",
+    TrackSubscribed: "trackSubscribed",
+    TrackUnsubscribed: "trackUnsubscribed",
+    Disconnected: "disconnected",
+  };
+  const MockTrack = {
+    Kind: {
+      Audio: "audio",
+      Video: "video",
+    },
+  };
+
+  class MockRoom {
+    constructor(options) {
+      this.options = options;
+      this.listeners = new Map();
+      this.remoteParticipants = new Map();
+      this.connect = vi.fn(async () => {
+        if (livekitState.nextConnectError) {
+          const error = livekitState.nextConnectError;
+          livekitState.nextConnectError = null;
+          throw error;
+        }
+      });
+      this.startAudio = vi.fn(async () => {});
+      this.disconnect = vi.fn(async () => {});
+      livekitState.rooms.push(this);
+    }
+
+    on(eventName, handler) {
+      if (!this.listeners.has(eventName)) {
+        this.listeners.set(eventName, new Set());
+      }
+      this.listeners.get(eventName).add(handler);
+      return this;
+    }
+
+    off(eventName, handler) {
+      this.listeners.get(eventName)?.delete(handler);
+      return this;
+    }
+
+    emit(eventName, ...args) {
+      for (const handler of Array.from(this.listeners.get(eventName) ?? [])) {
+        handler(...args);
+      }
+    }
+  }
+
+  return {
+    Room: MockRoom,
+    RoomEvent: MockRoomEvent,
+    Track: MockTrack,
+  };
+});
 
 vi.mock(
   "src/components/multi-track-audio-player/MultiTrackAudioPlayer",
@@ -134,6 +199,11 @@ afterAll(() => {
 
 afterEach(() => {
   server.resetHandlers();
+  livekitState.rooms.length = 0;
+  livekitState.nextConnectError = null;
+  document
+    .querySelectorAll("[data-livekit-listen-audio]")
+    .forEach((element) => element.remove());
   vi.clearAllMocks();
   mockUseStereoChannels.mockReturnValue({
     assistantUrl: "",
@@ -536,6 +606,347 @@ describe("CallPlayer Vapi Listen live and containment", () => {
     expect(
       await screen.findByText(CALL_PLAYER_COPY.listenLiveTooltipUnavailable),
     ).toBeInTheDocument();
+  });
+});
+
+describe("CallPlayer LiveKit Listen live (universal connectors)", () => {
+  function createFakeLivekitAudioTrack() {
+    return {
+      kind: Track.Kind.Audio,
+      attach: vi.fn((element) => {
+        const audioElement = element ?? document.createElement("audio");
+        audioElement.play = vi.fn(() => Promise.resolve());
+        audioElement.pause = vi.fn();
+        return audioElement;
+      }),
+      detach: vi.fn(),
+      setVolume: vi.fn(),
+    };
+  }
+
+  function createLivekitEvidence(overrides = {}) {
+    return {
+      ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+      listen: {
+        available: true,
+        mode: LISTEN_LIVE_MODE.LIVEKIT,
+        livekit_url: "wss://livekit.simulate.example",
+        livekit_token: "eyJhbGciOiJIUzI1NiJ9.secret-retell-token",
+        reason: null,
+        ...overrides,
+      },
+    };
+  }
+
+  it("enables LiveKit Listen live for Retell/non-Vapi calls, subscribes to audio, toggles mute, stops cleanly, and never leaks credentials", async () => {
+    const retellRun = createVapiRun({
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.RETELL,
+        provider: LIVE_AGENT_CONNECTOR.RETELL,
+        multi_agent: false,
+      },
+    });
+    const evidence = createLivekitEvidence();
+    const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      const { container } = renderWithTheme(
+        createElement(CallPlayer, {
+          run: retellRun,
+          trial: createRunningTrial(),
+          evidence,
+          isLive: true,
+        }),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeEnabled();
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listenLiveLabel);
+      expect(container.innerHTML).not.toContain(evidence.listen.livekit_url);
+      expect(container.innerHTML).not.toContain(evidence.listen.livekit_token);
+
+      fireEvent.click(listenButton);
+      await waitFor(() => {
+        expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+      });
+
+      expect(livekitState.rooms).toHaveLength(1);
+      const room = livekitState.rooms[0];
+      expect(room.connect).toHaveBeenCalledWith(
+        evidence.listen.livekit_url,
+        evidence.listen.livekit_token,
+        { autoSubscribe: true },
+      );
+
+      const audioTrack = createFakeLivekitAudioTrack();
+      act(() => {
+        room.emit(RoomEvent.TrackSubscribed, audioTrack);
+      });
+      const attachedAudio = document.querySelector(
+        "[data-livekit-listen-audio]",
+      );
+      expect(attachedAudio).toBeTruthy();
+      expect(attachedAudio.muted).toBe(false);
+
+      const muteButton = screen.getByTestId("call-listen-mute-button");
+      fireEvent.click(muteButton);
+      expect(muteButton).toHaveAttribute("aria-pressed", "true");
+      expect(attachedAudio.muted).toBe(true);
+      expect(audioTrack.setVolume).toHaveBeenLastCalledWith(0);
+
+      fireEvent.click(muteButton);
+      expect(muteButton).toHaveAttribute("aria-pressed", "false");
+      expect(attachedAudio.muted).toBe(false);
+      expect(audioTrack.setVolume).toHaveBeenLastCalledWith(1);
+
+      fireEvent.click(listenButton);
+      expect(room.disconnect).toHaveBeenCalledWith(true);
+      expect(audioTrack.detach).toHaveBeenCalledTimes(1);
+      expect(
+        document.querySelectorAll("[data-livekit-listen-audio]"),
+      ).toHaveLength(0);
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listenLiveLabel);
+      expect(screen.queryByTestId("call-listen-mute-button")).toBeNull();
+      expect(consoleSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it("auto-disconnects LiveKit Listen live on trial switch, call end (final/terminal), and unmount", async () => {
+    const livekitRun = createVapiRun({
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.LIVEKIT,
+        provider: LIVE_AGENT_CONNECTOR.LIVEKIT,
+        multi_agent: false,
+      },
+    });
+    const trialA = createRunningTrial({
+      call_execution_id: "call-lk-a",
+      scenario_key: "scenario-a__t1",
+    });
+    const trialB = createRunningTrial({
+      call_execution_id: "call-lk-b",
+      scenario_key: "scenario-b__t1",
+    });
+    const evidence = createLivekitEvidence();
+
+    const { rerender, unmount } = renderWithTheme(
+      createElement(CallPlayer, {
+        run: livekitRun,
+        trial: trialA,
+        evidence,
+        isLive: true,
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId("call-listen-live-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("call-listen-live-button")).toHaveTextContent(
+        CALL_PLAYER_COPY.listeningLabel,
+      );
+    });
+    const room1 = livekitState.rooms[0];
+    act(() => {
+      room1.emit(RoomEvent.TrackSubscribed, createFakeLivekitAudioTrack());
+    });
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: livekitRun,
+          trial: trialB,
+          evidence,
+          isLive: true,
+        }),
+      ),
+    );
+    expect(room1.disconnect).toHaveBeenCalledWith(true);
+    expect(
+      document.querySelectorAll("[data-livekit-listen-audio]"),
+    ).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("call-listen-live-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("call-listen-live-button")).toHaveTextContent(
+        CALL_PLAYER_COPY.listeningLabel,
+      );
+    });
+    const room2 = livekitState.rooms[1];
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: livekitRun,
+          trial: trialB,
+          evidence: { ...evidence, final: true },
+          isLive: true,
+        }),
+      ),
+    );
+    expect(room2.disconnect).toHaveBeenCalledWith(true);
+    expect(
+      screen.queryByText(CALL_PLAYER_COPY.listenLiveStreamError),
+    ).toBeNull();
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: livekitRun,
+          trial: trialB,
+          evidence,
+          isLive: true,
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("call-listen-live-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("call-listen-live-button")).toHaveTextContent(
+        CALL_PLAYER_COPY.listeningLabel,
+      );
+    });
+    const room3 = livekitState.rooms[2];
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: { ...livekitRun, status: LIVE_RUN_STATUS.COMPLETED },
+          trial: trialB,
+          evidence,
+          isLive: true,
+        }),
+      ),
+    );
+    expect(room3.disconnect).toHaveBeenCalledWith(true);
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: livekitRun,
+          trial: trialB,
+          evidence,
+          isLive: true,
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("call-listen-live-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("call-listen-live-button")).toHaveTextContent(
+        CALL_PLAYER_COPY.listeningLabel,
+      );
+    });
+    const room4 = livekitState.rooms[3];
+    unmount();
+    expect(room4.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it("shows stream error feedback on LiveKit connect error and unexpected disconnect, disables incomplete config, and preserves explicit vapi_ws mode", async () => {
+    const sipRun = createVapiRun({
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.PHONE,
+        provider: LIVE_AGENT_CONNECTOR.PHONE,
+        multi_agent: false,
+      },
+    });
+    const evidence = createLivekitEvidence();
+
+    livekitState.nextConnectError = new Error("room join failed");
+    const { rerender } = renderWithTheme(
+      createElement(CallPlayer, {
+        run: sipRun,
+        trial: createRunningTrial(),
+        evidence,
+        isLive: true,
+      }),
+    );
+
+    const listenButton = screen.getByTestId("call-listen-live-button");
+    fireEvent.click(listenButton);
+    expect(
+      await screen.findByText(CALL_PLAYER_COPY.listenLiveStreamError),
+    ).toBeInTheDocument();
+
+    fireEvent.click(listenButton);
+    await waitFor(() => {
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+    });
+    const secondRoom = livekitState.rooms[1];
+    act(() => {
+      secondRoom.emit(RoomEvent.Disconnected);
+    });
+    expect(
+      screen.getByText(CALL_PLAYER_COPY.listenLiveStreamError),
+    ).toBeInTheDocument();
+    expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listenLiveLabel);
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: sipRun,
+          trial: createRunningTrial(),
+          evidence: createLivekitEvidence({ livekit_token: null }),
+          isLive: true,
+        }),
+      ),
+    );
+    expect(screen.getByTestId("call-listen-live-button")).toBeDisabled();
+
+    const createdSockets = [];
+    class ExplicitVapiWs {
+      constructor(url) {
+        this.url = url;
+        this.binaryType = "";
+        this.closed = false;
+        createdSockets.push(this);
+      }
+
+      close() {
+        this.closed = true;
+      }
+    }
+    vi.stubGlobal("WebSocket", ExplicitVapiWs);
+    try {
+      rerender(
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(CallPlayer, {
+            run: createVapiRun(),
+            trial: createRunningTrial(),
+            evidence: {
+              ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+              listen: {
+                ...LIVE_VIEW_FIXTURES.trialEvidenceLive.listen,
+                mode: LISTEN_LIVE_MODE.VAPI_WS,
+              },
+            },
+            isLive: true,
+          }),
+        ),
+      );
+
+      fireEvent.click(screen.getByTestId("call-listen-live-button"));
+      expect(createdSockets).toHaveLength(1);
+      expect(createdSockets[0].url).toBe(
+        LIVE_VIEW_FIXTURES.trialEvidenceLive.listen.url,
+      );
+      expect(livekitState.rooms).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
