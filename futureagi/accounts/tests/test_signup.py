@@ -1968,6 +1968,16 @@ class TestOssSignupPasswordValidation:
         assert not User.objects.filter(email="oss-weak3@futureagi.com").exists()
 
 
+def _recaptcha_passes():
+    """Patch the signup reCAPTCHA check to pass with a high score."""
+    from accounts.views.signup import RecaptchaResult
+
+    return patch(
+        "accounts.views.signup.verify_recaptcha_result",
+        return_value=RecaptchaResult(ok=True, score=0.9),
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestCloudSignupUnchanged:
@@ -1976,10 +1986,7 @@ class TestCloudSignupUnchanged:
     def test_cloud_returns_the_check_your_email_message(
         self, db, api_client, no_outbound_email
     ):
-        with (
-            _oss(False),
-            patch("accounts.views.signup.verify_recaptcha", return_value=True),
-        ):
+        with _oss(False), _recaptcha_passes():
             response = api_client.post(
                 "/accounts/signup/",
                 _oss_signup_payload("cloud-a@futureagi.com"),
@@ -1991,10 +1998,7 @@ class TestCloudSignupUnchanged:
 
     def test_cloud_never_returns_a_session(self, db, api_client, no_outbound_email):
         """Tokens before verification would skip the verification entirely."""
-        with (
-            _oss(False),
-            patch("accounts.views.signup.verify_recaptcha", return_value=True),
-        ):
+        with _oss(False), _recaptcha_passes():
             response = api_client.post(
                 "/accounts/signup/",
                 _oss_signup_payload("cloud-b@futureagi.com"),
@@ -2008,10 +2012,7 @@ class TestCloudSignupUnchanged:
     def test_cloud_ignores_a_posted_password(self, db, api_client, no_outbound_email):
         """password is allowlisted on OSS only, so a cloud caller cannot set one."""
         email = "cloud-c@futureagi.com"
-        with (
-            _oss(False),
-            patch("accounts.views.signup.verify_recaptcha", return_value=True),
-        ):
+        with _oss(False), _recaptcha_passes():
             api_client.post(
                 "/accounts/signup/", _oss_signup_payload(email), format="json"
             )

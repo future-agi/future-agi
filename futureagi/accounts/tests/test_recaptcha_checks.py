@@ -7,14 +7,18 @@ import pytest
 import requests
 from structlog.testing import capture_logs
 
-from accounts.views.signup import verify_recaptcha
+from accounts.views.signup import (
+    RecaptchaResult,
+    verify_recaptcha,
+    verify_recaptcha_result,
+)
 
 GOOD = {"success": True, "score": 0.9, "action": "login", "hostname": "app.example.com"}
 TOKEN = "client-token"
 SECRET = "sk-sentinel-123"
 
 
-def _verify(answer, action="login", **settings_overrides):
+def _verify(answer, action="login", *, check=verify_recaptcha, **settings_overrides):
     response = MagicMock()
     response.json.return_value = answer
     response.raise_for_status.return_value = None
@@ -24,7 +28,7 @@ def _verify(answer, action="login", **settings_overrides):
         patch("accounts.views.signup.requests.post", return_value=response),
         patch.multiple("django.conf.settings", create=True, **settings_overrides),
     ):
-        return verify_recaptcha(TOKEN, action=action)
+        return check(TOKEN, action=action)
 
 
 def test_a_valid_human_token_for_the_right_action_passes():
@@ -322,3 +326,88 @@ def test_a_passing_token_logs_the_verdict_fields_and_no_rejection():
     logged = repr(records)
     assert TOKEN not in logged
     assert SECRET not in logged
+
+
+def _result(answer, action="login"):
+    return _verify(
+        answer,
+        action,
+        check=verify_recaptcha_result,
+        RECAPTCHA_MIN_SCORE=0.5,
+        RECAPTCHA_HOSTNAMES=(),
+    )
+
+
+def test_the_result_of_a_passing_token_carries_its_score():
+    result = _result({**GOOD, "score": 0.7})
+
+    assert result == RecaptchaResult(ok=True, score=0.7, reason=None)
+    assert bool(result) is True
+
+
+def test_an_integer_score_is_reported_as_a_float():
+    result = _result({**GOOD, "score": 1})
+
+    assert result.ok is True
+    assert result.score == 1.0
+    assert isinstance(result.score, float)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason", "score"),
+    [
+        ({**GOOD, "score": 0.2}, "score", 0.2),
+        ({**GOOD, "action": "signup"}, "action", 0.9),
+        ({**GOOD, "success": False}, "invalid", 0.9),
+        ({**GOOD, "score": "0.9"}, "score", None),
+        (_without(GOOD, "score"), "score", None),
+    ],
+    ids=["low_score", "other_action", "invalid", "text_score", "no_score"],
+)
+def test_the_result_of_a_refused_token_names_the_reason_and_keeps_the_score(
+    answer, reason, score
+):
+    result = _result(answer)
+
+    assert result.ok is False
+    assert bool(result) is False
+    assert result.reason == reason
+    assert result.score == score
+
+
+def test_the_result_of_an_unreachable_google_has_no_score():
+    with (
+        patch("accounts.views.signup.RECAPTCHA_ENABLED", True),
+        patch("accounts.views.signup.RECAPTCHA_SECRET_KEY", SECRET),
+        patch(
+            "accounts.views.signup.requests.post",
+            side_effect=requests.ConnectionError("unreachable"),
+        ),
+    ):
+        result = verify_recaptcha_result(TOKEN, action="login")
+
+    assert result == RecaptchaResult(ok=False, score=None, reason="verification_error")
+
+
+def test_the_result_when_disabled_passes_without_a_score():
+    with patch("accounts.views.signup.RECAPTCHA_ENABLED", False):
+        result = verify_recaptcha_result("")
+
+    assert result == RecaptchaResult(ok=True, score=None, reason="disabled")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GOOD,
+        {**GOOD, "score": 0.2},
+        {**GOOD, "success": False},
+        {**GOOD, "action": "signup"},
+    ],
+    ids=["pass", "low_score", "invalid", "other_action"],
+)
+def test_the_bool_check_still_returns_a_bool_matching_the_result(answer):
+    verdict = _verify(answer, RECAPTCHA_MIN_SCORE=0.5, RECAPTCHA_HOSTNAMES=())
+
+    assert type(verdict) is bool
+    assert verdict is _result(answer).ok

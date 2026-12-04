@@ -30,7 +30,8 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
-from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
+from accounts.utils import WorkEmailRequired, get_request_organization
+from accounts.views.signup import SignupCapReached, create_capped_account
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -189,6 +190,16 @@ def _saml_denial_redirect(reason):
 def _work_email_required_redirect(provider, exc):
     logger.info("oauth_signup_rejected_personal_email", provider=provider)
     encoded = urlsafe_base64_encode(str(exc).encode())
+    return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+
+
+def _signup_cap_redirect(provider, exc):
+    # error_code tells a reached cap apart from a cache that could not be read.
+    logger.info(
+        "oauth_signup_rate_limited", provider=provider, error_code=exc.error_code
+    )
+    message = str(exc) or "Unable to process OAuth callback"
+    encoded = urlsafe_base64_encode(message.encode())
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
 
 
@@ -778,14 +789,15 @@ class Auth0LoginView(APIView):
             return self._gm.bad_request("Not Implemented")
 
 
-def resolve_sso_user(user_email, name, onboarding_token, mode):
+def resolve_sso_user(request, user_email, name, onboarding_token, mode):
     """Find or create the user behind a verified SSO identity.
 
     Shared by the OAuth callbacks so the Marketplace rules hold whichever
     provider the customer picks: an onboarding token makes them the owner of the
     organization their procurement account already created, and an account that
     exists already can never absorb a subscription, because it belongs to an
-    organization with its own billing.
+    organization with its own billing. A new account without a token counts
+    against the sign-up caps (``create_capped_account``).
 
     Returns (user, next_url, new_org).
     """
@@ -809,7 +821,7 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
         else:
             # first_signup emits its own product-analytics event.
             data = {"full_name": name, "email": user_email}
-            user_model = first_signup(data, mode=mode)
+            user_model = create_capped_account(request, data, mode=mode)
         return user_model, get_started_url, "true"
 
 
@@ -891,6 +903,7 @@ class Auth0CallbackView(APIView):
                 #     raise Exception("Email must be a work email")
 
                 user_model, next_url, new_org = resolve_sso_user(
+                    request,
                     user_email,
                     name,
                     onboarding_token,
@@ -930,6 +943,8 @@ class Auth0CallbackView(APIView):
             return HttpResponseRedirect(redirect_url)
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("auth0", exc)
+        except SignupCapReached as exc:
+            return _signup_cap_redirect("auth0", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
@@ -1032,6 +1047,7 @@ class GithubCallbackView(APIView):
             )
 
             user_model, next_url, new_org = resolve_sso_user(
+                request,
                 user_email,
                 name,
                 onboarding_token,
@@ -1068,6 +1084,8 @@ class GithubCallbackView(APIView):
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("github", exc)
+        except SignupCapReached as exc:
+            return _signup_cap_redirect("github", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
@@ -1177,7 +1195,9 @@ class MicrosoftCallbackView(APIView):
             except User.DoesNotExist:
                 new_org = "true"
                 data = {"full_name": name, "email": user_email}
-                user_model = first_signup(data, mode=MixpanelModes.MICROSOFT.value)
+                user_model = create_capped_account(
+                    request, data, mode=MixpanelModes.MICROSOFT.value
+                )
                 next_url = get_started_url
 
             access_token = AuthToken.objects.create(
@@ -1210,6 +1230,8 @@ class MicrosoftCallbackView(APIView):
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("microsoft", exc)
+        except SignupCapReached as exc:
+            return _signup_cap_redirect("microsoft", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",

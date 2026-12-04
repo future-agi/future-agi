@@ -1718,13 +1718,29 @@ RECAPTCHA_HOSTNAMES = tuple(
     if host.strip()
 )
 
-# Accounts that public signup may create from one client IP and for one email
-# domain within a 24-hour window (it starts at the first counted signup). Only
+# Accounts that public signup (the sign-up form and a first Google, GitHub or
+# Microsoft sign-in) may create from one client IP and for one email domain
+# within a 24-hour window (it starts at the first counted signup). Only
 # successful signups count; an IPv6 client counts per /64. 0 disables a cap.
 # OSS and local (ENV_TYPE=local) installs are never capped.
 SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+# The same window for all addresses in one IPv4 /24 (IPv6 is left to the
+# per-IP cap's /64), and for one registered email domain, so that
+# a.example.com and b.example.com share a count. Under a two-letter country
+# code (except ai/io/me/tv) whose last two labels are not a listed suffix, and
+# under a shared parent such as onmicrosoft.com or github.io, each full domain
+# counts on its own (a.example.de and b.example.de count apart); see
+# accounts.views.signup._signup_registered_domain. Both caps are off (0)
+# unless set; Future AGI Cloud sets them. Signups spread over many networks
+# pass the /24 cap.
+SIGNUP_MAX_PER_IP_PREFIX_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_IP_PREFIX_PER_DAY", "0") or "0"
+)
+SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_REGISTERED_DOMAIN_PER_DAY", "0") or "0"
 )
 
 # Integration encryption key (Fernet) for storing external platform credentials
