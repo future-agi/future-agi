@@ -8,12 +8,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Case, JSONField, Max, Q, Value, When
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -91,6 +92,13 @@ LIVE_RUN_SNAPSHOT_EPOCH_TTL_SECONDS = 86400
 _DEFAULT_SNAPSHOT_EPOCH = "0"
 
 _LIVE_VIEW_EVENT_TYPES: frozenset[str] = frozenset(LiveViewEventType.values)
+_FULL_PAYLOAD_PROJECTION_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        LiveViewEventType.PROVIDER_PAUSED.value,
+        LiveViewEventType.PROVIDER_RESUMED.value,
+        LiveViewEventType.CALL_MONITOR.value,
+    }
+)
 _COMPLETED_UNSCORABLE_DOMAINS: frozenset[str] = frozenset(
     {
         FailureDomain.GRADING.value,
@@ -305,9 +313,26 @@ class _EventProjection:
     active_pauses: tuple[ActiveProviderPause, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class _CallSnapshotRow:
+    id: uuid.UUID
+    scenario_id: uuid.UUID | None
+    status: str
+    call_metadata: Any
+    eval_outputs: Any
+    started_at: datetime | None
+    ended_at: datetime | None
+    completed_at: datetime | None
+    ended_reason: str | None
+    scenario_metadata: Any = None
+
+
+_CallProjectionRow = CallExecution | _CallSnapshotRow
+
+
+@dataclass(frozen=True, slots=True)
 class _TrialSource:
-    call_execution: CallExecution
+    call_execution: _CallSnapshotRow
     scenario_id: uuid.UUID | None
     scenario_key: str
     case_key: str
@@ -510,22 +535,22 @@ def scoped_live_execution(
     test_execution_id: uuid.UUID | str,
     organization: Any,
     workspace: Any,
+    preload_relations: bool = True,
 ) -> TestExecution | None:
     """Load a single TestExecution scoped to the caller's organization and workspace."""
     if organization is None:
         return None
-    return (
-        TestExecution.no_workspace_objects.select_related(
-            *_LIVE_EXECUTION_SELECT_RELATED
-        )
-        .filter(
-            _workspace_filter(workspace, "run_test"),
-            id=test_execution_id,
-            run_test__organization=organization,
-            run_test__deleted=False,
-        )
-        .first()
-    )
+    queryset = TestExecution.no_workspace_objects.all()
+    if preload_relations:
+        queryset = queryset.select_related(*_LIVE_EXECUTION_SELECT_RELATED)
+    else:
+        queryset = queryset.only("id")
+    return queryset.filter(
+        _workspace_filter(workspace, "run_test"),
+        id=test_execution_id,
+        run_test__organization=organization,
+        run_test__deleted=False,
+    ).first()
 
 
 def get_live_run_snapshot(
@@ -830,26 +855,54 @@ def _project_attempt_events(
     prior_cycle_attempt = _is_prior_cycle_attempt(job, attempt)
     pause_tracker = ProviderPauseTracker()
 
+    # Project only needed JSONB keys for high-volume turn events so snapshot rebuilds
+    # avoid deserializing full utterance text and tool_calls payloads.
     event_rows = list(
         attempt_events.filter(event_type__in=_LIVE_VIEW_EVENT_TYPES)
         .order_by("sequence")
-        .values_list("event_type", "emitted_at", "payload")
+        .annotate(
+            _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
+            _payload_turn=KeyTransform("turn", "payload"),
+            _payload_role=KeyTextTransform("role", "payload"),
+            _payload_handoff=KeyTextTransform("handoff", "payload"),
+            _small_payload=Case(
+                When(
+                    event_type__in=_FULL_PAYLOAD_PROJECTION_EVENT_TYPES,
+                    then="payload",
+                ),
+                default=Value(None, output_field=JSONField()),
+                output_field=JSONField(),
+            ),
+        )
+        .values_list(
+            "event_type",
+            "emitted_at",
+            "_payload_scenario_key",
+            "_payload_turn",
+            "_payload_role",
+            "_payload_handoff",
+            "_small_payload",
+        )
     )
-    for event_type, emitted_at, payload in event_rows:
+    for (
+        event_type,
+        emitted_at,
+        raw_scenario_key,
+        turn_number,
+        turn_role,
+        turn_handoff,
+        small_payload,
+    ) in event_rows:
         if not prior_cycle_attempt and pause_tracker.observe(
             event_type=event_type,
             emitted_at=emitted_at,
-            payload=payload,
+            payload=small_payload,
         ):
-            continue
-        if not isinstance(payload, Mapping):
             continue
         if event_type == LiveViewEventType.SCENARIO_TURN.value and (
-            payload.get("handoff") is not None
-            or payload.get("role") == LiveTurnRole.WORKER.value
+            turn_handoff is not None or turn_role == LiveTurnRole.WORKER.value
         ):
             observed_multi_agent = True
-        raw_scenario_key = payload.get("scenario_key")
         if (
             not isinstance(raw_scenario_key, str)
             or not raw_scenario_key
@@ -879,7 +932,6 @@ def _project_attempt_events(
             trial_state.started = True
             if trial_state.started_at is None:
                 trial_state.started_at = emitted_at
-            turn_number = payload.get("turn")
             if (
                 isinstance(turn_number, int)
                 and not isinstance(turn_number, bool)
@@ -892,8 +944,11 @@ def _project_attempt_events(
             trial_state.started = True
             trial_state.grading = True
         elif event_type == LiveViewEventType.CALL_MONITOR.value:
-            if payload.get("provider") in _CALL_MONITOR_PROVIDERS:
-                incoming_expiry = _parse_timestamp(payload.get("expires_at"))
+            if (
+                isinstance(small_payload, Mapping)
+                and small_payload.get("provider") in _CALL_MONITOR_PROVIDERS
+            ):
+                incoming_expiry = _parse_timestamp(small_payload.get("expires_at"))
                 if not trial_state.has_monitor:
                     trial_state.has_monitor = True
                     trial_state.monitor_expires_at = incoming_expiry
@@ -958,15 +1013,12 @@ def _load_trial_sources(
     must_pass_keys: frozenset[str],
 ) -> list[_TrialSource]:
     if job is not None:
-        harness_executions = list(
+        # Use values_list rather than full ORM hydration to avoid instantiating
+        # thousands of related model objects on 500-trial cold snapshot rebuilds.
+        execution_rows = list(
             HostedHarnessExecution.no_workspace_objects.filter(
                 job_id=job.id,
                 call_execution__deleted=False,
-            )
-            .select_related(
-                "source_scenario",
-                "call_execution",
-                "call_execution__scenario",
             )
             .order_by(
                 "source_scenario__number",
@@ -974,112 +1026,246 @@ def _load_trial_sources(
                 "trial_index",
                 "execution_key",
             )
+            .values_list(
+                "id",
+                "execution_key",
+                "trial_index",
+                "source_scenario__id",
+                "source_scenario__scenario_id",
+                "source_scenario__scenario_key",
+                "source_scenario__name",
+                "source_scenario__persona",
+                "source_scenario__coverage",
+                "call_execution__id",
+                "call_execution__scenario_id",
+                "call_execution__status",
+                "call_execution__call_metadata",
+                "call_execution__eval_outputs",
+                "call_execution__started_at",
+                "call_execution__ended_at",
+                "call_execution__completed_at",
+                "call_execution__ended_reason",
+                "call_execution__scenario__name",
+                "call_execution__scenario__metadata",
+            )
         )
-        if harness_executions:
+        if execution_rows:
             return [
-                _trial_source_from_execution(harness_execution, must_pass_keys)
-                for harness_execution in harness_executions
+                _trial_source_from_execution_row(row, must_pass_keys)
+                for row in execution_rows
             ]
 
-        registrations = list(
+        registration_rows = list(
             HostedHarnessScenario.no_workspace_objects.filter(
                 job_id=job.id,
                 call_execution__isnull=False,
                 call_execution__deleted=False,
             )
-            .select_related("call_execution", "call_execution__scenario", "scenario")
             .order_by("number", "scenario_key")
+            .values_list(
+                "id",
+                "scenario_id",
+                "scenario_key",
+                "name",
+                "persona",
+                "coverage",
+                "call_execution__id",
+                "call_execution__scenario_id",
+                "call_execution__status",
+                "call_execution__call_metadata",
+                "call_execution__eval_outputs",
+                "call_execution__started_at",
+                "call_execution__ended_at",
+                "call_execution__completed_at",
+                "call_execution__ended_reason",
+                "call_execution__scenario__name",
+                "call_execution__scenario__metadata",
+            )
         )
-        if registrations:
+        if registration_rows:
             return [
-                _trial_source_from_registration(registration, must_pass_keys)
-                for registration in registrations
+                _trial_source_from_registration_row(row, must_pass_keys)
+                for row in registration_rows
             ]
 
-    calls = list(
+    call_rows = list(
         CallExecution.no_workspace_objects.filter(
             test_execution_id=execution.id,
             deleted=False,
         )
-        .select_related("scenario")
         .order_by("created_at", "id")
+        .values_list(
+            "id",
+            "scenario_id",
+            "status",
+            "call_metadata",
+            "eval_outputs",
+            "started_at",
+            "ended_at",
+            "completed_at",
+            "ended_reason",
+            "scenario__name",
+            "scenario__metadata",
+        )
     )
-    return [_trial_source_from_call(call, must_pass_keys) for call in calls]
+    return [_trial_source_from_call_row(row, must_pass_keys) for row in call_rows]
 
 
-def _trial_source_from_execution(
-    harness_execution: HostedHarnessExecution,
+def _trial_source_from_execution_row(
+    row: tuple[Any, ...],
     must_pass_keys: frozenset[str],
 ) -> _TrialSource:
-    source_scenario = harness_execution.source_scenario
-    call_execution = harness_execution.call_execution
+    (
+        execution_id,
+        execution_key,
+        trial_index,
+        source_scenario_id,
+        linked_scenario_id,
+        source_scenario_key,
+        source_scenario_name,
+        source_scenario_persona,
+        source_scenario_coverage,
+        call_id,
+        call_scenario_id,
+        call_status,
+        call_metadata,
+        call_eval_outputs,
+        call_started_at,
+        call_ended_at,
+        call_completed_at,
+        call_ended_reason,
+        call_scenario_name,
+        call_scenario_metadata,
+    ) = row
+    call_execution = _CallSnapshotRow(
+        id=call_id,
+        scenario_id=call_scenario_id,
+        status=call_status,
+        call_metadata=call_metadata,
+        eval_outputs=call_eval_outputs,
+        started_at=call_started_at,
+        ended_at=call_ended_at,
+        completed_at=call_completed_at,
+        ended_reason=call_ended_reason,
+        scenario_metadata=call_scenario_metadata,
+    )
     scenario_name = (
-        source_scenario.name
-        or (call_execution.scenario.name if call_execution.scenario_id else "")
-        or source_scenario.scenario_key
+        source_scenario_name
+        or (call_scenario_name if call_scenario_id else "")
+        or source_scenario_key
     )[:_MAX_SCENARIO_NAME_LENGTH]
     return _TrialSource(
         call_execution=call_execution,
-        scenario_id=source_scenario.scenario_id or source_scenario.id,
-        scenario_key=harness_execution.execution_key,
-        case_key=source_scenario.scenario_key,
+        scenario_id=linked_scenario_id or source_scenario_id,
+        scenario_key=execution_key,
+        case_key=source_scenario_key,
         scenario_name=scenario_name,
-        persona_label=_extract_persona_label(source_scenario.persona, call_execution),
-        trial_index=max(1, int(harness_execution.trial_index or 1)),
+        persona_label=_extract_persona_label(source_scenario_persona, call_execution),
+        trial_index=max(1, int(trial_index or 1)),
         critical=_is_critical_trial(
-            case_key=source_scenario.scenario_key,
-            coverage=source_scenario.coverage,
-            call_metadata=call_execution.call_metadata,
+            case_key=source_scenario_key,
+            coverage=source_scenario_coverage,
+            call_metadata=call_metadata,
             must_pass_keys=must_pass_keys,
         ),
-        execution_id=harness_execution.id,
-        registration_id=source_scenario.id,
+        execution_id=execution_id,
+        registration_id=source_scenario_id,
     )
 
 
-def _trial_source_from_registration(
-    registration: HostedHarnessScenario,
+def _trial_source_from_registration_row(
+    row: tuple[Any, ...],
     must_pass_keys: frozenset[str],
 ) -> _TrialSource:
-    call_execution = registration.call_execution
-    assert call_execution is not None
+    (
+        registration_id,
+        linked_scenario_id,
+        registration_key,
+        registration_name,
+        registration_persona,
+        registration_coverage,
+        call_id,
+        call_scenario_id,
+        call_status,
+        call_metadata,
+        call_eval_outputs,
+        call_started_at,
+        call_ended_at,
+        call_completed_at,
+        call_ended_reason,
+        call_scenario_name,
+        call_scenario_metadata,
+    ) = row
+    call_execution = _CallSnapshotRow(
+        id=call_id,
+        scenario_id=call_scenario_id,
+        status=call_status,
+        call_metadata=call_metadata,
+        eval_outputs=call_eval_outputs,
+        started_at=call_started_at,
+        ended_at=call_ended_at,
+        completed_at=call_completed_at,
+        ended_reason=call_ended_reason,
+        scenario_metadata=call_scenario_metadata,
+    )
     scenario_name = (
-        registration.name
-        or (call_execution.scenario.name if call_execution.scenario_id else "")
-        or registration.scenario_key
+        registration_name
+        or (call_scenario_name if call_scenario_id else "")
+        or registration_key
     )[:_MAX_SCENARIO_NAME_LENGTH]
     return _TrialSource(
         call_execution=call_execution,
-        scenario_id=registration.scenario_id or registration.id,
-        scenario_key=registration.scenario_key,
-        case_key=registration.scenario_key,
+        scenario_id=linked_scenario_id or registration_id,
+        scenario_key=registration_key,
+        case_key=registration_key,
         scenario_name=scenario_name,
-        persona_label=_extract_persona_label(registration.persona, call_execution),
+        persona_label=_extract_persona_label(registration_persona, call_execution),
         trial_index=1,
         critical=_is_critical_trial(
-            case_key=registration.scenario_key,
-            coverage=registration.coverage,
-            call_metadata=call_execution.call_metadata,
+            case_key=registration_key,
+            coverage=registration_coverage,
+            call_metadata=call_metadata,
             must_pass_keys=must_pass_keys,
         ),
         execution_id=None,
-        registration_id=registration.id,
+        registration_id=registration_id,
     )
 
 
-def _trial_source_from_call(
-    call_execution: CallExecution,
+def _trial_source_from_call_row(
+    row: tuple[Any, ...],
     must_pass_keys: frozenset[str],
 ) -> _TrialSource:
-    metadata = (
-        call_execution.call_metadata
-        if isinstance(call_execution.call_metadata, Mapping)
-        else {}
+    (
+        call_id,
+        call_scenario_id,
+        call_status,
+        call_metadata,
+        call_eval_outputs,
+        call_started_at,
+        call_ended_at,
+        call_completed_at,
+        call_ended_reason,
+        call_scenario_name,
+        call_scenario_metadata,
+    ) = row
+    call_execution = _CallSnapshotRow(
+        id=call_id,
+        scenario_id=call_scenario_id,
+        status=call_status,
+        call_metadata=call_metadata,
+        eval_outputs=call_eval_outputs,
+        started_at=call_started_at,
+        ended_at=call_ended_at,
+        completed_at=call_completed_at,
+        ended_reason=call_ended_reason,
+        scenario_metadata=call_scenario_metadata,
     )
-    scenario_key = str(metadata.get("harness_scenario_key") or call_execution.id)[:255]
-    scenario_name = (
-        call_execution.scenario.name if call_execution.scenario_id else scenario_key
-    )[:_MAX_SCENARIO_NAME_LENGTH]
+    metadata = call_metadata if isinstance(call_metadata, Mapping) else {}
+    scenario_key = str(metadata.get("harness_scenario_key") or call_id)[:255]
+    scenario_name = (call_scenario_name if call_scenario_id else scenario_key)[
+        :_MAX_SCENARIO_NAME_LENGTH
+    ]
     raw_trial_index = metadata.get("harness_trial_index")
     trial_index = (
         raw_trial_index
@@ -1090,7 +1276,7 @@ def _trial_source_from_call(
     )
     return _TrialSource(
         call_execution=call_execution,
-        scenario_id=call_execution.scenario_id,
+        scenario_id=call_scenario_id,
         scenario_key=scenario_key,
         case_key=scenario_key,
         scenario_name=scenario_name,
@@ -1125,7 +1311,7 @@ def _is_critical_trial(
 
 def _extract_persona_label(
     authored_persona: Any,
-    call_execution: CallExecution,
+    call_execution: _CallProjectionRow,
 ) -> str | None:
     metadata = (
         call_execution.call_metadata
@@ -1134,11 +1320,13 @@ def _extract_persona_label(
     )
     if metadata.get(STARTED_BY_KEY) == STARTED_BY_TASK:
         return None
+    raw_scenario_metadata = (
+        call_execution.scenario_metadata
+        if isinstance(call_execution, _CallSnapshotRow)
+        else (call_execution.scenario.metadata if call_execution.scenario_id else None)
+    )
     scenario_metadata = (
-        call_execution.scenario.metadata
-        if call_execution.scenario_id
-        and isinstance(call_execution.scenario.metadata, Mapping)
-        else {}
+        raw_scenario_metadata if isinstance(raw_scenario_metadata, Mapping) else {}
     )
     for candidate in (
         authored_persona,
@@ -1324,7 +1512,7 @@ def _project_trial_row(
 def _project_from_receipt(
     *,
     receipt: HostedHarnessReceipt,
-    call_execution: CallExecution,
+    call_execution: _CallProjectionRow,
     call_metadata: Mapping[str, Any],
     trial_events: _TrialEventState | None,
     run_status: LiveRunStatus,
@@ -1491,7 +1679,7 @@ def _resolve_scored_receipt_verdict(
     receipt_status: str,
     harness_outcome: str,
     failure_domain: str,
-    call_execution: CallExecution,
+    call_execution: _CallProjectionRow,
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
 ) -> LiveTrialVerdict:
@@ -1507,7 +1695,9 @@ def _resolve_scored_receipt_verdict(
         and call_execution.eval_outputs
         and call_execution.status == CallExecution.CallStatus.COMPLETED
     ):
-        computed = call_outcome(call_execution, eval_configs, eval_specs)
+        computed = call_outcome(
+            cast(CallExecution, call_execution), eval_configs, eval_specs
+        )
         if computed == _HarnessOutcomeStatus.PASSED.value:
             return LiveTrialVerdict.PASSED
         if computed == _HarnessOutcomeStatus.FAILED.value:
@@ -1523,7 +1713,7 @@ def _resolve_scored_receipt_verdict(
 
 def _project_without_receipt(
     *,
-    call_execution: CallExecution,
+    call_execution: _CallProjectionRow,
     trial_events: _TrialEventState | None,
     run_status: LiveRunStatus,
     is_terminal_run: bool,
@@ -1649,7 +1839,7 @@ def _project_without_receipt(
 
 def _project_classic_call(
     *,
-    call_execution: CallExecution,
+    call_execution: _CallProjectionRow,
     is_terminal_run: bool,
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
@@ -1663,7 +1853,9 @@ def _project_classic_call(
 ]:
     call_status = call_execution.status
     if call_status == CallExecution.CallStatus.COMPLETED:
-        computed = call_outcome(call_execution, eval_configs, eval_specs)
+        computed = call_outcome(
+            cast(CallExecution, call_execution), eval_configs, eval_specs
+        )
         verdict = (
             LiveTrialVerdict.PASSED
             if computed == _HarnessOutcomeStatus.PASSED.value
@@ -1744,7 +1936,7 @@ def _terminal_missing_receipt_reason(
     *,
     job: HostedHarnessJob,
     run_status: LiveRunStatus,
-    call_execution: CallExecution,
+    call_execution: _CallProjectionRow,
     started: bool,
 ) -> LiveTrialEndedReason:
     if (

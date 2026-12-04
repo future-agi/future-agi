@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -31,6 +31,7 @@ _SENSITIVE_FIELD_KEYS: frozenset[str] = SENSITIVE_LISTEN_FIELD_KEYS
 
 class LiveRunChannelMessageType(models.TextChoices):
     EVENT = "live_run.event", "Live run event"
+    EVENT_BATCH = "live_run.event_batch", "Live run event batch"
     RESYNC = "live_run.resync", "Live run resync"
 
 
@@ -268,6 +269,36 @@ def publish_live_run_event(
     return _schedule_group_send(live_run_group_name(execution_id), message)
 
 
+def publish_live_run_events(
+    test_execution_id: UUID | str | None,
+    events: Sequence[tuple[int, Mapping[str, Any]]],
+) -> bool:
+    """Publish one or more sanitized live-view event frames in a single on_commit push."""
+    execution_id = _normalize_execution_id(test_execution_id)
+    if execution_id is None or not events:
+        return False
+
+    frames: list[dict[str, Any]] = []
+    for seq, event_payload in events:
+        frame = build_live_run_event_frame(seq, event_payload)
+        if frame is not None:
+            frames.append(frame)
+    if not frames:
+        return False
+
+    if len(frames) == 1:
+        message: dict[str, Any] = {
+            "type": LiveRunChannelMessageType.EVENT.value,
+            "frame": frames[0],
+        }
+    else:
+        message = {
+            "type": LiveRunChannelMessageType.EVENT_BATCH.value,
+            "frames": frames,
+        }
+    return _schedule_group_send(live_run_group_name(execution_id), message)
+
+
 def publish_live_run_resync(test_execution_id: UUID | str | None) -> bool:
     """Publish a resync frame after the current DB transaction commits."""
     execution_id = _normalize_execution_id(test_execution_id)
@@ -290,6 +321,7 @@ __all__ = [
     "build_live_run_resync_frame",
     "live_run_group_name",
     "publish_live_run_event",
+    "publish_live_run_events",
     "publish_live_run_resync",
     "sanitize_live_run_event_payload",
 ]
