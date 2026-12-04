@@ -35,8 +35,9 @@ _PII_ENGINES_UNAVAILABLE = (
 # upsert derives from them (input.value, raw.input, query, flattened messages,
 # metadata) is built after redaction, so it only ever holds redacted values.
 _PII_FIELDS = ("input", "output", "metadata")
-# A score's free-text fields, stored on its eval log.
-_SCORE_PII_FIELDS = ("comment", "stringValue")
+# A score's free-text fields, stored on its eval log. ``value`` is listed for a
+# client that sends text there: a string is redacted, a number passes unchanged.
+_SCORE_PII_FIELDS = ("comment", "stringValue", "value")
 
 
 def parse_langfuse_timestamp(ts):
@@ -97,8 +98,8 @@ def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
     """Copies of *assembled_traces* with PII redacted, made before any is stored.
 
     Each trace's and each observation's input, output and metadata, and each
-    score's comment and string value, go through the batch ingest path's
-    scrubber (strict). Raises ``PIIScrubError`` when the engines are
+    score's comment, stringValue and a string value, go through the batch ingest
+    path's scrubber (strict). Raises ``PIIScrubError`` when the engines are
     unavailable or a value cannot be scrubbed, so the caller stores nothing of
     the request. The error never carries a value.
     """

@@ -323,8 +323,11 @@ def _process_traces(
                 workspace=workspace,
                 org_id=org.id,
             )
-        except Exception:
-            logger.exception(
+        except Exception as exc:
+            # A failing trace skips only itself. The error type only, no
+            # traceback: the exception text can quote a value from the request.
+            logger.error(
                 "langfuse_ingestion_trace_failed",
                 trace_id=assembled["id"],
+                error_type=type(exc).__name__,
             )

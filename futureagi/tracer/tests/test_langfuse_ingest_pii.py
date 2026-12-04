@@ -37,6 +37,8 @@ OBS_OUTPUT = {"role": "assistant", "content": f"Noted, {EMAIL}"}
 OBS_METADATA = {"note": f"reply to {EMAIL}"}
 SCORE_COMMENT = f"The answer quoted {EMAIL}"
 SCORE_STRING = f"resolved for {EMAIL}"
+# A score whose numeric value field carries text instead.
+SCORE_LABEL = f"escalated by {EMAIL}"
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +251,56 @@ def test_redaction_on_stores_only_tokens(
     response = _post(client, _trace_events("trace-1", "obs-1"))
 
     _assert_redacted(organization, project, response)
+
+
+def test_score_value_is_redacted_when_it_is_a_string(monkeypatch):
+    _engines(monkeypatch)
+
+    [redacted] = langfuse_upsert.redact_langfuse_traces(
+        [{"id": "t", "scores": [{"value": SCORE_LABEL}, {"value": 0.9}]}]
+    )
+
+    assert [s["value"] for s in redacted["scores"]] == [f"escalated by {TOKEN}", 0.9]
+
+
+def test_failed_trace_store_hides_the_value_and_keeps_the_others(
+    monkeypatch, api_client, organization, workspace
+):
+    """One trace failing to store skips only that trace and logs no value."""
+    _engines(monkeypatch)
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    # A text score value cannot be stored as a number, so trace-2 fails to store.
+    failing = _trace_events("trace-2", "obs-2")
+    failing[-1]["body"].update(value=SCORE_LABEL, dataType="CATEGORICAL")
+
+    with capture_logs() as logs:
+        response = _post(client, _trace_events("trace-1", "obs-1") + failing)
+
+    _assert_redacted(organization, project, response)
+    assert not EvalLogger.no_workspace_objects.filter(eval_id="trace-2-score").exists()
+
+    content = response.content.decode()
+    assert EMAIL not in content
+    assert "escalated by" not in content
+    # Each event was accepted when grouped, as for any other trace.
+    body = response.json()
+    assert body["errors"] == []
+    statuses = {e["id"]: e["status"] for e in body["successes"]}
+    for event in failing:
+        assert statuses[event["id"]] == 201
+
+    failed = [e for e in logs if e["event"] == "langfuse_ingestion_trace_failed"]
+    assert len(failed) == 1
+    assert failed[0]["trace_id"] == "trace-2"
+    # The eval log's full_clean rejects text in its numeric field.
+    # capture_logs keeps event fields but never renders a traceback, so these
+    # two checks are what keep the exception text out of the logs.
+    assert failed[0]["error_type"] == "ValidationError"
+    assert "exc_info" not in failed[0]
+    logged = json.dumps(logs, default=str)
+    assert EMAIL not in logged
+    assert "escalated by" not in logged
 
 
 # ---------------------------------------------------------------------------
