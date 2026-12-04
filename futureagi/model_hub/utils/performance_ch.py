@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 from model_hub.utils.constant import journey_operator_map
 from tfc.utils.clickhouse import ClickHouseClientSingleton
@@ -150,7 +151,7 @@ def calculate_performance_details(
 ):
     metric_id = dataset["metric_id"]
 
-    params = {}
+    params: dict[str, Any] = {}
     filter_query = _event_filter_query(
         org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
     )
@@ -248,7 +249,7 @@ def get_performance_details_query(
 ):
     metricId = dataset["metric_id"]
 
-    params = {}
+    params: dict[str, Any] = {}
     filter_query = _event_filter_query(
         org_id, model_id, dataset, filters, start_date, end_date, metricId, params
     )
@@ -335,7 +336,7 @@ def get_all_tags_distribution(
     metric_id = dataset.get("metric_id", "")
     tag_prefix = "'POSITIVE'" if tag_type == "good" else "'NEGATIVE'"
 
-    params = {}
+    params: dict[str, Any] = {}
     filter_query = _event_filter_query(
         org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
     )
@@ -424,7 +425,7 @@ def get_top_tags_distribution(
     metric_id = dataset.get("metric_id", "")
     tag_prefix = "'POSITIVE'" if tag_type == "good" else "'NEGATIVE'"
 
-    params = {}
+    params: dict[str, Any] = {}
     filter_query = _event_filter_query(
         org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
     )
