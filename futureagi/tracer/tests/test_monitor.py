@@ -1627,8 +1627,6 @@ class TestUserAlertMonitorSelectAllFilters:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert _names_with_flag(monitors_with_and_without_project, "deleted") == set()
 
-
-
     @pytest.mark.parametrize("search_text", ["linked triggered ", "   "])
     def test_select_all_search_matches_the_list_with_spaces(
         self, auth_client, monitors_with_and_without_project, search_text
@@ -1660,6 +1658,7 @@ class TestUserAlertMonitorSelectAllFilters:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         deleted = _names_with_flag(monitors_with_and_without_project, "deleted")
         assert deleted == set()
+
 
 @pytest.mark.integration
 @pytest.mark.api
