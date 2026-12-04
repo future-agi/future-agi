@@ -36,7 +36,7 @@ import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import RunSeedLine from "./RunSeedLine";
-import { runsProblem } from "../scenarios/trialsLimits";
+import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ChangedSinceProvedBox from "./ChangedSinceProvedBox";
@@ -106,6 +106,7 @@ export default function RunDialog({
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && Boolean(env?.versioning?.enabled),
   });
+  const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
     Object.fromEntries(
       PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
@@ -281,7 +282,8 @@ export default function RunDialog({
   } else if (!runAll && scenarioIds.length > 0 && runIds.length === 0) {
     blocked = COPY.noneInSuite(named(suite));
   }
-  if (!blocked && runIds) blocked = runsProblem(runIds.length, effectiveTrials);
+  if (!blocked && runIds)
+    blocked = runsProblem(runIds.length, effectiveTrials, maxRuns);
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)
@@ -365,8 +367,16 @@ export default function RunDialog({
   const submit = () => {
     if (!canSubmit) return;
     // An agent default can exist before the environment and suite are built.
-    // Until both defaults exist, send only the user's explicit picks.
-    const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
+    // Until both defaults exist, send only the user's explicit picks. A
+    // release-backed default (an environment started from a prebuilt one) is
+    // never pickable: the server runs its releases and refuses any pin of them.
+    // This reads `pickable` differently from `offered` above on purpose: an
+    // agent version is pickable only when the server says true, while an
+    // environment or suite default carries `pickable: null` unless it is a
+    // release, so only an explicit false rules it out.
+    const pinnable = (version) => Boolean(version) && version.pickable !== false;
+    const canPinRuns =
+      pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const resolvedPicks = canPinRuns ? selected : picks;
     if (benchmarkLockedRepeats != null) {
       onSubmit?.(

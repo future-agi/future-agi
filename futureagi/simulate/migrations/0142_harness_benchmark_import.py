@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0001_initial"),
-        ("simulate", "0139_release_backed_versions"),
+        ("simulate", "0141_backfill_hosted_production_projects"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

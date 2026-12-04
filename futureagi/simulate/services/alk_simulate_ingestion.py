@@ -42,6 +42,10 @@ from simulate.semantics import SupportedProviders
 from simulate.services.call_provider import HOSTED_TARGET_PROVIDER
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.harness_run_evals import stamp_eval_queued
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.scoring_status import (
     CSAT_STAMP_KEY,
     TRANSPORT_RUN_STATUSES,
@@ -775,9 +779,10 @@ def create_alk_sim_test_execution(
         simulator_agent=simulator_agent or run_test.simulator_agent,
         agent_definition=run_test.agent_definition,
         agent_version=agent_version or resolved_agent_version(run_test),
-        execution_metadata=(
-            {"harness_job_id": str(harness_job_id)} if harness_job_id else {}
-        ),
+        execution_metadata={
+            **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
+            GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+        },
     )
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than

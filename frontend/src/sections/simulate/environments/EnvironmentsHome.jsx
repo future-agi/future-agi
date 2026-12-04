@@ -17,6 +17,10 @@ import { BUILD_PARAM } from "./buildDrawer/buildDraft";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
 import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
 import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
+import {
+  readReturnToIssue,
+  saveReturnToIssue,
+} from "./workspace/returnToIssue";
 
 const TAB_SX = {
   minWidth: 0,
@@ -79,6 +83,29 @@ export default function EnvironmentsHome() {
       ),
     [setParams],
   );
+
+  // Capture return-to-issue context when navigated here from Error Feed's
+  // NoEnvironment step, then keep the URL clean.
+  const returnToIssue = params.get("returnToIssue");
+  const returnProjectId = params.get("returnProjectId");
+  useEffect(() => {
+    if (!returnToIssue) return;
+    const existing = readReturnToIssue();
+    saveReturnToIssue({
+      clusterId: returnToIssue,
+      projectId: returnProjectId,
+      title: existing?.clusterId === returnToIssue ? existing.title : null,
+    });
+    setParams(
+      (current) => {
+        const q = new URLSearchParams(current);
+        q.delete("returnToIssue");
+        q.delete("returnProjectId");
+        return q;
+      },
+      { replace: true },
+    );
+  }, [returnToIssue, returnProjectId, setParams]);
 
   // A link to the old Build tab opens the drawer over My Environments.
   useEffect(() => {
