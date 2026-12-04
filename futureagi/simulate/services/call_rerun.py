@@ -1,4 +1,5 @@
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
@@ -21,6 +22,7 @@ from simulate.services.harness_workers import (
     timed_messages,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
+from simulate.utils.verdicts import is_harness_result
 
 logger = structlog.get_logger(__name__)
 
@@ -205,6 +207,18 @@ def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
         overall_score=call_execution.overall_score,
         tool_outputs=call_execution.tool_outputs,
     )
+
+
+def kept_on_eval_rerun(eval_outputs: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What an evaluations-only rerun keeps of a call's ``eval_outputs``: the hosted harness's own results (its
+    sub-goal verdicts, and results it filed under a result column). They come from the run's receipt and the rerun
+    re-grades only what the platform can, so they stay until a sealed platform verdict replaces one
+    (``store_eval_row``)."""
+    return {
+        key: value
+        for key, value in (eval_outputs or {}).items()
+        if is_harness_result(value)
+    }
 
 
 def clear_call_for_rerun(

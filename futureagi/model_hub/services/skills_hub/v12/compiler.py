@@ -8,6 +8,7 @@ from copy import deepcopy
 from typing import NoReturn, cast
 from uuid import UUID
 
+from model_hub.services.skills_hub import checks as skill_checks
 from model_hub.services.skills_hub.checks import parse_frontmatter, run_checks
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.limits import LABEL_RE, NAME_RE
@@ -128,11 +129,14 @@ def _reserved(path: str, *, owned: bool) -> bool:
     return parts[-1] == "skill.md"
 
 
-def check_context_files(*, files: list[FileInput], complete: bool) -> dict:
+def check_context_files(
+    *, files: list[FileInput], complete: bool, stored: bool = False
+) -> dict:
     """Reuse portable byte/path/secret/reference checks, without a fake SKILL root.
 
     ``complete`` allows server-generated mounts/descriptor; compilation separately
     checks every owned and leaf path before constructing that complete tree.
+    ``stored`` applies the STORED_MAX_* bounds to content already stored.
     """
     if not isinstance(files, list) or any(
         not isinstance(file, dict)
@@ -143,7 +147,9 @@ def check_context_files(*, files: list[FileInput], complete: bool) -> dict:
     ):
         _invalid("Files must be path/content text pairs.")
     # No root SKILL.md is permitted, so its frontmatter is never canonical here.
-    portable = run_checks([file for file in files if file["path"] != "SKILL.md"])
+    portable = run_checks(
+        [file for file in files if file["path"] != "SKILL.md"], stored=stored
+    )
     items = [item for item in portable["items"] if item["code"] != "root_missing"]
     roots = [file for file in files if file["path"] == "AGENTS.md"]
     if len(roots) != 1 or not roots[0]["content"].strip():
@@ -164,6 +170,35 @@ def check_context_files(*, files: list[FileInput], complete: bool) -> dict:
     return _summary(items, tokens)
 
 
+_OVERFLOW_CODES = {"too_many_files", "file_too_large", "bundle_too_large"}
+
+
+def with_configured_bounds(*, checks: dict, files: list[FileInput]) -> dict:
+    """Add the configured-bound errors that publishing would raise.
+
+    A stored draft compiles under the STORED_MAX_* bounds so a lowered setting
+    does not block reading it; publishing compiles under the configured bounds.
+    Reporting those overflow errors on the complete tree shows the publish
+    blocker before publish, without raising on the read.
+    """
+    if (
+        skill_checks.MAX_FILES == skill_checks.STORED_MAX_FILES
+        and skill_checks.MAX_FILE_BYTES == skill_checks.STORED_MAX_FILE_BYTES
+        and skill_checks.MAX_VERSION_BYTES == skill_checks.STORED_MAX_VERSION_BYTES
+    ):
+        # No bound is lowered, so the stored compile already applied these.
+        return checks
+    configured = check_context_files(files=files, complete=True)
+    extra = [
+        item
+        for item in configured["items"]
+        if item["code"] in _OVERFLOW_CODES and item not in checks["items"]
+    ]
+    if not extra:
+        return checks
+    return _summary([*checks["items"], *extra], checks["tokens"])
+
+
 def _require_checks(checks: dict) -> None:
     if checks["summary"]["errors"]:
         raise SkillsHubError(
@@ -181,11 +216,15 @@ def compile_context(
     spec: ContextSpec,
     lock: ResolvedLock,
     child_snapshots: dict[UUID, list[FileInput]],
+    stored: bool = False,
 ) -> CompiledContext:
     """Compile exact retained children; never resolve a selector or query the DB.
 
     Snapshot keys are immutable child version UUIDs, not moving skill identities.
     The caller authorizes and checks each locked identity before providing bytes.
+    ``stored`` checks a stored draft and its stored leaves against the
+    STORED_MAX_* bounds, so a lowered setting does not block reading them;
+    compiling a new version keeps the configured bounds.
     """
     if not isinstance(name, str) or len(name) > 64 or not re.fullmatch(NAME_RE, name):
         _invalid("Use a valid immutable context name.")
@@ -209,7 +248,7 @@ def compile_context(
         or len(lock["links"]) != len(links)
     ):
         _invalid("The accepted lock must match the complete authored link set.")
-    _require_checks(check_context_files(files=files, complete=False))
+    _require_checks(check_context_files(files=files, complete=False, stored=stored))
     desired = {link["skill_id"]: link["selector"] for link in links}
     retained: list[LockedLink] = []
     mounted: list[FileInput] = []
@@ -261,7 +300,7 @@ def compile_context(
                 "A complete accepted snapshot is required.",
                 status=404,
             )
-        checks = run_checks(child)
+        checks = run_checks(child, stored=stored)
         _require_checks(checks)
         root = next(file["content"] for file in child if file["path"] == "SKILL.md")
         metadata, _, _ = parse_frontmatter(root)
@@ -315,7 +354,7 @@ def compile_context(
         {"path": DESCRIPTOR_PATH, "content": encoded},
     ]
     compiled.sort(key=lambda file: file["path"])
-    checks = check_context_files(files=compiled, complete=True)
+    checks = check_context_files(files=compiled, complete=True, stored=stored)
     overflow = {"too_many_files", "file_too_large", "bundle_too_large", "path_invalid"}
     if any(item["code"] in overflow for item in checks["items"]):
         raise SkillsHubError(
