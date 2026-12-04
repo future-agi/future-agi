@@ -187,6 +187,32 @@ class TestSessionsEnd:
         )
         assert _record(trainer, sid)["cancel_reason"] == "unlocked"
 
+    def test_deleting_the_environment_cancels_its_sessions(self, trainer, lock):
+        from simulate.models import HostedHarnessJob
+
+        live = _open(trainer)
+        assert _create(trainer, live, {"split": "train", "index": 0}).status_code == 200
+        idle = _open(trainer)
+        assert _create(trainer, idle, {"split": "train", "index": 0}).status_code == 200
+        HostedHarnessJob.no_workspace_objects.filter(id=lock.environment_id).update(
+            deleted=True
+        )
+
+        # The next call ends it, naming why; the sweep ends the one nobody calls.
+        response = _call(trainer, "post", "/ping", live)
+        assert (response.status_code, response.json()["error"]) == (
+            410,
+            "session_cancelled",
+        )
+        assert rl_sessions.sweep_sessions()["cancelled_environment_deleted"] == 1
+        for sid in (live, idle):
+            session = RlSession.no_workspace_objects.get(id=sid)
+            assert (session.state, session.cancel_reason, session.outcome) == (
+                "closed",
+                "environment_deleted",
+                "cancelled",
+            )
+
     def test_the_sweep_cancels_sessions_of_a_revoked_key_and_an_unlocked_environment(
         self, trainer, lock
     ):

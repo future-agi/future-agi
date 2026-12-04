@@ -778,6 +778,7 @@ class TestSweep:
             "expired": 1,
             "cancelled_key_revoked": 0,
             "cancelled_unlocked": 0,
+            "cancelled_environment_deleted": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
         }

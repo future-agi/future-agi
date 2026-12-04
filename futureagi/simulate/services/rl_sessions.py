@@ -566,8 +566,11 @@ def _lock_is_active(session: RlSession) -> bool:
     # A ready environment's session has no lock to lose: its releases never change.
     if session.locked_version_id is None:
         return True
+    # A deleted environment keeps its lock, but nothing more of it is played.
     return HarnessLockedVersion.no_workspace_objects.filter(
-        id=session.locked_version_id, unlocked_at__isnull=True
+        id=session.locked_version_id,
+        unlocked_at__isnull=True,
+        environment__deleted=False,
     ).exists()
 
 
@@ -608,13 +611,19 @@ def live_session(request, session_id: str | None) -> RlSession:
     if refreshed and _lock_is_active(session):
         return session
     if refreshed:
-        # Unlocked since it opened: the episode can no longer be compared, so it ends here.
+        # Unlocked or deleted since it opened: the episode can no longer be compared, so it
+        # ends here.
+        deleted = not HostedHarnessJob.no_workspace_objects.filter(
+            id=session.locked_version.environment_id
+        ).exists()
         cancel_sessions(
-            RlSession.no_workspace_objects.filter(id=session.id), "unlocked"
+            RlSession.no_workspace_objects.filter(id=session.id),
+            "environment_deleted" if deleted else "unlocked",
         )
         raise _refuse(
             "session_cancelled",
-            "the environment was unlocked; this session was cancelled and is not scored",
+            f"the environment was {'deleted' if deleted else 'unlocked'}; this session was"
+            " cancelled and is not scored",
             410,
         )
     if session.state in _LIVE:
@@ -783,7 +792,7 @@ def _end_lapsed(now, **scope) -> tuple[int, int]:
 
 def sweep_sessions() -> dict[str, int]:
     """End lapsed sessions, cancel those whose key was revoked or whose environment was
-    unlocked, and delete every ended session's sandbox still standing."""
+    unlocked or deleted, and delete every ended session's sandbox still standing."""
     timed_out, expired = _end_lapsed(timezone.now())
     revoked = cancel_sessions(
         RlSession.no_workspace_objects.filter(
@@ -796,6 +805,12 @@ def sweep_sessions() -> dict[str, int]:
             locked_version__unlocked_at__isnull=False
         ),
         "unlocked",
+    )
+    environment_deleted = cancel_sessions(
+        RlSession.no_workspace_objects.filter(
+            locked_version__environment__deleted=True
+        ),
+        "environment_deleted",
     )
     pending = list(
         RlSession.no_workspace_objects.filter(
@@ -814,6 +829,7 @@ def sweep_sessions() -> dict[str, int]:
         "expired": expired,
         "cancelled_key_revoked": revoked,
         "cancelled_unlocked": unlocked,
+        "cancelled_environment_deleted": environment_deleted,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
     }
