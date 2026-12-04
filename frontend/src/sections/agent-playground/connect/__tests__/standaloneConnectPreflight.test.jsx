@@ -85,10 +85,9 @@ it.each([
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Find agents" }));
     const billing = await screen.findByTestId("found-agent-billing");
     fireEvent.click(within(billing).getByRole("radio"));
-    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
     fireEvent.change(screen.getByPlaceholderText("Support agent"), {
       target: { value: "Billing team" },
     });
