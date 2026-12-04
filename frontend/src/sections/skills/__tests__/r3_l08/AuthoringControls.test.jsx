@@ -9,6 +9,9 @@ import ContextImportDialog from "../../contexts/ContextImportDialog";
 import MigrationPlanPanel from "../../library/MigrationPlanPanel";
 
 vi.mock('src/api/skills/context-skill-inventory', () => ({ useLinkedSkillUpstream: () => ({}) }));
+// The server's configured Skills bounds; undefined keeps every LIMITS default.
+const limits = vi.hoisted(() => ({ data: undefined }));
+vi.mock('src/api/skills', () => ({ useSkillsLimits: () => ({ data: limits.data }) }));
 
 const scopeKey = "org:workspace:author:resource";
 const digest = `sha256:${"a".repeat(64)}`;
@@ -29,7 +32,7 @@ const draft = () => {
 const headPreview = { review: { subjectId: "resource", draftRevision: 12, candidateDigest: digest, baseVersion: 4, expectedHeadVersion: 6, reviewFingerprint: "head-fingerprint" }, originChanges: [], headChanges: [] };
 const matchMedia = window.matchMedia.getMockImplementation();
 beforeEach(() => { window.matchMedia.mockImplementation(matchMedia); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); limits.data = undefined; });
 
 describe("historical head review", () => {
   it("reviews origin v4 and head v6 without replacing bytes, then acknowledges exact preconditions", async () => {
@@ -382,4 +385,33 @@ it("allows a new upload selection after an uncertain read-only preview", async (
   await screen.findByText(/Retained preview next/);
   expect(preview).toHaveBeenCalledTimes(2);
   expect(preview.mock.calls[1][0].get('files').name).toBe('second.zip');
+});
+
+describe("server-configured upload bounds", () => {
+  const sized = (name, size) => { const file = new File(["x"], name); Object.defineProperty(file, "size", { value: size }); return file; };
+  it("previews more files and a larger ZIP than the defaults when the server raised its bounds", async () => {
+    limits.data = { MAX_LOOSE_FILES: 300, MAX_ZIP_BYTES: 20 * 1024 * 1024 };
+    const preview = vi.fn(async () => ({ previewId: "raised", expiresAt: future, roots: [], rejected: [], skipped: [] }));
+    const view = render(<ContextImportDialog scopeKey={scopeKey} open onClose={vi.fn()} onPreview={preview} onImport={vi.fn()} />);
+    const files = [sized("large.zip", 15 * 1024 * 1024), ...Array.from({ length: 200 }, (_, index) => new File(["x"], `${index}.md`))];
+    fireEvent.change(view.container.ownerDocument.querySelector('input[type="file"]'), { target: { files } });
+    await screen.findByText(/Retained preview raised/);
+    expect(preview).toHaveBeenCalledOnce();
+    expect(preview.mock.calls[0][0].getAll("files")).toHaveLength(201);
+    expect(screen.queryByText(/Upload at most/)).not.toBeInTheDocument();
+  });
+  it("refuses an upload over lowered server bounds before previewing, naming those bounds", async () => {
+    limits.data = { MAX_LOOSE_FILES: 2, MAX_ZIP_BYTES: 2 * 1024 * 1024 };
+    const preview = vi.fn();
+    const view = render(<ContextImportDialog scopeKey={scopeKey} open onClose={vi.fn()} onPreview={preview} onImport={vi.fn()} />);
+    const upload = view.container.ownerDocument.querySelector('input[type="file"]');
+    const message = "Upload at most 2 files; each ZIP must be at most 2 MiB. The server checks complete archive and compiled limits.";
+    fireEvent.change(upload, { target: { files: [new File(["a"], "a.md"), new File(["b"], "b.md"), new File(["c"], "c.md")] } });
+    expect(await screen.findByText(message)).toBeVisible();
+    cleanup();
+    const next = render(<ContextImportDialog scopeKey={scopeKey} open onClose={vi.fn()} onPreview={preview} onImport={vi.fn()} />);
+    fireEvent.change(next.container.ownerDocument.querySelector('input[type="file"]'), { target: { files: [sized("large.zip", 2 * 1024 * 1024 + 1)] } });
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(preview).not.toHaveBeenCalled();
+  });
 });

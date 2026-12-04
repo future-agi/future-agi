@@ -38,7 +38,7 @@ export const CONNECTED_AGENT_FILTER_FIELDS = [
     with: "In an environment",
     without: "No environment yet",
   }),
-  enumField("observe", "Observe project", {
+  enumField("observe", "Tracing project", {
     linked: "Linked",
     not_linked: "Not linked",
   }),
@@ -97,6 +97,11 @@ export const isProviderSource = (source) =>
 
 export const isPlatformSource = (source) =>
   isProviderSource(source) || source === "phone" || isLiveKitProvider(source);
+
+export const tracingProjectLabel = ({ observeProject }) =>
+  observeProject?.id && observeProject?.name
+    ? { text: observeProject.name, id: observeProject.id, empty: false }
+    : { text: "Not linked", id: null, empty: true };
 
 // `environments` holds at most five; `environmentCount` is the true total.
 export const usedInLabel = ({ environments, environmentCount }) => {
