@@ -482,6 +482,9 @@ _CHILD_ENV_ALLOW_EXACT = frozenset(
         "GOOGLE_API_KEY",
         # fi/simulate/simulation/engines/livekit.py:586
         "ALK_VOICE_MAX_CASE_CONCURRENCY",
+        # fi/simulate/simulation/engines/livekit.py, caller barge-in selection
+        # (a fraction of calls; "0" turns optional interruptions off)
+        "HARNESS_CALLER_BARGE_IN_RATE",
         # fi/simulate/simulation/engines/livekit.py:5999
         "LIVEKIT_INBOUND_TRUNK_ID",
         # fi/simulate/endpoints/vapi.py:86
@@ -510,6 +513,10 @@ def _is_child_env_allowed(key: str) -> bool:
 # carry a credential limited to simulator speech (Gemini TTS in Vertex mode),
 # never the platform key: the worker's own GOOGLE_* values are not a fallback,
 # and the HOSTED_SIMULATOR_* names themselves stay off the allowlist.
+# docker-compose.distributed.yml sets them on worker-simulation-runner (its
+# defaults are the runner's own Google settings, an operator choice made in
+# that file, not here) and deploy/env-reference.toml documents them; a runner
+# whose simulator uses Vertex or Google speech without them fails its calls.
 _SIMULATOR_GOOGLE_ENV_OVERLAY = (
     (
         "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",

@@ -6519,6 +6519,7 @@ _ALLOWLISTED_CHILD_ENV_EXACT = [
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
     "ALK_VOICE_MAX_CASE_CONCURRENCY",
+    "HARNESS_CALLER_BARGE_IN_RATE",
     "LIVEKIT_INBOUND_TRUNK_ID",
     "VAPI_ASSISTANT_ID",
     "VAPI_PHONE_NUMBER_ID",
@@ -6706,6 +6707,15 @@ def _build_http_target(monkeypatch, creds):
 
 
 class TestHostedChatTargetKey:
+    @pytest.fixture(autouse=True)
+    def _skip_db_connection_hygiene(self, monkeypatch):
+        """These tests touch no database; the activity's Django
+        connection-hygiene call must not open a real DB connection on the
+        shared sync_to_async thread, or results depend on test order."""
+        from simulate.temporal.activities import hosted_runner as hr
+
+        monkeypatch.setattr(hr, "close_old_connections", lambda: None)
+
     def test_voice_credential_rows_do_not_make_an_http_target(self, settings):
         from simulate.services.hosted_runner import _build_target
 
@@ -7546,6 +7556,62 @@ class TestHostedChatTargetKey:
         assert seen_env["GOOGLE_APPLICATION_CREDENTIALS"] == "/tmp/test-sa.json"
         assert seen_env["GOOGLE_CLOUD_PROJECT"] == "test-project"
         for name in _SIMULATOR_GOOGLE_SOURCE_NAMES:
+            assert name not in seen_env
+
+    def test_vertex_runner_child_gets_the_mapped_google_values(
+        self, monkeypatch, tmp_path
+    ):
+        # A runner wired like docker-compose.distributed.yml's
+        # worker-simulation-runner: its own GOOGLE_* values plus the
+        # HOSTED_SIMULATOR_* names, and a Vertex simulator.
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv("SIMULATOR_LLM_PROVIDER", "vertex")
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/test/worker-sa.json")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-worker-project")
+        monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "test-worker-location")
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
+            "/test/simulator-sa.json",
+        )
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "test-simulator-project"
+        )
+        monkeypatch.setenv("HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION", "global")
+        monkeypatch.setenv("DATABASE_URL", "synthetic-database-value")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "synthetic-aws-value")
+        monkeypatch.setenv("PG_PASSWORD", "synthetic-db-value")
+
+        seen_env = _run_chat_job(monkeypatch, tmp_path, _chat_job({}))
+
+        assert seen_env["GOOGLE_APPLICATION_CREDENTIALS"] == "/test/simulator-sa.json"
+        assert seen_env["GOOGLE_CLOUD_PROJECT"] == "test-simulator-project"
+        assert seen_env["GOOGLE_CLOUD_LOCATION"] == "global"
+        for name in _SIMULATOR_GOOGLE_SOURCE_NAMES:
+            assert name not in seen_env
+        for name in ("DATABASE_URL", "AWS_SECRET_ACCESS_KEY", "PG_PASSWORD"):
+            assert name not in seen_env
+        for value in (
+            "/test/worker-sa.json",
+            "test-worker-project",
+            "test-worker-location",
+            "synthetic-database-value",
+            "synthetic-aws-value",
+            "synthetic-db-value",
+        ):
+            assert value not in seen_env.values()
+
+    def test_caller_barge_in_rate_of_zero_reaches_the_child(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("HARNESS_CALLER_BARGE_IN_RATE", "0")
+        monkeypatch.setenv("INTERNAL_API_SECRET", "synthetic-internal-value")
+        monkeypatch.setenv("DATABASE_URL", "synthetic-database-value")
+        monkeypatch.setenv("HARNESS_ACTOR_WORLD", "synthetic-world-value")
+
+        seen_env = _run_chat_job(monkeypatch, tmp_path, _chat_job({}))
+
+        assert seen_env["HARNESS_CALLER_BARGE_IN_RATE"] == "0"
+        for name in ("INTERNAL_API_SECRET", "DATABASE_URL", "HARNESS_ACTOR_WORLD"):
             assert name not in seen_env
 
     def test_target_ref_without_job_organization_is_refused(self, monkeypatch):
