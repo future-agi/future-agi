@@ -61,7 +61,7 @@ class AgentLoop:
         self.context_manager = ContextManager()
         self.tools = []
         # Names a caller-supplied tools_override permits; None means no override.
-        self._allowed_tool_names = None
+        self._allowed_tool_names: set[str] | None = None
         self.mode = "general"
         self.total_input_tokens = 0
         self.total_output_tokens = 0
