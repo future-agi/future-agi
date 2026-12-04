@@ -83,7 +83,7 @@ def _build_eval_setup(
     source="eval_playground",
     with_examples=True,
 ):
-    call_type = config.get("call_type", None) if config else None
+    call_type = config.get("call_type", None)
     protect = False
     is_only_eval = True
     if call_type:

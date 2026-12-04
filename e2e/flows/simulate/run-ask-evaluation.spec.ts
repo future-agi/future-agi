@@ -6,8 +6,9 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
 // API-level on purpose: the run's Evaluate tab (SIM-E2E-058) offers no saved evaluation to ask with yet, and this
 // flow drives the routes that choice will call. Scope, read it before extending: the run has ONE saved call whose
-// scenario it reads (kind "scenario"); checks 1-8 ask a configured evaluation chosen BY NAME, and check 9 binds a
-// SimulateEvalConfig with carried runtime settings onto the run test and asks through its eval_config_id.
+// scenario it reads (kind "scenario"); checks 1-8 ask a configured evaluation chosen BY NAME, and checks 9-11
+// bind a SimulateEvalConfig with carried runtime settings onto the run test, verify fingerprint refusals
+// (missing fingerprints and stale fingerprint after config edit), and ask through its eval_config_id.
 // This flow does NOT claim a verdict. The stack's grading transport is not the mock model (the agent
 // evaluator reaches an outside provider with a stub key), so the ask closes without a label; the close
 // check asserts only that the ask is closed, its counts add up, one result row exists for the call with
@@ -26,14 +27,18 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //    its eval_template_id is no longer the minted template's.
 // 7. stop an unknown ask where the finished one is expected: 404, not 409.
 // 8. update the call's eval_outputs between the copy and the launch: the unchanged check names it.
-// 9. attach the run test eval config with model 'gpt-4o' instead of 'gpt-4o-mini': applied_settings.model is not 'gpt-4o-mini'.
+// 9. pass accepted.fingerprints: [staleFingerprint] on the no-fingerprints launch: it answers 201, not 400 fingerprints_required.
+// 10. skip updating the SimulateEvalConfig before the stale-fingerprint launch: it answers 201, not 409 question_changed.
+// 11. update the SimulateEvalConfig with model 'gpt-4o' instead of keeping 'gpt-4o-mini': applied_settings.model is not 'gpt-4o-mini'.
 
-// Routes, pinned from simulate/urls.py (the ask routes and run-test eval-config route), served under /simulate/.
+// Routes, pinned from simulate/urls.py (the ask routes and run-test eval-config routes), served under /simulate/.
 const asks = (run: string) => `/simulate/v3/test-executions/${run}/asks/`;
 const checkRoute = (run: string) => `${asks(run)}check/`;
 const askRoute = (run: string, ask: string) => `${asks(run)}${ask}/`;
 const stopRoute = (run: string, ask: string) => `${askRoute(run, ask)}stop/`;
 const runEvalConfigs = (runTest: string) => `/simulate/run-tests/${runTest}/eval-configs/`;
+const updateRunEvalConfig = (runTest: string, evalConfig: string) =>
+  `${runEvalConfigs(runTest)}${evalConfig}/update/`;
 // frontend/src/utils/axios.js endpoints, as catalog-result-types.spec.ts reaches create-v2.
 const TEMPLATES = '/model-hub/eval-templates/';
 
@@ -99,7 +104,9 @@ test(
         'wait for the ask to close and read its detail',
         'stop the closed ask',
         'read the run\'s own rows, the eval and the config count again',
-        'attach a SimulateEvalConfig with carried runtime settings to the run test, check and launch an ask through its eval_config_id with the check\'s fingerprint, and read the list and closed detail',
+        'attach a SimulateEvalConfig with carried runtime settings to the run test, check it, and try to launch without fingerprints',
+        'update the SimulateEvalConfig through the update endpoint and try to launch with the stale fingerprint',
+        're-check the updated SimulateEvalConfig, launch with the fresh fingerprint, and read the list and closed detail',
       ],
       backendChecks: [
         'the check on the one call with the eval named answers 200: requested 1, answers 1, a question named by the eval reading scenario with ready 1 and unmeasured 0, priced by use holds the eval name, credits_estimate null, no refusal; it writes nothing (no simulate_ask row holds the eval id, no simulate_eval_result row exists for the call)',
@@ -110,14 +117,16 @@ test(
         'in Postgres the simulate_ask row is finished and the one simulate_eval_result row for the call is that ask\'s, origin ask, in a terminal state, whose question_definition holds the eval\'s id and the mapping',
         'stopping the closed ask is refused with 409 ask_finished and its detail is unchanged',
         'after the stop, the call\'s status and eval_outputs, the run\'s status, the eval\'s row (config, model, choice_scores) and the run test\'s simulate_eval_config count still equal the copy read before the launch',
-        'an ask launched through the run test\'s eval_config_id with the check\'s fingerprint serves that eval_config_id and applied_settings (model gpt-4o-mini, agent_mode deep, check_internet true) on both list and closed detail',
+        'launching a config-backed ask without accepted.fingerprints is refused with 400 fingerprints_required and writes no ask row',
+        'updating the run test\'s SimulateEvalConfig after check causes launch with the stale fingerprint to be refused with 409 question_changed and write no ask row',
+        're-checking after the config edit yields a new fingerprint, and launching with it answers 201 and serves that eval_config_id and applied_settings (model gpt-4o-mini, agent_mode deep, check_internet true) on both list and closed detail',
       ],
     }),
   },
   async ({ actor, probe }, testInfo) => {
-    // seedHarnessEnvironment ~60 s, three template creates ~15 s, about 40 API calls and Postgres reads at up to
-    // 3 s (120 s), two EVAL_RESULT polls at 90 s each (180 s; no CDC-fed read), headroom 30 s.
-    test.setTimeout(405_000);
+    // seedHarnessEnvironment ~60 s, three template creates ~15 s, about 45 API calls and Postgres reads at up to
+    // 3 s (135 s), two EVAL_RESULT polls at 90 s each (180 s; no CDC-fed read), headroom 30 s.
+    test.setTimeout(420_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const tpl = `e2e-ask59-eval-${suffix}`;
     const tplLlm = `e2e-ask59-llm-${suffix}`;
@@ -139,7 +148,7 @@ test(
     // The create-v2 body, pinned from model_hub/serializers/contracts.py EvalTemplateCreateV2RequestSerializer and
     // the view's agent branch (model_hub/views/separate_evals.py, eval_type "agent"); the call shape from
     // catalog-result-types.spec.ts. mode "quick" is one model call with no tools; the model is not a decision model
-    // (ask_engine.py _is_decision_model_or_prefix refuses those); required_keys are the {{...}} of the instructions.
+    // (ask_engine.py _is_decision_model refuses those); required_keys are the {{...}} of the instructions.
     const instructions = (name: string) =>
       `Reply with exactly this JSON: {"result": "Yes", "explanation": "${verdict} ${name} saw {{${inputKey}}}"}`;
     const offered = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
@@ -351,14 +360,13 @@ test(
 
     // Check 9: bind a SimulateEvalConfig with carried runtime settings onto the run test
     // (simulate/serializers/requests/run_test_evals.py AddEvalConfigsRequestSerializer), check through its
-    // eval_config_id, launch with the check's fingerprint, and verify both list and closed detail serve
-    // eval_config_id together with applied_settings.
+    // eval_config_id, and confirm launch without accepted.fingerprints is refused with 400 fingerprints_required.
     const added = await actor.api.post<AddedEvalConfigs>(runEvalConfigs(runTestId), {
       evaluations_config: [{
         template_id: offered,
         name: tpl,
         model: 'gpt-4o-mini',
-        config: { run_config: { agent_mode: 'deep', check_internet: true } },
+        config: { run_config: { agent_mode: 'quick', check_internet: false } },
       }],
     });
     const evalConfigId = added.created_eval_configs[0].id;
@@ -368,11 +376,51 @@ test(
       configured_eval: { name: tpl, eval_config_id: evalConfigId },
       mapping: { [inputKey]: 'scenario' },
     });
+    const initialConfigChecked = await send<Check>('post', checkRoute(runId), configQuestion);
+    expect(initialConfigChecked.status).toBe(200);
+    expect(initialConfigChecked.body.refusal).toBeNull();
+    const staleFingerprint = initialConfigChecked.body.questions[0].fingerprint;
+    expect(staleFingerprint).toMatch(/^[0-9a-f]{64}$/);
+
+    const missingFingerprints = await send<Refused>('post', asks(runId), {
+      ...configQuestion,
+      launch_key: randomUUID(),
+      accepted: {
+        requested: initialConfigChecked.body.requested,
+        credits_estimate: initialConfigChecked.body.credits_estimate,
+        answers: initialConfigChecked.body.answers,
+      },
+    });
+    expect([missingFingerprints.status, missingFingerprints.body.code]).toEqual([400, 'fingerprints_required']);
+    expect(await asksOnCall()).toBe(1);
+
+    // Check 10: edit the SimulateEvalConfig through UpdateEvalConfigView (run: false) after check; launching with
+    // the stale fingerprint is refused with 409 question_changed and leaves no ask row behind.
+    await actor.api.post(updateRunEvalConfig(runTestId, evalConfigId), {
+      config: { run_config: { agent_mode: 'deep', check_internet: true } },
+      run: false,
+    });
+    const staleConfigLaunch = await send<Refused>('post', asks(runId), {
+      ...configQuestion,
+      launch_key: randomUUID(),
+      accepted: {
+        requested: initialConfigChecked.body.requested,
+        credits_estimate: initialConfigChecked.body.credits_estimate,
+        answers: initialConfigChecked.body.answers,
+        fingerprints: [staleFingerprint],
+      },
+    });
+    expect([staleConfigLaunch.status, staleConfigLaunch.body.code]).toEqual([409, 'question_changed']);
+    expect(await asksOnCall()).toBe(1);
+
+    // Check 11: re-check after the config edit to obtain the fresh fingerprint, launch with it, and verify both
+    // list and closed detail serve eval_config_id together with applied_settings.
     const configChecked = await send<Check>('post', checkRoute(runId), configQuestion);
     expect(configChecked.status).toBe(200);
     expect(configChecked.body.refusal).toBeNull();
     const configFingerprint = configChecked.body.questions[0].fingerprint;
     expect(configFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(configFingerprint).not.toBe(staleFingerprint);
 
     const configLaunchKey = randomUUID();
     const configLaunched = await send<{ id: string; status: string }>('post', asks(runId), {

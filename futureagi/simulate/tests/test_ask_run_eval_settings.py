@@ -293,7 +293,9 @@ def test_condition2_all_refusal_codes_are_distinct():
     all_codes = [
         *ask_engine.REFUSED_DIFF_RUN_CONFIG_CODES.values(),
         *ask_engine.REFUSED_ENABLED_RUN_CONFIG_CODES.values(),
+        *ask_engine.REFUSED_PRESENT_NESTED_CONFIG_CODES.values(),
         *ask_engine.REFUSED_DIFF_NESTED_CONFIG_CODES.values(),
+        ask_engine.REFUSAL_NESTED_CONFIG_UNSUPPORTED,
         ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
         ask_engine.REFUSAL_ENTITLEMENT_DENIED,
         ask_engine.REFUSAL_MAPPING_ERROR,
@@ -1563,14 +1565,32 @@ def test_http_check_returns_fingerprint_and_launch_refuses_edited_config_with_40
             {"template_format": "jinja2"},
             "eval_setting_template_format_unsupported",
         ),
+        (
+            {"custom_eval": True},
+            "eval_setting_nested_config_unsupported",
+        ),
     ],
-    ids=["rule_prompt", "system_prompt", "messages", "template_format"],
+    ids=[
+        "rule_prompt",
+        "system_prompt_even_when_matching_template",
+        "messages_even_when_matching_template",
+        "template_format",
+        "unknown_nested_key",
+    ],
 )
 def test_nested_config_prompt_or_format_overrides_refused_with_distinct_codes(
     organization, workspace, user, stub_agent_eval, nested_patch, expected_code
 ):
     execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
-    template = _make_template(organization, workspace, user)
+    template = _make_template(organization, workspace, user, versioned=False)
+    # Put matching system_prompt and messages on template.config too so equality
+    # cannot bypass refusal (AgentEvaluator never falls back to template for either).
+    template.config = {
+        **template.config,
+        "system_prompt": "You are a strict auditor.",
+        "messages": [{"role": "user", "content": "Evaluate {{agent_prompt}}"}],
+    }
+    template.save(update_fields=["config"])
     eval_config = SimulateEvalConfig.objects.create(
         eval_template=template,
         run_test=execution.run_test,
@@ -1598,7 +1618,15 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
     organization, workspace, user, stub_agent_eval
 ):
     execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
-    template = _make_template(organization, workspace, user, model="turing_large")
+    template = _make_template(
+        organization, workspace, user, model="turing_large", versioned=False
+    )
+    template.config = {
+        **template.config,
+        "system_prompt": "Template system prompt.",
+        "messages": [{"role": "user", "content": "Check {{agent_prompt}}"}],
+    }
+    template.save(update_fields=["config"])
     kb = KnowledgeBaseFile.objects.create(
         name="Nested KB", organization=organization, workspace=workspace
     )
@@ -1611,9 +1639,11 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         config={
             "model": "gpt-4o-mini",
             "config": {
-                # Matches template defaults, plus examples that an ask never carries.
+                # Matches template defaults, engine-overwritten keys, and never-carried examples/mapping.
                 "rule_prompt": template.criteria,
                 "template_format": "mustache",
+                "agent_mode": "ignored-nested-value",
+                "mapping": {"agent_prompt": "transcript"},
                 "few_shot_examples": [{"input": "x", "output": "Yes"}],
             },
             "run_config": {
@@ -1678,6 +1708,53 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
     run_kwargs.pop("few_shot_examples")
     assert ask_instance.init_kwargs == run_kwargs
 
+    # Nested system_prompt/messages equal to template.config and unknown nested keys
+    # reach the run's evaluator init_kwargs (not the ask's), so each must be refused.
+    for nested_key, nested_val, expected_code in (
+        (
+            "system_prompt",
+            "Template system prompt.",
+            "eval_setting_system_prompt_unsupported",
+        ),
+        (
+            "messages",
+            [{"role": "user", "content": "Check {{agent_prompt}}"}],
+            "eval_setting_messages_unsupported",
+        ),
+        (
+            "custom_eval",
+            True,
+            "eval_setting_nested_config_unsupported",
+        ),
+    ):
+        diverging_cfg = SimulateEvalConfig.objects.create(
+            eval_template=template,
+            run_test=execution.run_test,
+            name=f"{template.name}-{nested_key}",
+            model="gpt-4o",
+            config={"config": {nested_key: nested_val}},
+        )
+        run_with_nested = evals_module.build_eval_instance(
+            copy.deepcopy(diverging_cfg.config),
+            template,
+            organization,
+            model=diverging_cfg.model,
+            workspace=workspace,
+        )
+        assert nested_key in run_with_nested.init_kwargs
+        assert nested_key not in ask_instance.init_kwargs
+        with pytest.raises(LaunchRefused) as refused:
+            ask_engine.configured_eval(
+                "q1",
+                template,
+                modality="voice",
+                mapping={"agent_prompt": "agent_instructions"},
+                eval_config=diverging_cfg,
+                organization=organization,
+                workspace=workspace,
+            )
+        assert refused.value.code == expected_code
+
 
 # --- By-name path stays on template.model without building an evaluator -------------
 
@@ -1724,15 +1801,224 @@ def test_by_name_eval_skips_evaluator_build_and_keeps_template_model(
         )
     assert ask.questions[0]["model"] == "turing_large"
     assert ask.questions[0]["applied_settings"] is None
+    assert "version_model" not in ask.questions[0]
 
 
-# --- Lifted eval setup keeps organization_id=org.id verbatim ------------------------
+@pytest.mark.django_db
+def test_by_name_eval_matches_base_decision_check_and_ignores_version_model(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    # By-name uses _is_decision_model (not prefix check), matching base behaviour.
+    prefix_template = _make_template(
+        organization, workspace, user, model="jev-custom-unregistered"
+    )
+    prefix_defn = ask_engine.configured_eval(
+        "q1",
+        prefix_template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        organization=organization,
+        workspace=workspace,
+    )
+    assert prefix_defn.model == "jev-custom-unregistered"
+
+    # By-name rows neither store nor compare version_model in _as_launched.
+    template = _make_template(
+        organization,
+        workspace,
+        user,
+        model="turing_large",
+        version_model="turing_large",
+    )
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        organization=organization,
+        workspace=workspace,
+    )
+    assert defn.version_model is None
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+
+    stored_question = ask.questions[0]
+    assert "version_model" not in stored_question
+
+    EvalTemplateVersion.objects.filter(eval_template=template, is_default=True).update(
+        model="claude-3-5-sonnet"
+    )
+    assert ask_engine._as_launched(
+        template, stored_question, organization.id, workspace.id
+    )
+    # Even if a by-name dict carries version_model, _as_launched ignores it.
+    assert ask_engine._as_launched(
+        template,
+        {**stored_question, "version_model": "turing_large"},
+        organization.id,
+        workspace.id,
+    )
 
 
-def test_build_eval_instance_preserves_direct_org_id_access():
+# --- Lifted eval setup keeps verbatim lines from run_eval_func ----------------------
+
+
+def test_build_eval_instance_preserves_verbatim_setup():
     source = inspect.getsource(evals_module._build_eval_setup)
     assert "organization_id=org.id," in source
     assert "org.id if org is not None" not in source
+    assert 'call_type = config.get("call_type", None)\n' in source
+    assert 'call_type = config.get("call_type", None) if config else None' not in source
+
+
+@pytest.mark.django_db
+def test_http_launch_fingerprint_wrong_length_returns_400_and_swapped_returns_409(
+    auth_client, organization, workspace, user, stub_agent_eval
+):
+    from django.test import TestCase
+
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    cfg_a = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-a",
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "quick"}},
+    )
+    cfg_b = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-b",
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "deep"}},
+    )
+    q_a = {
+        "configured_eval": {"name": template.name, "eval_config_id": str(cfg_a.id)},
+        "mapping": {"agent_prompt": "agent_instructions"},
+    }
+    q_b = {
+        "configured_eval": {"name": template.name, "eval_config_id": str(cfg_b.id)},
+        "mapping": {"agent_prompt": "agent_instructions"},
+    }
+    q_by_name = {
+        "configured_eval": {"name": template.name},
+        "mapping": {"agent_prompt": "agent_instructions"},
+    }
+    selection_body = {"kind": "runs"}
+
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch(
+            "simulate.services.ask_selection._usage_check",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        checked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {"selection": selection_body, "questions": [q_a, q_b]},
+            format="json",
+        )
+        assert checked.status_code == 200, checked.data
+        fp_a = checked.data["questions"][0]["fingerprint"]
+        fp_b = checked.data["questions"][1]["fingerprint"]
+        assert fp_a != fp_b
+
+        # Wrong length on a config-backed two-question ask -> 400 fingerprints_required.
+        short_resp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                "selection": selection_body,
+                "questions": [q_a, q_b],
+                "accepted": {
+                    "requested": 1,
+                    "credits_estimate": None,
+                    "answers": 2,
+                    "fingerprints": [fp_a],
+                },
+                "launch_key": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+        assert short_resp.status_code == 400, short_resp.data
+        assert short_resp.data["code"] == "fingerprints_required"
+        assert SimulateAsk.objects.count() == 0
+
+        # Wrong length on a by-name single-question ask -> 400 fingerprints_required.
+        extra_resp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                "selection": selection_body,
+                "questions": [q_by_name],
+                "accepted": {
+                    "requested": 1,
+                    "credits_estimate": None,
+                    "answers": 1,
+                    "fingerprints": [fp_a, fp_b],
+                },
+                "launch_key": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+        assert extra_resp.status_code == 400, extra_resp.data
+        assert extra_resp.data["code"] == "fingerprints_required"
+        assert SimulateAsk.objects.count() == 0
+
+        # Swapped fingerprints in a two-question ask -> 409 question_changed.
+        swapped_resp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                "selection": selection_body,
+                "questions": [q_a, q_b],
+                "accepted": {
+                    "requested": 1,
+                    "credits_estimate": None,
+                    "answers": 2,
+                    "fingerprints": [fp_b, fp_a],
+                },
+                "launch_key": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+        assert swapped_resp.status_code == 409, swapped_resp.data
+        assert swapped_resp.data["code"] == "question_changed"
+        assert SimulateAsk.objects.count() == 0
+
+        # In-order fingerprints succeed -> 201.
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            ok_resp = auth_client.post(
+                f"/simulate/v3/test-executions/{execution.id}/asks/",
+                {
+                    "selection": selection_body,
+                    "questions": [q_a, q_b],
+                    "accepted": {
+                        "requested": 1,
+                        "credits_estimate": None,
+                        "answers": 2,
+                        "fingerprints": [fp_a, fp_b],
+                    },
+                    "launch_key": str(uuid.uuid4()),
+                },
+                format="json",
+            )
+        assert ok_resp.status_code == 201, ok_resp.data
 
 
 # --- HTTP refusal tests for override codes, missing key settings_path, build errors -

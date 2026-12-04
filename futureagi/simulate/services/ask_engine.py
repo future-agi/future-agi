@@ -282,7 +282,6 @@ class Definition:
         if self.configured:
             data["eval_config_id"] = self.eval_config_id
             data["template_model"] = self.template_model
-            data["version_model"] = self.version_model
             data["applied_settings"] = (
                 None
                 if self.applied_settings is None
@@ -293,6 +292,7 @@ class Definition:
                 data["runtime_config"] = copy.deepcopy(dict(self.runtime_config))
                 data["kb_id"] = self.kb_id
                 data["kb_arg"] = self.kb_arg
+                data["version_model"] = self.version_model
         return data
 
 
@@ -470,12 +470,47 @@ REFUSED_DIFF_RUN_CONFIG_CODES: Mapping[str, str] = {
 REFUSED_ENABLED_RUN_CONFIG_CODES: Mapping[str, str] = {
     "data_injection": "eval_setting_data_injection_unsupported",
 }
-REFUSED_DIFF_NESTED_CONFIG_CODES: Mapping[str, str] = {
-    "rule_prompt": "eval_setting_rule_prompt_unsupported",
+# Nested config["config"] keys: AgentEvaluator only falls back to template.config
+# for rule_prompt and template_format, never for system_prompt or messages.
+REFUSED_PRESENT_NESTED_CONFIG_CODES: Mapping[str, str] = {
     "system_prompt": "eval_setting_system_prompt_unsupported",
     "messages": "eval_setting_messages_unsupported",
+}
+REFUSED_DIFF_NESTED_CONFIG_CODES: Mapping[str, str] = {
+    "rule_prompt": "eval_setting_rule_prompt_unsupported",
     "template_format": "eval_setting_template_format_unsupported",
 }
+# Nested config["config"] keys unconditionally overwritten by prepare_eval_config
+# for AgentEvaluator, or never carried by an ask (mapping and examples).
+ENGINE_OVERWRITTEN_NESTED_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "model",
+        "output_type",
+        "choices",
+        "choice_scores",
+        "pass_threshold",
+        "reverse_output",
+        "check_internet",
+        "knowledge_base_id",
+        "agent_mode",
+        "tools",
+        "knowledge_bases",
+        "data_injection",
+        "summary",
+        "multi_choice",
+        "organization_id",
+        "workspace_id",
+    }
+)
+NEVER_CARRIED_NESTED_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "mapping",
+        "few_shot_examples",
+        "ground_truth_examples",
+        "ground_truth_few_shot",
+    }
+)
+REFUSAL_NESTED_CONFIG_UNSUPPORTED = "eval_setting_nested_config_unsupported"
 CARRIED_CONFIG_INPUTS: tuple[str, ...] = (
     "eval_config.model",
     "config.model",
@@ -656,6 +691,12 @@ def _extract_eval_config_settings(
     raw_nested: Mapping[str, Any] = (
         maybe_nested if isinstance(maybe_nested, Mapping) else {}
     )
+    for nested_key, refusal_code in REFUSED_PRESENT_NESTED_CONFIG_CODES.items():
+        if nested_key in raw_nested:
+            raise LaunchRefused(
+                refusal_code,
+                f"This run's evaluation sets {nested_key}, which an ask can't carry.",
+            )
     template_config = template.config or {}
     for nested_key, refusal_code in REFUSED_DIFF_NESTED_CONFIG_CODES.items():
         if nested_key not in raw_nested:
@@ -669,6 +710,16 @@ def _extract_eval_config_settings(
             raise LaunchRefused(
                 refusal_code,
                 f"This run's evaluation changes {nested_key} from the template, which an ask can't carry.",
+            )
+    for nested_key in raw_nested:
+        if (
+            nested_key not in REFUSED_DIFF_NESTED_CONFIG_CODES
+            and nested_key not in ENGINE_OVERWRITTEN_NESTED_CONFIG_KEYS
+            and nested_key not in NEVER_CARRIED_NESTED_CONFIG_KEYS
+        ):
+            raise LaunchRefused(
+                REFUSAL_NESTED_CONFIG_UNSUPPORTED,
+                "This run's evaluation has nested settings that an ask can't carry.",
             )
 
     carried_run_config = {
@@ -837,7 +888,7 @@ def configured_eval(
         or getattr(template, "multi_choice", False)
         or not labels
         or any(label not in (template.choice_scores or {}) for label in labels)
-        or (eval_config is None and _is_decision_model_or_prefix(template.model))
+        or (eval_config is None and _is_decision_model(template.model))
     ):
         # A decision model is billed per answer and keyed per organisation, which
         # the gate checks only for a typed question.
@@ -872,7 +923,9 @@ def configured_eval(
 
     current = EvalTemplateVersion.objects.get_default(template)
     current_version = None if current is None else current.version_number
-    current_version_model = None if current is None else current.model
+    current_version_model = (
+        None if (eval_config is None or current is None) else current.model
+    )
     digest = template_digest(template)
     resolved_workspace = (
         workspace if workspace is not None else getattr(template, "workspace", None)
@@ -1940,7 +1993,8 @@ def _as_launched(
     current = EvalTemplateVersion.objects.get_default(template)
     expected_template_model = question.get("template_model", question["model"])
     version_model_matches = (
-        "version_model" not in question
+        question.get("eval_config_id") is None
+        or "version_model" not in question
         or (None if current is None else current.model) == question["version_model"]
     )
     return (
