@@ -37,7 +37,11 @@ export function valuesFromCreateError(error) {
     ]);
   }
   if (body?.error === "credential_missing" && body.name) {
-    return valuesToUpdate([body.name], []);
+    return valuesToUpdate(
+      [body.name],
+      [],
+      body.kind === "file" ? [body.name] : [],
+    );
   }
   return [];
 }
@@ -62,10 +66,17 @@ export function valuesFromPreflight(result) {
   ]);
 }
 
-export function splitByOrigin(rows, sentNames) {
+export function heldByAgent(result) {
+  return failedCheckNames(result?.checks, "connected_agent_keys");
+}
+
+export function splitByOrigin(rows, sentNames, agentHeld = []) {
   const sent = new Set(names(sentNames).map((name) => name.toUpperCase()));
+  const held = new Set(names(agentHeld).map((name) => name.toUpperCase()));
   const own = (row) =>
-    row.reason === VALUE_REASON.REJECTED && sent.has(row.name.toUpperCase());
+    row.reason === VALUE_REASON.REJECTED &&
+    sent.has(row.name.toUpperCase()) &&
+    !held.has(row.name.toUpperCase());
   return {
     formRows: rows.filter(own),
     agentRows: rows.filter((row) => !own(row)),

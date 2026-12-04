@@ -14,6 +14,7 @@ import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
 import { clearBuildDrafts } from "../buildDrawer/buildDraft";
 import {
   agentOfCreateError,
+  heldByAgent,
   splitByOrigin,
   valuesFromCreateError,
   valuesFromPreflight,
@@ -326,8 +327,11 @@ export default function usePanelBuild() {
   const keysAgentId = createRefusal.length
     ? refusedAgentId
     : preflight.data?.agent_definition_id ?? null;
+  const agentHeld = createRefusal.length
+    ? createRefusal.map((row) => row.name)
+    : heldByAgent(preflight.data);
   const { formRows, agentRows } = keysAgentId
-    ? splitByOrigin(refusedRows, sentNames)
+    ? splitByOrigin(refusedRows, sentNames, agentHeld)
     : { formRows: refusedRows, agentRows: [] };
 
   const status =

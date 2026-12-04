@@ -150,6 +150,28 @@ describe("usePanelBuild rejected values", () => {
     expect(result.current.keysAgentId).toBe("agent-1");
   });
 
+  it("sends a key the agent holds to the agent even when the form sent it", async () => {
+    preflightState.data = {
+      ...rejectedProbe(["OPENAI_API_KEY"]),
+      checks: [
+        {
+          id: "connected_agent_keys",
+          status: "failed",
+          missing: ["OPENAI_API_KEY"],
+        },
+      ],
+    };
+    const { result } = renderHook(() => usePanelBuild());
+
+    await run(result, source("OPENAI_API_KEY=sk-new"));
+
+    expect(result.current.valuesToFix).toEqual([]);
+    expect(result.current.agentValuesToFix.map((row) => row.name)).toEqual([
+      "OPENAI_API_KEY",
+    ]);
+    expect(result.current.keysAgentId).toBe("agent-1");
+  });
+
   it("splits one refusal between the form and the agent", async () => {
     preflightState.data = rejectedProbe(["OPENAI_API_KEY", "VAPI_API_KEY"]);
     const { result } = renderHook(() => usePanelBuild());
