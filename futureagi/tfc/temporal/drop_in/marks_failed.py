@@ -29,7 +29,11 @@ What stays on the readers' give-ups (nothing here marks the row):
 - a marker that fails on every attempt;
 - the worker running the workflow gone before the marker ran;
 - a job started on a queue outside MARKS_FAILED_QUEUES, where the marker is
-  not registered.
+  not registered;
+- a worker rolled back to a release without this class while runs started
+  under it are open (turn TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED off first);
+- a job started while that setting is off: it runs under TaskRunnerWorkflow,
+  with no marker.
 """
 
 from asyncio import CancelledError
@@ -108,6 +112,14 @@ def markers_by_queue(jobs: dict[str, dict[str, Any]]) -> dict[str, list[Callable
 
 @workflow.defn
 class MarksFailedTaskWorkflow:
+    @staticmethod
+    def may_start() -> bool:
+        """Whether a job naming this class is started under it; asked by the
+        runner, on the starting side only. See the setting's comment."""
+        from django.conf import settings
+
+        return bool(getattr(settings, "TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED", False))
+
     @workflow.run
     async def run(self, input: TaskRunnerInput) -> TaskRunnerOutput:
         try:

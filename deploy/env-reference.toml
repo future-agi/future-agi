@@ -2118,6 +2118,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Run test executions as Temporal workflows."
 
     [[part.section.row]]
+    keys = ["TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
+
+    [[part.section.row]]
     keys = ["ERROR_LOCALIZER_BACKEND"]
     default = { S = "`legacy`", "D H" = "`claude_agent_sdk`" }
     setups = ["S", "D", "H"]
