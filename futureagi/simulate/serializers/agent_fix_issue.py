@@ -8,8 +8,7 @@ from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors.evidence_import import MAX_SOURCES
 from simulate.serializers.agent_fix import (
     AgentFixFailureSerializer,
-    AgentFixLaunchSerializer,
-    AgentFixLaunchSurfaceSerializer,
+    AgentFixIssueDefaultsSerializer,
     AgentFixShipReadinessSerializer,
 )
 from simulate.serializers.evidence_import import EvidenceImportSerializer
@@ -56,31 +55,13 @@ class AgentFixIssueCreateSerializer(AgentFixIssueRefSerializer):
         max_length=MAX_SOURCES,
         help_text="The plan's picks after any swap: each pick's member_id.",
     )
-
-
-class AgentFixIssueRunSerializer(AgentFixLaunchSerializer):
-    """Run Epoch after the review: the drafted scenarios kept, and the launch form's
-    settings. The baseline takes the place of the launch form's run and scenarios."""
-
-    REPLACED_BY_BASELINE = (
-        "source_run_id",
-        "target_scenario_keys",
-        "protected_scenario_keys",
+    diagnosis_override = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        max_length=4000,
     )
-
-    case_ids = serializers.ListField(
-        child=serializers.UUIDField(),
-        min_length=1,
-        max_length=MAX_SOURCES,
-        help_text="The import's cases to keep: drafted ones, and repeats of scenarios"
-        " the suite already holds.",
-    )
-
-    def get_fields(self):
-        fields = super().get_fields()
-        for name in self.REPLACED_BY_BASELINE:
-            del fields[name]
-        return fields
 
 
 class AgentFixIssueSamplePickSerializer(serializers.Serializer):
@@ -115,13 +96,22 @@ class AgentFixIssueScenariosSerializer(serializers.Serializer):
     limit = serializers.IntegerField()
 
 
-class AgentFixIssueDefaultsSerializer(serializers.Serializer):
-    surfaces = AgentFixLaunchSurfaceSerializer(many=True)
-    budget_credits = serializers.IntegerField()
-    budget_credits_max = serializers.IntegerField()
-    max_minutes_max = serializers.IntegerField()
-    reply_latency_margin_pct = serializers.IntegerField()
-    cost_margin_pct = serializers.IntegerField()
+class AgentFixIssueLinkedAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    source_kind = serializers.CharField(allow_blank=True)
+    editable = serializers.BooleanField()
+
+
+class AgentFixIssueDiagnosisSerializer(serializers.Serializer):
+    description = serializers.CharField(allow_null=True)
+    fix_hypothesis = serializers.CharField(allow_null=True)
+    falsifier = serializers.CharField(allow_null=True)
+
+
+class AgentFixIssueFitWarningSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
 
 
 class AgentFixIssuePlanSerializer(serializers.Serializer):
@@ -144,6 +134,11 @@ class AgentFixIssuePlanSerializer(serializers.Serializer):
     # How the epoch's winner would ship; null with no environment, before its agent has
     # a version, and for an agent Epoch can't change.
     ship = AgentFixShipReadinessSerializer(allow_null=True)
+    project_linked = serializers.BooleanField()
+    linked_agent = AgentFixIssueLinkedAgentSerializer(allow_null=True)
+    agent_editable = serializers.BooleanField()
+    diagnosis = AgentFixIssueDiagnosisSerializer(allow_null=True)
+    fit_warnings = AgentFixIssueFitWarningSerializer(many=True)
 
 
 class AgentFixIssueBaselineSerializer(serializers.Serializer):
@@ -191,6 +186,8 @@ class AgentFixIssueJobDetailSerializer(AgentFixIssueJobSerializer):
     evidence_import = EvidenceImportSerializer()
     # What Run Epoch's form starts from, as the plan gave it.
     defaults = AgentFixIssueDefaultsSerializer()
+    # Diagnosis override entered at plan or review; null when using stored diagnosis.
+    diagnosis_override = serializers.CharField(allow_null=True)
 
 
 class AgentFixIssueStatusSerializer(serializers.Serializer):

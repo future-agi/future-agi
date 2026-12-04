@@ -30,6 +30,11 @@ SAFE_PATTERNS = "add a nullable column, backfill in batches, add the index in it
 RISK_CLASSES = {"type_change", "not_null", "volatile_default", "index", "constraint",
                 "data_migration", "table_rewrite", "clickhouse_rewrite", "clickhouse_mutation", "clickhouse_change"}
 DOMAINS = {"postgres_app", "clickhouse", "object_store", "temporal", "shared_files"}
+# Sentinel names that stand in for a reviewer instead of naming one (any case;
+# anything starting with PENDING is one too).
+PLACEHOLDER_REVIEWERS = {"TBD", "TODO", "OWNER", "REVIEWER", "NONE", "NA", "N-A",
+                         "UNKNOWN", "PLACEHOLDER", "XXX", "SOMEONE",
+                         "REVIEWER-LOGIN", "GITHUB-LOGIN"}  # the docs' examples
 
 
 class GateError(ValueError):
@@ -581,6 +586,11 @@ def validate_declaration(value, risks, registry, path):
             re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", value["reviewer"]) and
             value["large_volume_rehearsal"] is True,
             f"{path}: mitigation, reviewer, review-comment URL and large-volume rehearsal are mandatory; safe patterns: {SAFE_PATTERNS}", update)
+    reviewer = value["reviewer"].upper()
+    placeholder = reviewer.startswith("PENDING") or reviewer in PLACEHOLDER_REVIEWERS
+    require(not placeholder,
+            f"{path}: reviewer {value['reviewer']!r} is a placeholder; "
+            "name the GitHub login of the person who reviewed it", update)
 
 
 def model_table(state, app, model):

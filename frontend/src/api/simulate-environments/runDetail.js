@@ -9,6 +9,8 @@ import {
   simulateV3CallExecutionWorkers,
   simulateV3TestExecutionTrialRoutes,
 } from "src/generated/api-contracts/api";
+import { MIN_CONNECTED_CALLS } from "src/sections/test-detail/debugFailuresRule";
+import useKpis from "src/hooks/useKpis";
 import { extractKpis } from "src/sections/test-detail/common";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import {
@@ -202,6 +204,12 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const { data: kpis } = useKpis(executionId, {
+    enabled:
+      !!execution &&
+      !ACTIVE_EXECUTION_STATUSES.has(execution.status) &&
+      execution.connected_calls >= MIN_CONNECTED_CALLS,
+  });
   const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
@@ -265,6 +273,21 @@ export function useRunDetail(
             history: execution.resume.history ?? [],
           }
         : null,
+      // Re-gradable eval changes or tool-call evaluation turned on since this
+      // run was graded; null when nothing changed or the run can't be re-graded.
+      regradeAvailable: execution.regrade_available
+        ? {
+            changedEvals: execution.regrade_available.changed_evals ?? [],
+            toolEvaluationAdded: Boolean(
+              execution.regrade_available.tool_evaluation_added,
+            ),
+            regradeCallCount:
+              execution.regrade_available.regrade_call_count ?? 0,
+            scenarioCount: execution.regrade_available.scenario_count ?? 0,
+            estimatedCredits:
+              execution.regrade_available.estimated_credits ?? null,
+          }
+        : null,
     };
   }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
@@ -284,6 +307,7 @@ export function useRunDetail(
       avgTurnCount: null,
       connectedPct: null,
       connected: execution?.connected_calls ?? null,
+      failingCalls: kpis?.failing_calls ?? null,
       agentType: execution?.agent_type ?? null,
       tokens: summary?.tokens?.total_value ?? null,
       cost:
@@ -297,7 +321,7 @@ export function useRunDetail(
       dropped: 0,
       failedCritical: 0,
     }),
-    [execution, summary],
+    [execution, summary, kpis],
   );
 
   const isLoading = !!executionId && query.isPending;

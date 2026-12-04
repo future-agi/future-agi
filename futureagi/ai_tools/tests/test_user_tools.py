@@ -1,6 +1,7 @@
 import uuid
 
 import pytest
+from rest_framework import status
 
 from ai_tools.tests.conftest import run_tool
 
@@ -306,6 +307,40 @@ def test_an_admin_of_the_organization_runs_user_write_tools(
     assert not result.is_error, result.content
 
 
+@pytest.mark.parametrize(
+    ("inviter_role", "invited_role", "allowed"),
+    [
+        ("Admin", "Owner", False),
+        ("Admin", "Admin", True),
+        ("Owner", "Owner", True),
+    ],
+)
+def test_an_invite_grants_at_most_the_inviters_level(
+    tool_context, inviter_role, invited_role, allowed
+):
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    legacy = {
+        "Admin": (OrganizationRoles.ADMIN, Level.ADMIN),
+        "Owner": (OrganizationRoles.OWNER, Level.OWNER),
+    }[inviter_role]
+    actor = _acting_context(tool_context, legacy_role=legacy[0], level=legacy[1])
+    email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool("invite_users", {"emails": [email], "role": invited_role}, actor)
+
+    assert result.is_error is not allowed, result.content
+    created = User.objects.filter(email=email).first()
+    if allowed:
+        assert created is not None
+        assert created.organization_role == invited_role
+    else:
+        assert "role above your own" in result.content
+        assert created is None
+
+
 def test_the_creator_of_a_key_revokes_it(tool_context):
     from accounts.models.user import OrgApiKey
     from tfc.constants.levels import Level
@@ -327,6 +362,25 @@ def test_the_creator_of_a_key_revokes_it(tool_context):
     assert not result.is_error, result.content
     own_key.refresh_from_db()
     assert own_key.enabled is False
+
+
+def test_the_platform_export_key_cannot_be_revoked(tool_context):
+    from accounts.models.user import OrgApiKey
+
+    emit = OrgApiKey.no_workspace_objects.create(
+        name="platform_emit_key",
+        organization=tool_context.organization,
+        workspace=tool_context.workspace,
+        type="platform_emit",
+        user=None,
+    )
+
+    result = run_tool("revoke_api_key", {"key_id": str(emit.id)}, tool_context)
+
+    assert result.is_error
+    assert "Not Found" in result.content
+    emit.refresh_from_db()
+    assert emit.enabled is True
 
 
 @pytest.mark.parametrize(
@@ -431,3 +485,172 @@ def test_an_unknown_role_is_refused_before_anything_changes(tool_context):
     )
 
     assert result.error_code == "VALIDATION_ERROR", result.content
+
+
+# ===================================================================
+# WRITE TOOLS: turning an account off and back on
+# ===================================================================
+
+MEMBER_REACTIVATE_URL = "/accounts/organization/members/reactivate/"
+
+
+def _reactivate_as(actor, workspace, target):
+    """Post Reactivate for ``target`` as ``actor`` in ``workspace``'s
+    organization."""
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=actor)
+    client.set_workspace(workspace)
+    try:
+        return client.post(
+            MEMBER_REACTIVATE_URL, {"user_id": str(target.id)}, format="json"
+        )
+    finally:
+        client.stop_workspace_injection()
+
+
+def _second_organization_with_membership(target, *, membership_active=False):
+    """An owner and workspace of a second organization, in which ``target``
+    has a membership, inactive unless ``membership_active``."""
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    second_org = Organization.objects.create(name="Second Tool Org")
+    second_owner = User.objects.create_user(
+        email=f"second-owner-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="Second Owner",
+        organization=second_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    owner_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=second_owner,
+        organization=second_org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    second_workspace = Workspace.objects.create(
+        name="Second Tool Workspace",
+        organization=second_org,
+        is_default=True,
+        is_active=True,
+        created_by=second_owner,
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=second_owner,
+        workspace=second_workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "organization_membership": owner_membership,
+            "is_active": True,
+        },
+    )
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=target,
+        organization=second_org,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": membership_active,
+        },
+    )
+    return second_owner, second_workspace
+
+
+@pytest.mark.parametrize("tool_name", ["deactivate_user", "remove_user"])
+def test_an_account_turned_off_by_a_tool_comes_back_only_through_its_organization(
+    tool_context, tool_name
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    org = tool_context.organization
+    target = _member_in_the_organization(tool_context)
+    second_owner, second_workspace = _second_organization_with_membership(target)
+
+    # Run before any request: the API client clears the workspace context.
+    result = run_tool(tool_name, {"user_id": str(target.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    target.refresh_from_db()
+    assert target.is_active is False
+    assert target.deactivation_source == str(org.id)
+    assert not OrganizationMembership.all_objects.filter(
+        user=target, organization=org, is_active=True
+    ).exists()
+
+    # Another organization's Reactivate leaves the account off.
+    refused = _reactivate_as(second_owner, second_workspace, target)
+
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+    target.refresh_from_db()
+    assert target.is_active is False
+    assert target.deactivation_source == str(org.id)
+
+    # This organization's Reactivate brings it back.
+    resp = _reactivate_as(tool_context.user, tool_context.workspace, target)
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    target.refresh_from_db()
+    assert target.is_active is True
+    assert target.deactivation_source is None
+    assert OrganizationMembership.all_objects.filter(
+        user=target, organization=org, is_active=True, deleted=False
+    ).exists()
+    assert WorkspaceMembership.all_objects.filter(
+        user=target,
+        workspace=tool_context.workspace,
+        is_active=True,
+        deleted=False,
+    ).exists()
+    assert not OrganizationMembership.all_objects.filter(
+        user=target, organization=second_workspace.organization, is_active=True
+    ).exists()
+
+
+@pytest.mark.parametrize("tool_name", ["deactivate_user", "remove_user"])
+def test_an_account_active_in_another_organization_stays_on(tool_context, tool_name):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    org = tool_context.organization
+    target = _member_in_the_organization(tool_context)
+    _, second_workspace = _second_organization_with_membership(
+        target, membership_active=True
+    )
+
+    result = run_tool(tool_name, {"user_id": str(target.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    target.refresh_from_db()
+    assert target.is_active is True
+    assert target.deactivation_source is None
+    # Its membership here is inactive but kept.
+    assert OrganizationMembership.all_objects.filter(
+        user=target, organization=org, is_active=False, deleted=False
+    ).exists()
+    assert not OrganizationMembership.all_objects.filter(
+        user=target, organization=org, is_active=True
+    ).exists()
+    assert not WorkspaceMembership.all_objects.filter(
+        user=target, workspace__organization=org, is_active=True
+    ).exists()
+    # The other organization's membership is untouched.
+    assert OrganizationMembership.all_objects.filter(
+        user=target,
+        organization=second_workspace.organization,
+        is_active=True,
+        deleted=False,
+    ).exists()
+    if tool_name == "deactivate_user":
+        assert result.data["is_active"] is True
+        assert "Deactivated in this organization" in result.content

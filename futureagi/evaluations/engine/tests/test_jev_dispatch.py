@@ -64,7 +64,7 @@ def test_r05_c22_version_jev_uses_org_typesafe_key_not_chat_key(
     with (
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
         patch(
-            "evaluations.engine.instance._get_api_key",
+            "evaluations.engine.instance._get_credentials",
             side_effect=AssertionError("BYOK must not run"),
         ),
         patch("tfc.capabilities.service.check_or_raise") as capability,
@@ -88,7 +88,7 @@ def test_r04_c22_default_argument_does_not_hide_jev_version():
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
         patch("tfc.capabilities.service.check_or_raise"),
         patch(
-            "evaluations.engine.instance._get_api_key",
+            "evaluations.engine.instance._get_credentials",
             side_effect=AssertionError("BYOK"),
         ),
     ):
@@ -188,7 +188,7 @@ def test_r06_unknown_jev_rejected_before_key_lookup():
                     version(case["version_model"]) if case["version_model"] else None
                 ),
             ),
-            patch("evaluations.engine.instance._get_api_key") as key_lookup,
+            patch("evaluations.engine.instance._get_credentials") as key_lookup,
             patch("ee.jev.client.JevSystemOneClient.evaluate") as client,
         ):
             with pytest.raises(JevMappingError, match="JEV_MODEL_UNKNOWN"):
@@ -227,7 +227,8 @@ def test_r18_existing_provider_path(model):
     with (
         patch("evaluations.engine.instance.resolve_version", return_value=None),
         patch(
-            "evaluations.engine.instance._get_api_key", return_value="fixture-key"
+            "evaluations.engine.instance._get_credentials",
+            return_value=("fixture-key", "openai"),
         ) as key,
         patch(
             "model_hub.utils.llm_providers.get_provider_for_model",
@@ -252,7 +253,10 @@ def test_r04_explicit_model_equal_to_template_still_beats_jev_version():
     cls = Mock()
     with (
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
-        patch("evaluations.engine.instance._get_api_key", return_value="fixture-key"),
+        patch(
+            "evaluations.engine.instance._get_credentials",
+            return_value=("fixture-key", "openai"),
+        ),
         patch(
             "model_hub.utils.llm_providers.get_provider_for_model",
             return_value="openai",

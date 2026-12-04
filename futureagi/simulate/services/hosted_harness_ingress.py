@@ -28,7 +28,6 @@ from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RESPONSE_HEADERS_TO_SKIP,
-    request_body,
     sandbox_preview,
     target_url,
 )
@@ -179,7 +178,8 @@ def _request_headers(request, provider_headers) -> dict[str, str]:
 def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpResponse:
     grant = _grant_from_token(token)
     attempt = _active_attempt(grant)
-    body = request_body(request)
+    # Inspect one extra byte to detect overflow without buffering the full request.
+    body = request.read(MAX_REQUEST_BYTES + 1)
     if len(body) > MAX_REQUEST_BYTES:
         return HttpResponse("request body is too large", status=413)
 

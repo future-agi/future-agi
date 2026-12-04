@@ -4,7 +4,7 @@ contract's."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -24,14 +24,42 @@ class StructuralFinding:
     targets: list[Target]
 
 
+def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
+    """Tools the build certified as running inside the agent, with their calls watched in the run.
+
+    The build's tool certification marks an ``unreachable`` entry ``runtime_only`` only when the
+    submitted source defines the callable the entry names; the run then watches that callable, so
+    the tool needs no route to the test world.
+    """
+    names: set[str] = set()
+    for output in (documents or {}).get("stage_outputs") or []:
+        if (
+            not isinstance(output, Mapping)
+            or output.get("kind") != "tool_certification"
+        ):
+            continue
+        data = output.get("data")
+        for tool in (data.get("tools") if isinstance(data, Mapping) else None) or []:
+            if (
+                isinstance(tool, Mapping)
+                and tool.get("availability") == "runtime_only"
+                and tool.get("entrypoint_mode") == "unreachable"
+                and tool.get("tool")
+            ):
+                names.add(str(tool["tool"]))
+    return frozenset(names)
+
+
 def structural_findings(
     contract: Mapping[str, Any] | None,
+    watched: Collection[str] = (),
 ) -> StructuralFinding | None:
     """What the environment version's contract alone shows tool routing cannot do.
 
     A tool the build recorded as unreachable, or a service-backed tool naming no
-    service, cannot be routed to the test world. A tool calling an API someone else
-    runs is production-only, by the rule the Tools card reads.
+    service, cannot be routed to the test world, unless the build certified it as
+    watched inside the agent (``watched``, from ``watched_in_run``). A tool calling an
+    API someone else runs is production-only, by the rule the Tools card reads.
     """
     contract = contract or {}
     unroutable = sorted(
@@ -39,7 +67,7 @@ def structural_findings(
         for entry in contract.get("tool_entrypoints") or []
         if isinstance(entry, Mapping)
         and (
-            entry.get("mode") == "unreachable"
+            (entry.get("mode") == "unreachable" and entry.get("tool") not in watched)
             or (entry.get("mode") == "service" and not entry.get("service"))
         )
     )

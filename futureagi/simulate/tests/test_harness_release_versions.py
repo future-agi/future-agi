@@ -6,7 +6,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
@@ -354,6 +354,15 @@ class TestLock:
         )
         assert _no_pointers(copy)
 
+    def test_history_offers_no_roll_back_of_a_release_backed_version(
+        self, auth_client, copy
+    ):
+        listed = auth_client.get(f"{BASE}/{copy.id}/versions/").json()
+
+        # move_default refuses each one, so the list says none can be picked.
+        assert [one["pickable"] for one in listed["environment"]] == [False]
+        assert [one["pickable"] for one in listed["suite"]] == [False]
+
     def test_version_reads_answer_for_release_backed_versions(self, auth_client, copy):
         [environment], [suite] = _versions(copy)
 
@@ -514,6 +523,33 @@ class TestNotIndexed:
         assert [one.outcome for one in again] == ["present"]
         assert [len(one) for one in _versions(bare)] == [1, 1]
 
+    def test_a_named_id_that_is_no_live_copy_is_reported_and_fails_the_command(
+        self, bare
+    ):
+        missing = uuid.uuid4()
+        # An environment that was never a copy.
+        del bare.payload["metadata"]["release_composition"]
+        HostedHarnessJob.no_workspace_objects.filter(id=bare.id).update(
+            payload=bare.payload
+        )
+
+        results = list(backfill_release_versions([missing, bare.id, missing]))
+        with pytest.raises(CommandError, match="2 environment"):
+            call_command(
+                "harness_versions_backfill",
+                "--releases",
+                "--job",
+                str(missing),
+                "--job",
+                str(bare.id),
+            )
+
+        assert [(one.job_id, one.outcome) for one in results] == [
+            (str(missing), "not_found"),
+            (str(bare.id), "not_composition"),
+        ]
+        assert [len(one) for one in _versions(bare)] == [0, 0]
+
     def test_a_failed_copy_is_not_read_and_an_unnumbered_one_is_left_on_purpose(
         self, bare, organization, workspace, archives
     ):
@@ -546,17 +582,22 @@ class TestNotIndexed:
         results = list(backfill_release_versions([bare.id, failed.id]))
         call_command("harness_versions_backfill", "--releases")
 
+        # Named, the failed copy is reported, not read.
         assert [(one.job_id, one.outcome) for one in results] == [
-            (str(bare.id), "unnumbered")
+            (str(bare.id), "unnumbered"),
+            (str(failed.id), "not_completed"),
         ]
         assert [len(one) for one in _versions(bare)] == [0, 0]
 
     def test_the_migration_lands_one_pair_per_copy_and_skips_a_malformed_one(
-        self, bare, organization, workspace, archives, caplog
+        self, bare, organization, workspace, archives, caplog, monkeypatch
     ):
         from importlib import import_module
 
-        migration = import_module("simulate.migrations.0133_release_backed_versions")
+        from simulate.services.harness_versioning import release_versions
+
+        migration = import_module("simulate.migrations.0139_release_backed_versions")
+
         broken = compositions._hosted(
             organization,
             workspace,
@@ -577,10 +618,16 @@ class TestNotIndexed:
         broken.save(update_fields=["payload"])
         apps = (
             MigrationExecutor(connection)
-            .loader.project_state(("simulate", "0133_release_backed_versions"))
+            .loader.project_state(("simulate", "0139_release_backed_versions"))
             .apps
         )
 
+        def changed(*args, **kwargs):
+            raise AssertionError("the migration called live service code")
+
+        # Its fill is frozen: whatever the live one becomes, the migration lands the same.
+        monkeypatch.setattr(release_versions, "land_release_pair", changed)
+        monkeypatch.setattr(release_versions, "backfill_release_versions", changed)
         # caplog, not structlog's capture_logs: building the test database ran this
         # migration, which cached its logger before any capture could hook it.
         caplog.clear()
@@ -588,15 +635,17 @@ class TestNotIndexed:
         first = [
             (
                 record.levelname,
+                "harness_release_versions_index_job_failed" in record.getMessage(),
                 "harness_release_versions_index_failed" in record.getMessage(),
+                bool(record.exc_info) or "Traceback" in record.getMessage(),
             )
             for record in caplog.records
             if record.name == migration.__name__
         ]
         migration.index_releases(apps, None)
 
-        # A failed copy is an error in the deploy log, not a counter at info level.
-        assert first == [("ERROR", True)]
+        # A failed copy is an error with its stack in the deploy log, then the summary.
+        assert first == [("ERROR", True, False, True), ("ERROR", False, True, False)]
         assert [len(one) for one in _versions(bare)] == [1, 1]
         assert default_pair(bare) is not None
         assert [len(one) for one in _versions(broken)] == [0, 0]

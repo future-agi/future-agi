@@ -23,9 +23,12 @@ wait until the archive is fixed.
 
 ``--releases`` indexes environments started from a prebuilt one instead: it lands the
 release-backed versions of each one's current releases, which a lock needs. Migration
-0133 runs it once; run it again after a deploy for a copy an older pod made meanwhile.
+0139 runs a frozen copy of it once; run this after a deploy for a copy an older pod
+made meanwhile.
 It writes only what is missing, one environment per transaction, and exits with status 1
-if any could not be indexed. It has no ``--check``.
+if any could not be indexed, or if a ``--job`` id is no live, completed copy
+(``not_found``, ``not_environment``, ``not_composition`` or ``not_completed``). It has
+no ``--check``.
 
 ``--json`` prints the result as JSON on stdout, where application logs may also appear;
 ``--output FILE`` writes the same JSON to FILE alone, for a clean machine-readable copy.
@@ -47,6 +50,9 @@ from simulate.services.harness_versioning.backfill import (
     run_backfill,
 )
 from simulate.services.harness_versioning.backfill_check import check_all
+from simulate.services.harness_versioning.release_versions import (
+    FAILED_OUTCOMES as RELEASE_FAILED_OUTCOMES,
+)
 from simulate.services.harness_versioning.release_versions import (
     backfill_release_versions,
 )
@@ -159,9 +165,11 @@ class Command(BaseCommand):
             options,
             output,
         )
-        failed = [result for result in results if result.outcome == "error"]
+        failed = [
+            result for result in results if result.outcome in RELEASE_FAILED_OUTCOMES
+        ]
         for result in failed:
-            self.stderr.write(f"{result.job_id}: {result.note}")
+            self.stderr.write(f"{result.job_id}: {result.note or result.outcome}")
         if not options.get("json"):
             self.stdout.write(
                 self.style.SUCCESS(
