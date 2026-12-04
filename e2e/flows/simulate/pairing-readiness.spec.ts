@@ -46,7 +46,7 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
   annotation: flowAnnotation({
     id: 'SIM-E2E-030', area: 'simulate',
     userGoal: 'A developer reads whether an agent, environment and suite pairing can run and why, '
-      + 'asks for an unchecked pairing to be checked, and is told to wait rather than run it while the check runs',
+      + 'asks for an unchecked pairing to be checked, and is told to wait rather than run a pairing while its check runs',
     steps: ['seed a built, certified Environment whose contract routes issue_refund to production, '
               + 'a built one whose pairing was never certified, and one whose re-check is queued and never '
               + 'launched (e2e/lib/harness_environment_seed.py)',
@@ -115,16 +115,24 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
   await testInfo.attach('validation', { contentType: 'application/json', body: JSON.stringify(recheck) });
 
   await test.step('storage: the re-check is a certify-only job of this Environment; the default did not move', async () => {
-    // Its state is not read: the stack's worker may already have launched and ended it.
-    const [job] = await probe.pg<{ environment_id: string; agent_version_id: string;
-                                   certify_only: string; purpose: string }>(
+    // Its state and its bundle's are not read: the stack's worker may already have launched and
+    // ended it. The bundle's identifiers never change.
+    const [job] = await probe.pg<{ environment_id: string; agent_version_id: string; certify_only: string;
+                                   purpose: string; bundle_job_id: string; bundle_environment_version_id: string;
+                                   bundle_suite_version_id: string }>(
       `SELECT j.environment_id::text, j.agent_version_id::text,
               j.payload->'metadata'->>'certify_only' AS certify_only,
-              j.payload->'metadata'->>'validation_purpose' AS purpose
+              j.payload->'metadata'->>'validation_purpose' AS purpose,
+              b.job_id::text AS bundle_job_id,
+              b.environment_version_id::text AS bundle_environment_version_id,
+              b.suite_version_id::text AS bundle_suite_version_id
          FROM simulate_hosted_harness_job j
+         JOIN simulate_harness_assembled_bundle b ON b.id = j.assembled_bundle_id
         WHERE j.id = $1`, [recheck.job_id]);
     expect(job).toEqual({ environment_id: unchecked.environmentId,
-      agent_version_id: unchecked.agentVersionId, certify_only: 'true', purpose: 'recheck' });
+      agent_version_id: unchecked.agentVersionId, certify_only: 'true', purpose: 'recheck',
+      bundle_job_id: unchecked.environmentId, bundle_environment_version_id: unchecked.environmentVersionId,
+      bundle_suite_version_id: unchecked.suiteVersionId });
     const [environment] = await probe.pg<{ agent_version_id: string }>(
       'SELECT agent_version_id::text FROM simulate_hosted_harness_job WHERE id = $1', [unchecked.environmentId]);
     expect(environment.agent_version_id).toBe(unchecked.agentVersionId);
