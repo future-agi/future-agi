@@ -29,7 +29,11 @@ from simulate.models import (
 )
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_scenario_sources import file_path
-from simulate.services.hosted_harness import HostedHarnessError, not_pickable
+from simulate.services.hosted_harness import (
+    PICK_OUT_OF_LINEAGE,
+    HostedHarnessError,
+    not_pickable,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -84,7 +88,7 @@ def _environment_piece(
     except (ValueError, DjangoValidationError):
         found = None
     if found is None:
-        raise not_pickable(piece)
+        raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
     return found
 
 
@@ -102,8 +106,14 @@ def resolve_versions(
     if agent_id is not None:
         try:
             require_environments_agent(environment, agent_id)
-        except (HostedHarnessError, ValueError, DjangoValidationError) as exc:
+        except HostedHarnessError as exc:
+            # Its reason is already logged where the refusal was decided.
             raise not_pickable("agent") from exc
+        except (ValueError, DjangoValidationError) as exc:
+            # Not an agent version id at all.
+            raise not_pickable(
+                "agent", job_id=environment.id, reason=PICK_OUT_OF_LINEAGE
+            ) from exc
     agent_id = agent_id or environment.agent_version_id
     agent = (
         AgentVersion.no_workspace_objects.filter(id=agent_id).first()
