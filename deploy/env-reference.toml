@@ -680,7 +680,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_OBSERVABILITY", "FI_HARNESS_PROJECT"]
     default = "empty (off)"
     setups = ["S", "D", "H"]
-    text = "`on` (also `1`, `true`, `yes`) lets the harness in hosted sandboxes trace itself into Observe with the backend's `FI_API_KEY` and `FI_SECRET_KEY`, into the project `FI_HARNESS_PROJECT` (default `hosted-harness`); anything else turns that tracing off. The keys reach the sandboxes either way, for the platform evals. Whatever the flag, those keys must belong to the collector the sandboxes reach (`ALK_HOSTED_FI_BASE_URL`, else `HARNESS_PUBLIC_BASE_URL`, else `FI_BASE_URL`): the platform evals call it with them, so keys of another deployment fail every hosted voice run's grading, and with the flag on its traces are refused too."
+    text = "Not applied to hosted sandboxes. Whatever `HARNESS_OBSERVABILITY` is set to, the harness in a hosted sandbox never traces itself into Observe: it always runs with that tracing off, and the backend's `FI_API_KEY` and `FI_SECRET_KEY` are never sent to a sandbox. `FI_HARNESS_PROJECT` (the project that tracing would write to) therefore has no effect there either."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_WEBRTC_EGRESS_CIDRS"]

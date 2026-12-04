@@ -118,6 +118,7 @@ _runtime_numeric_settings = _load_numeric_settings(
 )
 del _runtime_numeric_setting_specs
 _validate_runtime_numeric_settings(_runtime_numeric_settings)
+TRACER_SPAN_EXPORT_MAX_ROWS: int  # Populated from the validated specs below.
 globals().update(_runtime_numeric_settings)
 
 # B10 resolves the current source policy through the maintained optional-EE
@@ -1732,6 +1733,12 @@ SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
+
+# Lets an organization turn back on an account turned off before deactivation
+# sources were recorded, when it holds the account's only membership.
+ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
+    "ACCOUNT_REACTIVATE_UNSOURCED", "false"
+).lower() in ("true", "1", "yes")
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
