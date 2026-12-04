@@ -30,6 +30,7 @@ export default function CompareRunPills({
   candidates = [],
   canRemove,
   full,
+  disabled = false,
   onRemove,
   onAdd,
 }) {
@@ -130,7 +131,7 @@ export default function CompareRunPills({
       <Button
         size="small"
         variant="outlined"
-        disabled={full}
+        disabled={full || disabled}
         onClick={(e) => setAnchor(e.currentTarget)}
         startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
       >
@@ -193,6 +194,8 @@ CompareRunPills.propTypes = {
   // Runs asked for different trial counts: each chip says its own.
   showTrials: PropTypes.bool,
   full: PropTypes.bool.isRequired,
+  // While the comparison loads.
+  disabled: PropTypes.bool,
   onRemove: PropTypes.func.isRequired,
   onAdd: PropTypes.func.isRequired,
 };

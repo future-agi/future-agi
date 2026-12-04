@@ -10,6 +10,7 @@ import CallAnalyticsView from "src/components/VoiceDetailDrawerV2/CallAnalyticsV
 import VoiceLeftPanel from "src/components/VoiceDetailDrawerV2/VoiceLeftPanel";
 import { simulateAnalyticsProps } from "src/components/VoiceDetailDrawerV2/formatters";
 import { VoiceAudioScope } from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
+import { runOutcome } from "../detail/trace/traceTable.constants";
 import CompareColumnSkeleton from "./CompareColumnSkeleton";
 
 const chipSx = {
@@ -84,6 +85,8 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
   const phone = call.phone_number;
   // As the panel reads it: a recording alone needs no transcript's height.
   const spoken = call.transcript.some((turn) => turn.speaker_role !== "system");
+  // The call can complete while its trial errors: the outcome says which.
+  const outcome = call.outcome ? runOutcome(call.outcome) : null;
   return (
     <Stack spacing={2} sx={{ p: 2 }}>
       <Stack direction="row" flexWrap="wrap" gap={0.75}>
@@ -93,6 +96,13 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
             label="Status"
             value={capitalize(call.status)}
             tone={call.status === "completed" ? "status.success.fg" : undefined}
+          />
+        )}
+        {outcome && (
+          <Chip
+            label="Outcome"
+            value={outcome.label}
+            tone={outcome.role ? outcome.color : undefined}
           />
         )}
         {phone && <Chip label="Phone" value={phone} />}
@@ -114,6 +124,11 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
           >
             <VoiceLeftPanel data={call} embedded hidePathTabs />
           </Box>
+          {!spoken && (
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              No transcript was recorded for this call.
+            </Typography>
+          )}
         </VoiceAudioScope>
       )}
     </Stack>

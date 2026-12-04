@@ -28,6 +28,7 @@ export default function CompareTableBar({
   chips,
   showDiff,
   onShowDiff,
+  disabled = false,
 }) {
   const [anchor, setAnchor] = useState(null);
   return (
@@ -109,6 +110,7 @@ export default function CompareTableBar({
               <Switch
                 size="small"
                 checked={showDiff}
+                disabled={disabled}
                 onChange={(e) => onShowDiff(e.target.checked)}
               />
             }
@@ -141,5 +143,7 @@ CompareTableBar.propTypes = {
   // The result chips, as the page wires them.
   chips: PropTypes.node,
   showDiff: PropTypes.bool.isRequired,
+  // While the comparison loads.
+  disabled: PropTypes.bool,
   onShowDiff: PropTypes.func.isRequired,
 };

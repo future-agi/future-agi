@@ -383,6 +383,7 @@ export function RunCompare({ env, envState }) {
   const toolbar = (
     <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.25}>
       <TraceGroupByPicker
+        disabled={isPending}
         value={groupBy}
         onChange={(value) => {
           setGroupBy(value);
@@ -390,7 +391,7 @@ export function RunCompare({ env, envState }) {
         }}
       />
       <CustomTooltip
-        show
+        show={!isPending}
         size="small"
         arrow
         title={filterCount ? `Filter · ${filterCount}` : "Filter"}
@@ -398,6 +399,7 @@ export function RunCompare({ env, envState }) {
         <Button
           size="small"
           variant="outlined"
+          disabled={isPending}
           onClick={(e) => setFilterAnchor(e.currentTarget)}
           startIcon={
             <Iconify
@@ -426,6 +428,7 @@ export function RunCompare({ env, envState }) {
         </Button>
       </CustomTooltip>
       <TraceColumnsPicker
+        disabled={isPending}
         value={visibleColumns}
         onChange={setVisibleColumns}
         hidden={hiddenColumns}
@@ -566,6 +569,7 @@ export function RunCompare({ env, envState }) {
           // From the URL: a loading comparison still shows the previous runs.
           canRemove={runIds.length > MIN_COMPARE_RUNS}
           full={runIds.length >= MAX_COMPARE_RUNS}
+          disabled={isPending}
           onRemove={(id) => setRuns(runIds.filter((r) => r !== id))}
           onAdd={(id) => setRuns([...runIds, id])}
         />
@@ -615,6 +619,7 @@ export function RunCompare({ env, envState }) {
               }
               showDiff={showDiff}
               onShowDiff={setShowDiff}
+              disabled={isPending}
             />
             {body}
             {!isPending && !failed && totalPages > 1 && (
