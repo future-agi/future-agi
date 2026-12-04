@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
@@ -73,6 +76,23 @@ class WorkspaceConfigStateView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
+def _exceeds_max_document_bytes(request: Request, document: Any) -> bool:
+    raw_len = request.META.get("CONTENT_LENGTH")
+    if raw_len:
+        try:
+            if int(raw_len) > MAX_DOCUMENT_BYTES:
+                return True
+        except (TypeError, ValueError):
+            pass
+    if document is not None:
+        encoded = json.dumps(document, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
+        if len(encoded) > MAX_DOCUMENT_BYTES:
+            return True
+    return False
+
+
 class ConfigPlanListCreateView(APIView):
     """List plans for the active workspace or create a file/promote plan."""
 
@@ -120,7 +140,8 @@ class ConfigPlanListCreateView(APIView):
         },
     )
     def post(self, request: Request) -> Response:
-        if len(request.body or b"") > MAX_DOCUMENT_BYTES:
+        data = request.validated_data
+        if _exceeds_max_document_bytes(request, data.get("document")):
             return _error_response(
                 WorkspaceConfigError(
                     code=ApiErrorCode.INVALID_DOCUMENT,
@@ -137,7 +158,6 @@ class ConfigPlanListCreateView(APIView):
                 )
             )
 
-        data = request.validated_data
         origin = data.get("origin", PlanOrigin.FILE)
         try:
             if origin == PlanOrigin.PROMOTE:
