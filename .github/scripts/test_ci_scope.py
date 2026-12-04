@@ -874,10 +874,22 @@ class CandidateScope(unittest.TestCase):
         self.assertNotIn("test_ci_scope.py", changes)
         self.assertIn('.["policy-self-test"].result == "success"', workflow)
         steps = workflow.split("\n      - ")
+        # The off-pool shard guard reads only whether the token is set (a
+        # boolean, never the value) and fails its job when it is.
+        (off_pool_guard,) = [s for s in steps if "id: off-pool-guard\n" in s]
+        self.assertEqual(
+            [
+                line.strip()
+                for line in off_pool_guard.splitlines()
+                if "secrets." in line
+            ],
+            ["HAS_EE_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN != '' }}"],
+        )
         token_steps = [
             s
             for s in steps
-            if "secrets.EE_REPO_READ_TOKEN" in s or "with: *ee_checkout" in s
+            if ("secrets.EE_REPO_READ_TOKEN" in s or "with: *ee_checkout" in s)
+            and s is not off_pool_guard
         ]
         self.assertEqual(
             len(token_steps), 3
