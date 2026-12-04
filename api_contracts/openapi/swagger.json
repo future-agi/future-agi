@@ -69244,7 +69244,7 @@
                     "400": {
                         "description": "The evaluation could not be graded; code and message say why. A single input too large to grade has code input_too_large_not_sent and was not sent or charged. In a batch, items are graded in order and the batch stops at the first that fails for another reason: completed_results holds the earlier items' entries (graded ones were charged) and failed_index the item that failed, which was not charged. Later items were not run.",
                         "schema": {
-                            "$ref": "#/definitions/SDKErrorResponse"
+                            "$ref": "#/definitions/SDKEvaluationFailedResponse"
                         }
                     },
                     "402": {
@@ -181436,6 +181436,54 @@
                 }
             }
         },
+        "SDKEvaluationFailedResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "errors": {
+                    "title": "Errors",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "completed_results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "failed_index": {
+                    "title": "Failed index",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "SDKSimulationAnalyticsResult": {
             "required": [
                 "run_test_name",
@@ -192532,6 +192580,38 @@
                 }
             }
         },
+        "AgentPromptOptimiserNotMeasured": {
+            "required": [
+                "row_id",
+                "eval",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "The listed row's id; absent when no eval of the call was graded.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "description": "The call execution's id.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval": {
+                    "title": "Eval",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentPromptOptimiserTrialScenariosResult": {
             "type": "object",
             "properties": {
@@ -192576,6 +192656,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentPromptOptimiserColumnConfig"
+                    },
+                    "readOnly": true
+                },
+                "not_measured": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentPromptOptimiserNotMeasured"
                     },
                     "readOnly": true
                 }
