@@ -669,6 +669,13 @@ def bind_eval_config(
         existing.save(
             update_fields=["deleted", "deleted_at", "mapping", "config", "updated_at"]
         )
+    elif harness_context:
+        # The harness chose this eval again (a rebuild, or a binding made before it set the
+        # flag): the flag joins whatever the binding holds, and nothing else changes.
+        flagged = _with_call_context(existing.config)
+        if flagged != (existing.config or {}):
+            existing.config = flagged
+            existing.save(update_fields=["config", "updated_at"])
     return existing
 
 

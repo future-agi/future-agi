@@ -76,6 +76,21 @@ def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
 
 
 @pytest.mark.django_db
+def test_the_harness_choosing_a_bound_eval_again_adds_only_the_flag(organization, workspace):
+    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    run_test = _run_test(organization, workspace, "chosen-again")
+    before = bind_eval_config(run_test, template, {"conversation": "transcript"})
+    before.config = {**before.config, "threshold": 0.7}
+    before.save(update_fields=["config"])
+
+    again = bind_eval_config(run_test, template, {"conversation": "other"}, harness_context=True)
+
+    assert again.id == before.id
+    assert again.config == {"required_keys": ["conversation"], "threshold": 0.7, "data_injection": {"call_context": True}}
+    assert again.mapping == {"conversation": "transcript"}
+
+
+@pytest.mark.django_db
 def test_a_person_adding_an_eval_binds_without_the_flag(organization, workspace):
     _template("no_misselling", ["conversation"], tags=("Conversation",))
     run_test = _run_test(organization, workspace, "person-adds")
