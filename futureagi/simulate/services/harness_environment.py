@@ -939,6 +939,7 @@ def environment_detail(
     rows = _persona_rows(registrations)
     # Imported here: these modules load hosted_harness, whose import chain reaches back to this module.
     from simulate.services.harness_actor_rules import actor_rules
+    from simulate.services.harness_fit import connect_status
     from simulate.services.harness_tool_reach import door_targets
 
     call_actors = stage_output(job, "call_actors")
@@ -974,6 +975,7 @@ def environment_detail(
             "evaluations_count": len(selected),
             "run": _run_link(job),
             "agent": _agent(job),
+            "connect": connect_status(job),
         }
     )
     contract_section = _contract_section(
@@ -1903,8 +1905,15 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         definition = job.agent_version.agent_definition
     if definition is None:
         return None
-    # The environment's own pin; an unpinned environment runs the agent's active version.
-    version = job.agent_version or definition.active_version
+    from simulate.models import AgentVersion
+    from simulate.services.harness_versioning.versions import default_agent_version_id
+
+    # The environment's own pin, or the version a connected agent was bound for; an
+    # unpinned environment runs the agent's active version.
+    pinned = default_agent_version_id(job)
+    version = (
+        AgentVersion._base_manager.filter(id=pinned).first() if pinned else None
+    ) or definition.active_version
     if version is not None and version.agent_definition_id != definition.id:
         version = definition.active_version
     return {

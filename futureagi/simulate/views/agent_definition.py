@@ -151,11 +151,12 @@ def _text(value) -> str:
 
 def _connected_kind(validated) -> str | None:
     provider = _text(validated.get("provider"))
+    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
     if reads_at_connect(
         provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
     ):
-        return provider
-    if validated.get("agent_type") != AgentDefinition.AgentTypeChoices.VOICE:
+        return "retell_chat" if provider == "retell" and not voice else provider
+    if not voice:
         return None
     if provider in ("livekit", "livekit_bridge"):
         return "livekit"

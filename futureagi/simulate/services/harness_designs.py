@@ -373,15 +373,20 @@ def _documents(
 
 
 def is_design(metadata: dict[str, Any]) -> bool:
-    # A customize copy also carries `design` (its template); it is launched and finished as a copy.
-    return isinstance(metadata.get("design"), dict) and not metadata.get(
-        "customization"
+    # A customize copy also carries `design` (its template); it is launched and finished as a
+    # copy. A design with an agent connected onto it (`release_composition`) is an environment.
+    return (
+        isinstance(metadata.get("design"), dict)
+        and not metadata.get("customization")
+        and not metadata.get("release_composition")
     )
 
 
 # The same test, for a queryset.
-DESIGN_JOBS = Q(payload__metadata__has_key="design") & ~Q(
-    payload__metadata__has_key="customization"
+DESIGN_JOBS = (
+    Q(payload__metadata__has_key="design")
+    & ~Q(payload__metadata__has_key="customization")
+    & ~Q(payload__metadata__has_key="release_composition")
 )
 
 
