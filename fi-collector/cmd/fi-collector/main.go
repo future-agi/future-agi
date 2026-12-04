@@ -377,13 +377,13 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			log.Warn("ignoring invalid FI_INGEST_MAX_WAIT (want a duration such as 2s)", "value", v)
 		}
 	}
-	// FI_SHUTDOWN_DRAIN_TIMEOUT: a Go duration ("25s"), how long shutdown
+	// FI_SHUTDOWN_DRAIN_TIMEOUT: a Go duration ("5s"), how long shutdown
 	// waits on calls and ClickHouse before the rest is dead-lettered.
 	if v := os.Getenv("FI_SHUTDOWN_DRAIN_TIMEOUT"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			c.Server.ShutdownDrainTimeout = d
 		} else {
-			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 25s)", "value", v)
+			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
 		}
 	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds

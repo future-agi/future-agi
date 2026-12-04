@@ -175,9 +175,9 @@ func TestShutdownDrainDeadline(t *testing.T) {
 	}
 }
 
-// Without a configured value, the drains at shutdown get 25 seconds.
+// Without a configured value, the drains at shutdown get 5 seconds.
 func TestShutdownDrainTimeoutDefault(t *testing.T) {
-	if got := New(Config{}, nil, nil, nil, nil).cfg.ShutdownDrainTimeout; got != 25*time.Second {
-		t.Fatalf("ShutdownDrainTimeout = %v, want 25s", got)
+	if got := New(Config{}, nil, nil, nil, nil).cfg.ShutdownDrainTimeout; got != 5*time.Second {
+		t.Fatalf("ShutdownDrainTimeout = %v, want 5s", got)
 	}
 }

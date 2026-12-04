@@ -66,8 +66,8 @@ server:
   # with none), 2 from 384 MiB, else 1.
   # insert_concurrency: 3
   # How long shutdown waits on calls and ClickHouse before dead-lettering the
-  # rest (FI_SHUTDOWN_DRAIN_TIMEOUT). Keep it ~10s under the grace period.
-  # shutdown_drain_timeout: 25s
+  # rest (FI_SHUTDOWN_DRAIN_TIMEOUT). Keep it 5s+ under the stop grace period.
+  # shutdown_drain_timeout: 5s
 
 auth:
   # Auth is active when pg_write is set. Without it, spans land with

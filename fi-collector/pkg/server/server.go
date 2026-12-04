@@ -74,7 +74,8 @@ type Config struct {
 	InsertConcurrency int `yaml:"insert_concurrency"`
 	// ShutdownDrainTimeout bounds the listeners and drains at shutdown, from
 	// its start: then they stop waiting on calls and ClickHouse, and the
-	// writer dead-letters the rows not stored yet. 0 = 25s.
+	// writer dead-letters the rows not stored yet. 0 = 5s, which fits the 10s
+	// stop grace of Docker and supervisord with the shutdown tail after it.
 	ShutdownDrainTimeout time.Duration `yaml:"shutdown_drain_timeout"`
 }
 
@@ -260,7 +261,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		cfg.BatchMaxAge = 5 * time.Second
 	}
 	if cfg.ShutdownDrainTimeout <= 0 {
-		cfg.ShutdownDrainTimeout = 25 * time.Second
+		cfg.ShutdownDrainTimeout = 5 * time.Second
 	}
 	// The gRPC receive cap defaults to the OTLP/HTTP body cap, so both
 	// transports accept the same spans (Go gRPC's own default of 4 MiB
