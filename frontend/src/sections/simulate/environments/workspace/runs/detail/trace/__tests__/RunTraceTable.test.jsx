@@ -1120,18 +1120,47 @@ describe("RunTraceTable", () => {
     expect(screen.queryByRole("button", { name: "Error" })).toBeNull();
   });
 
-  it("shows every status chip, greyed, until the counts load", () => {
+  // Before the first response there are no counts or eval columns, so the
+  // status chips, the Columns count and the rows all wait as placeholders
+  // instead of showing every status at 0 and then swapping.
+  it("holds the status chips, columns and rows as placeholders until the first load", () => {
     const base = useRunCalls.getMockImplementation();
     useRunCalls.mockImplementation((...args) => ({
       ...base(...args),
+      tasks: [],
+      groups: [],
       statusCounts: {},
       isLoading: true,
       isFirstLoad: true,
     }));
     renderTable();
 
-    expect(screen.getByRole("button", { name: "Queued" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Failed" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Loading calls" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Filter by status" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /Columns/ })).toBeNull();
+    expect(screen.queryByText("Loading calls…")).toBeNull();
+  });
+
+  it("keeps the status chips through a reload after the first load", () => {
+    const base = useRunCalls.getMockImplementation();
+    useRunCalls.mockImplementation((...args) => ({
+      ...base(...args),
+      tasks: [],
+      groups: [],
+      isLoading: true,
+      isFirstLoad: false,
+    }));
+    renderTable();
+
+    expect(
+      screen.getByRole("group", { name: "Filter by status" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading calls" })).toBeNull();
   });
 
   it("lets a status chip replace the panel's status filter", async () => {

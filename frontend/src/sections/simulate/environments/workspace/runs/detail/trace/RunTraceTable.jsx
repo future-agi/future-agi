@@ -15,6 +15,7 @@ import {
   FormControlLabel,
   IconButton,
   Pagination,
+  Skeleton,
   Switch,
   Typography,
 } from "@mui/material";
@@ -37,6 +38,7 @@ import TraceTable from "./TraceTable";
 import RerunSelectionBar from "./RerunSelectionBar";
 import { TraceGroupByPicker, TraceColumnsPicker } from "./TracePickers";
 import StatusFilterChips from "./StatusFilterChips";
+import TraceTableSkeleton from "./TraceTableSkeleton";
 import {
   buildTraceFilterFields,
   countFilterValues,
@@ -578,23 +580,34 @@ export default function RunTraceTable({
       useFlexGap
       sx={{ ml: "auto" }}
     >
-      <StatusFilterChips
-        value={statusChip}
-        counts={statusCounts}
-        firstLoad={isFirstLoad}
-        onChange={(value) => {
-          setFilters((current) => withStatusChip(current, value));
-          setPage(1);
-        }}
-      />
-      <TraceColumnsPicker
-        value={visibleColumns}
-        onChange={setVisibleColumns}
-        hidden={chatRun ? VOICE_ONLY_COLUMNS : undefined}
-        evals={pickerEvals}
-        hiddenEvals={hiddenEvals}
-        onHiddenEvalsChange={setHiddenEvals}
-      />
+      {/* Before the first response there are no counts and no eval columns:
+          every status at 0 and the base column count would swap for the
+          run's own a moment later, so both hold a placeholder. */}
+      {isFirstLoad ? (
+        <>
+          <Skeleton variant="rounded" width={140} height={28} />
+          <Skeleton variant="rounded" width={120} height={28} />
+        </>
+      ) : (
+        <>
+          <StatusFilterChips
+            value={statusChip}
+            counts={statusCounts}
+            onChange={(value) => {
+              setFilters((current) => withStatusChip(current, value));
+              setPage(1);
+            }}
+          />
+          <TraceColumnsPicker
+            value={visibleColumns}
+            onChange={setVisibleColumns}
+            hidden={chatRun ? VOICE_ONLY_COLUMNS : undefined}
+            evals={pickerEvals}
+            hiddenEvals={hiddenEvals}
+            onHiddenEvalsChange={setHiddenEvals}
+          />
+        </>
+      )}
       {hasSelection && (
         <RerunSelectionBar
           selectedCalls={selection.count}
@@ -675,7 +688,9 @@ export default function RunTraceTable({
               overflowY: "auto",
             }}
           >
-            {isLoading ? (
+            {isFirstLoad ? (
+              <TraceTableSkeleton />
+            ) : isLoading ? (
               <EmptyState
                 icon="solar:hourglass-linear"
                 title="Loading calls…"

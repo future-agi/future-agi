@@ -12,6 +12,7 @@ import {
   Button,
   IconButton,
   Link,
+  Skeleton,
   Tab,
   Tooltip,
 } from "@mui/material";
@@ -143,10 +144,18 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const { identity, stats } = useRunDetail(testId, executionId, {
+  const {
+    identity,
+    stats,
+    error: runError,
+  } = useRunDetail(testId, executionId, {
     envName: env?.name,
     callsShown: tab === "tasks",
   });
+  // Until the run's first summary arrives the header knows nothing about it, so
+  // it holds placeholders rather than a made-up title ("Run complete") and
+  // zero counts that then swap for the real run.
+  const runPending = !identity && !runError;
   const callNav = useCallListNavigation({
     executionId,
     openCall,
@@ -381,28 +390,37 @@ export default function RunDetail({
                 {identity.letter}
               </Box>
             )}
-            <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
-              {fixRun ? (
-                <>
-                  {`Check run ${fixRun.label} for `}
-                  <Link
-                    component={RouterLink}
-                    href={paths.dashboard.simulate.environments.improvement(
-                      env.id,
-                      fixRun.id,
-                    )}
-                    color="inherit"
-                    underline="always"
-                  >
-                    this Epoch
-                  </Link>
-                </>
-              ) : identity ? (
-                `Run ${identity.ordinal}`
-              ) : (
-                "Run complete"
-              )}
-            </Typography>
+            {runPending ? (
+              <Skeleton
+                variant="rounded"
+                width={72}
+                height={18}
+                data-testid="run-title-skeleton"
+              />
+            ) : (
+              <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
+                {fixRun ? (
+                  <>
+                    {`Check run ${fixRun.label} for `}
+                    <Link
+                      component={RouterLink}
+                      href={paths.dashboard.simulate.environments.improvement(
+                        env.id,
+                        fixRun.id,
+                      )}
+                      color="inherit"
+                      underline="always"
+                    >
+                      this Epoch
+                    </Link>
+                  </>
+                ) : identity ? (
+                  `Run ${identity.ordinal}`
+                ) : (
+                  "Run"
+                )}
+              </Typography>
+            )}
             {identity?.agentDiffers && (
               <AgentDiffersTag
                 agentVersion={identity.pinnedAgentVersion}
@@ -420,39 +438,45 @@ export default function RunDetail({
               />
             )}
           </Stack>
-          <Tooltip
-            arrow
-            describeChild
-            placement="bottom-start"
-            title={runDetails}
-          >
-            <Typography
-              noWrap
-              sx={{
-                typography: "s3",
-                color: "text.subtitle",
-                width: "fit-content",
-                maxWidth: "100%",
-                borderRadius: 0.5,
-                "&:focus-visible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                  outlineOffset: 2,
-                },
-              }}
-              tabIndex={0}
+          {runPending ? (
+            <Box sx={{ height: 16, display: "flex", alignItems: "center" }}>
+              <Skeleton variant="rounded" width={200} height={10} />
+            </Box>
+          ) : (
+            <Tooltip
+              arrow
+              describeChild
+              placement="bottom-start"
+              title={runDetails}
             >
-              {/* No summary yet: name the environment, not 'agent -'. */}
-              {identity ? `agent ${agentLabel}` : env.name}
-              {envLabel ? ` · ${envLabel}` : ""}
-              {/* Before the time, so a narrow header cuts the time, not this. */}
-              {resumeState?.resumable
-                ? ` · ${resumeState.unfinished} not finished`
-                : ""}
-              {startedLabel ? ` · ${startedLabel}` : ""}
-              {lastResume ? ` · resumed ${fToNow(lastResume.at)}` : ""}
-            </Typography>
-          </Tooltip>
+              <Typography
+                noWrap
+                sx={{
+                  typography: "s3",
+                  color: "text.subtitle",
+                  width: "fit-content",
+                  maxWidth: "100%",
+                  borderRadius: 0.5,
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                    outlineOffset: 2,
+                  },
+                }}
+                tabIndex={0}
+              >
+                {/* No summary yet: name the environment, not 'agent -'. */}
+                {identity ? `agent ${agentLabel}` : env.name}
+                {envLabel ? ` · ${envLabel}` : ""}
+                {/* Before the time, so a narrow header cuts the time, not this. */}
+                {resumeState?.resumable
+                  ? ` · ${resumeState.unfinished} not finished`
+                  : ""}
+                {startedLabel ? ` · ${startedLabel}` : ""}
+                {lastResume ? ` · resumed ${fToNow(lastResume.at)}` : ""}
+              </Typography>
+            </Tooltip>
+          )}
           {identity?.buildNotice && (
             <Alert
               severity="warning"
@@ -693,7 +717,10 @@ export default function RunDetail({
               mb: 2,
             }}
           >
-            <Tab value="tasks" label={`Test runs (${stats.total})`} />
+            <Tab
+              value="tasks"
+              label={identity ? `Test runs (${stats.total})` : "Test runs"}
+            />
             {hasTrials && (
               <Tab
                 value="trials"

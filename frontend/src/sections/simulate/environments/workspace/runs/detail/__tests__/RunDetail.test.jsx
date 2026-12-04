@@ -701,14 +701,32 @@ describe("RunDetail", () => {
     expect(subLine).toHaveAttribute("aria-describedby", tip.id);
   });
 
-  it("names the environment, not 'agent -', while the run summary is missing", () => {
+  // The first frame must already be this page: no made-up "Run complete"
+  // title, environment sub-line or zero task count swapping for the run's own.
+  it("holds placeholders, not a made-up title, while the run summary loads", () => {
     useRunDetail.mockReturnValue({
       identity: null,
       stats: STATS,
       isLoading: true,
     });
     renderDetail();
-    expect(screen.getByText("Run complete")).toBeInTheDocument();
+    expect(screen.getByTestId("run-title-skeleton")).toBeInTheDocument();
+    expect(screen.queryByText("Run complete")).toBeNull();
+    expect(screen.queryByText("Refund Copilot")).toBeNull();
+    expect(screen.queryByText(/^agent -/)).toBeNull();
+    expect(screen.getByRole("tab", { name: "Test runs" })).toBeInTheDocument();
+  });
+
+  it("names the environment, not 'agent -', when the run summary fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("boom"),
+    });
+    renderDetail();
+    expect(screen.queryByTestId("run-title-skeleton")).toBeNull();
+    expect(screen.getByText("Run")).toBeInTheDocument();
     expect(screen.getByText("Refund Copilot")).toBeInTheDocument();
     expect(screen.queryByText(/^agent -/)).toBeNull();
   });
