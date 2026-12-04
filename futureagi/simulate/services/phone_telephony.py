@@ -19,6 +19,12 @@ import requests
 from django.conf import settings
 
 _LIVEKIT_CLEANUP_TIMEOUT_SECONDS = 10
+# The platform LiveKit project's address and signing pair. The simulated caller of a
+# phone target, or of a provider-hosted voice target (Vapi, Retell), joins a room there.
+PLATFORM_LIVEKIT_NAMES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+# The outbound trunk and its caller ID: only a job that dials a number uses them.
+PLATFORM_DIALER_NAMES = ("SIP_OUTBOUND_TRUNK_ID", "SIP_OUTBOUND_FROM_NUMBER")
+_PLATFORM_LIVEKIT_CONNECTORS = frozenset({"phone", "vapi", "retell"})
 
 
 def platform_phone_telephony() -> dict[str, str]:
@@ -59,6 +65,36 @@ def uses_platform_phone_telephony(payload: Mapping[str, Any]) -> bool:
         and mode == "connect_only"
         and bool(str(config.get("phone_number") or "").strip())
     )
+
+
+def sandbox_phone_telephony(payload: Mapping[str, Any]) -> dict[str, str]:
+    """The platform telephony values one hosted job's sandbox needs, and no others.
+
+    Send only the credentials each job needs. The LiveKit values go to a job whose
+    simulated caller joins the platform LiveKit project: a phone target, or a Vapi or
+    Retell voice target. The trunk and caller ID go only to a job that dials a number.
+    A LiveKit target brings its own project, and a text target needs none of them.
+
+    Only the job's stored connector counts. Admission stores Vapi or Retell for an
+    ``auto`` job whose source scan found that provider; a job still on ``auto`` gets
+    none of these, whatever its credentials are named.
+    """
+    # Interim, all of it: the phone and Vapi/Retell voice jobs get the platform LiveKit
+    # pair, and a dialling job the trunk and caller ID, because the runtime's call
+    # runner needs them to place those calls. They go away once calls are brokered by
+    # the backend.
+    agent = payload.get("agent")
+    agent = agent if isinstance(agent, Mapping) else {}
+    resolved = str(agent.get("connector") or "").strip().lower()
+    names: list[str] = []
+    if resolved in _PLATFORM_LIVEKIT_CONNECTORS:
+        names.extend(PLATFORM_LIVEKIT_NAMES)
+    if uses_platform_phone_telephony(payload):
+        names.extend(PLATFORM_DIALER_NAMES)
+    if not names:
+        return {}
+    telephony = platform_phone_telephony()
+    return {name: telephony[name] for name in names if telephony.get(name)}
 
 
 @dataclass(frozen=True)

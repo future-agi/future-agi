@@ -57,7 +57,7 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import planned_scenario_count, user_executions
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
     CallExecutionStatusUpdateSerializer,
@@ -170,6 +170,10 @@ from simulate.services.harness_evals import (
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_workers import attempt_end
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.run_outcome import hosted_receipt_outcomes, outcome_fields
 from simulate.services.run_regrade import (
     RegradeAlreadyRunning,
@@ -1183,6 +1187,9 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
 
             # Start Temporal workflow
@@ -1283,6 +1290,9 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
             call_execution_ids = precreate_alk_sim_call_executions(test_execution)
 
@@ -2191,9 +2201,28 @@ class RunTestKPIsView(APIView):
                     if str(scenario_id) not in scenario_graphs:
                         scenario_graphs[str(scenario_id)] = {}
 
+            # How many scenarios the run covered. A hosted environment's run holds one suite
+            # scenario whose cases are its scenarios, each call recording its case key; a native
+            # run's scenarios are the run's own, so it reports none here and keeps that count.
+            harness_keys = {
+                key
+                for key in CallExecution.objects.filter(
+                    test_execution_id=test_execution_id
+                ).values_list("call_metadata__harness_scenario_key", flat=True)
+                if key
+            }
+            scenario_count = len(harness_keys) or None
+            if scenario_count is None:
+                # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
+                scenario_count = planned_scenario_count(test_execution_id)
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
+                "scenario_count": scenario_count,
+                # When this run started: the run header's "Run Start". The run test's own creation
+                # is when the test was made, the same for every run of it.
+                "started_at": test_executor.started_at,
                 # The run's COMPLETED-status call count, for both modalities.
                 # `connected_calls` above is not a stand-in: on a chat run it is
                 # this same column, but on a voice run it is
@@ -4286,30 +4315,11 @@ class CallExecutionLogsView(APIView):
                             call_execution_id=str(call_execution.id),
                         )
                     else:
-                        # Resolve the customer api_key so the ingest task can
-                        # hit the authenticated call-log endpoint. Absent, the
-                        # task falls back to the legacy unauthenticated URL.
-                        provider_call_id = None
-                        provider_api_key = None
-                        try:
-                            test_exec = getattr(call_execution, "test_execution", None)
-                            version = (
-                                getattr(test_exec, "agent_version", None)
-                                if test_exec
-                                else None
-                            )
-                            if version is not None:
-                                from simulate.services.agent_definition import (
-                                    resolve_api_key_for_version,
-                                )
-
-                                provider_api_key = resolve_api_key_for_version(version)
-                            provider_call_id = (
-                                vapi.get("id") if isinstance(vapi, dict) else None
-                            )
-                        except Exception:
-                            provider_api_key = None
-                            provider_call_id = None
+                        # The task resolves the call-log key for the execution's
+                        # version itself.
+                        provider_call_id = (
+                            vapi.get("id") if isinstance(vapi, dict) else None
+                        )
 
                         try:
                             ingest_call_logs_task.apply_async(
@@ -4318,7 +4328,6 @@ class CallExecutionLogsView(APIView):
                                     "verify_ssl": False,
                                     "source": CallLogEntry.LogSource.CUSTOMER,
                                     "call_id": provider_call_id,
-                                    "api_key": provider_api_key,
                                 },
                             )
                         except Exception:
