@@ -35,7 +35,7 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
-from evaluations.engine.refusals import (  # noqa: E402
+from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
