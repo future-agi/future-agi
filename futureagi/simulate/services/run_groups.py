@@ -6,9 +6,8 @@ import hashlib
 import uuid
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, TypedDict
+from datetime import datetime, timedelta
+from typing import Any, NoReturn, TypedDict
 
 import structlog
 from django.db import transaction
@@ -58,7 +57,6 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     create_selected_harness_run,
     current_receipt_filter,
-    fail_unscheduled_run,
     run_idempotency_key,
 )
 from simulate.services.hosted_harness_ingress import _public_base_url
@@ -68,16 +66,17 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_HARNESS_STATUSES,
 )
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
-from tfc.utils.distributed_locks import (
-    LockAcquisitionError,
-    RedisUnavailableError,
-    distributed_lock_manager,
-)
 
 logger = structlog.get_logger(__name__)
 
-_MEMBER_LOCK_TIMEOUT_SECONDS = 120
-_MEMBER_LOCK_BLOCKING_TIMEOUT_SECONDS = 30
+# Strictly shorter than harness_submit.ORPHAN_QUEUED_RUN_GRACE (2m) so an owner
+# lease expires before the orphan sweeper can consider re-dispatching the child.
+_MEMBER_CLAIM_TTL = timedelta(seconds=90)
+_FINAL_LAUNCH_STATES = (
+    SimulationRunGroupMember.LaunchState.QUEUED,
+    SimulationRunGroupMember.LaunchState.FAILED,
+)
+_RUN_GROUP_IN_PROGRESS_MESSAGE = "This run group is currently being submitted. Retry shortly with the same Idempotency-Key."
 
 _INTERRUPTED_FAILURE_DOMAINS = frozenset(
     {
@@ -165,14 +164,34 @@ class RunGroupDetailResult(TypedDict):
     members: list[RunGroupMemberSummary]
 
 
-@dataclass(frozen=True)
-class _MemberLaunchOutcome:
-    position: int
-    environment: HostedHarnessJob
-    job: HostedHarnessJob | None
-    launch_status: str
-    error_code: str = ""
-    error_message: str = ""
+def _raise_in_progress() -> NoReturn:
+    raise HostedHarnessError(
+        "run_group_in_progress",
+        _RUN_GROUP_IN_PROGRESS_MESSAGE,
+        status_code=409,
+        retryable=True,
+    )
+
+
+def _is_claim_held(
+    member: SimulationRunGroupMember,
+    claim_token: uuid.UUID,
+    now: datetime,
+) -> bool:
+    return (
+        member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING
+        and member.claim_token == claim_token
+        and member.claim_expires_at is not None
+        and member.claim_expires_at > now
+    )
+
+
+def _resolve_fence_lost(
+    member: SimulationRunGroupMember,
+) -> SimulationRunGroupMember:
+    if member.launch_status in _FINAL_LAUNCH_STATES:
+        return member
+    _raise_in_progress()
 
 
 def _stored_idempotency_key(cleaned_key: str, coding_agent_key: Any) -> str:
@@ -224,10 +243,16 @@ def _serialize_created_group(group: SimulationRunGroup) -> RunGroupCreateResult:
         .select_related("job")
         .order_by("position")
     )
+    if len(members) != group.member_count or any(
+        member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING
+        for member in members
+    ):
+        _raise_in_progress()
+
     runs: list[RunGroupCreatedRun] = []
     for member in members:
         if (
-            member.launch_status == RunGroupMemberStatus.QUEUED
+            member.launch_status == SimulationRunGroupMember.LaunchState.QUEUED
             and member.job is not None
         ):
             runs.append(
@@ -254,22 +279,6 @@ def _serialize_created_group(group: SimulationRunGroup) -> RunGroupCreateResult:
                 }
             )
     return {"group_id": group.id, "runs": runs}
-
-
-def _failed_outcome(
-    environment: HostedHarnessJob,
-    position: int,
-    code: str,
-    message: str,
-) -> _MemberLaunchOutcome:
-    return _MemberLaunchOutcome(
-        position=position,
-        environment=environment,
-        job=None,
-        launch_status=RunGroupMemberStatus.FAILED.value,
-        error_code=(code or "run_launch_failed")[:128],
-        error_message=(message or "Could not start a run for this environment.")[:500],
-    )
 
 
 def _reset_unscheduled_child_if_needed(child: HostedHarnessJob) -> bool:
@@ -345,100 +354,254 @@ def _find_existing_member_child(
     ).first()
 
 
-def _persist_group_member(
-    group: SimulationRunGroup,
-    outcome: _MemberLaunchOutcome,
-) -> SimulationRunGroupMember:
-    with transaction.atomic():
-        advisory_xact_lock(f"run-group-member:{group.id}:{outcome.position}")
-        existing = SimulationRunGroupMember.no_workspace_objects.filter(
-            group=group, position=outcome.position
-        ).first()
-        if existing is not None:
-            return existing
-        member = SimulationRunGroupMember.no_workspace_objects.create(
-            group=group,
-            position=outcome.position,
-            requested_environment_id=outcome.environment.id,
-            environment=outcome.environment,
-            environment_name=environment_name(outcome.environment),
-            job=outcome.job,
-            launch_status=outcome.launch_status,
-            error_code=outcome.error_code,
-            error_message=outcome.error_message,
-        )
-        if outcome.job is not None:
-            HostedHarnessJob.no_workspace_objects.filter(id=outcome.job.id).update(
-                run_group=group,
-                run_group_position=outcome.position,
-                updated_at=timezone.now(),
-            )
-        return member
-
-
-def _cleanup_refused_and_persist_member(
+def _claim_group_member(
     *,
     group: SimulationRunGroup,
     environment: HostedHarnessJob,
     position: int,
-    child: HostedHarnessJob,
-    created: bool,
-) -> SimulationRunGroupMember:
-    """Atomically remove an unstarted refused child and persist its failure outcome.
-
-    Guards against deleting a child that another owner already attached to a member.
-    """
+) -> tuple[SimulationRunGroupMember, uuid.UUID | None]:
+    """Acquire a Postgres-backed fenced lease for one group member slot."""
     with transaction.atomic():
         advisory_xact_lock(f"run-group-member:{group.id}:{position}")
-        existing = SimulationRunGroupMember.no_workspace_objects.filter(
-            group=group, position=position
-        ).first()
-        if existing is not None:
-            return existing
-        if SimulationRunGroupMember._base_manager.filter(job_id=child.id).exists():
-            return SimulationRunGroupMember._base_manager.get(job_id=child.id)
-
-        cleaned = False
-        if created:
-            cleaned = delete_unstarted_run(child)
-        else:
-            if fail_unscheduled_run(child):
-                cleaned = True
-            else:
-                child.refresh_from_db()
-                cleaned = (
-                    child.state == HostedHarnessJob.State.FAILED
-                    and (child.failure or {}).get("code") == "scheduler_unavailable"
-                )
-
-        if cleaned:
-            return SimulationRunGroupMember.no_workspace_objects.create(
+        now = timezone.now()
+        member = (
+            SimulationRunGroupMember.no_workspace_objects.select_for_update()
+            .filter(group=group, position=position, deleted=False)
+            .first()
+        )
+        if member is None:
+            token = uuid.uuid4()
+            member = SimulationRunGroupMember.no_workspace_objects.create(
                 group=group,
                 position=position,
                 requested_environment_id=environment.id,
                 environment=environment,
                 environment_name=environment_name(environment),
-                job=None,
-                launch_status=RunGroupMemberStatus.FAILED.value,
-                error_code=RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                error_message=RUN_NOT_CREATED_DETAIL[:500],
+                launch_status=SimulationRunGroupMember.LaunchState.DISPATCHING,
+                claim_token=token,
+                claim_expires_at=now + _MEMBER_CLAIM_TTL,
             )
+            return member, token
 
-        member = SimulationRunGroupMember.no_workspace_objects.create(
+        if member.launch_status in _FINAL_LAUNCH_STATES:
+            return member, None
+
+        if member.claim_expires_at is not None and member.claim_expires_at > now:
+            logger.warning(
+                "run group member dispatch already in progress group=%s position=%s",
+                group.id,
+                position,
+            )
+            _raise_in_progress()
+
+        token = uuid.uuid4()
+        member.claim_token = token
+        member.claim_expires_at = now + _MEMBER_CLAIM_TTL
+        member.save(update_fields=["claim_token", "claim_expires_at", "updated_at"])
+        return member, token
+
+
+def _bind_member_child(
+    *,
+    group: SimulationRunGroup,
+    position: int,
+    claim_token: uuid.UUID,
+    child: HostedHarnessJob,
+    created: bool,
+) -> tuple[bool, SimulationRunGroupMember]:
+    """Attach a member child under the active fence and renew the lease before dispatch."""
+    with transaction.atomic():
+        advisory_xact_lock(f"run-group-member:{group.id}:{position}")
+        now = timezone.now()
+        member = SimulationRunGroupMember.no_workspace_objects.select_for_update().get(
             group=group,
             position=position,
-            requested_environment_id=environment.id,
-            environment=environment,
-            environment_name=environment_name(environment),
-            job=child,
-            launch_status=RunGroupMemberStatus.QUEUED.value,
+            deleted=False,
         )
-        HostedHarnessJob.no_workspace_objects.filter(id=child.id).update(
-            run_group=group,
-            run_group_position=position,
-            updated_at=timezone.now(),
+        if not _is_claim_held(member, claim_token, now):
+            if (
+                created
+                and member.launch_status in _FINAL_LAUNCH_STATES
+                and member.job_id != child.id
+            ):
+                delete_unstarted_run(child)
+            return False, _resolve_fence_lost(member)
+
+        member.job = child
+        member.claim_expires_at = now + _MEMBER_CLAIM_TTL
+        member.save(update_fields=["job", "claim_expires_at", "updated_at"])
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=child.id,
+            state=HostedHarnessJob.State.QUEUED,
+        ).update(updated_at=now)
+        return True, member
+
+
+def _mark_member_queued_locked(
+    *,
+    member: SimulationRunGroupMember,
+    group: SimulationRunGroup,
+    position: int,
+    child: HostedHarnessJob,
+    now: datetime,
+) -> SimulationRunGroupMember:
+    member.job = child
+    member.launch_status = SimulationRunGroupMember.LaunchState.QUEUED
+    member.claim_token = None
+    member.claim_expires_at = None
+    member.error_code = ""
+    member.error_message = ""
+    member.save(
+        update_fields=[
+            "job",
+            "launch_status",
+            "claim_token",
+            "claim_expires_at",
+            "error_code",
+            "error_message",
+            "updated_at",
+        ]
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=child.id).update(
+        run_group=group,
+        run_group_position=position,
+        updated_at=now,
+    )
+    return member
+
+
+def _finalize_member_queued(
+    *,
+    group: SimulationRunGroup,
+    position: int,
+    claim_token: uuid.UUID,
+    child: HostedHarnessJob,
+) -> SimulationRunGroupMember:
+    with transaction.atomic():
+        advisory_xact_lock(f"run-group-member:{group.id}:{position}")
+        now = timezone.now()
+        member = SimulationRunGroupMember.no_workspace_objects.select_for_update().get(
+            group=group,
+            position=position,
+            deleted=False,
+        )
+        if not _is_claim_held(member, claim_token, now):
+            return _resolve_fence_lost(member)
+        return _mark_member_queued_locked(
+            member=member,
+            group=group,
+            position=position,
+            child=child,
+            now=now,
+        )
+
+
+def _finalize_member_failed(
+    *,
+    group: SimulationRunGroup,
+    organization: Organization,
+    environment: HostedHarnessJob,
+    position: int,
+    claim_token: uuid.UUID,
+    member_idempotency_key: str,
+    coding_agent_key: Any,
+    code: str,
+    message: str,
+) -> SimulationRunGroupMember:
+    with transaction.atomic():
+        advisory_xact_lock(f"run-group-member:{group.id}:{position}")
+        now = timezone.now()
+        member = SimulationRunGroupMember.no_workspace_objects.select_for_update().get(
+            group=group,
+            position=position,
+            deleted=False,
+        )
+        if not _is_claim_held(member, claim_token, now):
+            return _resolve_fence_lost(member)
+
+        stray_child = _find_existing_member_child(
+            organization=organization,
+            environment=environment,
+            member_idempotency_key=member_idempotency_key,
+            coding_agent_key=coding_agent_key,
+        )
+        if stray_child is not None and not delete_unstarted_run(stray_child):
+            return _mark_member_queued_locked(
+                member=member,
+                group=group,
+                position=position,
+                child=stray_child,
+                now=now,
+            )
+
+        member.job = None
+        member.launch_status = SimulationRunGroupMember.LaunchState.FAILED
+        member.claim_token = None
+        member.claim_expires_at = None
+        member.error_code = (code or "run_launch_failed")[:128]
+        member.error_message = (
+            message or "Could not start a run for this environment."
+        )[:500]
+        member.save(
+            update_fields=[
+                "job",
+                "launch_status",
+                "claim_token",
+                "claim_expires_at",
+                "error_code",
+                "error_message",
+                "updated_at",
+            ]
         )
         return member
+
+
+def _cleanup_refused_and_finalize_failed(
+    *,
+    group: SimulationRunGroup,
+    position: int,
+    claim_token: uuid.UUID,
+    child: HostedHarnessJob,
+) -> SimulationRunGroupMember:
+    """Atomically remove an unstarted refused child and finalize failure under the fence."""
+    with transaction.atomic():
+        advisory_xact_lock(f"run-group-member:{group.id}:{position}")
+        now = timezone.now()
+        member = SimulationRunGroupMember.no_workspace_objects.select_for_update().get(
+            group=group,
+            position=position,
+            deleted=False,
+        )
+        if not _is_claim_held(member, claim_token, now):
+            return _resolve_fence_lost(member)
+
+        if delete_unstarted_run(child):
+            member.job = None
+            member.launch_status = SimulationRunGroupMember.LaunchState.FAILED
+            member.claim_token = None
+            member.claim_expires_at = None
+            member.error_code = RunSubmitOutcomeCode.RUN_NOT_CREATED.value
+            member.error_message = RUN_NOT_CREATED_DETAIL[:500]
+            member.save(
+                update_fields=[
+                    "job",
+                    "launch_status",
+                    "claim_token",
+                    "claim_expires_at",
+                    "error_code",
+                    "error_message",
+                    "updated_at",
+                ]
+            )
+            return member
+
+        return _mark_member_queued_locked(
+            member=member,
+            group=group,
+            position=position,
+            child=child,
+            now=now,
+        )
 
 
 def _launch_and_persist_group_member(
@@ -456,165 +619,167 @@ def _launch_and_persist_group_member(
     coding_agent_key: Any,
 ) -> SimulationRunGroupMember:
     """Serialize ownership of one member across creation, dispatch, cleanup, and persist."""
-    lock_name = f"run-group-member:{group.id}:{position}"
-    try:
-        lock_context = distributed_lock_manager.lock(
-            lock_name,
-            timeout=_MEMBER_LOCK_TIMEOUT_SECONDS,
-            blocking_timeout=_MEMBER_LOCK_BLOCKING_TIMEOUT_SECONDS,
-        )
-        with lock_context:
-            existing_member = SimulationRunGroupMember.no_workspace_objects.filter(
-                group=group, position=position, deleted=False
-            ).first()
-            if existing_member is not None:
-                return existing_member
+    member, claim_token = _claim_group_member(
+        group=group,
+        environment=environment,
+        position=position,
+    )
+    if claim_token is None:
+        return member
 
-            member_idempotency_key = f"run-group:{group.id}:{environment.id}"
-            child = _find_existing_member_child(
+    member_idempotency_key = f"run-group:{group.id}:{environment.id}"
+    child: HostedHarnessJob | None = None
+    if member.job_id is not None:
+        child = HostedHarnessJob.no_workspace_objects.filter(
+            id=member.job_id,
+            deleted=False,
+        ).first()
+    if child is None:
+        child = _find_existing_member_child(
+            organization=organization,
+            environment=environment,
+            member_idempotency_key=member_idempotency_key,
+            coding_agent_key=coding_agent_key,
+        )
+
+    created = False
+    retry_dispatch = False
+    if child is not None:
+        retry_dispatch = _reset_unscheduled_child_if_needed(child)
+        if retry_dispatch:
+            child.refresh_from_db()
+    else:
+        if environment.deleted:
+            return _finalize_member_failed(
+                group=group,
                 organization=organization,
                 environment=environment,
+                position=position,
+                claim_token=claim_token,
                 member_idempotency_key=member_idempotency_key,
                 coding_agent_key=coding_agent_key,
+                code="environment_not_found",
+                message="Environment was removed before this run started.",
             )
-            created = False
-            retry_dispatch = False
+        try:
+            try:
+                require_harness_call_usage(environment)
+            except Exception as exc:
+                limit_error = usage_limit_error(exc)
+                if limit_error is not None:
+                    raise limit_error from exc
+                raise
 
-            if child is not None:
-                # Existing child recovered from a prior crash/dispatch: preserve its
-                # identity without re-running mutable readiness or quota checks.
+            if coding_agent_key is not None:
+                require_default_suite(environment, picks.suite_version_id)
+
+            if scenario_ids is not None:
+                scenario_keys = list(scenario_ids)
+            elif split is not None:
+                scenario_keys = []
+            else:
+                chosen = (
+                    held_back(environment) if coding_agent_key is not None else None
+                )
+                scenario_keys = all_run_keys(
+                    environment,
+                    picks=picks,
+                    hidden=(chosen.scenario_keys if chosen is not None else ()),
+                )
+
+            child, created = create_selected_harness_run(
+                environment,
+                scenario_keys=scenario_keys,
+                split=split,
+                trials=trials,
+                idempotency_key=member_idempotency_key,
+                seed=seed,
+                picks=picks,
+                coding_agent_key_id=(
+                    str(coding_agent_key.id) if coding_agent_key is not None else None
+                ),
+            )
+            if not created:
                 retry_dispatch = _reset_unscheduled_child_if_needed(child)
                 if retry_dispatch:
                     child.refresh_from_db()
-            else:
-                if environment.deleted:
-                    return _persist_group_member(
-                        group,
-                        _failed_outcome(
-                            environment,
-                            position,
-                            "environment_not_found",
-                            "Environment was removed before this run started.",
-                        ),
-                    )
-                try:
-                    try:
-                        require_harness_call_usage(environment)
-                    except Exception as exc:
-                        limit_error = usage_limit_error(exc)
-                        if limit_error is not None:
-                            raise limit_error from exc
-                        raise
-
-                    if coding_agent_key is not None:
-                        require_default_suite(environment, picks.suite_version_id)
-
-                    if scenario_ids is not None:
-                        scenario_keys = list(scenario_ids)
-                    elif split is not None:
-                        scenario_keys = []
-                    else:
-                        chosen = (
-                            held_back(environment)
-                            if coding_agent_key is not None
-                            else None
-                        )
-                        scenario_keys = all_run_keys(
-                            environment,
-                            picks=picks,
-                            hidden=(chosen.scenario_keys if chosen is not None else ()),
-                        )
-
-                    child, created = create_selected_harness_run(
-                        environment,
-                        scenario_keys=scenario_keys,
-                        split=split,
-                        trials=trials,
-                        idempotency_key=member_idempotency_key,
-                        seed=seed,
-                        picks=picks,
-                        coding_agent_key_id=(
-                            str(coding_agent_key.id)
-                            if coding_agent_key is not None
-                            else None
-                        ),
-                    )
-                    if not created:
-                        retry_dispatch = _reset_unscheduled_child_if_needed(child)
-                        if retry_dispatch:
-                            child.refresh_from_db()
-                except HostedHarnessError as exc:
-                    return _persist_group_member(
-                        group,
-                        _failed_outcome(environment, position, exc.code, exc.message),
-                    )
-                except Exception:
-                    logger.exception(
-                        "run group member creation failed environment=%s",
-                        environment.id,
-                    )
-                    return _persist_group_member(
-                        group,
-                        _failed_outcome(
-                            environment,
-                            position,
-                            "run_launch_failed",
-                            "Could not start a run for this environment.",
-                        ),
-                    )
-
-            if created or retry_dispatch:
-                retry_config = child.payload["retry"]
-                try:
-                    start_hosted_harness_gateway_workflow(
-                        str(child.id),
-                        public_base_url,
-                        retry_config["max_infrastructure_attempts"],
-                        retry_config["initial_backoff_seconds"],
-                        retry_config["max_backoff_seconds"],
-                    )
-                except Exception as exc:
-                    logger.exception(
-                        "run group member workflow dispatch failed environment=%s job=%s",
-                        environment.id,
-                        child.id,
-                    )
-                    if (
-                        classify_dispatch_error(exc)
-                        == RunSubmitOutcomeCode.RUN_NOT_CREATED
-                    ):
-                        return _cleanup_refused_and_persist_member(
-                            group=group,
-                            environment=environment,
-                            position=position,
-                            child=child,
-                            created=created,
-                        )
-                    # Uncertain dispatch (e.g. ack timeout): keep the committed child
-                    # visible so replays stay consistent and the queued-run sweeper
-                    # reconciles dispatch if Temporal did not accept it.
-
-            return _persist_group_member(
-                group,
-                _MemberLaunchOutcome(
-                    position=position,
-                    environment=environment,
-                    job=child,
-                    launch_status=RunGroupMemberStatus.QUEUED.value,
-                ),
+        except HostedHarnessError as exc:
+            return _finalize_member_failed(
+                group=group,
+                organization=organization,
+                environment=environment,
+                position=position,
+                claim_token=claim_token,
+                member_idempotency_key=member_idempotency_key,
+                coding_agent_key=coding_agent_key,
+                code=exc.code,
+                message=exc.message,
             )
-    except (LockAcquisitionError, RedisUnavailableError) as exc:
-        logger.warning(
-            "run group member ownership lock unavailable group=%s position=%s",
-            group.id,
-            position,
+        except Exception:
+            logger.exception(
+                "run group member creation failed environment=%s",
+                environment.id,
+            )
+            return _finalize_member_failed(
+                group=group,
+                organization=organization,
+                environment=environment,
+                position=position,
+                claim_token=claim_token,
+                member_idempotency_key=member_idempotency_key,
+                coding_agent_key=coding_agent_key,
+                code="run_launch_failed",
+                message="Could not start a run for this environment.",
+            )
+
+    bound, bound_member = _bind_member_child(
+        group=group,
+        position=position,
+        claim_token=claim_token,
+        child=child,
+        created=created,
+    )
+    if not bound:
+        return bound_member
+
+    needs_dispatch = (
+        created
+        or retry_dispatch
+        or (
+            child.state == HostedHarnessJob.State.QUEUED
+            and not HostedHarnessAttempt._base_manager.filter(job_id=child.id).exists()
         )
-        raise HostedHarnessError(
-            "run_group_in_progress",
-            "This run group is currently being submitted. Retry shortly with the same Idempotency-Key.",
-            status_code=409,
-            retryable=True,
-        ) from exc
+    )
+    if needs_dispatch:
+        retry_config = child.payload["retry"]
+        try:
+            start_hosted_harness_gateway_workflow(
+                str(child.id),
+                public_base_url,
+                retry_config["max_infrastructure_attempts"],
+                retry_config["initial_backoff_seconds"],
+                retry_config["max_backoff_seconds"],
+            )
+        except Exception as exc:
+            logger.exception(
+                "run group member workflow dispatch failed environment=%s job=%s",
+                environment.id,
+                child.id,
+            )
+            if classify_dispatch_error(exc) == RunSubmitOutcomeCode.RUN_NOT_CREATED:
+                return _cleanup_refused_and_finalize_failed(
+                    group=group,
+                    position=position,
+                    claim_token=claim_token,
+                    child=child,
+                )
+
+    return _finalize_member_queued(
+        group=group,
+        position=position,
+        claim_token=claim_token,
+        child=child,
+    )
 
 
 def create_run_group(
@@ -692,9 +857,6 @@ def create_run_group(
     }
     request_digest = canonical_digest(canonical_request)
 
-    # Atomically reserve (organization, idempotency_key, workspace, request_digest)
-    # BEFORE any member launch so concurrent conflicting payloads fail with 409
-    # without launching orphaned runs.
     environments_by_id: dict[uuid.UUID, HostedHarnessJob] | None = None
     resolved_base_url: str | None = None
     with transaction.atomic():
@@ -708,12 +870,14 @@ def create_run_group(
         )
         if existing is not None:
             group = existing
-            existing_positions = set(
+            finalized_positions = set(
                 SimulationRunGroupMember.no_workspace_objects.filter(
-                    group=group, deleted=False
+                    group=group,
+                    launch_status__in=_FINAL_LAUNCH_STATES,
+                    deleted=False,
                 ).values_list("position", flat=True)
             )
-            if len(existing_positions) == group.member_count:
+            if len(finalized_positions) == group.member_count:
                 return _serialize_created_group(group)
         else:
             environments_by_id = {
@@ -744,16 +908,14 @@ def create_run_group(
                 request_digest=request_digest,
                 member_count=len(environment_ids),
             )
-            existing_positions = set()
+            finalized_positions = set()
 
     if environments_by_id is None:
         missing_env_ids = [
             env_id
             for pos, env_id in enumerate(environment_ids, start=1)
-            if pos not in existing_positions
+            if pos not in finalized_positions
         ]
-        # Use _base_manager on recovery so an existing child can still be recovered
-        # even if its environment was soft-deleted after dispatch.
         environments_by_id = {
             environment.id: environment
             for environment in HostedHarnessJob._base_manager.filter(
@@ -780,7 +942,7 @@ def create_run_group(
     )
 
     for position, env_id in enumerate(environment_ids, start=1):
-        if position in existing_positions:
+        if position in finalized_positions:
             continue
         _launch_and_persist_group_member(
             group=group,
@@ -1098,7 +1260,7 @@ def get_run_group_detail(
     launched_jobs = [
         member.job
         for member in members
-        if member.launch_status == RunGroupMemberStatus.QUEUED
+        if member.launch_status == SimulationRunGroupMember.LaunchState.QUEUED
         and member.job is not None
     ]
     summaries = _live_summaries_for_jobs(launched_jobs)
@@ -1114,7 +1276,7 @@ def get_run_group_detail(
             )
         )
         if (
-            member.launch_status == RunGroupMemberStatus.QUEUED
+            member.launch_status == SimulationRunGroupMember.LaunchState.QUEUED
             and member.job is not None
             and member.job.id in summaries
         ):
@@ -1128,6 +1290,19 @@ def get_run_group_detail(
                     "test_execution_id": member.job.test_execution_id,
                     "status": live_status.value,
                     "counts": live_counts,
+                    "error": None,
+                }
+            )
+        elif member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING:
+            member_rows.append(
+                {
+                    "environment_id": member.requested_environment_id,
+                    "environment_name": resolved_env_name,
+                    "position": member.position,
+                    "run_test_id": None,
+                    "test_execution_id": None,
+                    "status": LiveRunStatus.QUEUED.value,
+                    "counts": None,
                     "error": None,
                 }
             )

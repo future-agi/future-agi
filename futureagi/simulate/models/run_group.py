@@ -64,7 +64,12 @@ class SimulationRunGroup(BaseModel):
 
 
 class SimulationRunGroupMember(BaseModel):
-    """Ordered member slot in a SimulationRunGroup, including launch failures."""
+    """Ordered member slot in a SimulationRunGroup, including fenced launch ownership."""
+
+    class LaunchState(models.TextChoices):
+        DISPATCHING = "dispatching", "Dispatching"
+        QUEUED = RunGroupMemberStatus.QUEUED.value, "Queued"
+        FAILED = RunGroupMemberStatus.FAILED.value, "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     group = models.ForeignKey(
@@ -91,9 +96,11 @@ class SimulationRunGroupMember(BaseModel):
     )
     launch_status = models.CharField(
         max_length=16,
-        choices=RunGroupMemberStatus.choices,
-        default=RunGroupMemberStatus.QUEUED,
+        choices=LaunchState.choices,
+        default=LaunchState.DISPATCHING,
     )
+    claim_token = models.UUIDField(null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
     error_code = models.CharField(max_length=128, blank=True, default="")
     error_message = models.CharField(max_length=500, blank=True, default="")
 

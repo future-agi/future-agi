@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +13,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
+from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -45,7 +47,7 @@ from simulate.services.hosted_harness import (
     register_attempt,
     rerun_calls_in_run,
 )
-from simulate.services.run_groups import create_run_group
+from simulate.services.run_groups import create_run_group, get_run_group_detail
 from simulate.tests.test_harness_provider import _v1_payload
 
 pytestmark = pytest.mark.django_db
@@ -1431,7 +1433,7 @@ def test_real_in_place_rerun_excludes_superseded_receipt_until_replacement_lands
 
 
 @pytest.mark.django_db(transaction=True)
-def test_concurrent_identical_payload_serializes_confirmed_refusal_without_returning_deleted_run(
+def test_concurrent_identical_payload_fails_closed_without_redis_and_hides_unconfirmed_run(
     user, organization, workspace
 ):
     refused_env = _make_environment(
@@ -1441,26 +1443,14 @@ def test_concurrent_identical_payload_serializes_confirmed_refusal_without_retur
         organization, workspace, key="same-race-healthy", name="Healthy Env"
     )
 
-    first_dispatch_entered = threading.Event()
-    second_request_entered_lock = threading.Event()
-    results: dict[str, object] = {}
-
     from simulate.services import run_groups as run_groups_module
 
-    original_lock = run_groups_module.distributed_lock_manager.lock
-    lock_attempts = 0
-    lock_attempts_guard = threading.Lock()
+    # Ownership is Postgres-fenced; run_groups must not depend on Redis or local lock fallback.
+    assert not hasattr(run_groups_module, "distributed_lock_manager")
 
-    def tracking_lock(name, *args, **kwargs):
-        nonlocal lock_attempts
-        if name.endswith(":1"):
-            with lock_attempts_guard:
-                lock_attempts += 1
-                attempt = lock_attempts
-            if attempt == 2:
-                second_request_entered_lock.set()
-        return original_lock(name, *args, **kwargs)
-
+    first_dispatch_entered = threading.Event()
+    second_request_finished = threading.Event()
+    results: dict[str, object] = {}
     dispatched_envs: list[str] = []
     dispatched_guard = threading.Lock()
 
@@ -1470,14 +1460,12 @@ def test_concurrent_identical_payload_serializes_confirmed_refusal_without_retur
             dispatched_envs.append(str(child.environment_id))
         if child.environment_id == refused_env.id:
             first_dispatch_entered.set()
-            # Wait until request B is actively contending on position 1's lock
-            # while child_1 exists in DB, then fail with a confirmed refusal.
-            assert second_request_entered_lock.wait(timeout=10)
+            assert second_request_finished.wait(timeout=10)
             raise ConnectionRefusedError("temporal connection refused")
 
-    def run_request(slot: str):
+    def run_worker_a():
         try:
-            results[slot] = create_run_group(
+            results["a"] = create_run_group(
                 organization=organization,
                 workspace=workspace,
                 user=user,
@@ -1486,38 +1474,76 @@ def test_concurrent_identical_payload_serializes_confirmed_refusal_without_retur
                 trials=1,
             )
         except Exception as exc:
-            results[f"{slot}_error"] = exc
+            results["a_error"] = exc
         finally:
             connection.close()
 
+    def run_worker_b():
+        try:
+            results["b"] = create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-same-payload-refusal-race",
+                environment_ids=[refused_env.id, healthy_env.id],
+                trials=1,
+            )
+        except Exception as exc:
+            results["b_error"] = exc
+        finally:
+            second_request_finished.set()
+            connection.close()
+
     with (
-        patch.object(
-            run_groups_module.distributed_lock_manager,
-            "lock",
-            side_effect=tracking_lock,
+        patch(
+            "tfc.utils.distributed_locks.distributed_lock_manager.lock",
+            side_effect=AssertionError("distributed_lock_manager must not be used"),
         ),
         patch(
             "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
             side_effect=dispatch_side_effect,
         ),
     ):
-        thread_a = threading.Thread(target=run_request, args=("a",))
-        thread_b = threading.Thread(target=run_request, args=("b",))
+        thread_a = threading.Thread(target=run_worker_a)
+        thread_b = threading.Thread(target=run_worker_b)
         thread_a.start()
         assert first_dispatch_entered.wait(timeout=10)
+
+        # While Worker A is still dispatching position 1, GET must NOT expose the
+        # unconfirmed child run IDs.
+        group = SimulationRunGroup.no_workspace_objects.get(
+            idempotency_key="idem-same-payload-refusal-race"
+        )
+        in_flight_detail = get_run_group_detail(
+            group_id=group.id,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert in_flight_detail is not None
+        assert in_flight_detail["members"][0]["status"] == LiveRunStatus.QUEUED
+        assert in_flight_detail["members"][0]["run_test_id"] is None
+        assert in_flight_detail["members"][0]["test_execution_id"] is None
+        assert in_flight_detail["members"][0]["counts"] is None
+        assert in_flight_detail["members"][0]["error"] is None
+
         thread_b.start()
-        thread_a.join(timeout=15)
         thread_b.join(timeout=15)
+        thread_a.join(timeout=15)
         assert not thread_a.is_alive()
         assert not thread_b.is_alive()
 
-    assert "a_error" not in results, results.get("a_error")
-    assert "b_error" not in results, results.get("b_error")
-    result_a = results["a"]
-    result_b = results["b"]
-    assert result_a == result_b
+    # Worker B failed closed with retryable 409 instead of attaching Worker A's
+    # unconfirmed child as queued.
+    assert "b" not in results
+    worker_b_error = results["b_error"]
+    assert isinstance(worker_b_error, HostedHarnessError)
+    assert worker_b_error.code == "run_group_in_progress"
+    assert worker_b_error.status_code == status.HTTP_409_CONFLICT
+    assert worker_b_error.retryable is True
 
-    # Position 1 failed with confirmed run_not_created (neither caller received a deleted run).
+    # Worker A completed confirmed refusal cleanup and launched the healthy sibling.
+    assert "a_error" not in results, results.get("a_error")
+    result_a = results["a"]
     assert result_a["runs"][0]["status"] == RunGroupMemberStatus.FAILED
     assert result_a["runs"][0]["run_test_id"] is None
     assert result_a["runs"][0]["test_execution_id"] is None
@@ -1527,23 +1553,282 @@ def test_concurrent_identical_payload_serializes_confirmed_refusal_without_retur
         == 0
     )
 
-    # Position 2 launched once and both callers received the exact same run IDs.
     assert result_a["runs"][1]["status"] == RunGroupMemberStatus.QUEUED
     assert result_a["runs"][1]["run_test_id"] is not None
     assert result_a["runs"][1]["test_execution_id"] is not None
     assert dispatched_envs.count(str(refused_env.id)) == 1
     assert dispatched_envs.count(str(healthy_env.id)) == 1
 
-    # Subsequent replay preserves the exact same confirmed refusal and launched sibling.
-    replay = create_run_group(
-        organization=organization,
-        workspace=workspace,
-        user=user,
-        idempotency_key="idem-same-payload-refusal-race",
-        environment_ids=[refused_env.id, healthy_env.id],
-        trials=1,
-    )
+    # Retrying with the same Idempotency-Key returns the exact authoritative outcome.
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+    ) as replay_dispatch:
+        replay = create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-same-payload-refusal-race",
+            environment_ids=[refused_env.id, healthy_env.id],
+            trials=1,
+        )
     assert replay == result_a
+    assert replay_dispatch.call_count == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_expired_lease_takeover_dispatches_and_fences_stale_owner_refusal(
+    user, organization, workspace
+):
+    target_env = _make_environment(
+        organization, workspace, key="fence-refusal-target", name="Target Env"
+    )
+    sibling_env = _make_environment(
+        organization, workspace, key="fence-refusal-sibling", name="Sibling Env"
+    )
+
+    worker_a_in_dispatch = threading.Event()
+    worker_b_done = threading.Event()
+    results: dict[str, object] = {}
+    target_dispatches = 0
+    target_dispatches_guard = threading.Lock()
+    dispatched_envs: list[str] = []
+
+    def dispatch_side_effect(job_id, *args, **kwargs):
+        nonlocal target_dispatches
+        child = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+        with target_dispatches_guard:
+            dispatched_envs.append(str(child.environment_id))
+            if child.environment_id == target_env.id:
+                target_dispatches += 1
+                attempt = target_dispatches
+            else:
+                attempt = 0
+
+        if child.environment_id == target_env.id and attempt == 1:
+            worker_a_in_dispatch.set()
+            assert worker_b_done.wait(timeout=10)
+            # Stale Worker A finally gets a confirmed refusal after Worker B already
+            # stole the expired lease and legitimately dispatched child_1.
+            raise ConnectionRefusedError("stale temporal connection refused")
+
+    def run_worker_a():
+        try:
+            results["a"] = create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-lease-expiry-fence-refusal",
+                environment_ids=[target_env.id, sibling_env.id],
+                trials=1,
+            )
+        except Exception as exc:
+            results["a_error"] = exc
+        finally:
+            connection.close()
+
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+        side_effect=dispatch_side_effect,
+    ):
+        thread_a = threading.Thread(target=run_worker_a)
+        thread_a.start()
+        assert worker_a_in_dispatch.wait(timeout=10)
+
+        group = SimulationRunGroup.no_workspace_objects.get(
+            idempotency_key="idem-lease-expiry-fence-refusal"
+        )
+        member = SimulationRunGroupMember.no_workspace_objects.get(
+            group=group, position=1
+        )
+        assert member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING
+        assert member.job_id is not None
+        original_child_id = member.job_id
+
+        # Deterministically expire Worker A's lease without any real-time sleep.
+        SimulationRunGroupMember.no_workspace_objects.filter(id=member.id).update(
+            claim_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        # Worker B takes over, actively dispatches target_env's child, and finalizes QUEUED.
+        result_b = create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-lease-expiry-fence-refusal",
+            environment_ids=[target_env.id, sibling_env.id],
+            trials=1,
+        )
+        worker_b_done.set()
+        thread_a.join(timeout=15)
+        assert not thread_a.is_alive()
+
+    assert "a_error" not in results, results.get("a_error")
+    assert results["a"] == result_b
+    assert result_b["runs"][0]["status"] == RunGroupMemberStatus.QUEUED
+    assert result_b["runs"][1]["status"] == RunGroupMemberStatus.QUEUED
+
+    # Stale Worker A's refusal was fenced out: child_1 was NOT deleted and remains linked.
+    preserved_child = HostedHarnessJob.no_workspace_objects.get(id=original_child_id)
+    assert preserved_child.run_group_id == group.id
+    assert preserved_child.run_group_position == 1
+    assert str(preserved_child.test_execution_id) == str(
+        result_b["runs"][0]["test_execution_id"]
+    )
+    assert dispatched_envs.count(str(target_env.id)) == 2
+    assert dispatched_envs.count(str(sibling_env.id)) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_expired_lease_takeover_records_refusal_and_fences_stale_owner_success(
+    user, organization, workspace
+):
+    refused_env = _make_environment(
+        organization, workspace, key="fence-success-refused", name="Refused Env"
+    )
+    sibling_env = _make_environment(
+        organization, workspace, key="fence-success-sibling", name="Sibling Env"
+    )
+
+    worker_a_in_dispatch = threading.Event()
+    worker_b_done = threading.Event()
+    results: dict[str, object] = {}
+    refused_dispatches = 0
+    refused_dispatches_guard = threading.Lock()
+
+    def dispatch_side_effect(job_id, *args, **kwargs):
+        nonlocal refused_dispatches
+        child = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+        if child.environment_id != refused_env.id:
+            return
+        with refused_dispatches_guard:
+            refused_dispatches += 1
+            attempt = refused_dispatches
+        if attempt == 1:
+            worker_a_in_dispatch.set()
+            assert worker_b_done.wait(timeout=10)
+            # Stale Worker A wakes without error after Worker B already deleted the
+            # refused child and finalized FAILED.
+            return
+        raise ConnectionRefusedError("temporal refusing on takeover")
+
+    def run_worker_a():
+        try:
+            results["a"] = create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-lease-expiry-fence-success",
+                environment_ids=[refused_env.id, sibling_env.id],
+                trials=1,
+            )
+        except Exception as exc:
+            results["a_error"] = exc
+        finally:
+            connection.close()
+
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+        side_effect=dispatch_side_effect,
+    ):
+        thread_a = threading.Thread(target=run_worker_a)
+        thread_a.start()
+        assert worker_a_in_dispatch.wait(timeout=10)
+
+        group = SimulationRunGroup.no_workspace_objects.get(
+            idempotency_key="idem-lease-expiry-fence-success"
+        )
+        member = SimulationRunGroupMember.no_workspace_objects.get(
+            group=group, position=1
+        )
+        SimulationRunGroupMember.no_workspace_objects.filter(id=member.id).update(
+            claim_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        # Worker B actively dispatches on takeover (never blindly marking QUEUED), hits
+        # confirmed refusal, deletes the unstarted child, and finalizes FAILED.
+        result_b = create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-lease-expiry-fence-success",
+            environment_ids=[refused_env.id, sibling_env.id],
+            trials=1,
+        )
+        worker_b_done.set()
+        thread_a.join(timeout=15)
+        assert not thread_a.is_alive()
+
+    assert "a_error" not in results, results.get("a_error")
+    assert results["a"] == result_b
+    assert result_b["runs"][0]["status"] == RunGroupMemberStatus.FAILED
+    assert result_b["runs"][0]["run_test_id"] is None
+    assert result_b["runs"][0]["test_execution_id"] is None
+    assert result_b["runs"][0]["error"]["code"] == RunSubmitOutcomeCode.RUN_NOT_CREATED
+    assert result_b["runs"][1]["status"] == RunGroupMemberStatus.QUEUED
+    assert (
+        HostedHarnessJob.no_workspace_objects.filter(environment=refused_env).count()
+        == 0
+    )
+    member.refresh_from_db()
+    assert member.launch_status == SimulationRunGroupMember.LaunchState.FAILED
+    assert member.job_id is None
+
+
+def test_own_expired_lease_fails_closed_without_deleting_child_when_no_takeover_occurred(
+    user, organization, workspace
+):
+    target_env = _make_environment(
+        organization, workspace, key="self-expiry-target", name="Self Expiry Env"
+    )
+
+    def expire_lease_then_refuse(job_id, *args, **kwargs):
+        member = SimulationRunGroupMember.no_workspace_objects.get(job_id=job_id)
+        SimulationRunGroupMember.no_workspace_objects.filter(id=member.id).update(
+            claim_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        raise ConnectionRefusedError("late refusal after own lease expired")
+
+    with (
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+            side_effect=expire_lease_then_refuse,
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-own-lease-expired",
+            environment_ids=[target_env.id],
+            trials=1,
+        )
+
+    assert exc_info.value.code == "run_group_in_progress"
+    assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+    assert exc_info.value.retryable is True
+
+    # Because the owner's own lease had expired, it did NOT delete child_1 or mark FAILED.
+    child = HostedHarnessJob.no_workspace_objects.get(environment=target_env)
+    member = SimulationRunGroupMember.no_workspace_objects.get(job_id=child.id)
+    assert member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING
+
+    # Replay acquires a fresh lease, dispatches child_1 cleanly, and preserves its identity.
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+    ) as retry_dispatch:
+        recovered = create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-own-lease-expired",
+            environment_ids=[target_env.id],
+            trials=1,
+        )
+
+    assert retry_dispatch.call_count == 1
+    assert recovered["runs"][0]["status"] == RunGroupMemberStatus.QUEUED
+    assert recovered["runs"][0]["test_execution_id"] == child.test_execution_id
 
 
 def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_quota_flip(
@@ -1559,20 +1844,25 @@ def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_q
 
     from simulate.services import run_groups as run_groups_module
 
-    original_persist = run_groups_module._persist_group_member
+    original_finalize = run_groups_module._finalize_member_queued
 
-    def crash_before_second_persist(group, outcome):
-        if outcome.position == 2:
-            raise RuntimeError("simulated worker crash before member persist")
-        return original_persist(group, outcome)
+    def crash_before_second_finalize(*, group, position, claim_token, child):
+        if position == 2:
+            raise RuntimeError("simulated worker crash before member finalize")
+        return original_finalize(
+            group=group,
+            position=position,
+            claim_token=claim_token,
+            child=child,
+        )
 
     with (
         patch(
             "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
         ) as start_workflow,
         patch(
-            "simulate.services.run_groups._persist_group_member",
-            side_effect=crash_before_second_persist,
+            "simulate.services.run_groups._finalize_member_queued",
+            side_effect=crash_before_second_finalize,
         ),
         pytest.raises(RuntimeError, match="simulated worker crash"),
     ):
@@ -1587,24 +1877,34 @@ def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_q
     group = SimulationRunGroup.no_workspace_objects.get(
         idempotency_key="idem-crash-after-dispatch"
     )
-    assert (
-        SimulationRunGroupMember.no_workspace_objects.filter(
-            group=group, position=2
-        ).count()
-        == 0
+    second_member = SimulationRunGroupMember.no_workspace_objects.get(
+        group=group, position=2
     )
-    # Child for second_env was committed and dispatched before the crash.
+    assert (
+        second_member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING
+    )
     original_second_child = HostedHarnessJob.no_workspace_objects.get(
         environment=second_env
+    )
+    assert second_member.job_id == original_second_child.id
+
+    # Deterministically expire the crashed worker's lease so replay can take over.
+    SimulationRunGroupMember.no_workspace_objects.filter(id=second_member.id).update(
+        claim_expires_at=timezone.now() - timedelta(seconds=1)
     )
 
     # Flip mutable prerequisites before replay: second_env becomes unready AND quota refuses.
     second_env.state = HostedHarnessJob.State.PROVISIONING
     second_env.save(update_fields=["state", "updated_at"])
 
+    # Temporal workflow ID already exists from the pre-crash dispatch.
     with (
         patch(
-            "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+            side_effect=WorkflowAlreadyStartedError(
+                workflow_id=f"hosted-harness-gateway-{original_second_child.id}",
+                workflow_type="HostedHarnessGatewayWorkflow",
+            ),
         ) as replay_workflow,
         patch(
             "simulate.services.run_groups.require_harness_call_usage",
@@ -1629,7 +1929,7 @@ def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_q
         original_second_child.test_execution_id
     )
     assert payload["runs"][1]["error"] is None
-    assert replay_workflow.call_count == 0
+    assert replay_workflow.call_count == 1
     assert usage_check.call_count == 0
 
     original_second_child.refresh_from_db()
@@ -1642,3 +1942,100 @@ def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_q
     )
     assert detail["members"][1]["status"] == LiveRunStatus.QUEUED
     assert detail["members"][1]["error"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stale_owner_losing_fence_before_dispatch_cleans_up_unattached_child(
+    user, organization, workspace
+):
+    target_env = _make_environment(
+        organization, workspace, key="pre-dispatch-fence-env", name="Pre Dispatch Env"
+    )
+
+    worker_a_after_create = threading.Event()
+    worker_b_done = threading.Event()
+    results: dict[str, object] = {}
+
+    from simulate.services import run_groups as run_groups_module
+
+    original_create = run_groups_module.create_selected_harness_run
+    create_calls = 0
+    create_guard = threading.Lock()
+
+    def slow_create_selected_harness_run(*args, **kwargs):
+        nonlocal create_calls
+        with create_guard:
+            create_calls += 1
+            call_number = create_calls
+        if call_number == 1:
+            worker_a_after_create.set()
+            assert worker_b_done.wait(timeout=10)
+            return original_create(*args, **kwargs)
+        raise HostedHarnessError(
+            "usage_limit",
+            "organization usage limit reached",
+            status_code=402,
+        )
+
+    def run_worker_a():
+        try:
+            results["a"] = create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-pre-dispatch-fence",
+                environment_ids=[target_env.id],
+                trials=1,
+            )
+        except Exception as exc:
+            results["a_error"] = exc
+        finally:
+            connection.close()
+
+    with (
+        patch(
+            "simulate.services.run_groups.create_selected_harness_run",
+            side_effect=slow_create_selected_harness_run,
+        ),
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+        ) as start_workflow,
+    ):
+        thread_a = threading.Thread(target=run_worker_a)
+        thread_a.start()
+        assert worker_a_after_create.wait(timeout=10)
+
+        group = SimulationRunGroup.no_workspace_objects.get(
+            idempotency_key="idem-pre-dispatch-fence"
+        )
+        member = SimulationRunGroupMember.no_workspace_objects.get(
+            group=group, position=1
+        )
+        SimulationRunGroupMember.no_workspace_objects.filter(id=member.id).update(
+            claim_expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        # Worker B steals the expired lease and finalizes FAILED (usage_limit).
+        result_b = create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-pre-dispatch-fence",
+            environment_ids=[target_env.id],
+            trials=1,
+        )
+        worker_b_done.set()
+        thread_a.join(timeout=15)
+        assert not thread_a.is_alive()
+
+    assert "a_error" not in results, results.get("a_error")
+    assert results["a"] == result_b
+    assert result_b["runs"][0]["status"] == RunGroupMemberStatus.FAILED
+    assert result_b["runs"][0]["error"]["code"] == "usage_limit"
+    # Stale Worker A created a child after losing the fence, cleaned it up before
+    # dispatch, and never dispatched it to Temporal.
+    assert start_workflow.call_count == 0
+    assert (
+        HostedHarnessJob.no_workspace_objects.filter(environment=target_env).count()
+        == 0
+    )

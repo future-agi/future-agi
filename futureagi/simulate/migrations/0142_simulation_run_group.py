@@ -93,11 +93,17 @@ class Migration(migrations.Migration):
                 (
                     "launch_status",
                     models.CharField(
-                        choices=[("queued", "Queued"), ("failed", "Failed")],
-                        default="queued",
+                        choices=[
+                            ("dispatching", "Dispatching"),
+                            ("queued", "Queued"),
+                            ("failed", "Failed"),
+                        ],
+                        default="dispatching",
                         max_length=16,
                     ),
                 ),
+                ("claim_token", models.UUIDField(blank=True, null=True)),
+                ("claim_expires_at", models.DateTimeField(blank=True, null=True)),
                 (
                     "error_code",
                     models.CharField(blank=True, default="", max_length=128),
