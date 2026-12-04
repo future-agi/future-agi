@@ -412,6 +412,7 @@ def create_selected_harness_run(
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
     split: str | None = None,
+    extra_metadata: Mapping[str, Any] | None = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -422,7 +423,8 @@ def create_selected_harness_run(
     in it is refused as an unknown one. ``seed`` and ``parallelism`` replace the
     environment's; each defaults to what it has. A ``split`` runs that split of the
     locked version of the pinned versions, the given scenarios or else all of it, and
-    the Run records that locked version.
+    the Run records that locked version. ``extra_metadata`` is written into the Run's
+    metadata as it is made (an RL path-B run's trainer endpoint).
     """
 
     if environment.environment_id is not None:
@@ -750,6 +752,7 @@ def create_selected_harness_run(
             child_metadata.pop(key, None)
         if coding_agent_key_id is not None:
             child_metadata["coding_agent_key_id"] = coding_agent_key_id
+        child_metadata.update(extra_metadata or {})
         child_metadata.update(
             {
                 "environment_job_id": str(environment.id),

@@ -35,9 +35,10 @@ class CreateSecretKeySerializer(serializers.Serializer):
         return value
 
     # A ``coding_agent`` key may make only the calls of a coding agent's fix loop,
-    # on the one simulation environment it names.
+    # on the one simulation environment it names. An ``rl_trainer`` key may call only
+    # the RL front door, which never serves the held-out test split.
     type = serializers.ChoiceField(
-        choices=["user", "coding_agent"], default="user", required=False
+        choices=["user", "coding_agent", "rl_trainer"], default="user", required=False
     )
     simulation_environment_id = serializers.UUIDField(required=False)
 

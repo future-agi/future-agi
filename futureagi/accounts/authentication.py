@@ -304,8 +304,33 @@ def is_browser_session(request) -> bool:
 
 
 class APIKeyAuthentication(BaseAuthentication):
+    # Only the RL front door's authenticator turns this on: a trainer key is refused
+    # everywhere else, so a trainer holding one cannot reach the held-out test split.
+    accepts_rl_trainer_keys = False
+
     def authenticate_header(self, request):
         return "ApiKey"
+
+    def _refuse_key_type(self, request, org_api_key):
+        """Raise if ``org_api_key``'s type may not make ``request``."""
+        # An ingest key lives inside a customer's untrusted process and may
+        # only write spans to the collector; refused before a user is chosen
+        # so it can never act as the organisation's system user.
+        if org_api_key.type == "ingest":
+            raise AuthenticationFailed("ingest keys cannot call the API")
+        # A coding agent's key runs on the developer's machine beside the
+        # agent being fixed; it may make only its loop's calls, on its own
+        # environment.
+        if org_api_key.type == "coding_agent":
+            # Imported here: accounts cannot depend on simulate at load.
+            from simulate.authentication import refuse_coding_agent_request
+
+            refuse_coding_agent_request(request, org_api_key)
+        if org_api_key.type == "rl_trainer" and not self.accepts_rl_trainer_keys:
+            raise PermissionDenied(
+                "An RL trainer key cannot make this call",
+                code="rl_trainer_route_refused",
+            )
 
     def _bind_user_context(self, user, auth_scope=None):
         """Bind user context to structlog for all subsequent logs in this request."""
@@ -411,19 +436,7 @@ class APIKeyAuthentication(BaseAuthentication):
 
             self._reject_if_expired(org_api_key)
 
-            # An ingest key lives inside a customer's untrusted process and may
-            # only write spans to the collector; refused before a user is chosen
-            # so it can never act as the organisation's system user.
-            if org_api_key.type == "ingest":
-                raise AuthenticationFailed("ingest keys cannot call the API")
-            # A coding agent's key runs on the developer's machine beside the
-            # agent being fixed; it may make only its loop's calls, on its own
-            # environment.
-            if org_api_key.type == "coding_agent":
-                # Imported here: accounts cannot depend on simulate at load.
-                from simulate.authentication import refuse_coding_agent_request
-
-                refuse_coding_agent_request(request, org_api_key)
+            self._refuse_key_type(request, org_api_key)
 
             # Validate that the API key has a valid organization
             if not org_api_key.organization:
@@ -441,7 +454,7 @@ class APIKeyAuthentication(BaseAuthentication):
                     .order_by("created_at")
                     .first()
                 )
-            elif org_api_key.type == "coding_agent":
+            elif org_api_key.type in ("coding_agent", "rl_trainer"):
                 # Its user is null, so an older build refuses it; its minter acts.
                 user = org_api_key.minted_by
             else:
@@ -917,14 +930,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         if not org_api_key.enabled:
             raise AuthenticationFailed("API key is disabled")
 
-        # Same refusal as the parent class: an ingest key may only write spans
-        # to the collector, even if a user was attached to it.
-        if org_api_key.type == "ingest":
-            raise AuthenticationFailed("ingest keys cannot call the API")
-        if org_api_key.type == "coding_agent":
-            from simulate.authentication import refuse_coding_agent_request
-
-            refuse_coding_agent_request(request, org_api_key)
+        self._refuse_key_type(request, org_api_key)
 
         # Resolve user (same logic as parent class)
         if org_api_key.type == "system":

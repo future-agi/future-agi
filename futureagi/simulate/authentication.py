@@ -194,8 +194,11 @@ class TrainerApiKeyAuthentication(APIKeyAuthentication):
 
     Its value is the organization key pair as ``<api key>:<secret key>``, or the API key alone
     with ``X-Secret-Key`` beside it. Either way it is the same key, with every refusal an API
-    key gets; a browser session's bearer token is never accepted here.
+    key gets; a browser session's bearer token is never accepted here. An ``rl_trainer`` key
+    is accepted here and nowhere else; a person's key is accepted too.
     """
+
+    accepts_rl_trainer_keys = True
 
     def authenticate(self, request):
         supplied = request.headers.get("X-API-Key")

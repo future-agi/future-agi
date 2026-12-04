@@ -39,6 +39,8 @@ from simulate.views.rl_front_door import (
     EpisodeRelayView,
     ListEnvironmentsView,
     PingView,
+    RunEpisodesView,
+    RunsView,
     SplitsView,
     TasksView,
 )
@@ -309,6 +311,12 @@ urlpatterns = [
         name="rl-create-session",
     ),
     re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
+    re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
+    re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
+        RunEpisodesView.as_view(),
+        name="rl-run-episodes",
+    ),
     re_path(_RL + r"create/?$", CreateView.as_view(), name="rl-create"),
     re_path(_RL + r"delete/?$", DeleteView.as_view(), name="rl-delete"),
     re_path(

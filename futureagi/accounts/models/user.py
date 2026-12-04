@@ -350,6 +350,7 @@ class OrgApiKey(BaseModel):
             ("mcp", "MCP"),
             ("ingest", "Ingest"),
             ("coding_agent", "Coding agent"),
+            ("rl_trainer", "RL trainer"),
         ],
     )
     enabled = models.BooleanField(default=True)
@@ -377,8 +378,8 @@ class OrgApiKey(BaseModel):
     # The one simulation environment a ``coding_agent`` key may act on; plain for
     # the same reason.
     simulation_environment_id = models.UUIDField(null=True, blank=True)
-    # Who made a ``coding_agent`` key, which acts as them. Its ``user`` stays null,
-    # so a build that predates these keys cannot authenticate one as a person.
+    # Who made a ``coding_agent`` or ``rl_trainer`` key, which acts as them. Its ``user``
+    # stays null, so a build that predates these keys cannot authenticate one as a person.
     minted_by = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -401,6 +402,12 @@ class OrgApiKey(BaseModel):
                     "A coding agent key must name its environment and its minter,"
                     " and no user."
                 ),
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(type="rl_trainer")
+                | models.Q(user__isnull=True, minted_by__isnull=False),
+                name="rl_trainer_api_key_names_its_minter",
+                violation_error_message="An RL trainer key must name its minter, and no user.",
             ),
             models.UniqueConstraint(
                 fields=["organization", "type"],

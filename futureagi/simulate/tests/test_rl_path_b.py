@@ -1,0 +1,787 @@
+"""RL path B through the front door: a trainer starts a train-split run whose agent calls its model,
+then reads each episode's reward. The agent, simulator and judge run in a (faked) sandbox."""
+
+import json
+
+import pytest
+
+from simulate.models import (
+    CallTranscript,
+    HarnessLockedVersionMember,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    HostedHarnessSecret,
+)
+from simulate.serializers.hosted_harness import HarnessCallSerializer
+from simulate.services import rl_runs
+from simulate.services.harness_versioning.locked_versions import lock_version
+from simulate.services.hosted_harness import (
+    create_selected_harness_run,
+    register_attempt,
+)
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+from simulate.tests.test_rl_front_door import (
+    BASE,
+    ENV,
+    _environment,
+    _scenarios,
+    _suite,
+    _tenant,
+)
+
+pytestmark = pytest.mark.django_db
+
+KEY = "sk-trainer-SENTINEL-4be1"
+POLICY = {"base_url": "https://trainer.example.com/v1", "api_key": KEY}
+
+
+@pytest.fixture(autouse=True)
+def versioning_on(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
+@pytest.fixture
+def chat_agent(lock):
+    """An environment authored from its agent's source and locked, with no sealed release:
+    the agent is chat, its code run in our sandbox."""
+    lock.environment_release = lock.suite_release = None
+    lock.save(update_fields=["environment_release", "suite_release"])
+    environment = lock.environment
+    environment.name = ENV
+    payload = dict(environment.payload)
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    environment.payload = payload
+    environment.stage_outputs = [
+        *(environment.stage_outputs or []),
+        {"kind": "contract", "data": {"modality": "text"}},
+    ]
+    environment.save(update_fields=["name", "payload", "stage_outputs", "updated_at"])
+    return lock
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Workflows the routes started, instead of a scheduler."""
+    calls = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda job_id, *args: calls.append(job_id),
+    )
+    return calls
+
+
+def _start(client, body=None, **headers):
+    return client.post(
+        f"{BASE}/runs",
+        json.dumps({"env_name": ENV, "policy": POLICY, **(body or {})}),
+        content_type="application/json",
+        **headers,
+    )
+
+
+def _tasks(lock, split):
+    return sorted(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock, split=split
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+
+
+def _train_tasks(lock):
+    return _tasks(lock, "train")
+
+
+# --- POST /rl/runs ---------------------------------------------------------------------------
+
+
+def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
+    trainer,
+    chat_agent,
+    started,
+):
+    response = _start(trainer, {"trials": 2})
+
+    assert response.status_code == 201, response.content
+    body = response.json()
+    run = HostedHarnessJob.no_workspace_objects.get(id=body["run_id"])
+    assert (run.split, run.locked_version_id) == ("train", chat_agent.id)
+    assert body["split"] == "train"
+    assert sorted(body["task_specs"]) == _train_tasks(chat_agent)
+    assert body["episodes"] == 2 * len(body["task_specs"])
+    assert body["policy"] == {"base_url": POLICY["base_url"]}
+    assert started == [str(run.id)]
+
+
+def test_another_organization_cannot_start_a_run_by_this_environments_name(
+    chat_agent, started
+):
+    response = _start(_tenant())
+    assert (response.status_code, response.json()["error"]) == (
+        404,
+        "environment_not_found",
+    )
+    assert started == []
+
+
+def test_a_name_two_environments_share_is_refused_not_guessed(
+    trainer, chat_agent, started, user, workspace, storage
+):
+    twin = _environment(user, workspace, storage, key="twin")
+    _suite(twin, _scenarios(20))
+    lock_version(
+        twin,
+        environment_version_id=twin.environment_version_id,
+        suite_version_id=twin.suite_version_id,
+        user=user,
+    )
+    twin.name = ENV
+    twin.save(update_fields=["name"])
+
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (
+        409,
+        "environment_ambiguous",
+    )
+    assert started == []
+
+
+def test_the_key_is_stored_encrypted_and_never_echoed_or_kept_in_the_run(
+    trainer,
+    chat_agent,
+    started,
+):
+    response = _start(trainer)
+
+    assert KEY not in response.content.decode()
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    assert KEY not in json.dumps(run.payload)
+    [secret] = HostedHarnessSecret.no_workspace_objects.filter(
+        name=run.payload["metadata"]["policy_endpoint"]["secret"]
+    )
+    assert (
+        secret.encrypted_value.startswith("enc::") and KEY not in secret.encrypted_value
+    )
+    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY)
+
+
+def test_a_repeated_request_answers_with_its_run_and_stores_no_second_key(
+    trainer,
+    chat_agent,
+    started,
+):
+    first = _start(trainer, HTTP_IDEMPOTENCY_KEY="batch-1")
+    again = _start(trainer, HTTP_IDEMPOTENCY_KEY="batch-1")
+
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert first.json()["run_id"] == again.json()["run_id"]
+    assert (
+        HostedHarnessSecret.no_workspace_objects.filter(
+            name__startswith="rl-policy:"
+        ).count()
+        == 1
+    )
+    assert len(started) == 1
+
+
+@pytest.mark.parametrize("split", ["test", "train"])
+def test_a_split_cannot_be_requested_the_field_is_not_accepted(
+    trainer,
+    chat_agent,
+    started,
+    split,
+):
+    response = _start(trainer, {"split": split})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "unknown_field"
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        split__isnull=False
+    ).exists()
+
+
+def test_a_test_task_is_refused_as_the_front_door_refuses_it(
+    trainer,
+    chat_agent,
+    started,
+):
+    held_out = _tasks(chat_agent, "test")[0]
+
+    response = _start(trainer, {"task_specs": [held_out]})
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "test_split_refused"
+    assert started == []
+
+
+@pytest.mark.parametrize(
+    "agent,source,modality,code",
+    [
+        ({"connector": "livekit"}, None, "text", "policy_agent_not_source"),
+        ({"connector": "vapi"}, None, "text", "policy_agent_not_source"),
+        ({"connector": "phone"}, None, "text", "policy_agent_not_source"),
+        (
+            {"connector": "auto"},
+            {"kind": "remote", "endpoint": "https://agent.example.com"},
+            "text",
+            "policy_agent_not_source",
+        ),
+        ({"connector": "auto"}, None, "voice", "policy_agent_not_chat"),
+    ],
+)
+def test_an_agent_whose_model_the_relay_cannot_front_is_refused_up_front(
+    trainer,
+    chat_agent,
+    started,
+    agent,
+    source,
+    modality,
+    code,
+):
+    environment = chat_agent.environment
+    payload = dict(environment.payload)
+    payload["agent"] = {**agent, "config": {}, "secret_refs": {}}
+    if source is not None:
+        payload["source"] = source
+    environment.payload = payload
+    environment.stage_outputs = [{"kind": "contract", "data": {"modality": modality}}]
+    environment.save(update_fields=["payload", "stage_outputs", "updated_at"])
+
+    response = _start(trainer)
+
+    assert response.status_code == 422
+    assert response.json()["error"] == code
+    assert started == []
+
+
+@pytest.mark.parametrize(
+    "base_url,code",
+    [
+        ("http://trainer.example.com/v1", "policy_invalid"),
+        ("trainer.example.com/v1", "policy_invalid"),
+        ("https://10.0.0.7/v1", "policy_endpoint_private"),
+        ("https://192.168.1.20:8000/v1", "policy_endpoint_private"),
+        ("https://localhost/v1", "policy_endpoint_private"),
+        ("https://169.254.169.254/v1", "policy_endpoint_private"),
+        ("https://127.0.0.1/v1", "policy_endpoint_private"),
+    ],
+)
+def test_a_private_or_plain_http_endpoint_is_refused_with_a_clear_code(
+    trainer,
+    chat_agent,
+    started,
+    base_url,
+    code,
+):
+    response = _start(trainer, {"policy": {**POLICY, "base_url": base_url}})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == code
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
+    assert started == []
+
+
+def test_a_policy_without_a_key_or_with_extra_fields_is_refused(
+    trainer,
+    chat_agent,
+    started,
+):
+    for policy in ({"base_url": POLICY["base_url"]}, {**POLICY, "model": "x"}):
+        response = _start(trainer, {"policy": policy})
+        assert (response.status_code, response.json()["error"]) == (
+            400,
+            "policy_invalid",
+        )
+
+
+# --- GET /rl/runs/<id>/episodes --------------------------------------------------------------
+
+
+def _receipt(
+    run,
+    attempt,
+    execution,
+    status,
+    *,
+    policy_calls=None,
+    failure=None,
+    reward_definition=None,
+    sub_goals=(),
+):
+    call = None
+    if status != "skipped":
+        call = {
+            "started_at": "2026-12-01T00:00:00.000Z",
+            "ended_at": "2026-12-01T00:00:05.000Z",
+            "duration_ms": 5000,
+            "turns": 2,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+        }
+        if policy_calls is not None:
+            call["policy_calls"] = policy_calls
+        if reward_definition is not None:
+            call["reward_definition"] = reward_definition
+        # The receipt's call as the ingestion route reads it: both are fields it keeps.
+        serializer = HarnessCallSerializer(data=call)
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data.get("policy_calls") == policy_calls
+        assert serializer.validated_data.get("reward_definition") == reward_definition
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=run,
+        execution=execution,
+        scenario=execution.source_scenario,
+        attempt=attempt,
+        attempt_number=attempt.attempt_number,
+        digest="sha256:" + "a" * 64,
+        status=status,
+        body={
+            "status": status,
+            "call": call,
+            "failure": failure,
+            "sub_goals": list(sub_goals),
+            **({"reason": "not run"} if status == "skipped" else {}),
+        },
+    )
+
+
+@pytest.fixture
+def finished(trainer, chat_agent, started):
+    response = _start(
+        trainer, {"trials": 6, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    _receipt(run, attempt, executions[0], "passed", policy_calls=3)
+    _receipt(run, attempt, executions[1], "failed", policy_calls=2)
+    _receipt(
+        run,
+        attempt,
+        executions[2],
+        "errored",
+        policy_calls=1,
+        failure={
+            "domain": "simulator",
+            "code": "judge_unavailable",
+            "message": "no judge",
+        },
+    )
+    _receipt(run, attempt, executions[3], "skipped")
+    _receipt(run, attempt, executions[4], "passed", policy_calls=0)
+    CallTranscript.objects.create(
+        call_execution=executions[0].call_execution,
+        speaker_role="user",
+        content="My order is late.",
+        start_time_ms=0,
+    )
+    CallTranscript.objects.create(
+        call_execution=executions[0].call_execution,
+        speaker_role="assistant",
+        content="Let me look.",
+        start_time_ms=10,
+    )
+    return run, executions
+
+
+def test_each_episode_maps_its_verdict_to_a_reward_and_null_is_never_zero(
+    trainer,
+    finished,
+):
+    run, executions = finished
+
+    response = trainer.get(f"{BASE}/runs/{run.id}/episodes")
+
+    assert response.status_code == 200, response.content
+    episodes = response.json()["episodes"]
+    assert [one["episode_id"] for one in episodes] == [
+        str(one.call_execution_id) for one in executions
+    ]
+    assert [
+        (one["reward"], one["grading"] and one["grading"]["code"], one["policy_calls"])
+        for one in episodes
+    ] == [
+        (1.0, None, 3),
+        (0.0, None, 2),
+        (None, "judge_unavailable", 1),
+        (None, "skipped", None),
+        # Passed, but the trainer's model never answered for it.
+        (None, "policy_not_called", 0),
+        (None, None, None),
+    ]
+    assert [one["finished"] for one in episodes] == [True] * 5 + [False]
+    assert [one["grading"]["graded"] for one in episodes[:5]] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert episodes[0]["transcript"] == [
+        {"role": "user", "content": "My order is late."},
+        {"role": "assistant", "content": "Let me look."},
+    ]
+
+
+def test_each_grading_names_its_reward_definition_and_provenance(
+    trainer,
+    finished,
+    chat_agent,
+):
+    run, executions = finished
+
+    grading = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"][0][
+        "grading"
+    ]
+
+    assert grading["reward_definition"] == "futureagi.reward.v1"
+    assert grading["status"] == "passed"
+    assert grading["observations"] == {"sub_goals": {}}
+    assert grading["provenance"] == {
+        "environment": {"name": ENV, "digest": chat_agent.environment_version.hash},
+        "suite": {"name": chat_agent.label, "digest": chat_agent.suite_version.hash},
+        "task": executions[0].source_scenario.scenario_key,
+        "split": "train",
+    }
+
+
+def test_each_task_sub_goals_outcome_comes_beside_the_reward(
+    trainer, chat_agent, started
+):
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    _receipt(
+        run,
+        attempt,
+        executions[0],
+        "failed",
+        policy_calls=2,
+        sub_goals=[
+            {
+                "name": "looked_up",
+                "held": True,
+                "reason": "the judge's private reason",
+                "judged": False,
+            },
+            {
+                "name": "refunded",
+                "held": False,
+                "reason": None,
+                "judged": False,
+                "subject": "task",
+            },
+            {
+                "name": "helper_logged",
+                "held": False,
+                "reason": None,
+                "judged": False,
+                "subject": "worker:w1",
+            },
+        ],
+    )
+
+    episode = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"][0]
+
+    assert episode["reward"] == 0.0
+    # The task's sub-goals only, outcome only: a worker's is not the task's, and reasons stay ours.
+    assert episode["grading"]["observations"] == {
+        "sub_goals": {"looked_up": True, "refunded": False}
+    }
+
+
+def test_an_episode_with_no_label_carries_no_sub_goal_outcomes(trainer, chat_agent):
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    execution = run.scenario_executions.get()
+    # The agent never called the trainer: the verdict is not the model's, so nothing is labelled.
+    _receipt(
+        run,
+        attempt,
+        execution,
+        "passed",
+        policy_calls=0,
+        sub_goals=[{"name": "refunded", "held": True, "reason": None, "judged": False}],
+    )
+
+    episode = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"][0]
+
+    assert episode["reward"] is None
+    assert episode["grading"]["observations"] == {"sub_goals": {}}
+    assert "private reason" not in json.dumps(episode)
+
+
+def test_closed_admissions_start_no_run(trainer, chat_agent, started, settings):
+    settings.RL_ADMISSIONS_OPEN = False
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    assert (response.status_code, response.json()["error"]) == (
+        503,
+        "rl_admissions_closed",
+    )
+    assert started == []
+
+
+def test_another_organizations_run_and_a_run_that_is_not_path_b_are_404(
+    trainer,
+    finished,
+    chat_agent,
+):
+    run, _ = finished
+    ordinary, _ = create_selected_harness_run(
+        chat_agent.environment,
+        scenario_keys=_train_tasks(chat_agent)[:1],
+        trials=1,
+        idempotency_key="an-ordinary-run",
+        split="train",
+    )
+
+    assert _tenant().get(f"{BASE}/runs/{run.id}/episodes").status_code == 404
+    assert trainer.get(f"{BASE}/runs/{ordinary.id}/episodes").status_code == 404
+    assert trainer.get(f"{BASE}/runs/not-a-uuid/episodes").status_code == 404
+
+
+def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
+    trainer, chat_agent, started
+):
+    response = _start(
+        trainer, {"trials": 3, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    for execution, definition in zip(
+        executions,
+        ("futureagi.reward.v2", rl_runs.REWARD_DEFINITION, None),
+        strict=True,
+    ):
+        _receipt(
+            run,
+            attempt,
+            execution,
+            "passed",
+            policy_calls=1,
+            reward_definition=definition,
+        )
+
+    episodes = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"]
+
+    assert [(one["reward"], one["grading"]["code"]) for one in episodes] == [
+        (None, rl_runs.REWARD_DEFINITION_MISMATCH),
+        (1.0, None),
+        # A receipt from before ALK stamped its definition keeps today's mapping.
+        (1.0, None),
+    ]
+
+
+def test_reading_episodes_costs_the_same_queries_however_many_there_are(
+    trainer, finished, django_assert_max_num_queries
+):
+    run, _ = finished
+    # As run_of reads it: with its lock's environment and versions.
+    run = HostedHarnessJob.no_workspace_objects.select_related(
+        "locked_version__environment",
+        "locked_version__environment_version",
+        "locked_version__suite_version",
+    ).get(id=run.id)
+    # The run's executions with their receipts and calls, then every transcript at once.
+    with django_assert_max_num_queries(2):
+        episodes = rl_runs.episodes(run)
+    assert len(episodes) == 6
+
+
+# --- the trainer's stored key ----------------------------------------------------------------
+
+
+def _stored_keys():
+    return HostedHarnessSecret.no_workspace_objects.filter(
+        name__startswith="rl-policy:"
+    )
+
+
+def test_a_run_that_cannot_be_scheduled_keeps_no_key(trainer, chat_agent, monkeypatch):
+    def unavailable(*args):
+        raise RuntimeError("temporal is down")
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow", unavailable
+    )
+
+    response = _start(trainer)
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "scheduler_unavailable"
+    assert not _stored_keys().exists()
+
+
+def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, started):
+    ended = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="ended").json()["run_id"]
+    )
+    live = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="live").json()["run_id"]
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=ended.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+
+    assert rl_runs.forget_ended_policy_keys() == 1
+
+    assert list(_stored_keys().values_list("name", flat=True)) == [
+        live.payload["metadata"]["policy_endpoint"]["secret"]
+    ]
+    assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY)
+
+
+@pytest.mark.parametrize(
+    "body,code",
+    [
+        ({"trials": "many"}, "trials_invalid"),
+        ({"task_specs": "one-task"}, "task_specs_invalid"),
+        ({"policy": {**POLICY, "api_key": "  "}}, "policy_invalid"),
+    ],
+)
+def test_a_malformed_run_request_is_refused_with_its_fields_code(
+    trainer, chat_agent, started, body, code
+):
+    response = _start(trainer, body)
+
+    assert (response.status_code, response.json()["error"]) == (400, code)
+    assert not _stored_keys().exists()
+
+
+# --- what the sandbox gets -------------------------------------------------------------------
+
+
+def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_host(
+    trainer,
+    chat_agent,
+    started,
+    settings,
+    monkeypatch,
+):
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    # The launch fetches nothing for an endpoint source; a GitHub checkout would need the App.
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "k",
+        },
+    )
+
+    gateway.launch(run, endpoint_base_url="https://platform.example.com")
+
+    uploads = client.sandbox.fs.uploads
+    secrets = json.loads(uploads["/run/futureagi/secrets.json"])
+    assert secrets[rl_runs.POLICY_SECRET_ALIAS] == KEY
+    document = uploads["/work/job.json"]
+    assert KEY.encode() not in (
+        document if isinstance(document, bytes) else document.encode()
+    )
+    job = json.loads(document)
+    assert job["metadata"]["policy_endpoint"] == {"base_url": POLICY["base_url"]}
+    assert job["agent"]["secret_refs"][rl_runs.POLICY_SECRET_ALIAS] == {
+        "manager": "platform-config",
+        "key": rl_runs.POLICY_SECRET_ALIAS,
+        "purpose": "policy_endpoint",
+    }
+    assert "trainer.example.com" in client.params.allowed_domains
+    assert "trainer.example.com" in job["metadata"]["egress_allowed_hosts"]
+
+
+@pytest.mark.parametrize(
+    ("agent_secrets", "closed"),
+    [
+        (
+            {"OPENAI_API_KEY": "o", "ANTHROPIC_API_KEY": "a", "GEMINI_API_KEY": "g"},
+            {
+                "api.openai.com",
+                "api.anthropic.com",
+                "generativelanguage.googleapis.com",
+            },
+        ),
+        # The agent's own base URL is the trainer's host, or our gateway: both stay open.
+        (
+            {
+                "OPENAI_API_KEY": "o",
+                "OPENAI_BASE_URL": "https://trainer.example.com/v1",
+            },
+            set(),
+        ),
+        (
+            {
+                "OPENAI_API_KEY": "o",
+                "OPENAI_BASE_URL": "https://gateway.example.test/v1",
+            },
+            set(),
+        ),
+    ],
+)
+def test_a_path_b_agent_cannot_reach_its_own_model_provider(
+    trainer, chat_agent, started, settings, monkeypatch, agent_secrets, closed
+):
+    """Path B plan, decision 1: an agent that ignores the relay must not answer without the trainer."""
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        PlatformSecretResolver,
+        "resolve",
+        lambda self, job: dict(agent_secrets),
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "k",
+        },
+    )
+
+    gateway.launch(run, endpoint_base_url="https://platform.example.com")
+
+    allowed = set(client.params.allowed_domains)
+    assert "trainer.example.com" in allowed
+    assert not allowed & closed
+    assert "gateway.example.test" in allowed  # the simulator's model stays reachable
+    assert "platform.example.com" in allowed
