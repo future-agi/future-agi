@@ -2,8 +2,10 @@
 
 The manager path already scopes ``workspace__isnull`` (TH-3723). These tests
 cover the view mixin, which applies its own Q clause before that manager runs.
-Organization-scoped models are checked with ``request.organization`` unset:
-the later organization filter would hide the unscoped null-workspace clause.
+For organization-scoped models the workspace clause is checked directly
+(``_default_workspace_q``): the mixin's organization filter would hide an
+unscoped null-workspace clause, and with ``request.organization`` unset the
+mixin now returns no rows at all.
 """
 
 import uuid
@@ -18,6 +20,7 @@ from tfc.utils.base_model import BaseModel
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    _default_workspace_q,
 )
 
 
@@ -124,11 +127,15 @@ def test_default_workspace_null_rows_stay_in_their_org():
     row._base_manager.create(name="null-a", organization=org_a, workspace=None)
     row._base_manager.create(name="null-b", organization=org_b, workspace=None)
     row._base_manager.create(name="owned-a", organization=org_a, workspace=default_a)
-    # organization left unset so the later org filter cannot hide the clause
-    view = _View(BaseModelViewSetMixin, row, default_a)
-    assert _ids(view.get_queryset()) == {"null-a", "owned-a"}
-    other = _View(BaseModelViewSetMixinWithUserOrg, row, default_a)
-    assert _ids(other.get_queryset()) == {"null-a", "owned-a"}
+    # The clause alone, so the org filter cannot hide an unscoped clause.
+    clause = _default_workspace_q(default_a, "workspace", row)
+    assert _ids(row._base_manager.filter(clause)) == {"null-a", "owned-a"}
+    for mixin in (BaseModelViewSetMixin, BaseModelViewSetMixinWithUserOrg):
+        view = _View(mixin, row, default_a, org_a)
+        assert _ids(view.get_queryset()) == {"null-a", "owned-a"}
+        # No organization resolved: no rows, not every organization's rows.
+        orgless = _View(mixin, row, default_a)
+        assert _ids(orgless.get_queryset()) == set()
 
 
 @pytest.mark.django_db
@@ -205,5 +212,26 @@ def test_rows_without_a_project_stay_visible_in_their_own_org():
     _create_tables(project, row)
     row._base_manager.create(name="org-a-setting", organization=org_a, project=None)
     row._base_manager.create(name="org-b-setting", organization=org_b, project=None)
-    view = _View(BaseModelViewSetMixin, row, default_a)
-    assert _ids(view.get_queryset()) == {"org-a-setting"}
+    clause = _default_workspace_q(default_a, "project__workspace", row)
+    assert _ids(row._base_manager.filter(clause)) == {"org-a-setting"}
+    for mixin in (BaseModelViewSetMixin, BaseModelViewSetMixinWithUserOrg):
+        view = _View(mixin, row, default_a, org_a)
+        assert _ids(view.get_queryset()) == {"org-a-setting"}
+        orgless = _View(mixin, row, default_a)
+        assert _ids(orgless.get_queryset()) == set()
+
+
+@pytest.mark.django_db
+def test_organization_model_without_workspace_or_org_returns_no_rows():
+    """No workspace and no organization on the request: the queryset is
+    empty for organization-scoped models, never every organization's rows."""
+    org_a = _org("csr3667-none-a")
+    org_b = _org("csr3667-none-b")
+    row = _org_workspace_row()
+    _create_tables(row)
+    row._base_manager.create(name="row-a", organization=org_a, workspace=None)
+    row._base_manager.create(name="row-b", organization=org_b, workspace=None)
+    for mixin in (BaseModelViewSetMixin, BaseModelViewSetMixinWithUserOrg):
+        assert _ids(_View(mixin, row, None).get_queryset()) == set()
+        scoped = _View(mixin, row, None, org_b)
+        assert _ids(scoped.get_queryset()) == {"row-b"}

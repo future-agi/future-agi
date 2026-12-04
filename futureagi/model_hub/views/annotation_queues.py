@@ -158,7 +158,10 @@ from tfc.utils.api_serializers import (
     ApiTooLargeErrorSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    resolve_view_organization,
+)
 from tfc.utils.email import email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -3094,13 +3097,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 else:
                     queryset = queryset.filter(workspace=workspace)
 
-            org = getattr(request, "organization", None) or getattr(
-                getattr(request, "user", None),
-                "organization",
-                None,
-            )
+            # Same organization rule as the mixin: no organization, no rows.
+            org = resolve_view_organization(self)
             if org:
                 queryset = queryset.filter(organization=org)
+            else:
+                queryset = queryset.none()
         else:
             queryset = super().get_queryset()
 

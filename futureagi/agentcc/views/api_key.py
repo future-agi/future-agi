@@ -13,7 +13,10 @@ from agentcc.serializers.api_key import (
 from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    resolve_view_organization,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -35,13 +38,11 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         """
         qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
 
-        organization = getattr(self.request, "organization", None)
-        if not organization and hasattr(self.request, "user"):
-            from accounts.utils import get_user_organization
-
-            organization = get_user_organization(self.request.user)
-        if organization:
-            qs = qs.filter(organization=organization)
+        # No organization means no keys, never every organization's keys.
+        organization = resolve_view_organization(self)
+        if not organization:
+            return qs.none()
+        qs = qs.filter(organization=organization)
 
         return qs.select_related("project", "user")
 
