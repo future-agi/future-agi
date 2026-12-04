@@ -385,6 +385,31 @@ class InvalidMetricCombinationError(ValueError):
     """
 
 
+DISTRIBUTION_QUERY_MODE = "distribution"
+DISTRIBUTION_BUCKET_COUNT = 10
+
+
+def _eval_score_distribution_sql(score_expr: str, body: str) -> str:
+    """Bucket one scan of ``body`` into equal-width score buckets over min..max.
+
+    Bucket -1 holds rows with no numeric score, so all buckets together equal
+    the time-series ``count()`` over the same FROM/JOIN/WHERE text.
+    """
+    return (
+        "SELECT bucket_index, any(dist_lo) AS score_min, any(dist_hi) AS score_max, "
+        "sum(dist_rows) AS value\nFROM (\n"
+        "SELECT dist_rows, dist_lo, dist_hi, multiIf(dist_score IS NULL, -1, "
+        f"dist_hi = dist_lo, 0, least({DISTRIBUTION_BUCKET_COUNT - 1}, "
+        "toInt64(floor((dist_score - dist_lo) / nullIf(dist_hi - dist_lo, 0) * "
+        f"{DISTRIBUTION_BUCKET_COUNT})))) AS bucket_index\nFROM (\n"
+        "SELECT dist_score, dist_rows, min(dist_score) OVER () AS dist_lo, "
+        "max(dist_score) OVER () AS dist_hi\nFROM (\n"
+        f"SELECT {score_expr} AS dist_score, count() AS dist_rows\n{body}"
+        "GROUP BY dist_score\n) AS eval_scores\n) AS eval_score_bounds\n"
+        ") AS eval_score_buckets\nGROUP BY bucket_index\nORDER BY bucket_index"
+    )
+
+
 FILTER_OPERATORS: dict[str, str] = {
     "less_than": "< %({prefix}{idx}_val)s",
     "greater_than": "> %({prefix}{idx}_val)s",
@@ -2440,12 +2465,22 @@ class DashboardQueryBuilder:
             )
 
         join_str = "\n".join(joins)
+        # Shared verbatim by both modes so their populations cannot drift.
+        body = f"FROM {eval_source}\n{join_str}\nWHERE {' AND '.join(where_parts)}\n"
+        if self.config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
+            if (
+                output_type not in ("SCORE", "NUMERIC")
+                or aggregation != "count"
+                or bd_exprs
+            ):
+                raise InvalidMetricCombinationError(
+                    "Score distributions need one numeric eval, count, no breakdowns."
+                )
+            return _eval_score_distribution_sql(col_expr, body), params
 
         query = (
             f"SELECT {', '.join(select_parts)}\n"
-            f"FROM {eval_source}\n"
-            f"{join_str}\n"
-            f"WHERE {' AND '.join(where_parts)}\n"
+            f"{body}"
             f"GROUP BY {', '.join(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
@@ -3203,6 +3238,54 @@ class DashboardQueryBuilder:
                 formatted_metric["error"] = metric_info["error"]
             formatted_metrics.append(formatted_metric)
 
+        return {
+            "metrics": formatted_metrics,
+            "time_range": {
+                "start": start_date.isoformat(),
+                "end": end_date.isoformat(),
+            },
+            "granularity": self.granularity,
+        }
+
+    def format_distribution_results(
+        self, metric_results: list[tuple[dict, list[dict]]]
+    ) -> dict:
+        """Format score buckets; rows without a numeric score are counted apart."""
+        start_date, end_date = self.parse_time_range()
+        formatted_metrics = []
+        for metric_info, rows in metric_results:
+            counts = {int(row["bucket_index"]): int(row["value"]) for row in rows}
+            bounds = next((row for row in rows if int(row["bucket_index"]) >= 0), None)
+            data = []
+            if bounds is not None:
+                low, high = float(bounds["score_min"]), float(bounds["score_max"])
+                width = (high - low) / DISTRIBUTION_BUCKET_COUNT
+                last = DISTRIBUTION_BUCKET_COUNT - 1
+                for index in range(DISTRIBUTION_BUCKET_COUNT):
+                    end = high if index == last else low + width * (index + 1)
+                    data.append(
+                        {
+                            "bucket_start": round(low + width * index, 6),
+                            "bucket_end": round(end, 6),
+                            "value": counts.get(index, 0),
+                        }
+                    )
+            formatted_metric = {
+                "id": metric_info.get("id", ""),
+                "name": metric_info.get("name", ""),
+                "aggregation": "count",
+                "unit": "",
+                "series": [{"name": "total", "data": data}],
+                "series_total": 1,
+                "series_truncated": False,
+                "unscored_count": counts.get(-1, 0),
+            }
+            for metadata_field in DASHBOARD_QUERY_METADATA_FIELDS:
+                if metadata_field in metric_info:
+                    formatted_metric[metadata_field] = metric_info[metadata_field]
+            if metric_info.get("error"):
+                formatted_metric["error"] = metric_info["error"]
+            formatted_metrics.append(formatted_metric)
         return {
             "metrics": formatted_metrics,
             "time_range": {

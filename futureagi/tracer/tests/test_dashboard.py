@@ -7613,6 +7613,112 @@ class TestDashboardQueryExecution:
         ]
         assert charted == [pytest.approx(expected_pass_rate, abs=1e-6)]
 
+    @pytest.mark.integration
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("filters", "expected_buckets", "expected_unscored"),
+        [
+            pytest.param([], {0: 1, 2: 1, 5: 1, 9: 1}, 3, id="every_source"),
+            pytest.param(
+                [_eval_dimension_filter("eval_source", "in", ["tracer"])],
+                {0: 1, 2: 1, 9: 1},
+                2,
+                id="eval_source_filter",
+            ),
+        ],
+    )
+    def test_eval_score_distribution_reconciles_with_count_series_on_real_ch(
+        self,
+        observe_project,
+        isolated_eval_usage_analytics,
+        filters,
+        expected_buckets,
+        expected_unscored,
+    ):
+        ch = isolated_eval_usage_analytics
+        workspace = observe_project.workspace
+        template_id = str(uuid.uuid4())
+        seeded_at = "now64(6) - toIntervalHour(1)"
+        # None = no output at all; {"score": "high"} = output with no number.
+        outputs = (
+            ("tracer", 0.0),
+            ("tracer", 0.25),
+            ("tracer", 1.0),
+            ("tracer", None),
+            ("tracer", {"score": "high"}),
+            ("dataset_evaluation", 0.5),
+            ("dataset_evaluation", None),
+        )
+        for row_id, (source, output) in enumerate(outputs, start=1):
+            config = {"output": {} if output is None else {"output": output}}
+            ch.ch_client.execute(
+                f"INSERT INTO {ch.usage_table} "
+                "(id, log_id, organization_id, workspace_id, status, config, "
+                "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+                "_peerdb_is_deleted, _peerdb_version) "
+                f"SELECT {row_id}, generateUUIDv4(), "
+                f"toUUID('{workspace.organization_id}'), toUUID('{workspace.id}'), "
+                f"'success', toJSONString('{json.dumps(config)}'), '{source}', "
+                f"'{template_id}', {seeded_at}, {seeded_at}, {seeded_at}, 0, 1"
+            )
+
+        def run(**mode):
+            query_config = {
+                "project_ids": [str(observe_project.id)],
+                "granularity": "month",
+                "time_range": {"preset": "6M"},
+                "metrics": [
+                    {
+                        "id": template_id,
+                        "name": "quality",
+                        "type": "eval_metric",
+                        "source": "traces",
+                        "config_id": template_id,
+                        "output_type": "SCORE",
+                        "aggregation": "count",
+                    }
+                ],
+                "filters": filters,
+                **mode,
+            }
+            with patch(
+                "tracer.views.dashboard.V2AnalyticsQueryService", return_value=ch
+            ):
+                response = DashboardWidgetViewSet()._execute_ch_query_config(
+                    query_config,
+                    workspace,
+                    refresh=True,
+                    _exact_worker=True,
+                    cache_identity_override={
+                        "workspace_id": str(workspace.id),
+                        "query_config": query_config,
+                    },
+                )
+            assert response.status_code == 200, response.data
+            return response.data["result"]
+
+        [series_metric] = run()["metrics"]
+        distribution = run(query_mode="distribution")
+        [metric] = distribution["metrics"]
+        series_total = sum(
+            point["value"] or 0
+            for series in series_metric["series"]
+            for point in series["data"]
+        )
+        points = metric["series"][0]["data"]
+
+        counted = {i: p["value"] for i, p in enumerate(points) if p["value"]}
+
+        assert metric.get("error") is None
+        assert counted == expected_buckets
+        assert (points[0]["bucket_start"], points[-1]["bucket_end"]) == (0.0, 1.0)
+        assert metric["unscored_count"] == expected_unscored
+        # Scored buckets + "N without score" = the count series, same filters.
+        assert sum(counted.values()) + expected_unscored == series_total
+        assert metric["query_complete"] is True
+        assert metric["query_exact"] is True
+        assert distribution["query_provenance"] == "exact_snapshot"
+
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.AnalyticsQueryService")
     @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
