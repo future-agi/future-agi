@@ -3113,11 +3113,14 @@ def bound_environments(definition_id: Any) -> list[HostedHarnessJob]:
     """The live environments that test this agent, oldest first: a build not yet
     linked to a test included, through the version it was made from, in the agent's
     own scope as its count and list have it."""
-    workspace_id, organization_id = (
+    found: tuple[Any, Any] | None = (
         AgentDefinition._base_manager.filter(id=definition_id)
         .values_list("workspace_id", "organization_id")
         .first()
-    ) or (None, None)
+    )
+    if found is None:
+        return []
+    workspace_id, organization_id = found
     scope = in_scope(workspace_id)
     if workspace_id is None:
         scope |= Q(
@@ -3779,11 +3782,15 @@ def provider_agent_key(
     )
 
 
-def lock_provider_agent(organization_id: Any, workspace_id: Any, key: AgentKey) -> None:
-    """Serialise every making of the agent this key stands for in the workspace."""
+def lock_provider_agent(
+    organization_id: Any, workspace: Workspace | None, key: AgentKey
+) -> None:
+    """Serialise every making of the agent this key stands for in the workspace's
+    ``workspace_scope_q``: no workspace and the default workspace take one lock."""
     provider, target, agent_type, contact_number, url = key
+    scope = "default" if workspace is None or workspace.is_default else workspace.pk
     advisory_xact_lock(
-        f"harness-agent:{organization_id}:{workspace_id}:{provider}:"
+        f"harness-agent:{organization_id}:{scope}:{provider}:"
         f"{target}:{agent_type}:{contact_number}" + (f":{url}" if url else "")
     )
 
@@ -3822,13 +3829,15 @@ def provider_agent(
     from accounts.models import Workspace
 
     provider, target, agent_type, contact_number, url = key
-    if lock:
-        lock_provider_agent(organization_id, workspace_id, key)
     workspace = (
         Workspace._base_manager.filter(id=workspace_id).first()
         if workspace_id
         else None
     )
+    if workspace_id and workspace is None:
+        return None
+    if lock:
+        lock_provider_agent(organization_id, workspace, key)
     owned = HarnessAgentVersionRuntime._base_manager.filter(
         organization_id=organization_id,
         agent_payload__definition_owner__in=("environment", CONNECTED_OWNER),

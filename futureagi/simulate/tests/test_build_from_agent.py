@@ -2,13 +2,14 @@
 agent's chosen version, takes its source and credential names, writes nothing to
 the agent, and stays pinned unless it asks to follow production."""
 
+import uuid
 from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from accounts.models import Workspace
+from accounts.models import Organization, Workspace
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -228,13 +229,43 @@ SCOPES = pytest.mark.parametrize(
         ("workspace", "other", False),
         ("none", "workspace", True),
         ("none", "other", False),
+        ("foreign_none", "workspace", False),
+        ("none", "foreign", False),
     ],
 )
 
 
+def _foreign_default_workspace(created_by):
+    return Workspace.objects.create(
+        name="Elsewhere",
+        organization=Organization.objects.create(name="Elsewhere"),
+        is_default=True,
+        is_active=True,
+        created_by=created_by,
+    )
+
+
+def _in_organization(definition, organization):
+    AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+        organization=organization
+    )
+    AgentVersion.no_workspace_objects.filter(agent_definition=definition).update(
+        organization=organization
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition=definition
+    ).update(organization=organization)
+    definition.refresh_from_db()
+
+
 def _scoped(definition, agent_in, job_in, workspace, other_workspace):
-    if agent_in == "none":
+    if agent_in in ("none", "foreign_none"):
         _without_workspace(definition)
+    if agent_in == "foreign_none":
+        foreign = _foreign_default_workspace(workspace.created_by)
+        _in_organization(definition, foreign.organization)
+    if job_in == "foreign":
+        return _foreign_default_workspace(workspace.created_by)
     return workspace if job_in == "workspace" else other_workspace
 
 
@@ -319,7 +350,7 @@ def test_the_run_test_takes_the_named_agent_only_in_the_jobs_scope(
             _provision_agent_definition(
                 user.organization, str(agent.id), None, "", workspace=job_workspace
             )
-    assert _agent_count(user.organization) == 1
+    assert AgentDefinition.no_workspace_objects.count() == 1
 
 
 @SCOPES
@@ -360,6 +391,16 @@ def test_an_environment_reaches_its_agent_only_in_the_agents_scope(
     reached = [one.id for one in bound_environments(agent.id)]
 
     assert reached == ([environment.id] if found else [])
+
+
+def test_an_agent_that_is_gone_reaches_no_environments():
+    with patch(
+        "simulate.services.harness_agent_versions.environment_jobs"
+    ) as environments:
+        reached = bound_environments(uuid.uuid4())
+
+    assert reached == []
+    environments.assert_not_called()
 
 
 def test_the_run_of_a_saved_agent_with_no_workspace_binds_that_agent(
@@ -766,6 +807,36 @@ def test_a_provider_agent_is_found_by_its_assistant_only_in_the_jobs_scope(
     shared = provider_agent(user.organization_id, job_workspace.id, key, lock=False)
 
     assert (shared is not None and shared.id == definition.id) is found
+
+
+def test_a_provider_agent_is_not_found_from_a_workspace_that_does_not_exist(
+    user, hosted
+):
+    definition = hosted.agent_definition
+    _without_workspace(definition)
+    key = provider_agent_key("vapi", "asst-1", definition.agent_type, "")
+    assert key is not None
+
+    assert provider_agent(user.organization_id, None, key, lock=False) == definition
+    assert provider_agent(user.organization_id, uuid.uuid4(), key, lock=False) is None
+
+
+def test_no_workspace_and_the_default_workspace_make_a_provider_agent_under_one_lock(
+    user, workspace, other_workspace
+):
+    key = provider_agent_key(
+        "vapi", "asst-1", AgentDefinition.AgentTypeChoices.VOICE, ""
+    )
+    assert key is not None
+
+    with patch("simulate.services.harness_agent_versions.advisory_xact_lock") as lock:
+        provider_agent(user.organization_id, None, key)
+        provider_agent(user.organization_id, workspace.id, key)
+        provider_agent(user.organization_id, other_workspace.id, key)
+
+    no_workspace, default, other = (call.args[0] for call in lock.call_args_list)
+    assert no_workspace == default
+    assert other != default
 
 
 def test_an_older_livekit_agent_builds_once_a_version_is_added(
