@@ -75,7 +75,13 @@ export default function WorkspaceDraftBar({
   else if (affected && summary.data?.generation_review_id && !generation)
     sourceHold = COPY.errors.source_generation_in_progress;
   else if (awaitingSuite) sourceHold = COPY.refreshingGeneratedScenarios;
-  else if (affected && generation && generation.state !== "completed")
+  else if (
+    affected &&
+    generation &&
+    generation.state !== "completed" &&
+    // Failed on unsaved scenario edits before any paid call: Save is not held.
+    !(generation.state === "failed" && generation.failed_before_generation)
+  )
     sourceHold = sourceGenerationPending(generation)
       ? COPY.errors.source_generation_in_progress
       : missingSnapshotMessage(generation) ||

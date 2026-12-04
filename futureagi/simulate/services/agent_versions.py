@@ -398,9 +398,23 @@ def provider_sync(
         profile_document,
         read_profile,
     )
+    from simulate.services.voice_binding import (
+        Bound,
+        Reason,
+        Refused,
+        resolve_voice_binding,
+        revision,
+        scope_matches,
+        scope_workspace,
+    )
+    from simulate.services.voice_binding_writer import reentry_enforced, writer_source
 
     source = dict(parent_source or {})
-    connector = str(source.get("provider") or definition.provider or "")
+    connector = str(
+        source.get("provider")
+        or (parent.configuration_snapshot or {}).get("provider")
+        or ""
+    )
     provider = _SYNC_PROVIDERS.get(connector, connector)
     if provider not in PROVIDERS:
         raise HostedHarnessError(
@@ -408,67 +422,126 @@ def provider_sync(
             "Only an agent connected from GitHub, Vapi or Retell can be synced",
             status_code=422,
         )
-    assistant_id = str(source.get("assistant_id") or definition.assistant_id or "")
+    org_id = definition.organization_id
+    # An agent saved before workspaces is read in its organization's default
+    # workspace, as the request-scoped managers read it.
+    workspace = scope_workspace(definition.workspace, org_id)
+    before = resolve_voice_binding(
+        organization_id=org_id,
+        workspace=workspace,
+        definition_id=definition.id,
+        expected_provider=provider,
+        expected_target=source.get("assistant_id"),
+        purpose="sync",
+        selection=parent.id,
+    )
+    # Until re-entry is enforced, a key saved before bindings (or none) is read
+    # as it was before; a key bound to another provider or version never is.
+    legacy = not isinstance(before, Bound) and not reentry_enforced()
+    if isinstance(before, Refused) and before.reason not in {
+        Reason.AMBIGUOUS,
+        Reason.KEY,
+    }:
+        # With no default workspace an agent saved before workspaces is still
+        # read in its own (null) scope, so an owner refusal is a real mismatch.
+        legacy = False
+    if not isinstance(before, Bound) and not legacy:
+        raise HostedHarnessError(
+            "credentials_need_reentry",
+            "Re-enter the provider credentials",
+            status_code=422,
+        )
+    if isinstance(before, Bound):
+        api_key, assistant_id = before.api_key, before.target
+    else:
+        api_key = resolve_api_key_for_version(parent) or ""
+        assistant_id = str(source.get("assistant_id") or definition.assistant_id or "")
     modality = (
         "chat"
         if connector == "retell_chat"
-        or definition.agent_type != AgentDefinition.AgentTypeChoices.VOICE
+        or (parent.configuration_snapshot or {}).get("agent_type") == "text"
         else "voice"
     )
     profile = read_profile(
         provider,
         assistant_id=assistant_id,
-        api_key=resolve_api_key_for_version(parent) or "",
+        api_key=api_key,
         modality=modality,
     )
     digest = profile_digest(profile)
     document = profile_document(provider, assistant_id, profile, modality=modality)
-    if parent_source is not None:
-        known = source.get("profile_digest")
-        current = stored_agent(parent.id, include_stale=True)
-        if known is None and current is None:
-            # The first look at this agent: what it holds now is what the parent is.
-            store_provider_document(parent, document)
-            if read:
-                _read_synced(parent)
-            return parent
-        changed = (
-            known != digest
-            if known is not None
-            else (current or {}).get("setup_hash") != document["setup_hash"]
+    with transaction.atomic():
+        # Not the request's workspace filter; the scope is checked just below.
+        locked = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=definition.pk)
+            .first()
         )
-        if not changed:
-            return parent
-    version = create_agent_version(
-        definition,
-        parent=parent,
-        env=None,
-        source={"kind": "provider", "profile_digest": digest},
-        prompt=document_prompt(document) or None,
-        agent_payload=(
-            connected_payload(
-                connector,
-                target=assistant_id,
-                inbound=definition.inbound,
-                speaks_first=definition.target_speaks_first,
+        if locked is None or not scope_matches(locked, org_id, workspace):
+            raise HostedHarnessError(
+                "agent_not_found", "Agent not found", status_code=404
             )
-            if parent_source is None
-            else None
-        ),
-        trigger=Trigger.PROVIDER_SYNC,
-        user=user,
-    )
-    store_provider_document(version, document)
-    if read:
-        _read_synced(version)
-    logger.info(
-        "provider_sync_version",
-        agent_definition_id=str(definition.id),
-        version_id=str(version.id),
-        provider=provider,
-        tools=len(document["tools"]),
-    )
-    return version
+        definition = locked
+        after = writer_source(definition, parent.id, workspace=workspace)
+        row = after.row
+        if isinstance(before, Bound) and (
+            row is None
+            or row.pk != before.row_id
+            or revision(row) != before.revision
+            or after.provenance() != (before.provider, before.target, before.server)
+        ):
+            raise HostedHarnessError(
+                "credentials_need_reentry",
+                "Provider configuration changed",
+                status_code=409,
+            )
+        if parent_source is not None:
+            known = source.get("profile_digest")
+            current = stored_agent(parent.id, include_stale=True)
+            if known is None and current is None:
+                # The first look at this agent: what it holds now is what the parent is.
+                store_provider_document(parent, document)
+                if read:
+                    _read_synced(parent)
+                return parent
+            changed = (
+                known != digest
+                if known is not None
+                else (current or {}).get("setup_hash") != document["setup_hash"]
+            )
+            if not changed:
+                return parent
+        version = create_agent_version(
+            definition,
+            parent=parent,
+            env=None,
+            source={"kind": "provider", "profile_digest": digest},
+            prompt=document_prompt(document) or None,
+            agent_payload=(
+                connected_payload(
+                    connector,
+                    target=assistant_id,
+                    inbound=definition.inbound,
+                    speaks_first=definition.target_speaks_first,
+                )
+                if parent_source is None
+                else None
+            ),
+            trigger=Trigger.PROVIDER_SYNC,
+            user=user,
+        )
+        store_provider_document(version, document)
+        if read:
+            _read_synced(version)
+        logger.info(
+            "provider_sync_version",
+            agent_definition_id=str(definition.id),
+            version_id=str(version.id),
+            provider=provider,
+            tools=len(document["tools"]),
+        )
+        return version
 
 
 def document_prompt(document: Mapping[str, Any]) -> str:
@@ -1122,12 +1195,19 @@ def build_preflight(
             }
         )
     from simulate.services.agent_connect import found_check_required
+    from simulate.services.agent_overview import observe_project
 
     if found_check_required(definition):
         check(
             "found_check",
             False,
             "check what we found about this agent first",
+        )
+    if observe_project(definition) is None:
+        check(
+            "tracing_project",
+            False,
+            "Link a tracing project first. It does not need traces yet.",
         )
     return {
         "ok": not any(one["status"] == "blocked" for one in checks),

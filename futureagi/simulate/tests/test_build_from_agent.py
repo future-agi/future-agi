@@ -42,6 +42,7 @@ from simulate.tests.test_harness_connected_versions import _connect
 from simulate.tests.test_harness_versioning_backfill import (
     storage as storage,  # noqa: F401 - fixture
 )
+from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
 
@@ -68,10 +69,27 @@ def agent(user, workspace):
     )
 
 
+def _link_project(definition, prefix="prod"):
+    project = Project.no_workspace_objects.create(
+        name=f"{prefix}-{definition.id.hex[:8]}",
+        organization=definition.organization,
+        workspace=definition.workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+    AgentDefinition.objects.filter(id=definition.id).update(production_project=project)
+    definition.refresh_from_db()
+    return project
+
+
 @pytest.fixture
 def production(agent):
     version = _connect(agent)
-    AgentDefinition.objects.filter(id=agent.id).update(found_checked_at=timezone.now())
+    project = _link_project(agent, prefix="support-prod")
+    AgentDefinition.objects.filter(id=agent.id).update(
+        found_checked_at=timezone.now(),
+        production_project=project,
+    )
     agent.refresh_from_db()
     with patch(NUDGE):
         _preflight(version)
@@ -527,8 +545,12 @@ def test_a_hosted_agent_builds_from_its_connect_version(
 
 
 def test_an_older_livekit_agent_builds_once_a_version_is_added(
-    auth_client, user, workspace
+    auth_client, user, workspace, settings
 ):
+    # Re-entry off (the default): the version's own unstamped key is carried only
+    # to the same destination, so the new version keeps dispatch name "old". A
+    # new dispatch name needs fresh credentials (see test_voice_binding.py).
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
     definition = AgentDefinition.objects.create(
         agent_name="front desk",
         agent_type=AgentDefinition.AgentTypeChoices.VOICE,
@@ -537,6 +559,7 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
         organization=user.organization,
         workspace=workspace,
     )
+    _link_project(definition)
     first = definition.create_version(
         description="Greet callers.", commit_message="v1", status="active"
     )
@@ -555,7 +578,9 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
         " checked. Add a version of the agent to make a version that can be built"
     )
 
-    version = manual_version(definition, settings={"agent_name": "new"})
+    # A settings change that keeps the destination adds the version to build from.
+    version = manual_version(definition, settings={"target_speaks_first": True})
+    assert version.id != first.id
     with patch(NUDGE):
         _preflight(version)
 
@@ -597,6 +622,7 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
 ):
     _owned_by(hosted, owner)
     definition = hosted.agent_definition
+    _link_project(definition, prefix="hosted-prod")
 
     preflight = auth_client.get(
         f"/simulate/agent-definitions/{definition.id}/build-preflight/",

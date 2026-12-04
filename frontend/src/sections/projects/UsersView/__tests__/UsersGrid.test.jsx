@@ -290,6 +290,269 @@ describe("UsersGrid deterministic pagination", () => {
     });
   });
 
+  it("manual refresh discards later-page cursors and restarts on page one", async () => {
+    const firstRows = Array.from({ length: 25 }, (_, index) => row(index));
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: firstRows,
+          totalCount: 26,
+          hasMore: true,
+          nextCursor: "old-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(usersResponse({ rows: [row(25)], totalCount: 26 }))
+      .mockResolvedValueOnce(usersResponse({ rows: [row(100)] }));
+    const gridRef = React.createRef();
+    renderGrid({ ref: gridRef });
+    const firstPage = makeGridParams();
+    await readPage(firstPage);
+    const secondPage = makeGridParams({ startRow: 25, endRow: 50 });
+    secondPage.api.paginationGoToFirstPage = vi.fn();
+    await readPage(secondPage);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("old-page-two");
+
+    act(() => gridRef.current.refresh());
+    expect(secondPage.api.paginationGoToFirstPage).toHaveBeenCalledOnce();
+    expect(secondPage.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    const freshPage = makeGridParams();
+    await readPage(freshPage);
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(getMock.mock.calls[2][1].params).not.toHaveProperty("cursor");
+    expect(getMock.mock.calls[2][1].params.current_page_index).toBe(0);
+    expect(freshPage.success).toHaveBeenCalledWith({
+      rowData: [row(100)],
+      rowCount: 1,
+    });
+  });
+
+  it("retries a retained block with the fresh first page's cursor, even if the block was requested first", async () => {
+    const pageRows = (start) =>
+      Array.from({ length: 25 }, (_, index) => row(start + index));
+    let resolveStale;
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(0),
+          totalCount: 80,
+          hasMore: true,
+          nextCursor: "old-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(25),
+          totalCount: 80,
+          hasMore: true,
+          nextCursor: "old-page-three",
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStale = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(200),
+          totalCount: 50,
+          hasMore: true,
+          nextCursor: "fresh-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({ rows: pageRows(225), totalCount: 50 }),
+      );
+    const gridRef = React.createRef();
+    const props = renderGrid({ ref: gridRef });
+
+    // Pages one and two are loaded, so page two is cached with a cursor for
+    // page three; a page-three read is still in flight on that cursor.
+    await readPage(makeGridParams());
+    const cachedPageTwo = makeGridParams({ startRow: 25, endRow: 50 });
+    cachedPageTwo.api.paginationGoToFirstPage = vi.fn();
+    await readPage(cachedPageTwo);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("old-page-two");
+    const staleParams = makeGridParams({ startRow: 50, endRow: 75 });
+    gridState.api = staleParams.api;
+    staleParams.api.paginationGoToFirstPage = vi.fn();
+    let staleRead;
+    act(() => {
+      staleRead = gridState.props.serverSideDatasource.getRows(staleParams);
+    });
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(3));
+    expect(getMock.mock.calls[2][1].params.cursor).toBe("old-page-three");
+
+    await act(async () => {
+      gridRef.current.refresh();
+      await staleRead;
+    });
+    expect(staleParams.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+
+    const deferred = makeGridParams({ startRow: 25, endRow: 50 });
+    await readPage(deferred);
+    expect(deferred.fail).toHaveBeenCalledOnce();
+    expect(deferred.success).not.toHaveBeenCalled();
+    expect(getMock).toHaveBeenCalledTimes(3);
+
+    const freshPageOne = makeGridParams();
+    const freshPageTwo = {
+      ...makeGridParams({ startRow: 25, endRow: 50 }),
+      api: freshPageOne.api,
+    };
+    let retriedRead;
+    freshPageOne.api.retryServerSideLoads.mockImplementation(() => {
+      retriedRead = gridState.props.serverSideDatasource.getRows(freshPageTwo);
+    });
+    await readPage(freshPageOne);
+    await act(async () => retriedRead);
+    expect(freshPageOne.success).toHaveBeenCalledWith({
+      rowData: pageRows(200),
+      rowCount: 26,
+    });
+    expect(getMock.mock.calls[3][1].params).not.toHaveProperty("cursor");
+    expect(freshPageOne.api.retryServerSideLoads).toHaveBeenCalledOnce();
+    expect(getMock.mock.calls[4][1].params.cursor).toBe("fresh-page-two");
+    expect(freshPageTwo.success).toHaveBeenCalledWith({
+      rowData: pageRows(225),
+      rowCount: 50,
+    });
+    expect(props.setIsLoading).toHaveBeenLastCalledWith(false);
+
+    // The pre-refresh generation's late response is dropped.
+    resolveStale(usersResponse({ rows: pageRows(50) }));
+    await act(async () => staleRead);
+    expect(staleParams.success).not.toHaveBeenCalled();
+    expect(staleParams.fail).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds missing cursor predecessors before retrying a retained page two", async () => {
+    const pageRows = (start) =>
+      Array.from({ length: 25 }, (_, index) => row(start + index));
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(0),
+          totalCount: 75,
+          hasMore: true,
+          nextCursor: "old-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(25),
+          totalCount: 75,
+          hasMore: true,
+          nextCursor: "old-page-three",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({ rows: pageRows(50), totalCount: 75 }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(100),
+          totalCount: 75,
+          hasMore: true,
+          nextCursor: "fresh-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(125),
+          totalCount: 75,
+          hasMore: true,
+          nextCursor: "fresh-page-three",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({ rows: pageRows(150), totalCount: 75 }),
+      );
+    const gridRef = React.createRef();
+    renderGrid({ ref: gridRef });
+
+    await readPage(makeGridParams());
+    await readPage(makeGridParams({ startRow: 25, endRow: 50 }));
+    await readPage(makeGridParams({ startRow: 50, endRow: 75 }));
+    act(() => gridRef.current.refresh());
+
+    const freshPageOne = makeGridParams();
+    const deferredPageTwo = {
+      ...makeGridParams({ startRow: 50, endRow: 75 }),
+      api: freshPageOne.api,
+    };
+    await readPage(deferredPageTwo);
+    expect(deferredPageTwo.fail).toHaveBeenCalledOnce();
+    expect(getMock).toHaveBeenCalledTimes(3);
+
+    const freshPageTwo = {
+      ...makeGridParams({ startRow: 50, endRow: 75 }),
+      api: freshPageOne.api,
+    };
+    let retriedRead;
+    freshPageOne.api.retryServerSideLoads.mockImplementation(() => {
+      retriedRead = gridState.props.serverSideDatasource.getRows(freshPageTwo);
+    });
+    await readPage(freshPageOne);
+
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(6));
+    expect(getMock.mock.calls[3][1].params).not.toHaveProperty("cursor");
+    expect(getMock.mock.calls[4][1].params.cursor).toBe("fresh-page-two");
+    expect(getMock.mock.calls[5][1].params.cursor).toBe("fresh-page-three");
+    expect(freshPageOne.api.retryServerSideLoads).toHaveBeenCalledOnce();
+    await act(async () => retriedRead);
+    expect(freshPageTwo.success).toHaveBeenCalledWith({
+      rowData: pageRows(150),
+      rowCount: 75,
+    });
+  });
+
+  it("keeps Continue search when a retained later block is requested after page one pauses", async () => {
+    const gridRef = React.createRef();
+    const props = renderGrid({ ref: gridRef });
+    const pageTwo = { startRow: 25, endRow: 50 };
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: Array.from({ length: 25 }, (_, index) => row(index)),
+          hasMore: true,
+          nextCursor: "old-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(usersResponse({ rows: [row(25)] }));
+    await readPage(makeGridParams());
+    await readPage(makeGridParams(pageTwo));
+    act(() => gridRef.current.refresh());
+
+    // Sparse matches exhaust the bounded attempt without proving page two.
+    for (let i = 0; i < 13; i += 1) {
+      getMock.mockResolvedValueOnce(
+        usersResponse({ hasMore: true, nextCursor: `checkpoint-${i}` }),
+      );
+    }
+    const first = makeGridParams();
+    await readPage(first);
+    expect(first.fail).toHaveBeenCalledOnce();
+    expect(getMock).toHaveBeenCalledTimes(15);
+
+    const retained = makeGridParams(pageTwo);
+    await readPage(retained);
+    expect(getMock).toHaveBeenCalledTimes(15);
+    expect(retained.fail).toHaveBeenCalledOnce();
+    expect(retained.api.retryServerSideLoads).not.toHaveBeenCalled();
+    expect(retained.success).not.toHaveBeenCalled();
+    expect(props.setIsLoading).toHaveBeenLastCalledWith(false);
+    expect(props.setSearchState).not.toHaveBeenCalledWith("error");
+    expect(
+      screen.getByRole("button", { name: "Continue search" }),
+    ).toBeVisible();
+  });
+
   it("opts the first unsorted request into cursor mode with the active filters", async () => {
     getMock.mockResolvedValue(usersResponse());
     renderGrid();

@@ -88,8 +88,9 @@ def _authenticate_and_set_context(
     Raises ``APIKeyExpired`` for an expired key so the caller can answer with
     the same distinct error the REST API gives instead of "Invalid credentials".
     """
-    from accounts.models.user import OrgApiKey, User
+    from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
+    from accounts.services.api_key_user import api_key_user
 
     try:
         # Use .all() to skip BaseModelManager workspace filtering. Not
@@ -98,7 +99,7 @@ def _authenticate_and_set_context(
         org_api_key = (
             OrgApiKey.objects.all()
             .select_related("organization", "workspace")
-            .get(api_key=api_key, secret_key=secret_key)
+            .get(api_key=api_key, secret_key=secret_key, deleted=False)
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -116,6 +117,12 @@ def _authenticate_and_set_context(
     if org_api_key.type == "ingest":
         logger.warning("mcp_auth_ingest_key_refused", org=str(org_api_key.organization))
         return None
+    # The platform's own per-workspace key only sends spans to the collector.
+    if org_api_key.type == "platform_emit":
+        logger.warning(
+            "mcp_auth_platform_emit_key_refused", org=str(org_api_key.organization)
+        )
+        return None
     # A coding agent's key may make only the simulate calls its loop needs, and no
     # MCP tool is one of them.
     if org_api_key.type == "coding_agent":
@@ -124,18 +131,12 @@ def _authenticate_and_set_context(
         )
         return None
 
-    if org_api_key.type == "system":
-        user = (
-            User.objects.all()
-            .select_related("organization")
-            .filter(organization=org_api_key.organization)
-            .order_by("created_at")
-            .first()
-        )
-    else:
-        user = org_api_key.user
-
-    if not user:
+    # A system key acts as its organization's earliest linked user and is refused
+    # if that user is deactivated or not an active member; it never acts as a later
+    # user. Any other key acts as its own user. A missing or deactivated user is
+    # refused like a wrong key pair.
+    user = api_key_user(org_api_key)
+    if user is None:
         logger.warning(
             "mcp_auth_no_user",
             key_type=org_api_key.type,
@@ -143,7 +144,18 @@ def _authenticate_and_set_context(
         )
         return None
 
+    # A user who is no longer a member of the key's organization is refused
+    # the same way, as the OAuth entry does.
     organization = org_api_key.organization
+    if user.get_membership_level(organization) is None:
+        logger.warning(
+            "mcp_auth_not_a_member",
+            key_type=org_api_key.type,
+            user_id=str(user.id),
+            org=str(organization),
+        )
+        return None
+
     workspace = (
         org_api_key.workspace
         or Workspace.objects.all()

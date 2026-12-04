@@ -13,11 +13,14 @@ from simulate.models.agent_definition import (
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
+from simulate.serializers.requests.production_project import (
+    ProductionProjectFieldsMixin,
+)
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
 
 
-class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
+class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for POST /agent-definitions/create/.
     Validates all incoming fields for agent definition creation.
@@ -181,6 +184,7 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """Object-level validations that depend on multiple fields."""
+        attrs = super().validate(attrs)
         agent_type = attrs.get("agent_type")
         contact_number = attrs.get("contact_number")
         inbound = attrs.get("inbound", True)
@@ -302,16 +306,14 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class AgentDefinitionEditRequestSerializer(serializers.Serializer):
+class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for PUT /agent-definitions/{id}/edit/.
     All fields are optional to support partial updates.
     """
 
+    source_version_id = serializers.UUIDField(required=False)
     observability_enabled = serializers.BooleanField(required=False)
-    # The Observe project a code agent's production traces land in; null
-    # clears it. Leaves the observability switch as it is.
-    production_project_id = serializers.UUIDField(required=False, allow_null=True)
     agent_name = serializers.CharField(max_length=255, required=False)
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False

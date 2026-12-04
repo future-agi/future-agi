@@ -630,7 +630,7 @@ def _connect_livekit(auth_client, name, **overrides):
     )
 
 
-def _connect_phone(auth_client, name):
+def _connect_phone(auth_client, name, **overrides):
     return auth_client.post(
         CREATE_URL,
         {
@@ -643,6 +643,7 @@ def _connect_phone(auth_client, name):
             "target_speaks_first": False,
             "description": "Answer the clinic line.",
             "contact_number": "+14155550100",
+            **overrides,
         },
         format="json",
     )
@@ -715,7 +716,9 @@ class TestConnectMakesACheckedVersion:
 
     def test_a_vapi_agent_builds_once_its_check_passes(self, auth_client):
         with patch(GET, return_value=provider_answer(200, VAPI)):
-            version = _created_version(_connect_vapi(auth_client, "Harbor build"))
+            version = _created_version(
+                _connect_vapi(auth_client, "Harbor build", reserve_project=True)
+            )
 
         assert _check_of(auth_client, version) == (False, "v1 is pending")
 
@@ -731,7 +734,9 @@ class TestConnectMakesACheckedVersion:
         with patch.object(
             agent_definition_views, "connect_document", return_value=None
         ):
-            version = _created_version(_connect_vapi(auth_client, "Harbor unread"))
+            version = _created_version(
+                _connect_vapi(auth_client, "Harbor unread", reserve_project=True)
+            )
 
         runtime = _runtime_of(version)
         assert runtime.source == {"provider": "vapi", "assistant_id": "asst-1"}
@@ -769,7 +774,9 @@ class TestConnectMakesACheckedVersion:
         assert (row.provider_type, row.assistant_id) == ("retell", "asst-1")
 
     def test_a_livekit_agent_gets_a_livekit_version(self, auth_client):
-        version = _created_version(_connect_livekit(auth_client, "Front desk"))
+        version = _created_version(
+            _connect_livekit(auth_client, "Front desk", reserve_project=True)
+        )
 
         runtime = _runtime_of(version)
         assert runtime.trigger == Trigger.CONNECT
@@ -833,7 +840,9 @@ class TestConnectMakesACheckedVersion:
         assert _check_of(auth_client, version) == (True, "v1 is ready")
 
     def test_a_phone_agent_gets_a_phone_version(self, auth_client):
-        version = _created_version(_connect_phone(auth_client, "Clinic line"))
+        version = _created_version(
+            _connect_phone(auth_client, "Clinic line", reserve_project=True)
+        )
 
         runtime = _runtime_of(version)
         assert runtime.trigger == Trigger.CONNECT
