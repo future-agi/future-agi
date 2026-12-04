@@ -374,8 +374,13 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
-      "sha256": "674edfe923e198209e909f1579bde79d0af4028dc98c9d38a594b1f4d6e69afd"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
+      "sha256": "380296074028267689938d1834932767fd27a7957da94b2c0d978e1211a77b9b"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
@@ -444,8 +449,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS message do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -464,8 +469,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed: the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "1f40a478cc25f793892be3d34ce27a6b1d8497fa7010cc02f7ba4e022ca77168"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, which starts a validation through the product service with its workflow dispatch patched out and adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "d3c4673fd7aea48c8b2f806faf867b62183fab61b9c72e4dcded90b50108b422"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

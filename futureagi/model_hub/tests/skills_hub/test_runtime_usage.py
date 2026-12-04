@@ -482,6 +482,104 @@ def test_denied_via_leaves_usage_failed_and_mismatch_facts(runtime_ch, settings)
     assert facts() == expected()
 
 
+CONTEXT = "55555555-5555-4555-8555-555555555555"
+CONTEXT_VERSION = "66666666-6666-4666-8666-666666666666"
+CONTEXT_DIGEST = "sha256:" + "c" * 64
+CONTEXT_STAMP = {
+    "fi.context.id": CONTEXT,
+    "fi.context.version_id": CONTEXT_VERSION,
+    "fi.context.digest": CONTEXT_DIGEST,
+}
+
+
+def context_members(client, project):
+    # Each read compiles anew, as each request does.
+    return execute(
+        client,
+        builder(project).build_context_members(
+            resource_id=CONTEXT, identities=[(CONTEXT, CONTEXT_VERSION, CONTEXT_DIGEST)]
+        ),
+    )
+
+
+def stamped(project, trace, *, via, **changes):
+    row = span(project, trace, **changes)
+    row["span_attributes"].update({**CONTEXT_STAMP, "fi.skill.load.via": via})
+    return row
+
+
+@pytest.mark.integration
+def test_context_members_judge_only_the_winning_skill_load_via(runtime_ch, settings):
+    project = str(uuid4())
+    # Not a skill.load: its via is never judged, even with skill attributes.
+    other = stamped(project, str(uuid4()), via="host.codex", name="llm.chat")
+    denied = stamped(project, str(uuid4()), via="host.codex")
+    allowed = stamped(project, str(uuid4()), via="sdk.read_file")
+    lifted = stamped(project, str(uuid4()), via="host.codex")
+    imposed = stamped(project, str(uuid4()), via="sdk.read_file")
+    later = START + timedelta(seconds=1)
+    revisions = [
+        {
+            **row,
+            "created_at": later,
+            "span_attributes": {**row["span_attributes"], "fi.skill.load.via": via},
+        }
+        for row, via in ((lifted, "sdk.read_file"), (imposed, "host.codex"))
+    ]
+    seed_ch_spans(
+        [other, denied, allowed, lifted, imposed],
+        client=runtime_ch,
+        version_from_created_at=True,
+    )
+    # A separate insert, so both revisions stay physical until the read.
+    seed_ch_spans(revisions, client=runtime_ch, version_from_created_at=True)
+
+    def members():
+        return {row["span_id"] for row in context_members(runtime_ch, project)}
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    assert members() == {row["id"] for row in (other, denied, allowed, lifted, imposed)}
+    # The winning revision's via decides, in either direction.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert members() == {other["id"], allowed["id"], lifted["id"]}
+
+
+@pytest.mark.integration
+def test_denied_load_in_a_context_trace_keeps_the_trace_and_its_cost(
+    runtime_ch, settings
+):
+    project, shared, alone = str(uuid4()), str(uuid4()), str(uuid4())
+    context_load = span(
+        project,
+        shared,
+        name="context.load",
+        cost=0.5,
+        span_attributes=dict(CONTEXT_STAMP),
+    )
+    load = stamped(project, shared, via="host.codex", cost=2)
+    lone = stamped(project, alone, via="host.codex", cost=4)
+    seed_ch_spans(
+        [context_load, load, lone], client=runtime_ch, version_from_created_at=True
+    )
+
+    def cohort():
+        members = context_members(runtime_ch, project)
+        traces = sorted({(str(row["project_id"]), row["trace_id"]) for row in members})
+        spans = execute(runtime_ch, builder(project).build_usage_spans(members=traces))
+        return {row["span_id"] for row in members}, sum(row["cost"] for row in spans)
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    ids, cost = cohort()
+    assert ids == {context_load["id"], load["id"], lone["id"]}
+    assert cost == pytest.approx(6.5)
+    # Intended: membership is per span. The denied load leaves, but its trace
+    # stays through the context.load, so the load's cost still counts.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    ids, cost = cohort()
+    assert ids == {context_load["id"]}
+    assert cost == pytest.approx(2.5)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("had_name", [False, True], ids=["never-named", "name-removed"])
 def test_verified_load_without_a_name_hydrates_and_counts_once(runtime_ch, had_name):

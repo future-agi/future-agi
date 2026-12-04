@@ -1948,8 +1948,10 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
     assert builds[:4] == [
         "build -t futureagi/future-agi:local -f futureagi/Dockerfile.oss "
         "--build-arg IMAGE_VARIANT=slim futureagi",
-        # The Skills trace UI stays off unless a local builder opts in.
-        "build -t futureagi/frontend:local --build-arg VITE_SKILL_TRACES=off frontend",
+        # The Skills trace UI and the Insights hub stay off unless a local
+        # builder opts in.
+        "build -t futureagi/frontend:local --build-arg VITE_SKILL_TRACES=off "
+        "--build-arg VITE_INSIGHTS_HUB=off frontend",
         "build -t futureagi/fi-collector:local fi-collector",
         "build -t futureagi/agentcc-gateway:local agentcc-gateway",
     ]

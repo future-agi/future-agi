@@ -1,0 +1,256 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import axios from "src/utils/axios";
+import { observeSelection } from "src/api/simulate-environments/evidenceReview";
+import { PROJECT, renderWithQuery, serve } from "./evidenceTestKit";
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  useNavigate: () => navigate,
+}));
+
+const { default: ObserveHandoff } = await import("../ObserveHandoff");
+
+// A1: Observe's "Create environment test" hands the picks to the linked
+// environment's Add scenarios drawer. One environment is gone to at once,
+// several are offered once, and none links the project in a modal over
+// Observe, with no navigation until it is linked.
+
+const LIST = "/simulate/api/harness-environments/";
+const EDIT = (agent: string) => `/simulate/agent-definitions/${agent}/edit/`;
+const DETAIL = (agent: string) => `/simulate/agent-definitions/${agent}/`;
+// The agent's detail, with the Observe project it is linked to now.
+const agentDetail = (
+  id: string,
+  project: { id: string; name: string } | null,
+) => ({ result: { id, agent_name: id, observe_project: project } });
+const target = (env: string, kind: string) =>
+  `/dashboard/simulate/environments/${env}?tab=scenarios&add=production&kind=${kind}`;
+
+// The project's linked environments for `project_id`; every code agent's
+// otherwise (the link modal's list).
+const environments =
+  (linked: { id: string; name: string }[]) =>
+  (config: { params?: Record<string, unknown> }) =>
+    config?.params?.project_id === PROJECT
+      ? { results: linked }
+      : {
+          results: [
+            {
+              id: "env-a",
+              name: "Refunds",
+              epoch_pickable: true,
+              agent: { id: "agent-a", name: "Support agent" },
+            },
+            {
+              id: "env-b",
+              name: "Billing",
+              epoch_pickable: true,
+              agent: { id: "agent-b", name: "Billing agent" },
+            },
+          ],
+        };
+
+const handOff = (
+  linked: { id: string; name: string }[],
+  props: Partial<Parameters<typeof ObserveHandoff>[0]> = {},
+  routes = {},
+) => {
+  const calls = serve(axios, {
+    [`GET ${LIST}`]: environments(linked),
+    ...routes,
+  });
+  const onClose = vi.fn();
+  const anchor = document.createElement("button");
+  document.body.appendChild(anchor);
+  renderWithQuery(
+    <ObserveHandoff
+      anchorEl={anchor}
+      projectId={PROJECT}
+      kind="session"
+      ids={["s1", "s2"]}
+      onClose={onClose}
+      {...props}
+    />,
+  );
+  return { ...calls, onClose };
+};
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  navigate.mockReset();
+});
+
+describe("ObserveHandoff", () => {
+  it("goes straight to the one linked environment's drawer with the picks", async () => {
+    const { get } = handOff([{ id: "env-a", name: "Refunds" }]);
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(target("env-a", "session"), {
+        state: {
+          source: "observe",
+          projectId: PROJECT,
+          kind: "session",
+          ids: ["s1", "s2"],
+        },
+      }),
+    );
+    expect(get).toHaveBeenCalledWith(LIST, {
+      params: { project_id: PROJECT, limit: 50 },
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("asks once which environment when several are linked, and sends a select-all as its filter", async () => {
+    const selection = observeSelection(
+      "trace",
+      PROJECT,
+      [
+        {
+          column_id: "x",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "contains",
+            filter_value: "y",
+          },
+        },
+      ],
+      ["t9"],
+    );
+    handOff(
+      [
+        { id: "env-a", name: "Refunds" },
+        { id: "env-b", name: "Billing" },
+      ],
+      { kind: "trace", ids: undefined, selection },
+    );
+
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Add to Billing" }),
+    );
+
+    expect(
+      screen.getByRole("menuitem", { name: "Add to Refunds" }),
+    ).toBeTruthy();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(target("env-b", "trace"), {
+      state: {
+        source: "observe",
+        projectId: PROJECT,
+        kind: "trace",
+        selection,
+      },
+    });
+  });
+
+  it("links the project to an agent in a modal when none is linked, then goes to its environment", async () => {
+    const { get, put } = handOff(
+      [],
+      {},
+      {
+        [`GET ${DETAIL("agent-b")}`]: agentDetail("agent-b", null),
+        [`PUT ${EDIT("agent-b")}`]: {},
+      },
+    );
+    const linkedReads = () =>
+      get.mock.calls.filter(
+        ([url, config]) =>
+          url === LIST &&
+          (config as { params?: Record<string, unknown> })?.params
+            ?.project_id === PROJECT,
+      ).length;
+
+    expect(
+      await screen.findByText("Add to an environment's scenarios"),
+    ).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.mouseDown(await screen.findByPlaceholderText("Choose an agent"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Billing agent" }),
+    );
+    const before = linkedReads();
+    const submit = screen.getByRole("button", { name: "Link and continue" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.queryByTestId("link-move")).toBeNull();
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(EDIT("agent-b"), {
+        production_project_id: PROJECT,
+      }),
+    );
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        target("env-b", "session"),
+        expect.objectContaining({
+          state: expect.objectContaining({ ids: ["s1", "s2"] }),
+        }),
+      ),
+    );
+    // The project's environments are read again, so the modal doesn't come back.
+    await waitFor(() => expect(linkedReads()).toBeGreaterThan(before));
+  });
+
+  it("names the project an agent is linked to now before moving the link", async () => {
+    const { put } = handOff(
+      [],
+      {},
+      {
+        [`GET ${DETAIL("agent-a")}`]: agentDetail("agent-a", {
+          id: "other-project",
+          name: "Staging",
+        }),
+        [`PUT ${EDIT("agent-a")}`]: {},
+      },
+    );
+    fireEvent.mouseDown(await screen.findByPlaceholderText("Choose an agent"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Support agent" }),
+    );
+
+    expect(await screen.findByTestId("link-move")).toHaveTextContent(
+      "Support agent takes production traffic from Staging now. Linking this project moves it here, and Staging stops feeding its environments.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Link and continue" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move the link and continue" }),
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(EDIT("agent-a"), {
+        production_project_id: PROJECT,
+      }),
+    );
+  });
+
+  it("only closes when no code agent can take the project", async () => {
+    serve(axios, {
+      [`GET ${LIST}`]: { results: [] },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(
+      <ObserveHandoff
+        anchorEl={document.body}
+        projectId={PROJECT}
+        kind="session"
+        ids={["s1"]}
+        onClose={onClose}
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        "No agent with an environment can take this project yet.",
+      ),
+    ).toBeInTheDocument();
+    // The footer's Close, not the corner icon: it is the only action.
+    expect(
+      screen.queryByRole("button", { name: "Link and continue" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByText("Close", { selector: "button" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});

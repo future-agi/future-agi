@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -49,10 +50,31 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   }),
 }));
 
+const auth = vi.hoisted(() => ({ role: "Owner" }));
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
+
+const mockLinkMutate = vi.fn();
+const mockObsMutate = vi.fn();
+const mockFetchDetailRaw = vi.fn();
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   ...(await importOriginal()),
+  fetchAgentDetailRaw: (...args) => mockFetchDetailRaw(...args),
   useAgentVersion: () => ({ data: undefined }),
   useBuildPreflight: () => preflight.current,
+  useLinkObserveProject: () => ({ mutate: mockLinkMutate, isPending: false }),
+  useSetObservability: () => ({ mutate: mockObsMutate, isPending: false }),
+}));
+
+vi.mock("src/api/project/observe-project-list", () => ({
+  fetchAllObserveProjects: () =>
+    Promise.resolve([
+      { id: "p-free", name: "unlinked-proj", linked_agent: null },
+      {
+        id: "p-owned",
+        name: "other-proj",
+        linked_agent: { id: "a-other", name: "Other bot" },
+      },
+    ]),
 }));
 
 const mintKey = vi.fn(() => "key-1");
@@ -61,44 +83,109 @@ vi.mock("src/api/harness/harness", () => ({
   harnessIdempotencyKey: () => mintKey(),
 }));
 
-const AGENT = { id: "a1", name: "Support", activeVersionId: "v1" };
+const AGENT = {
+  id: "a1",
+  name: "Support",
+  activeVersionId: "v1",
+  observeProject: { id: "p-1", name: "support" },
+};
 
-const renderDialog = (onClose = vi.fn()) => {
-  render(<BuildEnvironmentDialog agent={AGENT} open onClose={onClose} />);
+const renderDialog = (onClose = vi.fn(), agent = AGENT) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <BuildEnvironmentDialog agent={agent} open onClose={onClose} />
+    </QueryClientProvider>,
+  );
   return onClose;
 };
 
 const buildButton = () =>
   screen.getByRole("button", { name: "Build environment" });
 
+const expectSubmitTooltip = async (expected) => {
+  const wrapper = buildButton().parentElement;
+  expect(wrapper).not.toBeNull();
+  fireEvent.mouseOver(wrapper);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(expected);
+};
+
 beforeEach(() => {
   versionsPage.hasNextPage = false;
   versionsPage.fetchNextPage = vi.fn();
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
+  auth.role = "Owner";
   mockCreateJob.mockReset();
+  mockLinkMutate.mockReset();
+  mockObsMutate.mockReset();
+  mockFetchDetailRaw.mockReset();
   mintKey.mockClear();
 });
 
 describe("BuildEnvironmentDialog", () => {
-  it("won't build when the preflight finds a problem", () => {
+  it("renders the compact title without subtitle, quick-count chips, parallelism, or bottom callout", () => {
     preflight.current = {
       data: {
-        ok: false,
-        checks: [
-          { name: "code", status: "failed", message: "No code is stored" },
-        ],
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
       },
     };
     renderDialog();
-    expect(screen.getByText("No code is stored")).toBeInTheDocument();
-    expect(screen.getByTestId("build-env-reason")).toHaveTextContent(
-      "Fix what the preflight found first",
+
+    expect(
+      screen.getByText("Build an environment for Support"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/We read Support/)).toBeNull();
+    expect(screen.queryByText(/Parallel worlds/i)).toBeNull();
+    expect(
+      screen.queryByText(/One environment per materially different setup/i),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Copy as command" }),
+    ).toBeNull();
+    expect(screen.queryByTestId("build-env-reason")).toBeNull();
+  });
+
+  it("shows compact loading preflight card while checking", () => {
+    preflight.current = { isLoading: true };
+    renderDialog();
+    expect(screen.getByTestId("build-env-preflight-loading")).toHaveTextContent(
+      "Checking the source and credentials…",
     );
     expect(buildButton()).toBeDisabled();
   });
 
-  it("shows why the preflight failed and retries it", () => {
+  it("won't build when the preflight finds a problem, explains via button tooltip, and re-runs", async () => {
+    const refetch = vi.fn();
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          { name: "version", status: "ok", message: "v1 is ready" },
+          { name: "code", status: "failed", message: "No code is stored" },
+        ],
+      },
+      refetch,
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Needs attention — 1 of 2 checks failed");
+    expect(card).toHaveTextContent("No code is stored");
+    expect(card).toHaveTextContent("Verified");
+    expect(card).toHaveTextContent("Failed");
+    expect(buildButton()).toBeDisabled();
+
+    await expectSubmitTooltip("Fix what the preflight found first");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Re-run" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows why the preflight failed and retries it", async () => {
     const refetch = vi.fn();
     preflight.current = {
       isError: true,
@@ -106,15 +193,17 @@ describe("BuildEnvironmentDialog", () => {
       refetch,
     };
     renderDialog();
-    expect(screen.getByTestId("build-env-reason")).toHaveTextContent(
-      "GitHub is not reachable",
-    );
+
+    const card = screen.getByTestId("build-env-preflight-error");
+    expect(card).toHaveTextContent("GitHub is not reachable");
     expect(buildButton()).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await expectSubmitTooltip("GitHub is not reachable");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("builds from the chosen version and opens the new environment", async () => {
+  it("builds from the chosen version with default parallelism=1 and opens the new environment", async () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockResolvedValue({ job: { job_id: "job-9" } });
     const onClose = renderDialog();
@@ -130,6 +219,7 @@ describe("BuildEnvironmentDialog", () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     const [payload, key] = mockCreateJob.mock.calls[0];
     expect(payload.test_focus).toBe("Check refund eligibility.");
+    expect(payload.runtime).toBeUndefined();
     expect(payload.metadata).toMatchObject({
       agent_definition_id: "a1",
       agent_version_id: "v1",
@@ -217,11 +307,13 @@ describe("BuildEnvironmentDialog", () => {
     mockCreateJob.mockResolvedValue({ job: { job_id: "job-9" } });
     renderDialog();
 
-    expect(screen.getByText(WARNING.message)).toBeInTheDocument();
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Ready with warnings");
+    expect(card).toHaveTextContent(WARNING.message);
+    expect(card).toHaveTextContent("Warning");
     expect(
       screen.queryByRole("button", { name: "Build environment" }),
     ).toBeNull();
-    expect(screen.queryByTestId("build-env-reason")).toBeNull();
     expect(mockCreateJob).not.toHaveBeenCalled();
 
     fireEvent.click(anywayButton());
@@ -257,7 +349,7 @@ describe("BuildEnvironmentDialog", () => {
     expect(buildButton()).toBeDisabled();
   });
 
-  it("keeps the plain label with nothing to warn of", () => {
+  it("keeps the plain label and shows Ready to build with nothing to warn of", () => {
     preflight.current = {
       data: {
         ok: true,
@@ -265,6 +357,9 @@ describe("BuildEnvironmentDialog", () => {
       },
     };
     renderDialog();
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Ready to build");
+    expect(card).toHaveTextContent("Verified");
     expect(buildButton()).toBeEnabled();
   });
 
@@ -298,5 +393,88 @@ describe("BuildEnvironmentDialog", () => {
 
     expect(versionsPage.fetchNextPage).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("build-env-version")).toHaveValue("v1");
+  });
+
+  it("blocks building when unlinked, places the project note below preflight, and resolves the real server-assigned project after inline create", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    mockFetchDetailRaw.mockResolvedValue({
+      id: "a1",
+      agent_name: "Support",
+      observe_project: {
+        id: "11111111-2222-3333-4444-555555555555",
+        name: "support-2",
+        has_traces: false,
+      },
+    });
+    const unlinked = { ...AGENT, observeProject: null };
+    renderDialog(vi.fn(), unlinked);
+
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Link a tracing project first");
+
+    const preflightCard = screen.getByTestId("build-env-preflight");
+    const note = screen.getByTestId("agent-project-note");
+    expect(
+      preflightCard.compareDocumentPosition(note) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(note).toHaveTextContent("Support has no tracing project");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create support" }));
+    expect(mockLinkMutate).toHaveBeenCalledWith(
+      { reserveProject: true, projectName: "support" },
+      expect.any(Object),
+    );
+    await act(async () => {
+      // Backend PUT /edit/ returns { message, agent } without observe_project.
+      await mockLinkMutate.mock.calls[0][1].onSuccess({
+        data: { message: "ok", agent: { id: "a1" } },
+      });
+    });
+
+    expect(mockFetchDetailRaw).toHaveBeenCalledWith("a1");
+    expect(buildButton()).toBeEnabled();
+    expect(screen.getByTestId("agent-project-linked")).toHaveTextContent(
+      "Traces go to support-2",
+    );
+  });
+
+  it("fails closed on write controls when auth role is undefined or viewer", () => {
+    auth.role = undefined;
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog(vi.fn(), { ...AGENT, observeProject: null });
+    expect(
+      screen.getByRole("button", { name: "Create support" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Pick existing" }),
+    ).toBeDisabled();
+  });
+
+  it("offers an optional observability switch for linked hosted Vapi/Retell agents with observability off", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    const hostedOff = {
+      ...AGENT,
+      source: "vapi",
+      provider: "vapi",
+      observabilityEnabled: false,
+      observeProject: { id: "p-vapi", name: "support-calls" },
+    };
+    renderDialog(vi.fn(), hostedOff);
+
+    expect(buildButton()).toBeEnabled();
+    const note = screen.getByTestId("agent-project-pull");
+    expect(note).toHaveTextContent("Pull its Vapi calls into support-calls");
+
+    fireEvent.click(within(note).getByRole("checkbox"));
+    expect(mockObsMutate).toHaveBeenCalledWith(
+      { enabled: true },
+      expect.any(Object),
+    );
   });
 });

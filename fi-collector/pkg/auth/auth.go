@@ -74,6 +74,13 @@ type Authenticator struct {
 	dropLog             LogLimiter
 	clock               func() time.Time // nil: time.Now
 	onProjectInvalidate func(string)
+
+	// Project PII redaction settings: the store, the reader that fills it
+	// from the primary (nil: every read fails, so callers redact), and the
+	// limiter of its failure logs.
+	pii       piiStore
+	piiReader piiSettingsReader
+	piiLog    LogLimiter
 }
 
 // OnProjectInvalidate registers a callback invoked whenever a project ID is
@@ -158,8 +165,12 @@ func NewWithResolver(cfg Config, resolver Resolver, rdb *redis.Client, log *slog
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Authenticator{cfg: cfg, keys: resolver, projects: resolver,
-		cache: newCache(cfg.CacheTTL, cfg.WarmTTL), rdb: rdb, log: log}, nil
+	a := &Authenticator{cfg: cfg, keys: resolver, projects: resolver,
+		cache: newCache(cfg.CacheTTL, cfg.WarmTTL), rdb: rdb, log: log}
+	if reader, ok := resolver.(piiSettingsReader); ok {
+		a.piiReader = reader
+	}
+	return a, nil
 }
 
 // keyResolver keeps the in-package PG-backed constructors compatible.

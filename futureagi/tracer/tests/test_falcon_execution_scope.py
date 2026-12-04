@@ -390,9 +390,12 @@ def test_interactive_tools_keep_creation_and_latest_selection(
         and scores.data["analysis_id"] == finding.data["analysis_id"]
     )
     assert scores.data["clustering_triggered"] is True
-    reader.root_ids_by_trace_ids.assert_called_once_with([tid])
-    for call in scoring_followups[:2]:
-        call.assert_called_once_with(tid)
+    reader.root_ids_by_trace_ids.assert_called_once()
+    root_args, root_kwargs = reader.root_ids_by_trace_ids.call_args
+    assert root_args == ([tid],)
+    assert str(project.pk) in root_kwargs["project_ids"]
+    scoring_followups[0].assert_called_once_with(tid)
+    scoring_followups[1].assert_called_once_with(tid, project_id=str(project.pk))
     scoring_followups[2].assert_called_once_with(str(project.pk))
     first.refresh_from_db()
     assert first.total_errors == 0 and first.overall_score is None
