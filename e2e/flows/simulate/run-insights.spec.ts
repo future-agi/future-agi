@@ -21,7 +21,7 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // 5. the report: it is served with a status outside the four the view serves.
 // 6. the list: the run's list leaves the report out of the setup's latest run.
 // 7. separation: the report is found through another run's address.
-// 8. Observe: Observe's list for the hidden project holds the run's setup.
+// 8. Observe: Observe's config route finds the run's setup (its lookup loses "not a run's").
 
 // Routes, pinned from simulate/urls.py (the insights routes, tracer/views/run_insights.py), under /simulate/.
 const insights = (run: string) => `/simulate/v3/test-executions/${run}/insights/`;
