@@ -95,8 +95,9 @@ class TestLoginAPI:
 class TestTokenRefreshAPI:
     """Tests for /accounts/token/refresh/ endpoint.
 
-    Note: The refresh endpoint has recaptcha verification.
-    Use localhost_bypass=True (only works in DEBUG mode) to skip it in tests.
+    Note: The refresh endpoint does not verify reCAPTCHA. Older clients may
+    still send recaptcha_response / localhost_bypass; both are accepted and
+    ignored.
     """
 
     @pytest.fixture(autouse=True)
@@ -131,7 +132,7 @@ class TestTokenRefreshAPI:
             {"refresh": "invalid-token"},
             format="json",
         )
-        # API returns 400 Bad Request for invalid/missing recaptcha
+        # API returns 400 Bad Request for a token that cannot be decrypted
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def _make_refresh_token(self, user):
@@ -225,18 +226,84 @@ class TestTokenRefreshAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_refresh_recaptcha_rejected(self, api_client, user):
-        """Refresh fails when reCAPTCHA verification returns False."""
-        from unittest.mock import patch
-
+    def test_refresh_does_not_depend_on_recaptcha(self, api_client, user):
+        """Refresh succeeds even when reCAPTCHA verification would fail."""
         _, encrypted = self._make_refresh_token(user)
-        with patch("accounts.views.user.verify_recaptcha", return_value=False):
+        with patch(
+            "accounts.views.user.verify_recaptcha", return_value=False
+        ) as verify:
             response = api_client.post(
                 "/accounts/token/refresh/",
                 {"refresh": encrypted},
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
+        assert "access" in response.json()
+        verify.assert_not_called()
+
+    def test_refresh_without_recaptcha_on_hosted_deployment(
+        self, api_client, user, settings
+    ):
+        """A hosted refresh with only the refresh field gets a new access token."""
+        settings.CLOUD_DEPLOYMENT = "US"
+        _, encrypted = self._make_refresh_token(user)
+        with patch(
+            "accounts.views.user.verify_recaptcha", return_value=False
+        ) as verify:
+            response = api_client.post(
+                "/accounts/token/refresh/",
+                {"refresh": encrypted},
+                format="json",
+                HTTP_HOST="app.example.com",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert "access" in response.json()
+        verify.assert_not_called()
+
+    def test_refresh_ignores_recaptcha_response_from_older_clients(
+        self, api_client, user, settings
+    ):
+        """An older client that still sends a recaptcha_response is not rejected."""
+        settings.CLOUD_DEPLOYMENT = "US"
+        _, encrypted = self._make_refresh_token(user)
+        with patch(
+            "accounts.views.user.verify_recaptcha", return_value=False
+        ) as verify:
+            response = api_client.post(
+                "/accounts/token/refresh/",
+                {
+                    "refresh": encrypted,
+                    "recaptcha_response": "bad-token",
+                },
+                format="json",
+                HTTP_HOST="app.example.com",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert "access" in response.json()
+        verify.assert_not_called()
+
+    def test_refresh_accepts_legacy_localhost_bypass_field(
+        self, api_client, user, settings
+    ):
+        """The legacy localhost_bypass field is still accepted and ignored."""
+        settings.CLOUD_DEPLOYMENT = "US"
+        _, encrypted = self._make_refresh_token(user)
+        with patch(
+            "accounts.views.user.verify_recaptcha", return_value=False
+        ) as verify:
+            response = api_client.post(
+                "/accounts/token/refresh/",
+                {
+                    "refresh": encrypted,
+                    "recaptcha_response": "token",
+                    "localhost_bypass": True,
+                },
+                format="json",
+                HTTP_HOST="app.example.com",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert "access" in response.json()
+        verify.assert_not_called()
 
 
 @pytest.mark.integration

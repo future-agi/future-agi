@@ -467,23 +467,7 @@ class CustomTokenRefreshView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             validated_data = request.validated_data
-            # Recaptcha verification
-            recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = _local_host_request(request)
-            # Only allow localhost_bypass in DEBUG mode
-            localhost_bypass = (
-                validated_data.get("localhost_bypass", False) and settings.DEBUG
-            )
-
-            if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token, action="refresh"):
-                    logger.error("Refresh recaptcha verification failed")
-                    return self._gm.bad_request("Verification failed.")
-                else:
-                    logger.debug("Refresh recaptcha verification passed")
-            else:
-                logger.info("refresh_recaptcha_skipped", reason="local_host")
-
+            # Legacy recaptcha_response / localhost_bypass are accepted and ignored.
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
                 return self._gm.bad_request("Refresh token is required.")
