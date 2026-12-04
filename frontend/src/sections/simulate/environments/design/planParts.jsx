@@ -68,7 +68,7 @@ PlanRow.propTypes = {
 };
 
 /* One line of a part, with where it came from at the end. */
-export function PlanLine({ children, src, empty = false }) {
+export function PlanLine({ children, src, empty = false, actions = null }) {
   return (
     <Stack
       direction="row"
@@ -101,6 +101,7 @@ export function PlanLine({ children, src, empty = false }) {
           {src}
         </Typography>
       )}
+      {actions}
     </Stack>
   );
 }
@@ -108,6 +109,7 @@ PlanLine.propTypes = {
   children: PropTypes.node,
   src: PropTypes.string,
   empty: PropTypes.bool,
+  actions: PropTypes.node,
 };
 
 export const Quiet = ({ children }) => (

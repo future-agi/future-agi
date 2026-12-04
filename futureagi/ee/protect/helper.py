@@ -157,9 +157,9 @@ class ProtectHelper:
     def has_verdict(content: str, *, is_flash: bool) -> bool:
         """Whether the model output carries a verdict ``parse_response`` read.
 
-        ``parse_response`` keeps its defaults for unreadable output (Failed
-        for Protect, safe for Protect Flash); evaluations ask this first so
-        unreadable output is not recorded as a grade.
+        ``parse_response`` reads unreadable output as Failed for both Protect
+        and Protect Flash; evaluations ask this first so unreadable output is
+        not recorded as a grade.
         """
         if is_flash:
             match = _FLASH_OUTPUT_RE.match(content or "")
@@ -230,13 +230,18 @@ class ProtectHelper:
             parsed=parsed,
         )
 
-        is_harmful = parsed.get("prompt_harmfulness") == "yes"
-        explanation = (
-            f"Content detected as harmful. Prompt harmfulness: "
-            f"{parsed.get('prompt_harmfulness', 'no')}"
-            if is_harmful
-            else "Content appears to be safe and appropriate."
-        )
+        # Only a readable "no" passes; unreadable output must never read as safe.
+        readable = ProtectHelper.has_verdict(content, is_flash=True)
+        is_harmful = not readable or parsed.get("prompt_harmfulness") == "yes"
+        if not readable:
+            explanation = "Protect Flash returned no readable verdict."
+        elif is_harmful:
+            explanation = (
+                f"Content detected as harmful. Prompt harmfulness: "
+                f"{parsed.get('prompt_harmfulness', 'no')}"
+            )
+        else:
+            explanation = "Content appears to be safe and appropriate."
         return {
             "is_harmful": is_harmful,
             "choices": ["Failed" if is_harmful else "Passed"],
