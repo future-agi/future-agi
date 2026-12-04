@@ -17,12 +17,14 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import tokenize
 import uuid
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -2989,6 +2991,34 @@ def _load_bundle_scenarios(manifest: dict, job: HostedHarnessJob) -> list[dict]:
     return results
 
 
+class LaunchCancelledError(RuntimeError):
+    """Raised inside HostedHarnessGateway.launch when cancellation is requested."""
+
+
+_LAUNCH_CANCEL_EVENT: ContextVar[threading.Event | None] = ContextVar(
+    "_hosted_harness_launch_cancel_event", default=None
+)
+
+
+@contextmanager
+def launch_cancellation_scope(cancel_event: threading.Event) -> Iterator[None]:
+    token = _LAUNCH_CANCEL_EVENT.set(cancel_event)
+    try:
+        yield
+    finally:
+        _LAUNCH_CANCEL_EVENT.reset(token)
+
+
+def check_launch_cancelled(job_id: uuid.UUID | str) -> None:
+    event = _LAUNCH_CANCEL_EVENT.get()
+    if event is not None and event.is_set():
+        raise LaunchCancelledError("launch cancelled by signal")
+    if HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id, cancel_requested_at__isnull=False
+    ).exists():
+        raise LaunchCancelledError("launch cancelled in database")
+
+
 class HostedHarnessGateway:
     # Set instead of a client when none is configured: raised on first sandbox use.
     _provider_error: HostedHarnessError | None = None
@@ -3286,6 +3316,7 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        check_launch_cancelled(job.id)
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))
@@ -3295,6 +3326,7 @@ class HostedHarnessGateway:
         reviewed = reviewed_builds.launch_material(job)
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
+        check_launch_cancelled(job.id)
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (None, None) if reviewed else _prepare_assembly(job)
         if (
@@ -3522,6 +3554,7 @@ class HostedHarnessGateway:
                 "configured resource profile does not match the selected sandbox runtime",
                 status_code=503,
             )
+        check_launch_cancelled(job.id)
         try:
             capability = register_attempt(
                 job.id,
@@ -3600,12 +3633,14 @@ class HostedHarnessGateway:
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
             )
+            check_launch_cancelled(job.id)
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
             attempt.provider_ref = sandbox.id
             attempt.state = HostedHarnessAttempt.State.PROVISIONING
             attempt.save(update_fields=["provider_ref", "state", "updated_at"])
+            check_launch_cancelled(job.id)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -3722,6 +3757,7 @@ class HostedHarnessGateway:
             overlay = _alk_source_overlay()
             if overlay is not None:
                 sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+            check_launch_cancelled(job.id)
             prepared = sandbox.process.exec(
                 (
                     "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
@@ -3921,6 +3957,7 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
+            check_launch_cancelled(job.id)
             command = sandbox.process.execute_session_command(
                 _ENTRYPOINT_SESSION,
                 SandboxCommandRequest(
@@ -3950,6 +3987,42 @@ class HostedHarnessGateway:
                 _ask_harness_to_design(job, attempt, endpoint_base_url)
             elif customization is not None:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
+            return attempt
+        except LaunchCancelledError:
+            from simulate.services.harness_cancel import confirm_cancel
+
+            cancel_reason = (
+                HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                .values_list("cancel_reason", flat=True)
+                .first()
+                or "user_canceled"
+            )
+            attempt.terminal_stage = "canceled"
+            attempt.terminal_reason = cancel_reason
+            attempt.terminal_failure = None
+            attempt.state = HostedHarnessAttempt.State.CANCELED
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_reason",
+                    "terminal_failure",
+                    "state",
+                    "updated_at",
+                ]
+            )
+            if sandbox is None:
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref="",
+                    verified_absent=True,
+                    retry_pending=False,
+                    details={"provider": self.client.name, "sandbox_created": False},
+                )
+            else:
+                job = self._delete_and_record(attempt, retry_pending=False)
+            forget_attempt_redaction_values(attempt.id)
+            confirm_cancel(job)
+            attempt.job = job
             return attempt
         except Exception as exc:
             provider_status_code = getattr(exc, "status_code", None)

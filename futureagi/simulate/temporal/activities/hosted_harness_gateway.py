@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from django.db import DatabaseError
+import asyncio
+import contextlib
+import threading
+
+from asgiref.sync import sync_to_async
+from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.activities.hosted_runner import _run_db
+from simulate.temporal.constants import HOSTED_HARNESS_LAUNCH_HEARTBEAT_INTERVAL_SECONDS
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
@@ -15,26 +21,121 @@ from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessPollOutput,
 )
 
+_LAUNCH_HEARTBEAT_INTERVAL_SECONDS = float(
+    HOSTED_HARNESS_LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+)
+_LAUNCH_CANCEL_UNWIND_SECONDS = 5.0
+
+
+async def _run_db_unshared(fn, /, *args, **kwargs):
+    """Run a blocking DB/provider call on its own thread so heartbeat checks stay responsive."""
+
+    def _call():
+        close_old_connections()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            close_old_connections()
+
+    return await sync_to_async(_call, thread_sensitive=False)()
+
+
+def _consume_background_launch_exception(task: asyncio.Task[tuple[str, bool]]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        activity.logger.warning(
+            "hosted harness background launch unwind failed: %s", exc
+        )
+
+
+def _is_job_cancel_requested(job_id: str) -> bool:
+    from simulate.models import HostedHarnessJob
+
+    return bool(
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, cancel_requested_at__isnull=False
+        ).exists()
+    )
+
+
+async def _heartbeat_and_watch_cancel(
+    job_id: str, cancel_event: threading.Event
+) -> None:
+    """Heartbeat launch_hosted_harness_job and watch DB cancellation within the 15s bound."""
+    while not cancel_event.is_set():
+        if activity.in_activity():
+            activity.heartbeat("launching")
+        if await _run_db_unshared(_is_job_cancel_requested, job_id):
+            cancel_event.set()
+            return
+        await asyncio.sleep(_LAUNCH_HEARTBEAT_INTERVAL_SECONDS)
+
 
 @activity.defn(name="launch_hosted_harness_job")
 async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
-    from simulate.models import HostedHarnessJob
+    from simulate.models import HostedHarnessAttempt, HostedHarnessJob
     from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.services.hosted_harness_gateway import (
+        HostedHarnessGateway,
+        LaunchCancelledError,
+        launch_cancellation_scope,
+    )
 
-    def _launch() -> str:
+    def _launch(cancel_event: threading.Event) -> tuple[str, bool]:
         job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
             id=input.job_id
         )
-        attempt = HostedHarnessGateway().launch(
-            job, endpoint_base_url=input.endpoint_base_url
+        try:
+            with launch_cancellation_scope(cancel_event):
+                attempt = HostedHarnessGateway().launch(
+                    job, endpoint_base_url=input.endpoint_base_url
+                )
+        except LaunchCancelledError:
+            return "", True
+        canceled = (
+            attempt.state == HostedHarnessAttempt.State.CANCELED
+            or attempt.job.state == HostedHarnessJob.State.CANCELED
+            or cancel_event.is_set()
         )
-        return str(attempt.id)
+        return str(attempt.id), canceled
 
+    cancel_event = threading.Event()
+    launch_task = asyncio.create_task(_run_db_unshared(_launch, cancel_event))
+    watcher_task = asyncio.create_task(
+        _heartbeat_and_watch_cancel(input.job_id, cancel_event)
+    )
     try:
-        attempt_id = await _run_db(_launch)
+        done, _ = await asyncio.wait(
+            {launch_task, watcher_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if launch_task in done:
+            attempt_id, canceled = launch_task.result()
+            return HostedHarnessLaunchOutput(attempt_id=attempt_id, canceled=canceled)
+        cancel_event.set()
+        try:
+            attempt_id, _ = await asyncio.wait_for(
+                asyncio.shield(launch_task),
+                timeout=_LAUNCH_CANCEL_UNWIND_SECONDS,
+            )
+            return HostedHarnessLaunchOutput(attempt_id=attempt_id, canceled=True)
+        except TimeoutError:
+            launch_task.add_done_callback(_consume_background_launch_exception)
+            return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
+        except Exception:
+            activity.logger.warning(
+                "hosted harness launch errored while unwinding cancellation; job_id=%s",
+                input.job_id,
+                exc_info=True,
+            )
+            return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
     except HostedHarnessError as exc:
         # A refusal no retry can change (a missing repository or ref, an unreadable
         # source) ends the launch now, and its cause reaches the job instead of a
@@ -52,7 +153,11 @@ async def launch_hosted_harness_job(
             type=exc.code,
             non_retryable=not exc.retryable,
         ) from exc
-    return HostedHarnessLaunchOutput(attempt_id=attempt_id)
+    finally:
+        cancel_event.set()
+        watcher_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher_task
 
 
 def _refusal_domain(code: str) -> str:
@@ -138,7 +243,8 @@ async def record_hosted_harness_launch_failure(
             project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
-    return await _run_db(_record)
+    result: HostedHarnessLaunchRecoveryOutput = await _run_db(_record)
+    return result
 
 
 @activity.defn(name="poll_hosted_harness_attempt")
@@ -148,52 +254,83 @@ async def poll_hosted_harness_attempt(
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
-    def _poll() -> tuple[bool, str, bool]:
+    def _poll() -> tuple[bool, str, bool, bool]:
         attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
             "job", "job__organization"
         ).get(id=input.attempt_id)
+        if (
+            attempt.job.cancel_requested_at is not None
+            and attempt.job.state == HostedHarnessJob.State.CLEANING_UP
+        ):
+            return False, attempt.job.state, False, True
         job = HostedHarnessGateway().reconcile_completed(attempt)
         if job is None:
-            return False, attempt.job.state, False
+            return False, attempt.job.state, False, False
         retryable = job.state == HostedHarnessJob.State.RETRY_WAIT
-        return (not retryable), job.state, retryable
+        return (not retryable), job.state, retryable, False
 
-    done, state, retryable = await _run_db(_poll)
-    return HostedHarnessPollOutput(done=done, state=state, retryable=retryable)
+    done, state, retryable, cancel_requested = await _run_db(_poll)
+    return HostedHarnessPollOutput(
+        done=done,
+        state=state,
+        retryable=retryable,
+        cancel_requested=cancel_requested,
+    )
 
 
 @activity.defn(name="cancel_hosted_harness_attempt")
 async def cancel_hosted_harness_attempt(
     input: HostedHarnessAttemptInput,
 ) -> HostedHarnessPollOutput:
-    from simulate.models import HostedHarnessAttempt
-    from simulate.services.harness_cancel import record_overdue_cleanup_failure
+    from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+    from simulate.services.harness_cancel import (
+        cleanup_retry_exhausted,
+        cleanup_retry_exhausted_for_job,
+        record_overdue_cleanup_failure,
+        record_overdue_cleanup_failure_for_job,
+    )
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _cancel() -> str:
-        attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
-            "job", "job__organization"
-        ).get(id=input.attempt_id)
-        reason = attempt.job.cancel_reason or "user_canceled"
-        job = HostedHarnessGateway().cancel(attempt.job, reason=reason, await_seal=True)
-        return job.state
+        if input.attempt_id:
+            attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
+                "job", "job__organization"
+            ).get(id=input.attempt_id)
+            job = attempt.job
+        else:
+            job = HostedHarnessJob.no_workspace_objects.select_related(
+                "organization"
+            ).get(id=input.job_id)
+        reason = job.cancel_reason or "user_canceled"
+        canceled = HostedHarnessGateway(require_provider=False).cancel(
+            job, reason=reason, await_seal=True
+        )
+        return str(canceled.state)
 
     try:
         state = await _run_db(_cancel)
     except Exception:
         activity.logger.exception(
-            "hosted harness cancellation cleanup is still pending; attempt_id=%s",
+            "hosted harness cancellation cleanup is still pending; attempt_id=%s job_id=%s",
             input.attempt_id,
+            input.job_id,
         )
+        exhausted = False
         try:
-            await _run_db(record_overdue_cleanup_failure, input.attempt_id)
+            if input.attempt_id:
+                await _run_db(record_overdue_cleanup_failure, input.attempt_id)
+                exhausted = await _run_db(cleanup_retry_exhausted, input.attempt_id)
+            elif input.job_id:
+                await _run_db(record_overdue_cleanup_failure_for_job, input.job_id)
+                exhausted = await _run_db(cleanup_retry_exhausted_for_job, input.job_id)
         except DatabaseError:
             activity.logger.exception(
-                "hosted harness cleanup failure not recorded; attempt_id=%s",
+                "hosted harness cleanup failure not recorded; attempt_id=%s job_id=%s",
                 input.attempt_id,
+                input.job_id,
             )
         return HostedHarnessPollOutput(
-            done=False,
+            done=exhausted,
             state="cleaning_up",
         )
     return HostedHarnessPollOutput(done=True, state=state)

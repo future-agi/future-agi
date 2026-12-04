@@ -894,3 +894,75 @@ class HostedHarnessConversationLease(BaseModel):
         indexes = [
             models.Index(fields=["state", "expires_at"], name="idx_hconv_lease_exp")
         ]
+
+
+class RunStopRecord(BaseModel):
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        CONFIRMED = "confirmed", "Confirmed"
+        UNCONFIRMED = "unconfirmed", "Unconfirmed"
+        CLEANUP_FAILED = "cleanup_failed", "Cleanup failed"
+
+    class Kind(models.TextChoices):
+        SANDBOX = "sandbox", "Sandbox"
+        PROVIDER = "provider", "Provider"
+        ENDPOINT = "endpoint", "Endpoint"
+
+    class UncheckedReason(models.TextChoices):
+        NO_KEY = "no_key", "No provider key"
+        KEY_REJECTED = "key_rejected", "Provider rejected key"
+        NO_TARGET = "no_target", "No provider agent ID"
+        NO_CALLS = "no_calls", "No provider calls listed"
+        TOO_MANY_CALLS = "too_many_calls", "More calls than one page"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    job = models.ForeignKey(
+        HostedHarnessJob,
+        on_delete=models.CASCADE,
+        related_name="stop_records",
+    )
+    stop_number = models.PositiveIntegerField(default=1)
+    attempt_number = models.PositiveIntegerField(default=0)
+    status = models.CharField(
+        max_length=32,
+        choices=Status.choices,
+        default=Status.REQUESTED,
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=Kind.choices,
+    )
+    provider = models.CharField(max_length=64, null=True, blank=True)
+    requested_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.CharField(
+        max_length=32,
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        blank=True,
+        default="",
+    )
+    reason = models.CharField(
+        max_length=32,
+        choices=UncheckedReason.choices,
+        null=True,
+        blank=True,
+    )
+    cancel_reason = models.CharField(max_length=32, null=True, blank=True)
+    check_window_minutes = models.PositiveSmallIntegerField()
+    cleanup_grace_minutes = models.PositiveSmallIntegerField()
+
+    class Meta:
+        db_table = "simulate_run_stop_record"
+        ordering = ["-requested_at", "-stop_number", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "stop_number"],
+                name="uniq_run_stop_job_number",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["job", "-requested_at", "-stop_number"],
+                name="idx_run_stop_job_requested",
+            )
+        ]
