@@ -40,7 +40,6 @@ from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
-from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import authored_modality
 
@@ -319,14 +318,15 @@ def run_of(request, run_id: str) -> HostedHarnessJob:
     except ValueError:
         key = None
     run = (
-        scope_jobs(
+        rl_sessions.rl_scope(
+            request,
             HostedHarnessJob.no_workspace_objects.filter(
                 id=key,
-                organization=request_organization(request),
                 split=TaskSplit.TRAIN,
                 payload__metadata__has_key="policy_endpoint",
             ),
-            request,
+            # A key bound to one environment reads only that environment's runs.
+            "locked_version__environment_id",
         )
         .select_related(
             "locked_version__environment",

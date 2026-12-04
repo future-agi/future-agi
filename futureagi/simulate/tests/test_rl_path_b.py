@@ -2,6 +2,7 @@
 then reads each episode's reward. The agent, simulator and judge run in a (faked) sandbox."""
 
 import json
+import uuid
 
 import pytest
 
@@ -24,7 +25,9 @@ from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.test_rl_front_door import (
     BASE,
     ENV,
+    _Client,
     _environment,
+    _key,
     _scenarios,
     _suite,
     _tenant,
@@ -641,6 +644,25 @@ def test_an_episode_the_platform_lost_is_not_finished_until_the_run_ends(
     ended = last()
     assert (ended["finished"], ended["reward"]) == (True, None)
     assert ended["grading"]["code"] == "sandbox_disappeared"
+
+
+def test_a_key_bound_to_another_environment_cannot_read_a_runs_episodes(
+    trainer, chat_agent, started, user, workspace
+):
+    run_id = _start(trainer).json()["run_id"]
+    key = _key(workspace.organization, workspace, user, "rl_trainer")
+    key.simulation_environment_id = uuid.uuid4()
+    key.save(update_fields=["simulation_environment_id"])
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+    refused = client.get(f"{BASE}/runs/{run_id}/episodes")
+
+    assert (refused.status_code, refused.json()["error"]) == (404, "run_not_found")
+    # The same key bound to the run's own environment reads it.
+    key.simulation_environment_id = chat_agent.environment_id
+    key.save(update_fields=["simulation_environment_id"])
+    assert client.get(f"{BASE}/runs/{run_id}/episodes").status_code == 200
 
 
 def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(

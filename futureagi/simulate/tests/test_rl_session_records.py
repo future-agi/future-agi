@@ -263,6 +263,16 @@ class TestAccess:
         client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
         assert client.get(f"{BASE}/sessions/{sid}").status_code == 404
         assert client.get(f"{BASE}/sessions").json() == {"sessions": []}
+        # Every route that names the session by its id refuses it the same way.
+        assert (
+            client.post(f"{BASE}/delete_session", HTTP_X_SESSION_ID=sid).status_code
+            == 404
+        )
+        played = _call(client, "post", "/create", sid, {"split": "train", "index": 0})
+        assert (played.status_code, played.json()["error"]) == (
+            404,
+            "session_not_found",
+        )
 
 
 class TestTenancy:

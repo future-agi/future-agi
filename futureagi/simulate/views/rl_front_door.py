@@ -291,26 +291,9 @@ class SessionsView(_TrainerView):
 # --- the RL access screen (a signed-in user, not a trainer key) --------------------------------
 
 
-class RlAccessView(APIView):
-    """What the RL access tab shows for one environment: whether it can be trained on, its
-    lock, train and test task counts, the address and name a trainer uses, and its sessions."""
-
-    swagger_schema = None
-
-    def get(self, request, environment_id):
-        # "Train my model" episodes on this environment sit in the same attempts list.
-        body = rl_sessions.rl_access(
-            request, environment_id, extra_attempts=rl_runs.attempt_rows
-        )
-        if body is None:
-            return Response({"error": "environment_not_found"}, status=404)
-        return Response(body)
-
-
-class ReadyRlAccessView(APIView):
-    """The RL access tab of a ready environment in the catalogue: trainable straight away,
-    without a copy or a lock of the organization's own. Its release's own split, the name a
-    trainer uses, and this organization's sessions on it."""
+class _RlAccessScreenView(APIView):
+    """A read for the RL access screen. Its refusals use the API's error body, as the trainer
+    routes do."""
 
     swagger_schema = None
 
@@ -319,9 +302,33 @@ class ReadyRlAccessView(APIView):
             return Response(exc.as_dict(), status=exc.status_code)
         return super().handle_exception(exc)
 
-    def get(self, request, suite_release_id):
-        from simulate.services.harness_provider import request_organization, scope_jobs
 
+def _environment_not_found() -> HostedHarnessError:
+    return HostedHarnessError(
+        "environment_not_found", "No such environment.", status_code=404
+    )
+
+
+class RlAccessView(_RlAccessScreenView):
+    """What the RL access tab shows for one environment: whether it can be trained on, its
+    lock, train and test task counts, the address and name a trainer uses, and its sessions."""
+
+    def get(self, request, environment_id):
+        # "Train my model" episodes on this environment sit in the same attempts list.
+        body = rl_sessions.rl_access(
+            request, environment_id, extra_attempts=rl_runs.attempt_rows
+        )
+        if body is None:
+            raise _environment_not_found()
+        return Response(body)
+
+
+class ReadyRlAccessView(_RlAccessScreenView):
+    """The RL access tab of a ready environment in the catalogue: trainable straight away,
+    without a copy or a lock of the organization's own. Its release's own split, the name a
+    trainer uses, and this organization's sessions on it."""
+
+    def get(self, request, suite_release_id):
         suite = next(
             (
                 suite
@@ -331,16 +338,15 @@ class ReadyRlAccessView(APIView):
             None,
         )
         if suite is None:
-            return Response({"error": "environment_not_found"}, status=404)
+            raise _environment_not_found()
         playable = rl_sessions.Playable.of_release(suite)
         splits = list(playable.roster.values())
-        sessions = scope_jobs(
-            RlSession.no_workspace_objects.filter(
-                organization=request_organization(request),
-                suite_release=suite,
-                locked_version__isnull=True,
-            ),
+        sessions = rl_sessions.rl_scope(
             request,
+            RlSession.no_workspace_objects.filter(
+                suite_release=suite, locked_version__isnull=True
+            ),
+            "locked_version__environment_id",
         ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
         rows = []
         for session in sessions.order_by("-created_at")[:50]:

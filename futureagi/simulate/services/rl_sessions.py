@@ -135,6 +135,30 @@ def _bound_environment_id(request):
     return None
 
 
+def rl_scope(request, queryset, environment: str):
+    """``queryset`` cut to what the caller reaches through the RL routes: its organization,
+    its workspaces and, for a trainer key bound to one environment, that environment only.
+    ``environment`` is the lookup that names a row's environment id on ``queryset``'s model.
+
+    Every RL read goes through this, so a new route cannot forget the bound key."""
+    scoped = scope_jobs(
+        queryset.filter(organization=request_organization(request)), request
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        scoped = scoped.filter(**{environment: bound})
+    return scoped
+
+
+def _rl_environments(request):
+    """The environments (not their copies) the caller may train on."""
+    return rl_scope(
+        request,
+        HostedHarnessJob.no_workspace_objects.filter(environment__isnull=True),
+        "id",
+    )
+
+
 # --- what a trainer may play -------------------------------------------------------------
 
 
@@ -239,19 +263,9 @@ class Playable:
 def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
-    locks = HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True,
-        environment__in=scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                organization=request_organization(request), environment__isnull=True
-            ),
-            request,
-        ),
-    )
-    bound = _bound_environment_id(request)
-    if bound is not None:
-        locks = locks.filter(environment_id=bound)
-    return locks.order_by("-locked_at")
+    return HarnessLockedVersion.no_workspace_objects.filter(
+        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+    ).order_by("-locked_at")
 
 
 def _published_locks(request):
@@ -375,16 +389,8 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                organization=request_organization(request), environment__isnull=True
-            ),
-            request,
-        ),
+        environment__in=_rl_environments(request),
     )
-    bound = _bound_environment_id(request)
-    if bound is not None:
-        unlocked = unlocked.filter(environment_id=bound)
     return unlocked.exists()
 
 
@@ -516,27 +522,21 @@ def session_of(request, session_id: str | None) -> RlSession:
     except ValueError:
         key = None
     session = (
-        scope_jobs(
+        rl_scope(
+            request,
             RlSession.no_workspace_objects.select_related(
                 "locked_version__environment",
                 "locked_version__environment_version",
                 "locked_version__suite_version",
                 "environment_release",
                 "suite_release__environment",
-            ).filter(id=key, organization=request_organization(request)),
-            request,
+            ).filter(id=key),
+            "locked_version__environment_id",
         ).first()
         if key
         else None
     )
-    bound = _bound_environment_id(request)
-    if session is None or (
-        bound is not None
-        and (
-            session.locked_version is None
-            or session.locked_version.environment_id != bound
-        )
-    ):
+    if session is None:
         raise _refuse("session_not_found", f"unknown session {session_id}", 404)
     return session
 
@@ -1502,13 +1502,7 @@ def rl_access(
     kind ("train my model" episodes) for the same environment."""
     from simulate.services.harness_environment import environment_name
 
-    organization = request_organization(request)
-    environment = scope_jobs(
-        HostedHarnessJob.no_workspace_objects.filter(
-            id=environment_id, organization=organization, environment__isnull=True
-        ),
-        request,
-    ).first()
+    environment = _rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     lock = (
@@ -1567,15 +1561,9 @@ def sessions_of(
 ) -> list[dict[str, Any]]:
     """The caller's sessions on one environment (or on every environment it may see),
     newest first, without their moves."""
-    sessions = scope_jobs(
-        RlSession.no_workspace_objects.filter(
-            organization=request_organization(request)
-        ),
-        request,
+    sessions = rl_scope(
+        request, RlSession.no_workspace_objects.all(), "locked_version__environment_id"
     )
-    bound = _bound_environment_id(request)
-    if bound is not None:
-        sessions = sessions.filter(locked_version__environment_id=bound)
     if env_name and READY_NAME_SEPARATOR in env_name:
         environment, _, suite = env_name.partition(READY_NAME_SEPARATOR)
         sessions = sessions.filter(
