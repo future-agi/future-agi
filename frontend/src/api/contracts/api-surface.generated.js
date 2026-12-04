@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1425,
+  endpointCount: 1424,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -867,8 +867,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
         "post",
       ],
-      "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
-        ["delete"],
       "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/":
@@ -898,6 +896,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
       "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
       "/model-hub/skills/intake/{plan_id}/review/": ["post"],
+      "/model-hub/skills/limits/": ["get"],
       "/model-hub/skills/loads/": ["get"],
       "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
       "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -930,9 +929,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
       ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
-      "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
-        "delete",
-      ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -2652,8 +2648,6 @@ export const API_SURFACE_PATHS = Object.freeze({
     "get",
     "post",
   ],
-  "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
-    ["delete"],
   "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/": [
@@ -2682,6 +2676,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
   "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
   "/model-hub/skills/intake/{plan_id}/review/": ["post"],
+  "/model-hub/skills/limits/": ["get"],
   "/model-hub/skills/loads/": ["get"],
   "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
   "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -2710,9 +2705,6 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{context_id}/versions/{number}/inspection/": ["get"],
   "/model-hub/skills/{context_id}/versions/{number}/inspection/files/": ["get"],
   "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
-  "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
-    "delete",
-  ],
   "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [

@@ -25,7 +25,10 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
     latest_completed_eval_rows,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
 )
@@ -5379,7 +5382,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         {order_clause}
         LIMIT %(limit)s
         """
-        return query, self.params
+        return filtered_window_statement(query, self.params, self.filters)
 
     def build_id_query(
         self,
@@ -5476,7 +5479,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
           {filter_fragment}
         LIMIT 1 BY trace_id
         """
-        return query, self.params
+        return filtered_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -5662,9 +5670,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             span_date_scope=True,
         )
         extra_where, extra_params = fb.translate(self.filters)
-        # Merge params -- reuse the same start/end dates
-        params = dict(self.params)
-        params.update(extra_params)
+        # Counts can be requested before a page has populated self.params.
+        start, end = self._bounded_request_window
+        params = {**self.params, **extra_params, "start_date": start, "end_date": end}
         datetime_predicate, datetime_params = (
             BaseQueryBuilder.bounded_datetime_exclusion_sql(
                 self.filters,
@@ -5718,7 +5726,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
           {search_fragment}
           {filter_fragment}
         """
-        return query, params
+        return filtered_window_statement(query, params, self.filters)
 
     # ------------------------------------------------------------------
     # Span count per trace (optional — only if columns include span_count)

@@ -44658,6 +44658,20 @@ export const ModelHubSkillsIntakeReviewCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubSkillsLimitsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    max_tags: zod.number(),
+    max_files: zod.number(),
+    max_file_bytes: zod.number(),
+    max_version_bytes: zod.number(),
+    max_zip_bytes: zod.number(),
+    max_unzipped_bytes: zod.number(),
+    max_import_skills: zod.number(),
+    max_loose_files: zod.number(),
+  }),
+});
+
 /**
  * A recorded load is client-reported delivery, never proof of skill use.
 Both resource kinds share this read and the caller's workspace scope.

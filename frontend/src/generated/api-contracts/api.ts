@@ -1686,6 +1686,7 @@ import type {
   SkillsLabelOutListResponseApi,
   SkillsLabelOutResponseApi,
   SkillsLatestLoadResultResponseApi,
+  SkillsLimitsResponseApi,
   SkillsManifestResponseApi,
   SkillsMigrationExportResponseApi,
   SkillsMigrationReviewResponseApi,
@@ -66250,6 +66251,103 @@ export const modelHubSkillsIntakeReviewCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsContextMigrationReviewInputApi),
+    },
+  );
+};
+
+export type modelHubSkillsLimitsListResponse200 = {
+  data: SkillsLimitsResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsLimitsListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsLimitsListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsLimitsListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsLimitsListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsLimitsListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsLimitsListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsLimitsListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsLimitsListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsLimitsListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsLimitsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsLimitsListResponseSuccess =
+  modelHubSkillsLimitsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsLimitsListResponseError = (
+  | modelHubSkillsLimitsListResponse400
+  | modelHubSkillsLimitsListResponse401
+  | modelHubSkillsLimitsListResponse403
+  | modelHubSkillsLimitsListResponse404
+  | modelHubSkillsLimitsListResponse409
+  | modelHubSkillsLimitsListResponse410
+  | modelHubSkillsLimitsListResponse413
+  | modelHubSkillsLimitsListResponse422
+  | modelHubSkillsLimitsListResponse428
+  | modelHubSkillsLimitsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsLimitsListResponse =
+  | modelHubSkillsLimitsListResponseSuccess
+  | modelHubSkillsLimitsListResponseError;
+
+export const getModelHubSkillsLimitsListUrl = () => {
+  return `/model-hub/skills/limits/`;
+};
+
+export const modelHubSkillsLimitsList = async (
+  options?: RequestInit,
+): Promise<modelHubSkillsLimitsListResponse> => {
+  return apiMutator<modelHubSkillsLimitsListResponse>(
+    getModelHubSkillsLimitsListUrl(),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

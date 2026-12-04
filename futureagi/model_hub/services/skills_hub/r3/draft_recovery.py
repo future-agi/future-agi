@@ -198,7 +198,9 @@ def checkpoint_draft_locked(
         owner_id=principal.user_id,
     )
     live = rows.filter(expires_at__gt=timezone.now(), payload__isnull=False)
-    _validate_payload(draft.files, draft.note)
+    # The draft is already stored: a lowered bound must not block preserving it
+    # while the author shrinks it to fit.
+    _validate_payload(draft.files, draft.note, stored=True)
     payload = {field: copy.deepcopy(getattr(draft, field)) for field in _PAYLOAD_FIELDS}
     digest = canonical_digest(payload)
     if reuse_identical:
