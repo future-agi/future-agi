@@ -7,7 +7,6 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
-import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 
 const mockNavigate = vi.hoisted(() => vi.fn());
 const startScan = vi.hoisted(() => vi.fn());
@@ -200,21 +199,23 @@ describe("agent reading availability", () => {
     ).toBeDisabled();
   });
 
-  it("sends a ready world's new agent to Agents instead of a Code picker", () => {
+  it("opens the persisted connection sidebar inside the ready world", async () => {
+    window.history.replaceState({}, "", "/");
     render({}, false);
     fireEvent.click(screen.getByRole("button", { name: "Use with my agent" }));
-    // A ready world connects new agents in Agents (a new tab), so no nested
-    // ways-to-connect layer, and no Code way, opens inside the drawer.
-    const link = screen.getByRole("link", {
-      name: "Connect in Agents (new tab)",
-    });
-    expect(link).toHaveAttribute("href", CONNECTED_AGENTS_PATH);
-    expect(link).toHaveAttribute("target", "_blank");
-    fireEvent.click(link);
-    expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
+    const worldTab = screen.getByRole("tab", { name: "Use with my agent" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Connect a new agent" }),
+    );
     expect(
-      screen.queryByRole("button", { name: "Upload a folder" }),
-    ).toBeNull();
+      await screen.findByRole("button", { name: "Connect Retell AI" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect Vapi" })).toBeNull();
+    // Modal accessibility hides the background from interaction, but its
+    // pixels must remain visible under the incoming slide.
+    expect(worldTab).toBeVisible();
+    window.history.replaceState({}, "", "/");
   });
 
   it("uploads, scans, picks and builds with reading enabled", async () => {
