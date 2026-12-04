@@ -952,15 +952,23 @@ def suite_member_page(
     limit: int = SUITE_MEMBERS_PAGE,
     cursor: int = 0,
     split: str | None = None,
+    agent_version_id: Any = None,
+    environment_version_id: Any = None,
 ) -> SuiteMemberPage:
     """One page of a suite version's members matching ``search`` (key, name or use
     case), without the ``hidden`` ones; ``cursor`` is the count already read and
     ``total`` counts every match. A ``split`` keeps only the scenarios the run plan
-    names for it on this suite version, and is refused as the run plan refuses it."""
+    names for it on this suite version with the same agent and environment version
+    picks, and is refused as the run plan refuses it."""
     suite = _piece_version(job, "suite", version_id)
     members = _members_of(suite).exclude(scenario_key__in=hidden)
     if split is not None:
-        members = members.filter(scenario_key__in=_split_keys(job, suite.id, split))
+        picks = VersionPicks(
+            agent_version_id=agent_version_id,
+            environment_version_id=environment_version_id,
+            suite_version_id=suite.id,
+        )
+        members = members.filter(scenario_key__in=_split_keys(job, picks, split))
     if search:
         members = members.filter(
             Q(scenario_key__icontains=search)
@@ -975,17 +983,16 @@ def suite_member_page(
     }
 
 
-def _split_keys(job: HostedHarnessJob, suite_version_id: Any, split: str) -> list[str]:
-    """The scenarios a run of ``split`` on this suite version would run, as the run
-    plan resolves them for the default environment and agent versions; with other
-    picks, the run plan's ``scenario_keys`` is the answer. Pins resolve with
-    ``documents=actors_enabled()``, as a run does; a list read never runs the agent,
-    so its credential blob is not read."""
+def _split_keys(job: HostedHarnessJob, picks: VersionPicks, split: str) -> list[str]:
+    """The scenarios a run of ``split`` on these picks would run, as the run plan
+    resolves them: the same pins, refused as the run plan refuses them; an absent
+    pick is the default. Pins resolve with ``documents=actors_enabled()``, as a run
+    does; a list read never runs the agent, so its credential blob is not read."""
     from simulate.services.harness_versioning.locked_versions import select_split
 
     pins = resolve_run_pins(
         job,
-        picks=VersionPicks(suite_version_id=suite_version_id),
+        picks=picks,
         credential_blob=False,
         documents=actors_enabled(),
     )

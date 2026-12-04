@@ -3383,9 +3383,21 @@ class HarnessSuiteMembersQuerySerializer(serializers.Serializer):
         choices=TaskSplit.choices,
         required=False,
         help_text="Only the scenarios a run of this split would run, as the run plan "
-        "names them for the default environment and agent versions; with other "
-        "picks, use the run plan's scenario_keys. Absent lists every scenario.",
+        "names them: send the run plan's environment_version_id and agent_version_id "
+        "picks, absent for the defaults. Absent lists every scenario.",
     )
+    agent_version_id = serializers.UUIDField(required=False)
+    environment_version_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs: dict) -> dict:
+        if "split" not in attrs and (
+            "agent_version_id" in attrs or "environment_version_id" in attrs
+        ):
+            raise serializers.ValidationError(
+                "agent_version_id and environment_version_id pick a split's versions; "
+                "send them with a split."
+            )
+        return attrs
 
 
 class HarnessSuiteMemberSerializer(serializers.Serializer):
