@@ -156,6 +156,33 @@ class TestGroundTruthUploadAPI:
         assert result["columns"] == ["input", "expected"]
         assert result["embedding_status"] == EvalGroundTruth.EmbeddingStatus.PENDING
 
+    def test_upload_to_composite_eval_is_rejected(
+        self, auth_client, organization, workspace
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name="gt-composite-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail", "required_keys": ["input"]},
+            criteria="Compare {{input}}",
+            visible_ui=True,
+            template_type="composite",
+        )
+        response = auth_client.post(
+            self._url(composite.id),
+            {
+                "name": "composite-gt",
+                "file_name": "data.csv",
+                "columns": ["input"],
+                "data": [{"input": "hello"}],
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "composite" in str(response.data).lower()
+        assert EvalGroundTruth.objects.filter(eval_template=composite).count() == 0
+
     def test_upload_csv_file(self, auth_client, eval_template):
         csv_content = (
             "question,answer,score\nWhat is 1+1?,2,1.0\nCapital of France?,Paris,0.9\n"
