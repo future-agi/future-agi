@@ -421,6 +421,8 @@ describe("RunCompare", () => {
       expect(lastParams().filters).toBe('{"scenario_result":["flaky"]}'),
     );
     expect(flaky).toHaveAttribute("aria-pressed", "true");
+    // The chip isn't a panel field: the panel never gets it as an empty row.
+    expect(filterPanel.mock.lastCall[0].currentFilters).toEqual({});
     // All drops it again (the unfiltered page is cached).
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     await waitFor(() =>

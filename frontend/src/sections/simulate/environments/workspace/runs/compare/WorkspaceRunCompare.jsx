@@ -251,7 +251,9 @@ export function RunCompare({ env, envState }) {
       levelLabels,
     ],
   );
-  const filterCount = countFilterValues(filters);
+  // The scenario chips aren't a panel field: the panel and its count leave them out.
+  const { scenario_result: _scenarioChip, ...panelFilters } = filters;
+  const filterCount = countFilterValues(panelFilters);
   // Counted under every filter but status: scenarios by result once the
   // server counts them, every run's calls before that.
   const scenarioStatusCounts = data?.scenarioStatusCounts ?? null;
@@ -651,7 +653,7 @@ export function RunCompare({ env, envState }) {
         open={!!filterAnchor}
         onClose={() => setFilterAnchor(null)}
         filterFields={filterFields}
-        currentFilters={filters}
+        currentFilters={panelFilters}
         onApply={(result) => {
           // The scenario chips aren't a panel field: keep what they picked.
           setFilters((current) => ({

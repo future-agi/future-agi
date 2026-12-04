@@ -14,6 +14,7 @@ import {
   TableRow,
   Typography,
   tableCellClasses,
+  tableRowClasses,
   useMediaQuery,
 } from "@mui/material";
 
@@ -431,6 +432,10 @@ function CompareGrid({
             sx={{
               cursor: "pointer",
               bgcolor: "action.hover",
+              // Trial lines already sit on the hover grey; a step darker shows the pointer.
+              [`&.${tableRowClasses.hover}:hover`]: {
+                bgcolor: "action.selected",
+              },
               [`& > .${tableCellClasses.root}`]: {
                 ...(trialPos < row.trials.length - 1 && { borderBottom: 0 }),
               },

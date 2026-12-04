@@ -772,6 +772,14 @@ export default function RunTraceTable({
   // a Filter-panel field, since the panel cannot express an id list.
   const affectedCalls = filters.callExecutionId?.length || 0;
   const filterCount = countFilterValues(filters);
+  // The panel edits its own fields; the affected-calls scope and the scenario
+  // chips show on their own, so the Filter button counts only the panel's.
+  const {
+    callExecutionId,
+    scenario_result: _scenarioChip,
+    ...panelFilters
+  } = filters;
+  const panelCount = countFilterValues(panelFilters);
 
   // Counted under every filter but status, so the chips don't empty each other.
   // The table asks for scenario rows, so their chips show from the first load;
@@ -790,9 +798,6 @@ export default function RunTraceTable({
   // up only when it alone describes it.
   const statusChip = statusChipOf(filters, chipKey);
 
-  // The panel edits its own fields; the affected-calls scope stays until its chip
-  // is dismissed.
-  const { callExecutionId, ...panelFilters } = filters;
   // A call link's scope and the scenario chips aren't panel fields: keep them.
   const keepScope = (next) => ({
     ...next,
@@ -878,11 +883,7 @@ export default function RunTraceTable({
         show
         size="small"
         arrow
-        title={
-          filterCount - affectedCalls > 0
-            ? `Filter · ${filterCount - affectedCalls}`
-            : "Filter"
-        }
+        title={panelCount > 0 ? `Filter · ${panelCount}` : "Filter"}
       >
         <Button
           size="small"
@@ -892,7 +893,7 @@ export default function RunTraceTable({
             <Iconify
               icon="mage:filter"
               width={15}
-              sx={{ color: filterCount ? "text.primary" : "text.subtitle" }}
+              sx={{ color: panelCount ? "text.primary" : "text.subtitle" }}
             />
           }
           endIcon={
@@ -907,7 +908,7 @@ export default function RunTraceTable({
           <Box component="span" sx={compactHiddenSx}>
             Filter
           </Box>
-          {filterCount - affectedCalls > 0 && (
+          {panelCount > 0 && (
             <>
               <Box
                 component="span"
@@ -921,7 +922,7 @@ export default function RunTraceTable({
                 ·
               </Box>
               <Box component="span" sx={{ color: "text.primary" }}>
-                {filterCount - affectedCalls}
+                {panelCount}
               </Box>
             </>
           )}
