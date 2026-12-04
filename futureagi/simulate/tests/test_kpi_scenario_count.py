@@ -5,9 +5,19 @@ A hosted environment's run holds one suite scenario whose cases are its scenario
 counts the distinct keys. A native run records none and gets None, so the header keeps its own count.
 """
 
-import pytest
+import uuid
+from datetime import timedelta
 
-from simulate.models import AgentDefinition, CallExecution, RunTest, Scenarios
+import pytest
+from django.utils import timezone
+
+from simulate.models import (
+    AgentDefinition,
+    CallExecution,
+    HostedHarnessJob,
+    RunTest,
+    Scenarios,
+)
 from simulate.models.test_execution import TestExecution as SimulationExecution
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -24,7 +34,10 @@ def execution(db, organization, workspace):
         languages=["en"],
     )
     run = RunTest.objects.create(
-        organization=organization, workspace=workspace, name="Count run", agent_definition=agent
+        organization=organization,
+        workspace=workspace,
+        name="Count run",
+        agent_definition=agent,
     )
     return SimulationExecution.objects.create(
         run_test=run, status=SimulationExecution.ExecutionStatus.COMPLETED
@@ -75,3 +88,37 @@ def test_a_native_run_reports_no_count_of_its_own(auth_client, execution, suite)
     _call(execution, suite, None)
 
     assert _kpis(auth_client, execution)["scenario_count"] is None
+
+
+def _hosted_job(execution, scenario_count):
+    return HostedHarnessJob.objects.create(
+        organization=execution.run_test.organization,
+        workspace=execution.run_test.workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=str(uuid.uuid4()),
+        request_digest="sha256:" + "0" * 64,
+        schema_version="1",
+        payload={},
+        seed=1,
+        scenario_count=scenario_count,
+        artifact_level="summary",
+        max_artifact_bytes=1,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        test_execution=execution,
+    )
+
+
+def test_a_hosted_run_before_its_first_call_reports_the_scenarios_its_job_runs(
+    auth_client, execution
+):
+    _hosted_job(execution, scenario_count=4)
+
+    assert _kpis(auth_client, execution)["scenario_count"] == 4
+
+
+def test_once_calls_exist_the_count_is_read_from_them(auth_client, execution, suite):
+    _hosted_job(execution, scenario_count=4)
+    for key in ["a", "b"]:
+        _call(execution, suite, key)
+
+    assert _kpis(auth_client, execution)["scenario_count"] == 2

@@ -2202,6 +2202,17 @@ class RunTestKPIsView(APIView):
                 if key
             }
             scenario_count = len(harness_keys) or None
+            if scenario_count is None:
+                # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
+                from simulate.models import HostedHarnessJob
+
+                scenario_count = (
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        test_execution_id=test_execution_id
+                    )
+                    .values_list("scenario_count", flat=True)
+                    .first()
+                )
 
             # Prepare response
             kpi_data = {
