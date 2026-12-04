@@ -214,6 +214,7 @@ from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
 )
+from tracer.utils.eval_tags import span_type_eval_tags
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import (
     eval_output_type_for_config,
@@ -1635,16 +1636,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 _project_workspace_scope_q(request),
                 project__organization=_get_request_organization(request),
             )
-            eval_tags = observation_span_obj.project_version.eval_tags
+            # Build the mapping and the id set from the same tags, so every
+            # config loaded below has a span type to compare against.
+            span_type_tags = span_type_eval_tags(eval_tags)
 
             eval_config_mapping = {
                 str(eval_tag["custom_eval_config_id"]): eval_tag["value"]
-                for eval_tag in eval_tags
-                if eval_tag["type"] == "OBSERVATION_SPAN_TYPE"
+                for eval_tag in span_type_tags
             }
 
             custom_eval_config_ids = {
-                eval_tag["custom_eval_config_id"] for eval_tag in eval_tags
+                eval_tag["custom_eval_config_id"] for eval_tag in span_type_tags
             }
             custom_eval_configs = CustomEvalConfig.objects.filter(
                 _project_workspace_scope_q(request),
