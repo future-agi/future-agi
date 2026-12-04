@@ -12,6 +12,7 @@ from typing import Any, TypedDict
 
 import structlog
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -20,6 +21,7 @@ from simulate.constants.live_view import (
     TERMINAL_LIVE_RUN_STATUSES,
     LiveRunStatus,
     RunGroupMemberStatus,
+    RunSubmitOutcomeCode,
 )
 from simulate.models import (
     CallExecution,
@@ -38,17 +40,24 @@ from simulate.selectors.held_back import held_back
 from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.harness_cancel import cancel_status
 from simulate.services.harness_environment import environment_name
+from simulate.services.harness_submit import (
+    RUN_NOT_CREATED_DETAIL,
+    classify_dispatch_error,
+    delete_unstarted_run,
+)
 from simulate.services.harness_usage import (
     require_harness_call_usage,
     usage_limit_error,
 )
 from simulate.services.harness_verify import require_default_suite
 from simulate.services.hosted_harness import (
+    RERUN_EXECUTION_KEYS,
     HostedHarnessError,
     VersionPicks,
     all_run_keys,
     canonical_digest,
     create_selected_harness_run,
+    current_receipt_filter,
     fail_unscheduled_run,
 )
 from simulate.services.hosted_harness_ingress import _public_base_url
@@ -319,6 +328,8 @@ def _launch_group_member(
     coding_agent_key: Any,
 ) -> _MemberLaunchOutcome:
     child: HostedHarnessJob | None = None
+    created = False
+    retry_dispatch = False
     try:
         try:
             require_harness_call_usage(environment)
@@ -355,14 +366,26 @@ def _launch_group_member(
                 str(coding_agent_key.id) if coding_agent_key is not None else None
             ),
         )
-        retry_dispatch = False
         if not created:
             retry_dispatch = _reset_unscheduled_child_if_needed(child)
             if retry_dispatch:
                 child.refresh_from_db()
+    except HostedHarnessError as exc:
+        return _failed_outcome(environment, position, exc.code, exc.message)
+    except Exception:
+        logger.exception(
+            "run group member creation failed environment=%s", environment.id
+        )
+        return _failed_outcome(
+            environment,
+            position,
+            "run_launch_failed",
+            "Could not start a run for this environment.",
+        )
 
-        if created or retry_dispatch:
-            retry_config = child.payload["retry"]
+    if created or retry_dispatch:
+        retry_config = child.payload["retry"]
+        try:
             start_hosted_harness_gateway_workflow(
                 str(child.id),
                 public_base_url,
@@ -370,38 +393,44 @@ def _launch_group_member(
                 retry_config["initial_backoff_seconds"],
                 retry_config["max_backoff_seconds"],
             )
-    except HostedHarnessError as exc:
-        return _failed_outcome(environment, position, exc.code, exc.message)
-    except Exception:
-        logger.exception(
-            "run group member launch failed environment=%s", environment.id
-        )
-        if child is not None:
-            if fail_unscheduled_run(child):
-                return _failed_outcome(
-                    environment,
-                    position,
-                    "scheduler_unavailable",
-                    "Hosted harness scheduler is unavailable.",
-                )
-            child.refresh_from_db()
-            if (
-                child.state == HostedHarnessJob.State.FAILED
-                and (child.failure or {}).get("code") == "scheduler_unavailable"
-            ):
-                return _failed_outcome(
-                    environment,
-                    position,
-                    "scheduler_unavailable",
-                    "Hosted harness scheduler is unavailable.",
-                )
-        else:
-            return _failed_outcome(
-                environment,
-                position,
-                "run_launch_failed",
-                "Could not start a run for this environment.",
+        except Exception as exc:
+            logger.exception(
+                "run group member workflow dispatch failed environment=%s job=%s",
+                environment.id,
+                child.id,
             )
+            outcome = classify_dispatch_error(exc)
+            if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
+                if created:
+                    if delete_unstarted_run(child):
+                        return _failed_outcome(
+                            environment,
+                            position,
+                            RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                            RUN_NOT_CREATED_DETAIL,
+                        )
+                else:
+                    if fail_unscheduled_run(child):
+                        return _failed_outcome(
+                            environment,
+                            position,
+                            RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                            RUN_NOT_CREATED_DETAIL,
+                        )
+                    child.refresh_from_db()
+                    if (
+                        child.state == HostedHarnessJob.State.FAILED
+                        and (child.failure or {}).get("code") == "scheduler_unavailable"
+                    ):
+                        return _failed_outcome(
+                            environment,
+                            position,
+                            RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                            RUN_NOT_CREATED_DETAIL,
+                        )
+            # Uncertain dispatch (e.g. ack timeout): keep the committed child run
+            # visible in the group so replays stay consistent and the queued-run
+            # sweeper reconciles dispatch if Temporal did not accept it.
 
     return _MemberLaunchOutcome(
         position=position,
@@ -409,6 +438,37 @@ def _launch_group_member(
         job=child,
         launch_status=RunGroupMemberStatus.QUEUED.value,
     )
+
+
+def _persist_group_member(
+    group: SimulationRunGroup,
+    outcome: _MemberLaunchOutcome,
+) -> SimulationRunGroupMember:
+    with transaction.atomic():
+        advisory_xact_lock(f"run-group-member:{group.id}:{outcome.position}")
+        existing = SimulationRunGroupMember.no_workspace_objects.filter(
+            group=group, position=outcome.position
+        ).first()
+        if existing is not None:
+            return existing
+        member = SimulationRunGroupMember.no_workspace_objects.create(
+            group=group,
+            position=outcome.position,
+            requested_environment_id=outcome.environment.id,
+            environment=outcome.environment,
+            environment_name=environment_name(outcome.environment),
+            job=outcome.job,
+            launch_status=outcome.launch_status,
+            error_code=outcome.error_code,
+            error_message=outcome.error_message,
+        )
+        if outcome.job is not None:
+            HostedHarnessJob.no_workspace_objects.filter(id=outcome.job.id).update(
+                run_group=group,
+                run_group_position=outcome.position,
+                updated_at=timezone.now(),
+            )
+        return member
 
 
 def create_run_group(
@@ -486,59 +546,11 @@ def create_run_group(
     }
     request_digest = canonical_digest(canonical_request)
 
-    existing = _find_replayed_group(
-        organization,
-        stored_key,
-        workspace=workspace,
-        request_digest=request_digest,
-        lock=False,
-    )
-    if existing is not None:
-        return _serialize_created_group(existing)
-
-    environments_by_id = {
-        environment.id: environment
-        for environment in HostedHarnessJob.no_workspace_objects.filter(
-            in_scope(workspace),
-            id__in=environment_ids,
-            organization=organization,
-            deleted=False,
-        )
-    }
-    if any(env_id not in environments_by_id for env_id in environment_ids):
-        raise HostedHarnessError(
-            "environment_not_found",
-            "One or more environments were not found in this workspace.",
-            status_code=404,
-        )
-
-    resolved_base_url = (
-        public_base_url if public_base_url is not None else _public_base_url(None)
-    )
-    ordered_environments = [environments_by_id[env_id] for env_id in environment_ids]
-    picks = VersionPicks(
-        agent_version_id=agent_version_id,
-        environment_version_id=environment_version_id,
-        suite_version_id=suite_version_id,
-    )
-    key_digest = hashlib.sha256(stored_key.encode()).hexdigest()[:32]
-
-    outcomes = [
-        _launch_group_member(
-            environment=environment,
-            position=position,
-            member_idempotency_key=f"run-group:{key_digest}:{environment.id}",
-            trials=trials,
-            scenario_ids=scenario_ids,
-            split=split,
-            seed=seed,
-            picks=picks,
-            public_base_url=resolved_base_url,
-            coding_agent_key=coding_agent_key,
-        )
-        for position, environment in enumerate(ordered_environments, start=1)
-    ]
-
+    # Atomically reserve (organization, idempotency_key, workspace, request_digest)
+    # BEFORE any member launch so concurrent conflicting payloads fail with 409
+    # without launching orphaned runs.
+    ordered_environments: list[HostedHarnessJob] | None = None
+    resolved_base_url: str | None = None
     with transaction.atomic():
         advisory_xact_lock(f"run-group:{organization.id}:{stored_key}")
         existing = _find_replayed_group(
@@ -549,49 +561,107 @@ def create_run_group(
             lock=True,
         )
         if existing is not None:
-            return _serialize_created_group(existing)
-
-        group = SimulationRunGroup.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
-            created_by=user if getattr(user, "is_authenticated", False) else None,
-            idempotency_key=stored_key,
-            request_digest=request_digest,
-            member_count=len(outcomes),
-        )
-        SimulationRunGroupMember.no_workspace_objects.bulk_create(
-            [
-                SimulationRunGroupMember(
-                    group=group,
-                    position=outcome.position,
-                    requested_environment_id=outcome.environment.id,
-                    environment=outcome.environment,
-                    environment_name=environment_name(outcome.environment),
-                    job=outcome.job,
-                    launch_status=outcome.launch_status,
-                    error_code=outcome.error_code,
-                    error_message=outcome.error_message,
-                )
-                for outcome in outcomes
-            ]
-        )
-        launched_pairs = [
-            (outcome.position, outcome.job)
-            for outcome in outcomes
-            if outcome.job is not None
-        ]
-        if launched_pairs:
-            now = timezone.now()
-            jobs_to_update: list[HostedHarnessJob] = []
-            for position, job in launched_pairs:
-                job.run_group = group
-                job.run_group_position = position
-                job.updated_at = now
-                jobs_to_update.append(job)
-            HostedHarnessJob.no_workspace_objects.bulk_update(
-                jobs_to_update,
-                ["run_group", "run_group_position", "updated_at"],
+            group = existing
+            existing_positions = set(
+                SimulationRunGroupMember.no_workspace_objects.filter(
+                    group=group, deleted=False
+                ).values_list("position", flat=True)
             )
+            if len(existing_positions) == group.member_count:
+                return _serialize_created_group(group)
+        else:
+            environments_by_id = {
+                environment.id: environment
+                for environment in HostedHarnessJob.no_workspace_objects.filter(
+                    in_scope(workspace),
+                    id__in=environment_ids,
+                    organization=organization,
+                    deleted=False,
+                )
+            }
+            if any(env_id not in environments_by_id for env_id in environment_ids):
+                raise HostedHarnessError(
+                    "environment_not_found",
+                    "One or more environments were not found in this workspace.",
+                    status_code=404,
+                )
+            resolved_base_url = (
+                public_base_url
+                if public_base_url is not None
+                else _public_base_url(None)
+            )
+            ordered_environments = [
+                environments_by_id[env_id] for env_id in environment_ids
+            ]
+            group = SimulationRunGroup.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                created_by=user if getattr(user, "is_authenticated", False) else None,
+                idempotency_key=stored_key,
+                request_digest=request_digest,
+                member_count=len(ordered_environments),
+            )
+            existing_positions = set()
+
+    if ordered_environments is None:
+        missing_env_ids = [
+            env_id
+            for pos, env_id in enumerate(environment_ids, start=1)
+            if pos not in existing_positions
+        ]
+        environments_by_id = {
+            environment.id: environment
+            for environment in HostedHarnessJob.no_workspace_objects.filter(
+                in_scope(workspace),
+                id__in=missing_env_ids,
+                organization=organization,
+                deleted=False,
+            )
+        }
+        if any(env_id not in environments_by_id for env_id in missing_env_ids):
+            raise HostedHarnessError(
+                "environment_not_found",
+                "One or more environments were not found in this workspace.",
+                status_code=404,
+            )
+        ordered_environments = [
+            environments_by_id[env_id] for env_id in missing_env_ids
+        ]
+    if resolved_base_url is None:
+        resolved_base_url = (
+            public_base_url if public_base_url is not None else _public_base_url(None)
+        )
+
+    picks = VersionPicks(
+        agent_version_id=agent_version_id,
+        environment_version_id=environment_version_id,
+        suite_version_id=suite_version_id,
+    )
+    environments_by_id_map = {env.id: env for env in ordered_environments}
+
+    for position, env_id in enumerate(environment_ids, start=1):
+        if position in existing_positions:
+            continue
+        if SimulationRunGroupMember.no_workspace_objects.filter(
+            group=group, position=position, deleted=False
+        ).exists():
+            continue
+        environment = environments_by_id_map.get(env_id)
+        if environment is None:
+            continue
+        outcome = _launch_group_member(
+            environment=environment,
+            position=position,
+            member_idempotency_key=f"run-group:{group.id}:{environment.id}",
+            trials=trials,
+            scenario_ids=scenario_ids,
+            split=split,
+            seed=seed,
+            picks=picks,
+            public_base_url=resolved_base_url,
+            coding_agent_key=coding_agent_key,
+        )
+        _persist_group_member(group, outcome)
 
     return _serialize_created_group(group)
 
@@ -655,6 +725,20 @@ def _classify_receipt(
     return ("done", "not_scored")
 
 
+def _pending_rerun_keys(
+    job: HostedHarnessJob,
+    attempt_number: int,
+) -> frozenset[str]:
+    metadata = (job.payload or {}).get("metadata") or {}
+    rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
+    if not rerun_keys:
+        return frozenset()
+    cycle_start = metadata.get("attempt_cycle_start")
+    if type(cycle_start) is int and attempt_number < cycle_start:
+        return frozenset(str(key) for key in rerun_keys)
+    return frozenset()
+
+
 def _live_summaries_for_jobs(
     jobs: list[HostedHarnessJob],
 ) -> dict[uuid.UUID, tuple[LiveRunStatus, LiveRunCounts]]:
@@ -684,13 +768,17 @@ def _live_summaries_for_jobs(
             (row_execution_id, row_execution_key, row_call_status, row_call_started_at)
         )
 
+    receipt_query = Q()
+    for job in jobs:
+        receipt_query |= current_receipt_filter(job)
+
     receipts_by_execution: dict[uuid.UUID, tuple[str, Mapping[str, Any]]] = {}
     for (
         execution_id,
         receipt_status,
         receipt_body,
     ) in HostedHarnessReceipt.no_workspace_objects.filter(
-        job_id__in=job_ids, execution__isnull=False
+        receipt_query, execution__isnull=False
     ).values_list("execution_id", "status", "body"):
         if execution_id is not None:
             receipts_by_execution[execution_id] = (
@@ -698,18 +786,18 @@ def _live_summaries_for_jobs(
                 receipt_body if isinstance(receipt_body, Mapping) else {},
             )
 
-    latest_attempt_by_job: dict[uuid.UUID, tuple[uuid.UUID, str]] = {
-        attempt_job_id: (attempt_id, attempt_state)
-        for attempt_job_id, attempt_id, attempt_state in (
+    latest_attempt_by_job: dict[uuid.UUID, tuple[uuid.UUID, str, int]] = {
+        attempt_job_id: (attempt_id, attempt_state, attempt_number)
+        for attempt_job_id, attempt_id, attempt_state, attempt_number in (
             HostedHarnessAttempt.no_workspace_objects.filter(job_id__in=job_ids)
             .order_by("job_id", "-attempt_number")
             .distinct("job_id")
-            .values_list("job_id", "id", "state")
+            .values_list("job_id", "id", "state", "attempt_number")
         )
     }
 
     trial_event_state_by_attempt: dict[uuid.UUID, dict[str, str]] = defaultdict(dict)
-    attempt_ids = [attempt_id for attempt_id, _ in latest_attempt_by_job.values()]
+    attempt_ids = [attempt_id for attempt_id, _, _ in latest_attempt_by_job.values()]
     if attempt_ids:
         for (
             attempt_id,
@@ -740,7 +828,13 @@ def _live_summaries_for_jobs(
         if latest_attempt is not None and (
             job_is_terminal or latest_attempt[1] in _ACTIVE_ATTEMPT_STATES
         ):
-            event_states = trial_event_state_by_attempt.get(latest_attempt[0], {})
+            excluded_keys = _pending_rerun_keys(job, latest_attempt[2])
+            raw_states = trial_event_state_by_attempt.get(latest_attempt[0], {})
+            event_states = (
+                {k: v for k, v in raw_states.items() if k not in excluded_keys}
+                if excluded_keys
+                else raw_states
+            )
         else:
             event_states = {}
         executions = executions_by_job.get(job.id, [])

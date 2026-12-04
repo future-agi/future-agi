@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from unittest.mock import patch
 
@@ -15,7 +16,11 @@ from rest_framework import status
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
-from simulate.constants.live_view import LiveRunStatus, RunGroupMemberStatus
+from simulate.constants.live_view import (
+    LiveRunStatus,
+    RunGroupMemberStatus,
+    RunSubmitOutcomeCode,
+)
 from simulate.models import (
     CallExecution,
     HostedHarnessEvent,
@@ -25,16 +30,22 @@ from simulate.models import (
     SimulationRunGroup,
     SimulationRunGroupMember,
 )
+from simulate.models import (
+    TestExecution as SimulationTestExecution,
+)
 from simulate.serializers.live_view import (
     LiveRunCountsSerializer,
     SimulationRunGroupCreateResponseSerializer,
     SimulationRunGroupDetailResponseSerializer,
 )
 from simulate.services.hosted_harness import (
+    HostedHarnessError,
     create_hosted_job,
     provision_scenarios,
     register_attempt,
+    rerun_calls_in_run,
 )
+from simulate.services.run_groups import create_run_group
 from simulate.tests.test_harness_provider import _v1_payload
 
 pytestmark = pytest.mark.django_db
@@ -351,7 +362,7 @@ def test_partial_failure_reports_failed_member_while_healthy_members_launch(
     assert detail["members"][3]["counts"]["total"] == 2
 
 
-def test_scheduler_failure_on_one_member_marks_only_that_member_failed(
+def test_confirmed_scheduler_refusal_cleans_up_only_refused_member(
     auth_client, organization, workspace
 ):
     first_env = _make_environment(
@@ -363,15 +374,15 @@ def test_scheduler_failure_on_one_member_marks_only_that_member_failed(
 
     call_count = 0
 
-    def flaky_dispatch(*args, **kwargs):
+    def refusing_dispatch(*args, **kwargs):
         nonlocal call_count
         call_count += 1
         if call_count == 2:
-            raise RuntimeError("temporal unavailable")
+            raise ConnectionRefusedError("temporal connection refused")
 
     with patch(
         "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
-        side_effect=flaky_dispatch,
+        side_effect=refusing_dispatch,
     ):
         response = auth_client.post(
             RUN_GROUPS_URL,
@@ -387,13 +398,85 @@ def test_scheduler_failure_on_one_member_marks_only_that_member_failed(
     assert payload["runs"][1]["status"] == RunGroupMemberStatus.FAILED
     assert payload["runs"][1]["run_test_id"] is None
     assert payload["runs"][1]["test_execution_id"] is None
-    assert payload["runs"][1]["error"]["code"] == "scheduler_unavailable"
+    assert payload["runs"][1]["error"]["code"] == RunSubmitOutcomeCode.RUN_NOT_CREATED
+    # Compensating cleanup deleted the unstarted child run for second_env.
+    assert (
+        HostedHarnessJob.no_workspace_objects.filter(environment=second_env).count()
+        == 0
+    )
 
     detail = auth_client.get(f"{RUN_GROUPS_URL}{payload['group_id']}/").json()
     assert detail["members"][0]["status"] == LiveRunStatus.QUEUED
     assert detail["members"][1]["status"] == LiveRunStatus.FAILED
     assert detail["members"][1]["counts"] is None
-    assert detail["members"][1]["error"]["code"] == "scheduler_unavailable"
+    assert detail["members"][1]["error"]["code"] == RunSubmitOutcomeCode.RUN_NOT_CREATED
+
+
+def test_uncertain_dispatch_timeout_preserves_visible_run_and_replay_identity(
+    auth_client, organization, workspace
+):
+    first_env = _make_environment(
+        organization, workspace, key="ack-env-1", name="Healthy Env"
+    )
+    second_env = _make_environment(
+        organization, workspace, key="ack-env-2", name="Ack Lost Env"
+    )
+
+    call_count = 0
+
+    def timeout_on_second(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 2:
+            raise TimeoutError("temporal ack lost after workflow accepted")
+
+    body = {"environment_ids": [str(first_env.id), str(second_env.id)], "trials": 1}
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+        side_effect=timeout_on_second,
+    ) as start_workflow:
+        first_response = auth_client.post(
+            RUN_GROUPS_URL,
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-ack-lost",
+        )
+        replay_response = auth_client.post(
+            RUN_GROUPS_URL,
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-ack-lost",
+        )
+
+    assert first_response.status_code == status.HTTP_202_ACCEPTED
+    assert replay_response.status_code == status.HTTP_202_ACCEPTED
+    payload = first_response.json()
+    assert replay_response.json() == payload
+    assert start_workflow.call_count == 2
+
+    # Member 2 was NOT hidden or deleted despite the lost ack: both POST and replay
+    # keep its visible run IDs so LV-B7's queued-run sweeper can reconcile dispatch.
+    second_run = payload["runs"][1]
+    assert second_run["environment_id"] == str(second_env.id)
+    assert second_run["status"] == RunGroupMemberStatus.QUEUED
+    assert second_run["run_test_id"] is not None
+    assert second_run["test_execution_id"] is not None
+    assert second_run["error"] is None
+
+    second_job = HostedHarnessJob.no_workspace_objects.get(
+        test_execution_id=second_run["test_execution_id"]
+    )
+    assert second_job.state == HostedHarnessJob.State.QUEUED
+    assert str(second_job.run_group_id) == payload["group_id"]
+    assert second_job.run_group_position == 2
+
+    detail = auth_client.get(f"{RUN_GROUPS_URL}{payload['group_id']}/").json()
+    assert detail["members"][1]["test_execution_id"] == second_run["test_execution_id"]
+    assert detail["members"][1]["status"] == LiveRunStatus.QUEUED
+    assert detail["members"][1]["counts"]["total"] == 2
+    assert detail["members"][1]["counts"]["queued"] == 2
+    assert detail["members"][1]["error"] is None
+    _assert_counts_invariants(detail["members"][1]["counts"])
 
 
 def test_idempotency_replay_returns_same_group_and_rejects_mismatched_payload(
@@ -1030,3 +1113,318 @@ def test_queued_rerun_ignores_stale_events_from_prior_canceled_attempt(
         "not_started": 0,
     }
     _assert_counts_invariants(member["counts"])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_conflicting_payload_rejected_before_any_dispatch(
+    user, organization, workspace
+):
+    first_env = _make_environment(
+        organization, workspace, key="race-env-1", name="Race Env 1"
+    )
+    second_env = _make_environment(
+        organization, workspace, key="race-env-2", name="Race Env 2"
+    )
+    conflicting_env = _make_environment(
+        organization, workspace, key="race-env-3", name="Conflicting Env 3"
+    )
+
+    first_dispatch_entered = threading.Event()
+    release_first_dispatch = threading.Event()
+    dispatched_job_ids: list[str] = []
+    dispatched_lock = threading.Lock()
+    results: dict[str, object] = {}
+
+    def gated_dispatch(job_id, *args, **kwargs):
+        with dispatched_lock:
+            dispatched_job_ids.append(job_id)
+        if not first_dispatch_entered.is_set():
+            first_dispatch_entered.set()
+            assert release_first_dispatch.wait(timeout=10)
+
+    def run_winner():
+        try:
+            results["winner"] = create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-concurrent-conflict",
+                environment_ids=[first_env.id, second_env.id],
+                trials=1,
+            )
+        except Exception as exc:
+            results["winner_error"] = exc
+        finally:
+            connection.close()
+
+    def run_conflicting():
+        try:
+            create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-concurrent-conflict",
+                environment_ids=[conflicting_env.id],
+                trials=1,
+            )
+            results["loser"] = "unexpected_success"
+        except HostedHarnessError as exc:
+            results["loser_error"] = exc
+        finally:
+            connection.close()
+
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+        side_effect=gated_dispatch,
+    ):
+        winner_thread = threading.Thread(target=run_winner)
+        winner_thread.start()
+        assert first_dispatch_entered.wait(timeout=10)
+
+        loser_thread = threading.Thread(target=run_conflicting)
+        loser_thread.start()
+        loser_thread.join(timeout=10)
+        assert not loser_thread.is_alive()
+
+        # The conflicting request failed with 409 BEFORE the winner even finished
+        # dispatching, and launched zero runs for conflicting_env.
+        assert (
+            HostedHarnessJob.no_workspace_objects.filter(
+                environment=conflicting_env
+            ).count()
+            == 0
+        )
+
+        release_first_dispatch.set()
+        winner_thread.join(timeout=10)
+        assert not winner_thread.is_alive()
+
+    assert "winner_error" not in results, results.get("winner_error")
+    loser_error = results.get("loser_error")
+    assert isinstance(loser_error, HostedHarnessError)
+    assert loser_error.status_code == 409
+    assert loser_error.code == "idempotency_conflict"
+    assert len(dispatched_job_ids) == 2
+    assert (
+        HostedHarnessJob.no_workspace_objects.filter(
+            environment=conflicting_env
+        ).count()
+        == 0
+    )
+
+
+def test_replay_recovers_remaining_members_after_partial_progress(
+    auth_client, organization, workspace
+):
+    first_env = _make_environment(
+        organization, workspace, key="recover-env-1", name="Recover Env 1"
+    )
+    second_env = _make_environment(
+        organization, workspace, key="recover-env-2", name="Recover Env 2"
+    )
+    body = {"environment_ids": [str(first_env.id), str(second_env.id)], "trials": 1}
+
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+    ) as start_workflow:
+        initial = auth_client.post(
+            RUN_GROUPS_URL,
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-partial-recovery",
+        )
+        assert initial.status_code == status.HTTP_202_ACCEPTED
+        assert start_workflow.call_count == 2
+        group_id = initial.json()["group_id"]
+        first_exec_id = initial.json()["runs"][0]["test_execution_id"]
+
+        # Simulate a crash right after member 1 was persisted and before member 2.
+        second_member = SimulationRunGroupMember.no_workspace_objects.get(
+            group_id=group_id, position=2
+        )
+        second_job = second_member.job
+        SimulationRunGroupMember._base_manager.filter(id=second_member.id).delete()
+        if second_job is not None:
+            HostedHarnessJob._base_manager.filter(id=second_job.id).delete()
+
+        recovered = auth_client.post(
+            RUN_GROUPS_URL,
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-partial-recovery",
+        )
+
+    assert recovered.status_code == status.HTTP_202_ACCEPTED
+    recovered_payload = recovered.json()
+    assert recovered_payload["group_id"] == group_id
+    assert recovered_payload["runs"][0]["test_execution_id"] == first_exec_id
+    assert recovered_payload["runs"][1]["test_execution_id"] is not None
+    # Member 1 was NOT re-dispatched; only missing member 2 launched.
+    assert start_workflow.call_count == 3
+
+
+def test_real_in_place_rerun_excludes_superseded_receipt_until_replacement_lands(
+    auth_client, organization, workspace
+):
+    env = _make_environment(
+        organization,
+        workspace,
+        key="real-rerun-env",
+        name="In-Place Rerun Env",
+        scenario_keys=("s1", "s2"),
+    )
+
+    with patch("simulate.services.run_groups.start_hosted_harness_gateway_workflow"):
+        created = auth_client.post(
+            RUN_GROUPS_URL,
+            {"environment_ids": [str(env.id)], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-real-rerun",
+        ).json()
+
+    group_id = created["group_id"]
+    job = HostedHarnessJob.no_workspace_objects.get(
+        test_execution_id=created["runs"][0]["test_execution_id"]
+    )
+    execution = SimulationTestExecution.no_workspace_objects.get(
+        id=job.test_execution_id
+    )
+    attempt_one = register_attempt(
+        job.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    execs = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=job).order_by(
+            "source_scenario__scenario_key"
+        )
+    )
+    _create_receipt(
+        job=job,
+        attempt=attempt_one,
+        execution=execs[0],
+        receipt_status="passed",
+        body={"call": {"duration_seconds": 14}},
+    )
+    _create_receipt(
+        job=job,
+        attempt=attempt_one,
+        execution=execs[1],
+        receipt_status="failed",
+        body={"call": {"duration_seconds": 18}},
+    )
+    attempt_one.state = attempt_one.State.COMPLETED
+    attempt_one.save(update_fields=["state", "updated_at"])
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["state", "updated_at"])
+    execution.status = SimulationTestExecution.ExecutionStatus.COMPLETED
+    execution.save(update_fields=["status", "updated_at"])
+
+    before_rerun = auth_client.get(f"{RUN_GROUPS_URL}{group_id}/").json()["members"][0]
+    assert before_rerun["status"] == LiveRunStatus.COMPLETED
+    assert before_rerun["counts"] == {
+        "total": 2,
+        "queued": 0,
+        "running": 0,
+        "grading": 0,
+        "done": 2,
+        "passed": 1,
+        "failed": 1,
+        "not_scored": 0,
+        "interrupted": 0,
+        "not_started": 0,
+    }
+
+    # Trigger a real in-place rerun of the failed call (s2); its old attempt-1
+    # receipt remains in HostedHarnessReceipt until attempt 2 replaces it.
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+    ):
+        rerun_calls_in_run(execution, [execs[1].call_execution_id])
+
+    assert HostedHarnessReceipt.no_workspace_objects.filter(
+        job=job, execution=execs[1], attempt_number=1
+    ).exists()
+
+    # Phase 1: rerun queued before attempt 2 starts -> s1 stays done/passed, s2 is queued.
+    queued_member = auth_client.get(f"{RUN_GROUPS_URL}{group_id}/").json()["members"][0]
+    assert queued_member["status"] == LiveRunStatus.QUEUED
+    assert queued_member["counts"] == {
+        "total": 2,
+        "queued": 1,
+        "running": 0,
+        "grading": 0,
+        "done": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_scored": 0,
+        "interrupted": 0,
+        "not_started": 0,
+    }
+    _assert_counts_invariants(queued_member["counts"])
+
+    # Phase 2: attempt 2 starts s2 -> s2 shows running while superseded attempt-1 receipt is ignored.
+    attempt_two = register_attempt(
+        job.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    assert attempt_two.attempt_number == 2
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["state", "updated_at"])
+    _create_event(
+        attempt=attempt_two,
+        sequence=1,
+        event_type="scenario_started",
+        scenario_key=execs[1].execution_key,
+    )
+
+    running_member = auth_client.get(f"{RUN_GROUPS_URL}{group_id}/").json()["members"][
+        0
+    ]
+    assert running_member["status"] == LiveRunStatus.RUNNING
+    assert running_member["counts"] == {
+        "total": 2,
+        "queued": 0,
+        "running": 1,
+        "grading": 0,
+        "done": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_scored": 0,
+        "interrupted": 0,
+        "not_started": 0,
+    }
+    _assert_counts_invariants(running_member["counts"])
+
+    # Phase 3: attempt 2 replaces s2's receipt -> both trials done/passed.
+    HostedHarnessReceipt.no_workspace_objects.filter(
+        job=job, execution=execs[1]
+    ).update(
+        attempt=attempt_two,
+        attempt_number=2,
+        status="passed",
+        body={"call": {"duration_seconds": 11}},
+    )
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["state", "updated_at"])
+
+    finished_member = auth_client.get(f"{RUN_GROUPS_URL}{group_id}/").json()["members"][
+        0
+    ]
+    assert finished_member["status"] == LiveRunStatus.COMPLETED
+    assert finished_member["counts"] == {
+        "total": 2,
+        "queued": 0,
+        "running": 0,
+        "grading": 0,
+        "done": 2,
+        "passed": 2,
+        "failed": 0,
+        "not_scored": 0,
+        "interrupted": 0,
+        "not_started": 0,
+    }
+    _assert_counts_invariants(finished_member["counts"])
