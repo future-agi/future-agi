@@ -607,10 +607,13 @@ def _relation_refs(
         v2 = table.endswith("_v2")
         arrival_column = "_version" if v2 else "_peerdb_synced_at"
         floor = _arrival_floor(eval_watermark_ns)
+        # A bound datetime loses its microseconds; DateTime64 arrivals compare
+        # as integer epoch microseconds, like the pager's keyset.
+        order_sql = arrivals._arrival_order_sql(arrival_column)
         bounds = {
             "metric_eval_config_ids": configs,
-            "metric_floor": ns(floor) if v2 else floor,
-            "metric_ceiling": end if v2 else ceiling,
+            "metric_floor": ns(floor) if v2 else arrivals._epoch_microseconds(floor),
+            "metric_ceiling": end if v2 else arrivals._epoch_microseconds(ceiling),
         }
         refs.extend(
             arrivals._read_relation_refs_paged(
@@ -619,8 +622,8 @@ def _relation_refs(
                 table=table,
                 arrival_column=arrival_column,
                 arrival_predicate=(
-                    f"{arrival_column} >= %(metric_floor)s "
-                    f"AND {arrival_column} < %(metric_ceiling)s"
+                    f"{order_sql} >= %(metric_floor)s "
+                    f"AND {order_sql} < %(metric_ceiling)s"
                 ),
                 bounds=bounds,
                 project_predicate="AND custom_eval_config_id IN %(metric_eval_config_ids)s",

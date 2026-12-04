@@ -32,6 +32,7 @@ from tfc.routers import force_primary
 ANNOTATION_DIGEST = "annotation_digest"
 ANNOTATION_DISCUSSION = "annotation_discussion"
 AUTOMATION_RULE_RUNS = "automation_rule_runs"
+EPOCH_COMPLETION = "epoch_completion"
 INTEGRATION_ERRORS = "integration_errors"
 MONITOR_ALERTS = "monitor_alerts"
 
@@ -40,6 +41,7 @@ CATEGORY_LABELS = {
     ANNOTATION_DIGEST: "annotation digest emails (daily and realtime)",
     ANNOTATION_DISCUSSION: "annotation comment and review emails",
     AUTOMATION_RULE_RUNS: "automation rule run emails",
+    EPOCH_COMPLETION: "Epoch completion emails",
     INTEGRATION_ERRORS: "integration error emails",
     MONITOR_ALERTS: "alert emails for this monitor",
 }
