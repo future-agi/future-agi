@@ -1,3 +1,4 @@
+import copy
 import json
 import time
 import traceback
@@ -5,26 +6,44 @@ import uuid
 from decimal import Decimal
 
 import structlog
-from accounts.models.organization import Organization
 from django.db import close_old_connections
 
-logger = structlog.get_logger(__name__)
+from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    MissingProviderKeyError,
+    UnavailableModelError,
+)
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
-from model_hub.models.develop_dataset import Column
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.ground_truth_service import GroundTruthService
+from model_hub.utils.eval_input_validation import (
+    EvalConfigError,
+    validate_eval_configuration,
+)
+from model_hub.utils.eval_metadata import (
+    EvaluationMetadataUnavailable,
+    read_evaluation_column_types,
+    read_evaluation_workspace,
+)
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
     process_mapping,
 )
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage_billed,
+    _get_api_call_type,
+    _get_billing_event_type,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
 from tfc.utils.error_codes import get_specific_error_message
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -99,6 +118,8 @@ def run_eval_func(
         workspace = kwargs.get("workspace", None)
         input_data_types = kwargs.get("input_data_types", {})
         error_localizer = kwargs.get("error_localizer", False)
+        # Called with the credits this eval billed, once it billed them.
+        on_billed = kwargs.get("on_billed")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -116,7 +137,8 @@ def run_eval_func(
                 is_only_eval = False
 
         # Run the evaluation and get the result
-        data_config = config.get("config") if config else {}
+        # The evaluator set-up writes its settings into the dict it is given.
+        data_config = copy.deepcopy(config.get("config")) if config else {}
         if not isinstance(data_config, dict):
             data_config = {}
         eval_id = kwargs.get("eval_id", None) or template.config.get("eval_type_id")
@@ -154,6 +176,11 @@ def run_eval_func(
             organization_id=org.id,
             workspace_id=workspace.id if workspace else None,
         )
+        # Ground-truth and feedback examples join the evaluator's message. A caller
+        # that measured that message before sending passes ``with_examples=False``,
+        # so what it measured is what is sent.
+        with_examples = kwargs.get("with_examples", True)
+        runner.examples_from_feedback = with_examples
 
         source_config = {
             "reference_id": str(template.id),
@@ -283,7 +310,7 @@ def run_eval_func(
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
-            else _get_api_call_type(model)
+            else _get_api_call_type(model, template=template, runtime_config=config)
         )
 
         # Pre-check: enforce free tier limits before running eval
@@ -319,6 +346,8 @@ def run_eval_func(
                     "API call not allowed : Error validating the api call."
                 )
 
+            raise_if_rate_limited(api_call_log_row)
+
             if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
                 raise ValueError("API call not allowed : ", api_call_log_row.status)
         else:
@@ -348,12 +377,13 @@ def run_eval_func(
             if isinstance(code_eval_params, dict):
                 _run_kwargs.update(code_eval_params)
 
-        GroundTruthService.inject_context(
-            _run_kwargs,
-            template,
-            organization_id=org.id if org else None,
-            workspace_id=workspace.id if workspace else None,
-        )
+        if with_examples:
+            GroundTruthService.inject_context(
+                _run_kwargs,
+                template,
+                organization_id=org.id if org else None,
+                workspace_id=workspace.id if workspace else None,
+            )
 
         # Preprocess inputs for code evals that need external data (e.g. CLIP embeddings)
         if _is_code_eval:
@@ -370,6 +400,7 @@ def run_eval_func(
         from model_hub.utils.eval_input_validation import validate_eval_inputs
 
         partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
+        validate_eval_configuration(eval_id, eval_instance)
 
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
@@ -453,7 +484,9 @@ def run_eval_func(
             try:
                 from ee.usage.utils.event_properties import token_usage_properties
             except ImportError:
-                token_usage_properties = lambda token_usage: {}
+
+                def token_usage_properties(token_usage):
+                    return {}
 
             billing_config = None
             if BillingConfig is not None:
@@ -519,26 +552,37 @@ def run_eval_func(
                 else 0
             )
 
+            billed: float | None = 0
             if (
                 emit is not None
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
-
-                emit(
-                    UsageEvent(
-                        org_id=str(org.id),
-                        event_type=api_call_type,
-                        amount=credits,
-                        properties={
-                            "source": source,
-                            "source_id": str(template.id),
-                            "raw_cost_usd": str(actual_cost),
-                            **cost_properties,
-                            **token_usage_properties(_token_usage),
-                        },
-                    )
+                billed = _emit_jev_usage_billed(
+                    eval_instance,
+                    org_id=str(org.id),
+                    run_id=str(api_call_log_row.log_id),
                 )
+                if billed is None:
+                    billed = credits
+                    emit(
+                        UsageEvent(
+                            org_id=str(org.id),
+                            event_type=_get_billing_event_type(
+                                api_call_type, model, evaluator=eval_instance
+                            ),
+                            amount=credits,
+                            properties={
+                                "source": source,
+                                "source_id": str(template.id),
+                                "raw_cost_usd": str(actual_cost),
+                                **cost_properties,
+                                **token_usage_properties(_token_usage),
+                            },
+                        )
+                    )
+            if on_billed is not None:
+                on_billed(billed)
         except Exception:
             pass  # Metering failure must not break the action
 
@@ -569,14 +613,22 @@ def run_eval_func(
 
         return output
 
+    except EvaluationDenied:
+        # The ledger already records RATE_LIMITED with no charge.
+        raise
     except Exception as e:
         try:
             if api_call_log_row:
+                from tfc.ee_gates import jev_error_message
+
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 current_config = json.loads(api_call_log_row.config)
                 current_config.update(
                     {
-                        "output": {"output": None, "reason": str(e)},
+                        "output": {
+                            "output": None,
+                            "reason": jev_error_message(e) or str(e),
+                        },
                         "mappings": mappings,
                         "required_keys": list(mappings.keys()),
                     }
@@ -587,7 +639,20 @@ def run_eval_func(
             logger.exception(f"Error updating api call log row status: {str(exc)}")
             pass
 
-        logger.exception(f"Error running evaluation: {str(e)}")
+        if isinstance(e, UnavailableModelError):
+            # A saved model retired from the catalog is the user's to replace,
+            # not a fault; name it, since nothing else in the log does.
+            logger.warning(
+                "evaluation_configuration_invalid",
+                error_type=type(e).__name__,
+                model=e.model_name,
+            )
+        elif isinstance(e, (EvalConfigError, MissingProviderKeyError)):
+            logger.warning(
+                "evaluation_configuration_invalid", error_type=type(e).__name__
+            )
+        else:
+            logger.exception(f"Error running evaluation: {str(e)}")
         raise e
 
 
@@ -626,8 +691,10 @@ def process_eval_for_single_row(
                 if base_col_id:
                     mapping_uids.append(base_col_id)
 
-        cols = Column.objects.filter(id__in=mapping_uids).values("id", "data_type")
-        col_map = {str(col["id"]): col["data_type"] for col in cols}
+        col_map = read_evaluation_column_types(mapping_uids)
+        # process_mapping reads the row's dataset and workspace. Load them
+        # inside the retry boundary first so those checks use the cache.
+        read_evaluation_workspace(row)
         required_field, mapping = process_mapping(
             mappings, row, run_prompt_column=run_prompt_column, runner=runner
         )
@@ -739,6 +806,13 @@ def process_eval_for_single_row(
         #     return response
         # else:
         return output
+    except EvaluationMetadataUnavailable as error:
+        logger.warning("evaluation_metadata_unavailable", error_code=error.code)
+        return {
+            "reason": str(error),
+            "output_type": "reason",
+            "error_code": error.code,
+        }
     except Exception as e:
         try:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -798,5 +872,8 @@ def run_eval_func_task(
         )
 
         logger.info(f"Evaluation for feedback completed for {log_id}")
+    except EvaluationDenied as denial:
+        logger.warning("feedback_evaluation_denied", code=denial.code)
+        return {"status": "denied", "denial": denial.as_dict(), "output": None}
     except Exception as e:
         logger.exception(f"Error running evaluation for feedback: {str(e)}")

@@ -5,10 +5,17 @@ from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
 from django.urls import path
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from accounts.models.auth_token import AuthToken
+from accounts.models.gcp_marketplace import (
+    GCPMarketplaceEntitlement,
+    GCPMarketplaceUsageCheckpoint,
+    GCPUsageReportStatus,
+)
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
 
@@ -114,6 +121,14 @@ class CustomUserAdmin(UserAdmin):
             super().get_queryset(request).select_related("organization", "invited_by")
         )
 
+    def save_model(self, request, obj, form, change):
+        if change and not obj.is_active:
+            # Unticking "active" on an account that is on records staff as
+            # the ones who turned it off, so no organization turns it back on
+            # through Reactivate. An account already off keeps its source.
+            obj.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        super().save_model(request, obj, form, change)
+
 
 @admin.register(Workspace)
 class WorkspaceAdmin(admin.ModelAdmin):
@@ -211,6 +226,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
         "organization",
         "type",
         "enabled",
+        "expires_at",
         "user",
         "workspace",
         "created_at",
@@ -223,7 +239,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
-        ("Status", {"fields": ("enabled",)}),
+        ("Status", {"fields": ("enabled", "expires_at")}),
         ("Keys", {"fields": ("api_key", "secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
@@ -270,7 +286,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
     KEY_PREFIXES = [
         # IP blocking (authentication.py - login/signup/token endpoints)
         ("blocked_ip_", "Blocked IP (Login/Signup)"),
-        ("ip_requests_", "IP Request Log (Login/Signup)"),
+        ("ip_requests_", "IP Request Log (legacy)"),
+        ("sign_in_failures_", "Failed Sign-ins (per IP)"),
+        ("signup_requests_", "Sign-up Request Log (per IP)"),
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
@@ -281,6 +299,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         ("failed_auth_", "Failed Auth Attempts (Middleware)"),
         # 2FA challenge rate limiting (services/two_factor_challenge.py)
         ("2fa_challenge:", "2FA Challenge"),
+        ("2fa_challenge_attempts:", "2FA Challenge Attempts"),
         ("2fa_rate:", "2FA Rate Limit"),
         # Signup rate limiting (views/signup.py)
         ("activate_account_rate:", "Account Activation Rate Limit"),
@@ -492,9 +511,8 @@ class SOSLoginAdmin(admin.ModelAdmin):
     """Custom admin view to start an SOS (support impersonation) session.
 
     Search for an active user and mint them a token pair, then hand off to the
-    frontend's /sos route which stores the tokens and flips on SOS Mode. Same
-    effect as the Appsmith-facing SOSLoginView, but gated on the operator's own
-    admin session instead of the shared API_KEY, so the operator is identifiable
+    frontend's /sos route which stores the tokens and flips on SOS Mode. It is
+    gated on the operator's own admin session, so the operator is identifiable
     and the handoff is audit-logged.
 
     Access requires an active staff account (`is_staff`) — see `has_sos_access`.
@@ -651,3 +669,78 @@ def _sos_only_app_list(self, request, app_label=None):
 
 
 admin.AdminSite.get_app_list = _sos_only_app_list
+
+
+@admin.register(GCPMarketplaceEntitlement)
+class GCPMarketplaceEntitlementAdmin(admin.ModelAdmin):
+    list_display = [
+        "entitlement_id",
+        "organization",
+        "plan_id",
+        "status",
+        "usage_reporting_id",
+        "google_update_time",
+    ]
+    list_filter = ["status", "plan_id"]
+    search_fields = ["entitlement_id", "usage_reporting_id", "organization__name"]
+    readonly_fields = [field.name for field in GCPMarketplaceEntitlement._meta.fields]
+    ordering = ["-updated_at"]
+
+
+@admin.register(GCPMarketplaceUsageCheckpoint)
+class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
+    """Where a stuck PENDING window gets settled.
+
+    PENDING past the reconcile threshold means Google was called and the
+    outcome was never learned. Nothing resolves that automatically: a resend
+    could bill the window twice. A person confirms against the Service
+    Control logs and flips the status here, FAILED to resend it on the next
+    hourly run or REPORTED to accept it as billed.
+    """
+
+    list_display = [
+        "entitlement",
+        "metric",
+        "window_start",
+        "window_end",
+        "quantity_reported",
+        "report_status",
+        "updated_at",
+    ]
+    list_filter = ["report_status", "metric"]
+    search_fields = ["entitlement__entitlement_id", "operation_id"]
+    readonly_fields = [
+        field.name
+        for field in GCPMarketplaceUsageCheckpoint._meta.fields
+        if field.name not in ("report_status", "error_detail")
+    ]
+    ordering = ["-updated_at"]
+    actions = ["settle_as_billed", "settle_as_not_billed"]
+
+    @admin.action(description="Settle as billed (Google recorded it)")
+    def settle_as_billed(self, request, queryset):
+        self._settle(request, queryset, GCPUsageReportStatus.REPORTED)
+
+    @admin.action(description="Settle as not billed (resend next hourly run)")
+    def settle_as_not_billed(self, request, queryset):
+        self._settle(request, queryset, GCPUsageReportStatus.FAILED)
+
+    def _settle(self, request, queryset, status):
+        # PENDING only: releasing a REPORTED row resends a charge Google took.
+        pending = queryset.filter(report_status=GCPUsageReportStatus.PENDING)
+        skipped = queryset.count() - pending.count()
+        billed = status == GCPUsageReportStatus.REPORTED
+        reported_at = timezone.now() if billed else None
+        settled = pending.update(
+            report_status=status,
+            reported_at=reported_at,
+            error_detail=f"settled in admin by {request.user}",
+            updated_at=timezone.now(),
+        )
+        self.message_user(request, f"Settled {settled} as {status}.", messages.SUCCESS)
+        if skipped:
+            self.message_user(
+                request,
+                f"Skipped {skipped} not pending; only an unknown outcome settles here.",
+                messages.WARNING,
+            )

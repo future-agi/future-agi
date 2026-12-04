@@ -9,9 +9,12 @@ _token_warning_logged = False
 
 
 class PostHogTracker:
+    """Server-side PostHog events. Off, with no network call, unless
+    POSTHOG_API_KEY is set — self-hosted installs leave it empty."""
+
     def __init__(self):
-        self.api_key = os.getenv("POSTHOG_API_KEY")
-        self.host = os.getenv("POSTHOG_HOST", "https://us.i.posthog.com")
+        self.api_key = (os.getenv("POSTHOG_API_KEY") or "").strip() or None
+        self.host = os.getenv("POSTHOG_HOST") or "https://us.i.posthog.com"
         self.client = None
         self._init_client()
 
@@ -19,7 +22,8 @@ class PostHogTracker:
         global _token_warning_logged
         if not self.api_key:
             if not _token_warning_logged:
-                logger.warning("POSTHOG_API_KEY not set. PostHog tracking disabled.")
+                # Running without PostHog is the normal self-hosted setup.
+                logger.debug("posthog_disabled", reason="POSTHOG_API_KEY not set")
                 _token_warning_logged = True
             return
         self.client = Posthog(self.api_key, host=self.host)
@@ -47,7 +51,9 @@ class PostHogTracker:
             if workspace_id:
                 properties["workspace_id"] = str(workspace_id)
 
-            self.client.set(user.email, properties)
+            # Key the person by user id, as the frontend's posthog.identify()
+            # does; email stays a person property.
+            self.client.set(distinct_id=str(user.id), properties=properties)
         except Exception as e:
             logger.exception("PostHog identify error", error=str(e))
 
@@ -81,16 +87,24 @@ class PostHogTracker:
 
     # ---- Event Tracking (v7: event name first, distinct_id as kwarg) ----
 
-    def capture(self, user_id, event_name, properties=None, groups=None):
-        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}"""
+    def capture(
+        self, user_id, event_name, properties=None, groups=None, timestamp=None
+    ):
+        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}
+
+        timestamp (a timezone-aware datetime) sets the event time; without it
+        PostHog stamps the event when it is captured.
+        """
         if not self.is_enabled:
             return
         try:
+            extra = {} if timestamp is None else {"timestamp": timestamp}
             self.client.capture(
                 event_name,
                 distinct_id=str(user_id),
                 properties=properties or {},
                 groups=groups or {},
+                **extra,
             )
         except Exception as e:
             logger.exception("PostHog capture error", error=str(e))

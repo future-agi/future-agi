@@ -3,7 +3,11 @@ Conftest for simulate app tests.
 Provides fixtures specific to simulate models and test data.
 """
 
+import os
+from pathlib import Path
+
 import pytest
+from django.core.cache import cache
 
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -13,9 +17,36 @@ from tfc.middleware.workspace_context import (
 TEST_INTEGRATION_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 
+@pytest.fixture
+def temporal_test_server_options():
+    """Use CI's verified binary; preserve the SDK default for local test runs."""
+    path = os.environ.get("TEMPORAL_TEST_SERVER")
+    if path is None:
+        return {}
+    if not Path(path).is_file() or not os.access(path, os.X_OK):
+        raise pytest.UsageError(
+            f"TEMPORAL_TEST_SERVER is not an executable file: {path!r}"
+        )
+    # The SDK guarantees that existing_path never attempts a download.
+    return {"test_server_existing_path": path}
+
+
 @pytest.fixture(autouse=True)
 def set_integration_encryption_key(settings):
     settings.INTEGRATION_ENCRYPTION_KEY = TEST_INTEGRATION_ENCRYPTION_KEY
+
+
+@pytest.fixture(autouse=True)
+def enable_harness_actors(settings):
+    """Actors on, as the tests of the actors feature expect; a test of the off switch turns it off itself."""
+    settings.HARNESS_ACTORS_ENABLED = True
+
+
+@pytest.fixture(autouse=True)
+def harness_public_base_url(settings):
+    """A configured public URL, as hosted runs require; a test of the unset or plain
+    HTTP case sets its own value."""
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
 
 
 @pytest.fixture(autouse=True)
@@ -32,3 +63,72 @@ def set_workspace_context_fixture(request):
         clear_workspace_context()
     else:
         yield
+
+
+@pytest.fixture
+def readiness_on(settings):
+    """Versioning and certifying on, with a clean cache: what run readiness reads. Opted in per module."""
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+    cache.clear()
+
+
+@pytest.fixture
+def storage(monkeypatch):
+    """Object storage held in memory; a module that defines its own keeps it."""
+    from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
+    from tfc.utils import storage_client
+
+    fake = _RealisticStorage()
+    monkeypatch.setattr(storage_client, "_client", fake)
+    return fake
+
+
+@pytest.fixture
+def moves_without_validation(monkeypatch):
+    """Default-agent moves happen at once, as where a pairing cannot be validated. For a
+    single test of that path only: with certifying on, a move waits for validation."""
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.validation.can_validate",
+        lambda _environment, _agent_version_id: False,
+    )
+
+
+@pytest.fixture
+def source_tasks_async():
+    """Opt out of source_review_tasks_inline: preparation and acceptance stay queued."""
+
+
+@pytest.fixture(autouse=True)
+def source_review_tasks_inline(request, monkeypatch):
+    """Run source preparation and acceptance where they are dispatched, as one request did before.
+
+    A test of the background hand-off asks for `source_tasks_async` instead.
+    """
+    if "source_tasks_async" in request.fixturenames:
+        return
+    from simulate.services import harness_source_reviews
+    from simulate.tasks import environment_source_imports as tasks
+
+    monkeypatch.setattr(
+        harness_source_reviews,
+        "_start_after_commit",
+        lambda dispatch, *args: dispatch(*args),
+    )
+
+    def run_inline(task):
+        def apply_async(args, **_options):
+            # The request never sees the task's error, only the state it leaves.
+            try:
+                task._original_func(*args)
+            except Exception:  # noqa: BLE001
+                pass
+
+        return apply_async
+
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(task, "apply_async", run_inline(task))

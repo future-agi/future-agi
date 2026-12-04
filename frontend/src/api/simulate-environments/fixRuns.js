@@ -1,0 +1,505 @@
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import axios, { endpoints } from "src/utils/axios";
+
+import { fetchRunCalls, mapCallRow } from "./runCalls";
+import { isDesignEnvId } from "./designEnvironment";
+import { environmentVersionsKey } from "./versions";
+
+// Fix my agent v0 (agent-fix-runs).
+export const FIX_LIVE_STATES = new Set(["queued", "running", "stopping"]);
+export const FIX_POLL_MS = 5000;
+
+// Failures that are ours, not the agent's: the user can only retry.
+export const OUR_FAILURES = new Set([
+  "fix_engine_failed",
+  "fix_engine_died",
+  "fix_watch_failed",
+  "fix_workflow_lost",
+  "fix_dispatch_failed",
+  "fix_variations_failed",
+  "fix_variations_timeout",
+  "scheduler_unavailable",
+]);
+
+export const FIX_RUNS_PAGE_SIZE = 25;
+const NO_ENVIRONMENTS = [];
+
+// The page, size and states sit after the env id, so invalidating
+// fixRunsKey(envId) refreshes every page and filter of that environment.
+export const fixRunsKey = (envId, page, pageSize, states = []) =>
+  page == null
+    ? ["agent-fix-runs", envId]
+    : ["agent-fix-runs", envId, page, pageSize, states.join(",")];
+export const fixRunKey = (fixId) => ["agent-fix-run", fixId];
+// The Epochs page's list, across the workspace's environments: apart from any
+// one environment's key, and refreshed with it (refreshFixRuns).
+export const WORKSPACE_FIX_RUNS_KEY = ["agent-fix-runs", "workspace"];
+export const workspaceFixRunsKey = ({
+  envId,
+  page,
+  pageSize,
+  states,
+  search,
+}) => [
+  ...WORKSPACE_FIX_RUNS_KEY,
+  // The filters, which name the list; then the page within it.
+  { envId: envId || "", states: states.join(","), search },
+  page,
+  pageSize,
+];
+
+// An epoch started, stopped or ended: its environment's lists and the Epochs
+// page's list both change.
+export const refreshFixRuns = (queryClient, envId) => {
+  queryClient.invalidateQueries({ queryKey: fixRunsKey(envId) });
+  queryClient.invalidateQueries({ queryKey: WORKSPACE_FIX_RUNS_KEY });
+};
+
+// A finished fix is read again while its winner's evals grade: it ships once they have.
+export const fixPollInterval = (fix) =>
+  fix && (FIX_LIVE_STATES.has(fix.state) || fix.eval_grading === "pending")
+    ? FIX_POLL_MS
+    : false;
+
+// One server page, 1-based, as { results, count }; with states, only the fixes
+// in them, counted alone. Without envId, the epochs of every environment in the
+// workspace; `search` matches an environment's or an agent's name.
+export async function listFixRuns(
+  envId,
+  { page = 1, limit = FIX_RUNS_PAGE_SIZE, states = [], search = "" } = {},
+) {
+  // A design's environment has no fixes; it isn't on the server yet.
+  if (isDesignEnvId(envId)) return { results: [], count: 0 };
+  const params = { page, limit };
+  if (envId) params.environment_id = envId;
+  if (states.length) params.state = states.join(",");
+  if (search) params.search = search;
+  const res = await axios.get(endpoints.agentFixRuns.list(), { params });
+  return res.data;
+}
+
+export async function getFixRun(fixId) {
+  const res = await axios.get(endpoints.agentFixRuns.detail(fixId));
+  return res.data;
+}
+
+// The app's axios rejects with the body spread plus statusCode; an
+// axios-style { response } is accepted too.
+export const isNotFound = (error) =>
+  (error?.response?.status ?? error?.statusCode) === 404;
+
+// Only a list showing a live fix polls, so a list of other statuses (Ready for
+// review, say) would miss the fix that just reached it. The list that saw it
+// live refreshes every list of the environment once it ends.
+// The Epochs page lists several environments, so there each ended fix refreshes
+// its own.
+function useRefreshWhenAFixEnds(envId, results) {
+  const queryClient = useQueryClient();
+  const live = useRef(new Set());
+  useEffect(() => {
+    const fixes = results ?? [];
+    const ended = new Set(
+      fixes
+        .filter((f) => live.current.has(f.id) && !FIX_LIVE_STATES.has(f.state))
+        .map((f) => envId || f.environment_id),
+    );
+    live.current = new Set(
+      fixes.filter((f) => FIX_LIVE_STATES.has(f.state)).map((f) => f.id),
+    );
+    ended.forEach((one) => refreshFixRuns(queryClient, one));
+  }, [envId, results, queryClient]);
+}
+
+// 0-based page in, like the other environment lists; count is the server's
+// total across pages, of the given states when there are some. Polls while a
+// fix on the visible page is live. Asks nothing when the org lacks Fix my
+// agent, since the list answers 402 there.
+export function useEnvironmentFixRuns(
+  envId,
+  { page = 0, pageSize = FIX_RUNS_PAGE_SIZE, states = [] } = {},
+) {
+  const key = fixRunsKey(envId, page, pageSize, states);
+  return useFixRunsList({
+    key,
+    envId,
+    page,
+    pageSize,
+    states,
+    enabled: !!envId,
+    // The environment and the states name the list; the page does not.
+    listOf: (k) => `${k[1]}|${k[4]}`,
+  });
+}
+
+// The Epochs page: the epochs of every environment in the workspace, or of
+// `envId` alone, as useEnvironmentFixRuns reads them. `environmentCounts` says
+// how many each environment on the page has across every page.
+export function useWorkspaceFixRuns({
+  envId = "",
+  page = 0,
+  pageSize = FIX_RUNS_PAGE_SIZE,
+  states = [],
+  search = "",
+} = {}) {
+  const key = workspaceFixRunsKey({ envId, page, pageSize, states, search });
+  return useFixRunsList({
+    key,
+    envId,
+    page,
+    pageSize,
+    states,
+    search,
+    enabled: true,
+    // The filters name the list (workspaceFixRunsKey); the page does not.
+    listOf: (k) => JSON.stringify(k[WORKSPACE_FIX_RUNS_KEY.length]),
+  });
+}
+
+function useFixRunsList({
+  key,
+  envId,
+  page,
+  pageSize,
+  states,
+  search = "",
+  enabled,
+  listOf,
+}) {
+  const { allowed, isLoading: capabilityLoading } = useFeatureAllowed(
+    CAPABILITY.FIX_MY_AGENT,
+  );
+  const { data, isLoading, error } = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      listFixRuns(envId, { page: page + 1, limit: pageSize, states, search }),
+    enabled: allowed && enabled,
+    // The list says why it failed, and steps back from a page past the end
+    // at once: no toast, and no retry of a 404.
+    meta: { errorHandled: true },
+    retry: (failures, failure) => !isNotFound(failure) && failures < 1,
+    // Another page keeps the last one on screen while it loads; another
+    // environment or filter never shows the last one's fixes.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && listOf(previousQuery.queryKey) === listOf(key)
+        ? previous
+        : undefined,
+    refetchInterval: (query) =>
+      (query.state.data?.results || []).some((f) =>
+        FIX_LIVE_STATES.has(f.state),
+      )
+        ? FIX_POLL_MS
+        : false,
+  });
+  useRefreshWhenAFixEnds(envId, data?.results);
+  const fixes = data?.results ?? [];
+  return {
+    fixes,
+    count: data?.count ?? 0,
+    environmentCounts: data?.environment_counts ?? {},
+    // Every environment with an epoch, whatever the page or filter.
+    environments: data?.environments ?? NO_ENVIRONMENTS,
+    isLoading: capabilityLoading || isLoading,
+    // A page past the end answers 404: the list's page can step back.
+    error,
+  };
+}
+
+export function useFixRun(fixId) {
+  const { data, isLoading, error } = useQuery({
+    queryKey: fixRunKey(fixId),
+    queryFn: () => getFixRun(fixId),
+    enabled: !!fixId,
+    refetchInterval: (query) => fixPollInterval(query.state.data),
+  });
+  return { fix: data, isLoading, error };
+}
+
+const PATCH_OFFER_CODES = new Set([
+  "fix_github_not_connected",
+  "fix_github_commit_unknown",
+  "github_repository_invalid",
+]);
+
+// The app's axios rejects with the body spread plus statusCode; an
+// axios-style { response } is accepted too.
+export function fixErrorOf(error) {
+  const data = error?.response?.data ?? error ?? {};
+  const status = error?.response?.status ?? error?.statusCode;
+  if (status === 402) {
+    const entitlement = data.upgrade_required === true;
+    return {
+      code: entitlement ? "entitlement" : "usage",
+      message:
+        (typeof data.error === "object" && data.error?.message) ||
+        data.message ||
+        "",
+      offerPatch: false,
+    };
+  }
+  const code = typeof data.error === "string" ? data.error : data.code;
+  return {
+    code: code || "unknown",
+    message: data.message || "",
+    offerPatch: PATCH_OFFER_CODES.has(code),
+  };
+}
+
+export const patchFileName = (fixId, attempt) =>
+  `fix-${fixId}-attempt-${attempt}.patch`;
+
+export async function stopFixRun(fixId) {
+  const res = await axios.post(endpoints.agentFixRuns.stop(fixId), {});
+  return res.data;
+}
+
+export async function shipCandidate(fix, candidateId, options = {}) {
+  const body = options?.overrideReason
+    ? { override_reason: options.overrideReason }
+    : {};
+  // Verify-a-change checks a version the user already created (no diff patch), so
+  // shipping always activates that version as the environment's default.
+  const verifyChange = Boolean(
+    fix.request?.verify_change?.candidate_agent_version_id,
+  );
+  if (!verifyChange && fix.agent?.kind === "github") {
+    const res = await axios.post(
+      endpoints.agentFixRuns.pullRequest(fix.id, candidateId),
+      body,
+    );
+    return { kind: "pull_request", url: res.data?.pull_request_url };
+  }
+  const res = await axios.post(
+    endpoints.agentFixRuns.makeDefault(fix.id, candidateId),
+    body,
+  );
+  const outcome = res.data?.outcome;
+  // `validating`: it becomes the default once its pairing passes a check.
+  return {
+    kind: ["already_default", "validating"].includes(outcome)
+      ? outcome
+      : "activated",
+  };
+}
+
+export async function fetchCandidatePatch(fixId, candidateId) {
+  const res = await axios.get(
+    endpoints.agentFixRuns.patch(fixId, candidateId),
+    { responseType: "text" },
+  );
+  return res.data;
+}
+
+const refreshFix = (queryClient, fix) => {
+  queryClient.invalidateQueries({ queryKey: fixRunKey(fix.id) });
+  refreshFixRuns(queryClient, fix.environment_id);
+};
+
+export function useStopFixRun(fixId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: () => stopFixRun(fixId),
+    onSuccess: (fix) => fix && refreshFix(queryClient, fix),
+  });
+}
+
+// A failed fix started again: a new fix with the same request, which reuses the
+// check runs the failed one finished.
+export async function retryFixRun(fixId) {
+  const res = await axios.post(endpoints.agentFixRuns.retry(fixId), {});
+  return res.data;
+}
+
+export function useRetryFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: () => retryFixRun(fix.id),
+    onSuccess: () => refreshFix(queryClient, fix),
+  });
+}
+
+export function useShipCandidate(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (arg) =>
+      typeof arg === "string"
+        ? shipCandidate(fix, arg)
+        : shipCandidate(fix, arg.candidateId, {
+            overrideReason: arg.overrideReason,
+          }),
+    onSuccess: () => {
+      refreshFix(queryClient, fix);
+      if (fix.environment_id) {
+        queryClient.invalidateQueries({
+          queryKey: ["agent-fix-verify-options", fix.environment_id],
+        });
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(fix.environment_id),
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", fix.environment_id],
+        });
+      }
+    },
+  });
+}
+
+const CALLS_PAGE_SIZE = 200;
+
+// Reads pages until the run's count is reached; a check run can hold more
+// calls than one page.
+export async function collectAllCalls(fetchPage, pageSize = CALLS_PAGE_SIZE) {
+  const rows = [];
+  for (let page = 1; ; page += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const data = await fetchPage(page, pageSize);
+    const results = data?.results ?? [];
+    rows.push(...results);
+    if (results.length < pageSize || rows.length >= (data?.count ?? 0)) {
+      return rows;
+    }
+  }
+}
+
+// One check run's per-call results, mapped the way the run page maps them.
+export async function fetchCheckRunTasks(testExecutionId) {
+  const rows = await collectAllCalls((page, pageSize) =>
+    fetchRunCalls(testExecutionId, { page, page_size: pageSize }),
+  );
+  return rows.map((row) => mapCallRow(row));
+}
+
+// The fix's own check runs are the agent before the change; labels are for
+// display only, so every one of them counts as the baseline. Sandbox-free
+// verify-change runs have no base check run of their own and compare directly
+// against the baseline run (baseline_run / source_run_id).
+export function checkRunsForScenarios(fix, candidateId) {
+  const candidate = (fix.candidates || []).find((c) => c.id === candidateId);
+  const baseRuns = fix.check_runs || [];
+  const isVerify = Boolean(
+    fix.request?.verify_change?.candidate_agent_version_id,
+  );
+  const baselineExecId = fix.baseline_run?.id || fix.source_run_id || null;
+  const before =
+    baseRuns.length > 0
+      ? baseRuns
+      : isVerify && baselineExecId
+        ? [
+            {
+              id: baselineExecId,
+              label: "baseline",
+              state: "completed",
+              run_id: fix.baseline_run?.run_id ?? null,
+              test_execution_id: baselineExecId,
+            },
+          ]
+        : [];
+  return {
+    before,
+    after: candidate?.check_runs || [],
+  };
+}
+
+// The baseline's and one candidate's check-run results, for the Scenarios
+// tab: what the scenario did before the change and after it.
+export function useFixScenarioRows(fix, candidateId) {
+  const { before: baseline, after: candidateRuns } = checkRunsForScenarios(
+    fix,
+    candidateId,
+  );
+  const runs = [...baseline, ...candidateRuns];
+  const results = useQueries({
+    queries: runs.map((run) => ({
+      queryKey: ["agent-fix-run-check-tasks", run.test_execution_id],
+      queryFn: () => fetchCheckRunTasks(run.test_execution_id),
+      enabled: !!run.test_execution_id,
+      staleTime: 1000 * 60 * 5,
+    })),
+  });
+  // Each call keeps the check run it came from, so it can link to its run.
+  const rowsOf = (list, from) =>
+    list.flatMap((r, i) =>
+      (r.data ?? []).map((task) => ({ ...task, checkRun: from[i] })),
+    );
+  return {
+    before: rowsOf(results.slice(0, baseline.length), baseline),
+    after: rowsOf(results.slice(baseline.length), candidateRuns),
+    run: candidateRuns[0],
+    isLoading: results.some((r) => r.isLoading),
+    isError: results.some((r) => r.isError),
+  };
+}
+
+export const fixLaunchOptionsKey = (sourceRunId) => [
+  "agent-fix-launch-options",
+  sourceRunId,
+];
+
+export async function getLaunchOptions(sourceRunId) {
+  const res = await axios.get(endpoints.agentFixRuns.launchOptions(), {
+    params: { source_run_id: sourceRunId },
+  });
+  return res.data;
+}
+
+// Everything the launch dialog shows and prefills, for one finished run.
+// The failing scenarios of a run that an evidence import added: Run Epoch starts a fix on
+// them, from the evidence they came from.
+export const importedFailingKeys = (options) =>
+  (options?.scenarios ?? [])
+    .filter((one) => one.evidence_import_id && one.failing_sub_goals?.length)
+    .map((one) => one.key);
+
+// Run Epoch's starting cases: the imported failing ones first, then the run's
+// other failing cases, only as many as reach the launch minimum. The person can
+// still deselect any of them, or add more.
+export const epochTargets = (options) => {
+  const imported = importedFailingKeys(options);
+  const others = (options?.scenarios ?? [])
+    .filter((one) => !one.evidence_import_id && one.failing_sub_goals?.length)
+    .map((one) => one.key);
+  const short = (options?.limits?.scenarios_min ?? 0) - imported.length;
+  const added = others.slice(0, Math.max(short, 0));
+  return { imported, added, keys: [...imported, ...added] };
+};
+
+// What Run Epoch put in the form, so nothing is added silently.
+export const epochTargetsNote = ({ imported, added }) => {
+  const plural = (n) => (n === 1 ? "" : "s");
+  return added.length
+    ? `${imported.length} from imported evidence, ${added.length} more failing scenario${plural(added.length)} from this run to reach the minimum`
+    : `${imported.length} failing scenario${plural(imported.length)} from imported evidence`;
+};
+
+export function useFixLaunchOptions(sourceRunId, { enabled = true } = {}) {
+  const { data, isLoading, error } = useQuery({
+    queryKey: fixLaunchOptionsKey(sourceRunId),
+    queryFn: () => getLaunchOptions(sourceRunId),
+    enabled: enabled && !!sourceRunId,
+  });
+  return { options: data, isLoading, error };
+}
+
+export async function launchFix(body) {
+  const res = await axios.post(endpoints.agentFixRuns.list(), body);
+  return res.data;
+}
+
+export function useLaunchFix(envId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (body) => launchFix(body),
+    onSuccess: () => refreshFixRuns(queryClient, envId),
+  });
+}

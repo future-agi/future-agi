@@ -11,6 +11,8 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
+import { DatePicker } from "@mui/x-date-pickers/DatePicker";
+import { startOfDay } from "date-fns";
 import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
@@ -20,34 +22,59 @@ import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
+import { handleError } from "src/utils/queryErrorHandler";
+import { expiresAtFromDate } from "./keyExpiry";
+
+// KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
+const isDuplicateName = (error) =>
+  error?.statusCode === 400 &&
+  error.result === "Keys with this already name exists.";
 
 const CreateApiKey = ({ open, onClose, refreshGrid }) => {
   const [keyName, setKeyName] = useState("");
+  const [expiryDate, setExpiryDate] = useState(null);
   const [showKeys, setShowKeys] = useState(false);
 
   const handleClose = () => {
     setKeyName("");
+    setExpiryDate(null);
     setShowKeys(false);
     reset();
     onClose();
   };
 
+  // A typed-in date can be incomplete or in the past; the picker only blocks
+  // past dates in its calendar. Never fall back to "no expiry" for it.
+  const expiresAt = expiresAtFromDate(expiryDate);
+  const isExpiryInvalid =
+    expiryDate !== null &&
+    (expiresAt === null || new Date(expiresAt) <= new Date());
+
   const {
     mutate: handleAddApiKey,
     data: createdKey,
     isPending: loading,
+    variables: submittedName,
+    error,
     reset,
   } = useMutation({
-    mutationFn: () =>
+    mutationFn: (name) =>
       axios.post(endpoints.keys.generateSecretKey, {
-        key_name: keyName,
+        key_name: name,
+        ...(expiresAt && { expires_at: expiresAt }),
       }),
+    meta: { errorHandled: true },
+    onError: (err) => {
+      if (!isDuplicateName(err)) handleError(err);
+    },
     onSuccess: () => {
       setShowKeys(true);
       // trackEvent(Events.saveApiClicked, { [PropertyName.click]: true });
       refreshGrid();
     },
   });
+
+  const nameTaken = submittedName === keyName && isDuplicateName(error);
 
   const isSecretKey = useMemo(() => {
     return createdKey && showKeys && open;
@@ -68,7 +95,8 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
       onClose={handleClose}
       aria-labelledby="api-key-dialog"
       fullWidth
-      maxWidth="sm"
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
     >
       <Box sx={{ padding: 2 }}>
         <DialogTitle
@@ -86,11 +114,11 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
             alignItems="center"
             justifyContent="space-between"
           >
-            <Typography color="text.primary" fontWeight={700} fontSize="18px">
+            <Typography color="text.primary" fontWeight={600} fontSize="16px">
               {isSecretKey ? "Key’s Generated" : "Key Name"}
             </Typography>
             <IconButton onClick={handleClose}>
-              <Iconify icon="mdi:close" />
+              <Iconify icon="solar:close-linear" />
             </IconButton>
           </Box>
         </DialogTitle>
@@ -101,11 +129,17 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
               <TextField
                 label={"Key name"}
                 value={keyName}
+                error={nameTaken}
+                helperText={
+                  nameTaken &&
+                  "A key with this name already exists. Choose another name."
+                }
+                FormHelperTextProps={{ role: "alert" }}
                 onChange={(e) => setKeyName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    handleAddApiKey();
+                    if (!isExpiryInvalid) handleAddApiKey(keyName);
                   }
                 }}
                 fullWidth
@@ -113,6 +147,23 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                 variant="outlined"
                 required
                 size="small"
+              />
+              <DatePicker
+                label="Expires on (optional)"
+                value={expiryDate}
+                onChange={setExpiryDate}
+                minDate={startOfDay(new Date())}
+                disablePast
+                slotProps={{
+                  field: { clearable: true },
+                  textField: {
+                    size: "small",
+                    fullWidth: true,
+                    helperText:
+                      "Valid through the end of this day. Leave empty for a key that never expires.",
+                  },
+                }}
+                sx={{ marginTop: 2 }}
               />
             </Box>
           </ShowComponent>
@@ -125,16 +176,10 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                 gap: 2,
               }}
             >
-              {/* <Typography
-                typography={"s1"}
-                fontWeight={"fontWeightRegular"}
-                color="text.primary"
-              >
-                Please make sure to store this API key and secret key in a
-                secure and accessible place. For security reasons, it won’t be
-                visible again in your Future AGI account. If you lose it, you’ll
-                need to generate a new one.
-              </Typography> */}
+              <Typography variant="body2">
+                Copy the API key and secret key before closing this dialog.
+                Store both securely. You can only copy them here.
+              </Typography>
               <Box display="flex" gap={1}>
                 <TextField
                   label={"API key"}
@@ -223,9 +268,9 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
               size="small"
               variant="contained"
               color="primary"
-              onClick={handleAddApiKey}
+              onClick={() => handleAddApiKey(keyName)}
               loading={loading}
-              disabled={!keyName}
+              disabled={!keyName || isExpiryInvalid}
             >
               Next
             </LoadingButton>

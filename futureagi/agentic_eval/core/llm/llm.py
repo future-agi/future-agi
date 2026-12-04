@@ -27,6 +27,28 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
+from agentic_eval.core.llm.provider_keys import (
+    optional_provider_key,
+    required_provider_key,
+)
+from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    AWS_CREDENTIALS_REQUIRED,
+    PROVIDER_UNKNOWN,
+    VERTEX_CREDENTIALS_REQUIRED,
+    CustomModelCredentialError,
+    api_key_kwargs,
+    aws_credential_kwargs,
+    check_litellm_payload_credentials,
+    has_aws_credentials,
+    has_bedrock_api_key,
+    is_filled_secret,
+    literal_azure_ad_token,
+    log_dropped_credential_fields,
+    service_account_info,
+    vertex_location,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core.llm.audio_utils import (
@@ -243,12 +265,19 @@ class LLM:
         Raises:
             ValueError: If required environment variables are missing.
         """
+
+        def _key_for(name: str, env_var: str) -> str | None:
+            # The platform env var comes first, as before; the caller's key is
+            # the fallback, and only for self.provider's own slot.
+            supplied = api_key if self.provider == name else None
+            return optional_provider_key(supplied, env_var)
+
         self.provider_api_keys = {
-            "groq": os.getenv("GORQ_API_KEY") or api_key,
-            "openai": os.getenv("OPENAI_API_KEY") or api_key,
-            "anthropic": os.getenv("ANTHROPIC_API_KEY") or api_key,
-            "openrouter": os.getenv("OPENROUTER_API_KEY") or api_key,
-            "xai": os.getenv("XAI_API_KEY") or api_key,
+            "groq": _key_for("groq", "GORQ_API_KEY"),
+            "openai": _key_for("openai", "OPENAI_API_KEY"),
+            "anthropic": _key_for("anthropic", "ANTHROPIC_API_KEY"),
+            "openrouter": _key_for("openrouter", "OPENROUTER_API_KEY"),
+            "xai": _key_for("xai", "XAI_API_KEY"),
             "vllm": {
                 "server_url": os.getenv("VLLM_SERVER_URL", ""),
                 "model_name": os.getenv("VLLM_MODEL_NAME", "vllm_model"),
@@ -312,25 +341,32 @@ class LLM:
                 api_key=anthropic_key if isinstance(anthropic_key, str) else None
             )
         elif self.provider == "openrouter":
-            openrouter_key = self.provider_api_keys.get("openrouter")
-            self.llm_client = OpenAI(
-                base_url="https://openrouter.ai/api/v1",
-                api_key=openrouter_key if isinstance(openrouter_key, str) else None,
-            )
-            self.llm_client_async = AsyncOpenAI(
-                base_url="https://openrouter.ai/api/v1",
-                api_key=openrouter_key if isinstance(openrouter_key, str) else None,
-            )
+            openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
+            # Left as None, not an SDK client, when no OpenRouter key is set.
+            self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            if openrouter_key is not None:
+                self.llm_client = OpenAI(
+                    base_url="https://openrouter.ai/api/v1",
+                    api_key=openrouter_key,
+                )
+                self.llm_client_async = AsyncOpenAI(
+                    base_url="https://openrouter.ai/api/v1",
+                    api_key=openrouter_key,
+                )
         elif self.provider == "xai":
-            xai_key = self.provider_api_keys.get("xai")
-            self.llm_client = OpenAI(
-                base_url="https://api.x.ai/v1",
-                api_key=xai_key if isinstance(xai_key, str) else None,
-            )
-            self.llm_client_async = AsyncOpenAI(
-                base_url="https://api.x.ai/v1",
-                api_key=xai_key if isinstance(xai_key, str) else None,
-            )
+            xai_key = self._endpoint_key(api_key, "XAI_API_KEY")
+            # Left as None, not an SDK client, when no xAI key is set; direct
+            # requests check for it with _require_direct_client.
+            self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            if xai_key is not None:
+                self.llm_client = OpenAI(
+                    base_url="https://api.x.ai/v1",
+                    api_key=xai_key,
+                )
+                self.llm_client_async = AsyncOpenAI(
+                    base_url="https://api.x.ai/v1",
+                    api_key=xai_key,
+                )
         elif self.provider == "vllm":
             vllm_config = self.provider_api_keys.get("vllm", {})
             if isinstance(vllm_config, dict):
@@ -413,6 +449,26 @@ class LLM:
             if self._requires_managed_transport():
                 raise
 
+    def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
+        """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
+
+        A string key from the caller wins, then ``env_var``. A dict credential
+        (a custom model's JSON, sent through litellm with its own api_base) is
+        never used for this endpoint: with no env key, ``None`` is returned and
+        no direct client is built. Any other missing key raises ``ValueError``.
+        """
+        if isinstance(api_key, dict):
+            return optional_provider_key(None, env_var)
+        return required_provider_key(self.provider, api_key, env_var)
+
+    def _require_direct_client(self, attr: str) -> None:
+        """Raise before a direct-client request when no client was built."""
+        if getattr(self, attr, None) is None:
+            raise ValueError(
+                f"No API key configured for provider '{self.provider}'; "
+                "cannot call its endpoint directly."
+            )
+
     GATEWAY_MAX_ATTEMPTS = 3
     GATEWAY_RETRY_BACKOFF = (0.5, 1.0, 2.0)
 
@@ -425,9 +481,21 @@ class LLM:
         return DeploymentMode.is_ee() and is_managed_model(model or self.model_name)
 
     def _try_gateway_completion(
-        self, payload: dict, tools: Optional[list] = None
+        self,
+        payload: dict,
+        tools: Optional[list] = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> Optional[Any]:
         """Attempt completion via the Agentcc gateway. Returns response or None on failure."""
+        if deadline_monotonic is not None and self._requires_managed_transport(
+            payload.get("model")
+        ):
+            # The managed transport currently owns a separate 300s request
+            # timeout. A bounded caller must get an explicit refusal instead
+            # of entering that path under a wall it cannot enforce.
+            raise TimeoutError(
+                "bounded tool completion is unavailable for managed transport"
+            )
         managed_response = self._try_managed_ai_completion(payload, tools=tools)
         if managed_response is not None:
             return managed_response
@@ -449,7 +517,22 @@ class LLM:
 
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
-                return self._gateway_client.chat.completions.create(**kwargs)
+                gateway_client = self._gateway_client
+                if deadline_monotonic is not None:
+                    remaining = deadline_monotonic - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("tool completion deadline exceeded")
+                    # The shared deadline is more important than the gateway
+                    # client's default retry policy. Keep retries in this loop,
+                    # where every attempt is charged against the same wall.
+                    if callable(getattr(gateway_client, "with_options", None)):
+                        gateway_client = gateway_client.with_options(
+                            timeout=remaining,
+                            max_retries=0,
+                        )
+                    else:
+                        kwargs["timeout"] = remaining
+                return gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
                 logger.warning(
                     "gateway_attempt_failed",
@@ -459,7 +542,15 @@ class LLM:
                     max_attempts=self.GATEWAY_MAX_ATTEMPTS,
                 )
                 if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
-                    time.sleep(self.GATEWAY_RETRY_BACKOFF[attempt])
+                    delay = self.GATEWAY_RETRY_BACKOFF[attempt]
+                    if deadline_monotonic is not None:
+                        remaining = deadline_monotonic - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError(
+                                "tool completion deadline exceeded"
+                            ) from gw_err
+                        delay = min(delay, remaining)
+                    time.sleep(delay)
         return None
 
     def _try_managed_ai_completion(
@@ -480,7 +571,10 @@ class LLM:
     def _to_openai_like_response(self, value: Any) -> Any:
         if isinstance(value, dict):
             return SimpleNamespace(
-                **{key: self._to_openai_like_response(val) for key, val in value.items()}
+                **{
+                    key: self._to_openai_like_response(val)
+                    for key, val in value.items()
+                }
             )
         if isinstance(value, list):
             return [self._to_openai_like_response(item) for item in value]
@@ -509,7 +603,9 @@ class LLM:
         self, payload: dict, tools: Optional[list] = None
     ) -> Optional[Any]:
         """Async version: attempt completion via Agentcc gateway."""
-        managed_response = await self._try_managed_ai_completion_async(payload, tools=tools)
+        managed_response = await self._try_managed_ai_completion_async(
+            payload, tools=tools
+        )
         if managed_response is not None:
             return managed_response
 
@@ -530,7 +626,9 @@ class LLM:
 
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
-                return await self._async_gateway_client.chat.completions.create(**kwargs)
+                return await self._async_gateway_client.chat.completions.create(
+                    **kwargs
+                )
             except Exception as gw_err:
                 logger.warning(
                     "async_gateway_attempt_failed",
@@ -648,6 +746,8 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
+        if self.provider == "xai":
+            self._require_direct_client("llm_client")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -702,6 +802,8 @@ class LLM:
                     self._set_last_finish_reason_from_response(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
+                    if not response.choices:
+                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
@@ -712,6 +814,8 @@ class LLM:
                         self._set_last_finish_reason_from_response(gw_response)
                         self._update_token_usage(gw_response)
                         self._update_cost(gw_response)
+                        if not gw_response.choices:
+                            raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
 
@@ -821,6 +925,7 @@ class LLM:
         model: Optional[str] = None,
         tool_choice: Optional[Any] = None,
         drop_params: Optional[bool] = None,
+        timeout_ms: Optional[int] = None,
     ) -> Any:
         """
         Get completion with tool calling support. Returns the full response.
@@ -834,6 +939,8 @@ class LLM:
             tools: List of tool definitions (OpenAI function calling format).
             model: Optional model override.
             drop_params: Whether to drop unsupported params.
+            timeout_ms: Optional shared wall-clock budget for gateway/litellm
+                attempts and retry sleeps.
 
         Returns:
             The full litellm ModelResponse object.
@@ -850,9 +957,23 @@ class LLM:
         payload["tools"] = tools
         if tool_choice is not None:
             payload["tool_choice"] = tool_choice
+        if timeout_ms is not None and timeout_ms <= 0:
+            raise ValueError("timeout_ms must be positive")
+        deadline_monotonic = (
+            time.monotonic() + (timeout_ms / 1000) if timeout_ms is not None else None
+        )
+
+        def remaining_timeout() -> Optional[float]:
+            if deadline_monotonic is None:
+                return None
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("tool completion deadline exceeded")
+            return remaining
 
         for attempt in range(MAX_RETRIES):
             try:
+                remaining = remaining_timeout()
                 if self.provider == "vertex_ai":
                     payload.pop("max_tokens", None)
 
@@ -870,7 +991,11 @@ class LLM:
                         payload["messages"], self.provider
                     )
 
-                gw_response = self._try_gateway_completion(payload, tools=tools)
+                gw_response = self._try_gateway_completion(
+                    payload,
+                    tools=tools,
+                    deadline_monotonic=deadline_monotonic,
+                )
                 if gw_response is not None:
                     self._set_last_finish_reason_from_response(gw_response)
                     self._update_token_usage(gw_response)
@@ -879,9 +1004,11 @@ class LLM:
                         raise ValueError("Empty response from gateway")
                     return gw_response
 
+                remaining = remaining_timeout()
                 response = litellm.completion(
                     **payload,
-                    num_retries=LITELLM_NUM_RETRIES,
+                    **({"timeout": remaining} if remaining is not None else {}),
+                    num_retries=(0 if remaining is not None else LITELLM_NUM_RETRIES),
                     retry_strategy=LITELLM_RETRY_STRATEGY,
                 )
 
@@ -895,6 +1022,8 @@ class LLM:
                 return response
 
             except Exception as e:
+                if deadline_monotonic is not None and isinstance(e, TimeoutError):
+                    raise
                 logger.exception(
                     f"{self.provider} API error (tool completion): {str(e)}",
                     attempt=attempt,
@@ -904,7 +1033,11 @@ class LLM:
                 if attempt == MAX_RETRIES - 1:
                     raise
 
-                time.sleep(RETRY_DELAY)
+                delay = RETRY_DELAY
+                if deadline_monotonic is not None:
+                    remaining = remaining_timeout()
+                    delay = min(delay, remaining)
+                time.sleep(delay)
 
         raise ValueError("FAILED_TO_PROCESS_TOOL_COMPLETION")
 
@@ -943,6 +1076,8 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
+        if self.provider == "xai":
+            self._require_direct_client("llm_client_async")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -985,6 +1120,8 @@ class LLM:
                     )
                     self._update_token_usage(response)
                     self._update_cost(response)
+                    if not response.choices:
+                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
@@ -997,6 +1134,8 @@ class LLM:
                         if gw_response is not None:
                             self._update_token_usage(gw_response)
                             self._update_cost(gw_response)
+                            if not gw_response.choices:
+                                raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
 
@@ -1209,13 +1348,13 @@ class LLM:
         payload.pop("thinking", None)
         original_max_tokens = payload.get("max_tokens")
 
-        vertex_cfg = ModelConfigs.VERTEX_GEMINI_2_5_PRO
+        vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
         openai_cfg = ModelConfigs.OPENAI_GPT_5_1
 
         base_messages = payload.get("messages", messages)
 
         try:
-            logger.info("Final fallback: attempting Vertex Gemini 2.5 Pro")
+            logger.info(f"Final fallback: attempting {vertex_cfg.model_name}")
             vertex_payload = dict(payload)
             vertex_payload["model"] = vertex_cfg.model_name
             vertex_payload["temperature"] = vertex_cfg.temperature
@@ -1226,6 +1365,8 @@ class LLM:
             vertex_payload["messages"] = preprocess_messages_for_provider(
                 base_messages, vertex_cfg.provider
             )
+            if vertex_cfg.vertex_location:
+                vertex_payload["vertex_location"] = vertex_cfg.vertex_location
             response = await litellm.acompletion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -1413,6 +1554,14 @@ class LLM:
                     "content": self._build_protect_flash_prompt(prompt=inp),
                 }
             ]
+
+        # Some Vertex models are served only from a specific endpoint; without this litellm
+        # defaults to us-central1. A customer key that carries its own location still wins,
+        # since that branch overwrites this later.
+        if "vertex_location" not in payload:
+            location = ModelConfigs.get_vertex_location(_model)
+            if location:
+                payload["vertex_location"] = location
 
         return payload
 
@@ -1649,13 +1798,13 @@ class LLM:
         payload.pop("thinking", None)
         original_max_tokens = payload.get("max_tokens")
 
-        vertex_cfg = ModelConfigs.VERTEX_GEMINI_2_5_PRO
+        vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
         openai_cfg = ModelConfigs.OPENAI_GPT_5_1
 
         base_messages = payload.get("messages", messages)
 
         try:
-            logger.info("Final fallback: attempting Vertex Gemini 2.5 Pro")
+            logger.info(f"Final fallback: attempting {vertex_cfg.model_name}")
             vertex_payload = dict(payload)
             vertex_payload["model"] = vertex_cfg.model_name
             vertex_payload["temperature"] = vertex_cfg.temperature
@@ -1666,6 +1815,8 @@ class LLM:
             vertex_payload["messages"] = preprocess_messages_for_provider(
                 base_messages, vertex_cfg.provider
             )
+            if vertex_cfg.vertex_location:
+                vertex_payload["vertex_location"] = vertex_cfg.vertex_location
             response = litellm.completion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -1734,7 +1885,7 @@ class LLM:
                                     },
                                 }
                             )
-                        except:
+                        except Exception:
                             # If conversion fails, keep original format
                             new_content.append(content)
                     elif (
@@ -1750,7 +1901,7 @@ class LLM:
                             new_content.append(
                                 {"type": "image_url", "image_url": {"url": url}}
                             )
-                        except:
+                        except Exception:
                             # If conversion fails, keep original format
                             new_content.append(content)
                     else:
@@ -2064,13 +2215,13 @@ class LLM:
 
     def _try_openai_transcription(self, audio_bytes: bytes) -> str:
         """Attempt transcription using OpenAI."""
-        openai_api_key = os.environ.get("OPENAI_API_KEY") or getattr(
-            self, "provider_api_keys", {}
-        ).get("openai")
-        if not openai_api_key:
-            raise ValueError(
-                "OPENAI_API_KEY not found in environment or provider_api_keys"
-            )
+        # OPENAI_API_KEY comes first, as before; the "openai" slot is the
+        # fallback (the caller's key only when this instance is for OpenAI).
+        openai_api_key = required_provider_key(
+            "openai",
+            getattr(self, "provider_api_keys", {}).get("openai"),
+            "OPENAI_API_KEY",
+        )
 
         openai_client = OpenAI(api_key=openai_api_key)
         response = openai_client.audio.transcriptions.create(
@@ -2078,7 +2229,9 @@ class LLM:
         )
         return response.text
 
-    def call_llm(self, prompt: Messages, provider: str, response_format: dict | None = None) -> str:
+    def call_llm(
+        self, prompt: Messages, provider: str, response_format: dict | None = None
+    ) -> str:
         """
         Call the LLM with the given prompt.
 
@@ -2116,7 +2269,11 @@ class LLM:
                 if gateway is None and managed_transport:
                     raise RuntimeError("Managed gateway client is unavailable")
                 if gateway is not None:
-                    logger.info("llm_call_routing", route="agentcc_gateway", model=self.model_name)
+                    logger.info(
+                        "llm_call_routing",
+                        route="agentcc_gateway",
+                        model=self.model_name,
+                    )
                     gateway_kwargs = {
                         "model": self.model_name,
                         "messages": prompt,
@@ -2128,6 +2285,8 @@ class LLM:
                     response = gateway.chat.completions.create(**gateway_kwargs)
                     self._update_token_usage(response)
                     self._update_cost(response)
+                    if not response.choices:
+                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     logger.info(
                         "llm_call_complete",
@@ -2162,34 +2321,68 @@ class LLM:
             # Handle API key scenarios
             if isinstance(self.api_key, dict):
                 provider_str = provider or ""
+                if not provider_str.strip():
+                    # Saved credentials are only sent to the provider they
+                    # were saved for, so one that can't be told is refused.
+                    raise CustomModelCredentialError(PROVIDER_UNKNOWN)
+                log_dropped_credential_fields(self.api_key, provider_str, "call_llm")
                 payload["custom_llm_provider"] = provider_str
-                if provider_str == "bedrock" or provider_str.startswith("azure"):
-                    payload.update(self.api_key)
+                # Only the caller's own credential fields are copied from the
+                # saved dict; profile, endpoint and routing settings never
+                # reach LiteLLM. A blank credential is refused rather than
+                # left for LiteLLM to fill in from the environment.
+                if provider_str in ("bedrock", "sagemaker"):
+                    # AWS rows sign with their own keys; Bedrock also takes a
+                    # saved {"key"} as its API key.
+                    payload.update(aws_credential_kwargs(self.api_key, provider_str))
+                    # A Bedrock API key needs its region; otherwise LiteLLM
+                    # falls back on the environment's region and identity.
+                    is_bedrock = provider_str == "bedrock"
+                    has_key = is_bedrock and has_bedrock_api_key(payload)
+                    if not (has_key or has_aws_credentials(payload)):
+                        raise CustomModelCredentialError(AWS_CREDENTIALS_REQUIRED)
+                elif provider_str.startswith("azure"):
+                    # LiteLLM reads api_key, api_base and api_version, so
+                    # camelCase or {"key"} rows are mapped onto them.
+                    normalized = normalize_azure_custom_model_config(self.api_key)
+                    saved = self.api_key
+                    azure_fields = {
+                        "api_key": saved.get("api_key")
+                        or normalized["api_key"]
+                        or saved.get("key"),
+                        "api_base": saved.get("api_base") or normalized["api_base"],
+                        "api_version": saved.get("api_version")
+                        or saved.get("apiVersion"),
+                        "azure_ad_token": literal_azure_ad_token(saved),
+                    }
+                    payload.update(
+                        {field: value for field, value in azure_fields.items() if value}
+                    )
+                    if not is_filled_secret(payload.get("api_key")):
+                        raise CustomModelCredentialError(API_KEY_REQUIRED)
                 elif provider_str.startswith("vertex_ai"):
-                    vertex_location = (
-                        self.api_key.get("location")
-                        if isinstance(self.api_key, dict)
-                        else None
-                    )
-                    creds = (
-                        {k: v for k, v in self.api_key.items() if k != "location"}
-                        if isinstance(self.api_key, dict)
-                        else self.api_key
-                    )
+                    # Only a service account key; anything else would leave
+                    # LiteLLM on the platform's Google identity.
+                    creds = service_account_info(self.api_key)
+                    if creds is None:
+                        raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                     payload["vertex_credentials"] = json.dumps(creds)
-                    if vertex_location:
-                        payload["vertex_location"] = vertex_location
-                elif provider_str == "openai":
-                    if "key" in self.api_key:
-                        api_key_dict = self.api_key.copy()
-                        if "api_base" in api_key_dict:
-                            api_key_dict["api_key"] = api_key_dict.pop("key")
-                            payload.update(api_key_dict)
-                        else:
-                            key_value = api_key_dict.get("key")
-                            if isinstance(key_value, str):
-                                payload["api_key"] = key_value
+                    location = vertex_location(self.api_key)
+                    if location:
+                        payload["vertex_location"] = location
+                else:
+                    # OpenAI-style and every other provider: saved as
+                    # {"key", "api_base"} or {"api_key", "api_base"}.
+                    key_fields = api_key_kwargs(self.api_key)
+                    if not is_filled_secret(key_fields.get("api_key")):
+                        raise CustomModelCredentialError(API_KEY_REQUIRED)
+                    payload.update(key_fields)
 
+                # Last check on what LiteLLM receives, by the provider it
+                # will use; a custom endpoint model never goes through here.
+                check_litellm_payload_credentials(
+                    payload, provider_str, org_credential=True
+                )
                 response = litellm.completion(
                     **payload,
                     num_retries=LITELLM_NUM_RETRIES,
@@ -2197,6 +2390,29 @@ class LLM:
                     drop_params=True,
                 )
             else:
+                if is_filled_secret(self.api_key):
+                    # A saved key goes only to the provider it was saved for
+                    # (resolved from the saved credentials by the caller): the
+                    # provider is pinned, an OpenAI-compatible model id is sent
+                    # under "openai/", and a model name for another provider
+                    # is refused. Calls without a saved key (the platform's
+                    # own) are left as they were.
+                    if not (provider or "").strip():
+                        raise CustomModelCredentialError(PROVIDER_UNKNOWN)
+                    if provider == "openai":
+                        if not str(payload.get("model", "")).startswith("openai/"):
+                            payload["model"] = f"openai/{payload.get('model', '')}"
+                    else:
+                        payload["custom_llm_provider"] = provider
+                    check_litellm_payload_credentials(
+                        {**payload, "api_key": self.api_key},
+                        provider,
+                        org_credential=True,
+                    )
+                else:
+                    check_litellm_payload_credentials(
+                        {**payload, "api_key": self.api_key}, provider
+                    )
                 response = litellm.completion(
                     **payload,
                     api_key=self.api_key,
@@ -2207,6 +2423,8 @@ class LLM:
 
             self._update_token_usage(response)
             self._update_cost(response)
+            if not response.choices:
+                raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             logger.info(
                 "llm_call_complete",
@@ -2231,6 +2449,7 @@ class LLM:
                     break
             # Strip any litellm references from user-facing message
             import re as _re
+
             root_msg = _re.sub(r"litellm\.\w+:\s*", "", root_msg)
             root_msg = _re.sub(r"litellm\.\w+", "", root_msg)
             logger.error(

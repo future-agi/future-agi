@@ -98,7 +98,9 @@ class EvaluateWithAgentTool(BaseTool):
             )
         except ImportError:
             if settings.DEBUG:
-                logger.warning("Could not import ee.agenthub.eval_orchestrator", exc_info=True)
+                logger.warning(
+                    "Could not import ee.agenthub.eval_orchestrator", exc_info=True
+                )
             return ToolResult.feature_unavailable(EEFeature.AGENTIC_EVAL.value)
 
         if params.input_scope not in self._VALID_SCOPES:
@@ -106,6 +108,12 @@ class EvaluateWithAgentTool(BaseTool):
                 f"Invalid input_scope '{params.input_scope}'. "
                 f"Must be one of: {', '.join(sorted(self._VALID_SCOPES))}"
             )
+
+        if params.kb_id:
+            from ai_tools.tools.web.kb_search import kb_visible_to_context
+
+            if not kb_visible_to_context(params.kb_id, context):
+                return ToolResult.not_found("Knowledge base", params.kb_id)
 
         # Gather external resources (KB, feedback examples, MCP tools)
         available_resources = gather_available_resources(

@@ -1,6 +1,5 @@
 import os
 import random
-import traceback
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -12,7 +11,6 @@ from django.db.models import Count, Max, Min, Q, QuerySet
 from django.db.models.functions import TruncDate, TruncHour
 from django.utils import timezone
 
-logger = structlog.get_logger(__name__)
 from accounts.models.workspace import Workspace
 from model_hub.models.score import Score
 from tracer.models.project import Project, ProjectSourceChoices
@@ -33,6 +31,8 @@ from tracer.models.trace_error_analysis_task import (
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.utils.sql_queries import SQL_query_handler
+
+logger = structlog.get_logger(__name__)
 
 
 class TraceErrorAnalysisDB:
@@ -60,7 +60,7 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in fetching children span ids: {str(e)}")
             return []
 
-    def get_all_spans(self, trace_id) -> list[CHSpan]:
+    def get_all_spans(self, trace_id, *, project_id) -> list[CHSpan]:
         """Return every span in a trace, ordered by start_time.
 
         Was: filter parent_span_id__isnull=True roots, then recursively
@@ -77,9 +77,12 @@ class TraceErrorAnalysisDB:
         Return type changed from `list[ObservationSpan]` (no callers
         depend on the ORM model type — this method is currently unused
         outside the class).
+
+        ``project_id`` is the trace's verified project: the same trace id can
+        exist in another project or organization.
         """
         with get_reader() as reader:
-            return reader.list_by_trace(str(trace_id))
+            return reader.list_by_trace(str(trace_id), project_id=str(project_id))
 
     def get_or_create_error_pattern(
         self,
@@ -192,7 +195,7 @@ class TraceErrorAnalysisDB:
             )
 
             return result
-        except Exception as e:
+        except Exception:
             logger.exception("get_analysis_by_trace_id_failed", trace_id=trace_id)
             return None
 
@@ -236,8 +239,13 @@ class TraceErrorAnalysisDB:
         """
         try:
             trace_id = str(getattr(trace, "id", trace))
+            project_id = getattr(trace, "project_id", None)
+            if not project_id:
+                # No verified project: an unscoped read could return another
+                # tenant's copy of this trace id.
+                return []
             with get_reader() as reader:
-                spans = reader.list_by_trace(trace_id)
+                spans = reader.list_by_trace(trace_id, project_id=str(project_id))
             return [s for s in spans if (s.status or "").upper() == "ERROR"]
         except Exception as e:
             logger.exception(f"Error in get_error_spans_for_trace: {str(e)}")
@@ -743,7 +751,6 @@ class TraceErrorAnalysisDB:
         Returns dict with clusters and total count
         """
         try:
-
             cutoff_date = timezone.now() - timedelta(days=days)
 
             # Get total count first (without limit/offset)
@@ -791,7 +798,6 @@ class TraceErrorAnalysisDB:
         Returns list of dicts with timestamp and value for each hour
         """
         try:
-
             now = timezone.now()
             start_time = now - timedelta(hours=hours)
 
@@ -853,7 +859,9 @@ class TraceErrorAnalysisDB:
         """
         try:
             # Get cluster
-            cluster = TraceErrorGroup.objects.filter(cluster_id=cluster_id).first()
+            cluster = TraceErrorGroup.objects.filter(
+                cluster_id=cluster_id, target_type="error_feed"
+            ).first()
 
             if not cluster:
                 return None
@@ -885,7 +893,6 @@ class TraceErrorAnalysisDB:
             Dict with trace navigation info
         """
         try:
-
             # Get unique trace_ids ordered by when they first appeared in the cluster
             traces_with_first_seen = (
                 ErrorClusterTraces.objects.filter(cluster__cluster_id=cluster_id)
@@ -968,7 +975,6 @@ class TraceErrorAnalysisDB:
         Returns list of dicts with timestamp and value for each day
         """
         try:
-
             now = timezone.now()
             start_date = now - timedelta(days=days)
 
@@ -1033,11 +1039,11 @@ class TraceErrorAnalysisDB:
         Returns None if not found or access denied.
         """
         try:
-            cluster = (
-                TraceErrorGroup.objects.filter(cluster_id=cluster_id, deleted=False)
-                .select_related("project")
-                .first()
-            )
+            cluster = TraceErrorGroup.objects.filter(
+                cluster_id=cluster_id,
+                deleted=False,
+                target_type="error_feed",
+            ).first()
 
             if not cluster:
                 return None
@@ -1108,7 +1114,13 @@ class TraceErrorAnalysisDB:
         Get or create a TraceErrorAnalysisTask for a project
         """
         try:
-            task = TraceErrorAnalysisTask.all_objects.filter(project=project).first()
+            # Primary: a task created or restored by the previous request
+            # must be found, not created again or restored over.
+            task = (
+                TraceErrorAnalysisTask.all_objects.using("default")
+                .filter(project=project)
+                .first()
+            )
             if task:
                 if task.deleted:
                     task.deleted = False
@@ -1340,20 +1352,24 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in ensure_all_projects_have_tasks: {str(e)}")
             return 0
 
-    def ingest_trace_error_embeddings(self, trace_id: str) -> int:
+    def ingest_trace_error_embeddings(
+        self, trace_id: str, *, project_id: str | None = None
+    ) -> int:
         """
         Generate and store embeddings for all errors from a single trace analysis.
         Called after trace analysis completes.
+
+        ``project_id`` (optional) picks that project's analysis: the same trace
+        id can be analysed in another project or organization.
 
         Returns number of embeddings created.
         """
         try:
             # Get the analysis and error details for this trace
-            analysis = (
-                TraceErrorAnalysis.objects.filter(trace_id=trace_id)
-                .select_related("project", "trace")
-                .first()
-            )
+            analyses = TraceErrorAnalysis.objects.filter(trace_id=trace_id)
+            if project_id:
+                analyses = analyses.filter(project_id=project_id)
+            analysis = analyses.select_related("project", "trace").first()
 
             if not analysis:
                 logger.warning(f"No analysis found for trace {trace_id}")
@@ -1376,7 +1392,10 @@ class TraceErrorAnalysisDB:
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.traceerroragent.error_cluster", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.traceerroragent.error_cluster",
+                        exc_info=True,
+                    )
                 return None
             from agentic_eval.core.embeddings.embedding_manager import (
                 EmbeddingManager,
@@ -1474,7 +1493,11 @@ class TraceErrorAnalysisDB:
                     AND metadata.value[indexOf(metadata.key, 'error_detail_pk')] = %(detail_id)s
                     LIMIT 1
                 """
-                result = db.client.execute(query, {"detail_id": str(error_detail_id)})
+                result = db.execute_read(
+                    query,
+                    {"detail_id": str(error_detail_id)},
+                    max_result_rows=1,
+                )
                 return len(result) > 0
             finally:
                 db.close()

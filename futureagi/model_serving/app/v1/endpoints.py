@@ -7,6 +7,7 @@ import structlog
 from app.config.settings import SUPPORTED_MODELS
 from app.servable_models import ModelServing
 from app.utils.load_model import ModelLoader
+from app.utils.request_params import RequestParamsError
 from app.v1.models import InferModelRequest
 
 try:
@@ -109,6 +110,8 @@ async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
             model: ModelServing = ModelLoader.get_model(model_name, **model_params)
             if model is None:
                 raise RuntimeError(f"Model {model_name} could not be loaded")
+        except RequestParamsError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
         except ValueError as e:
             logger.error(f"Model validation error: {e}")
             raise HTTPException(status_code=404, detail=str(e)) from e

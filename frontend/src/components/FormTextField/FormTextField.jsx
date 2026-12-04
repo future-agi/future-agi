@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Controller } from "react-hook-form";
 import { TextField, Typography } from "@mui/material";
 import { SpinnerControls } from "src/components/SpinnerControls/SpinnerControls";
-import { handleNumericInput } from "../ComplexFilter/common";
+import { handleNumericInput } from "../ComplexFilter/numeric-input";
 import { red } from "src/theme/palette";
 
 /**
@@ -54,7 +54,7 @@ export const FormTextField = ({
                 {label?.endsWith("*") ? (
                   <>
                     {label.slice(0, -1)}
-                    <Typography component="span" color="red.500">
+                    <Typography component="span" color="status.danger.fg">
                       *
                     </Typography>
                   </>

@@ -1,6 +1,10 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { createTheme } from "@mui/material/styles";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 
@@ -13,8 +17,16 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("./TagEditor", () => ({ default: () => <div>tags</div> }));
+vi.mock("./TagEditor", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ projectId, tags }) => (
+    <div data-testid={`tag-editor-${projectId}`}>
+      {Array.isArray(tags) ? `tags:${tags.join(",")}` : "tags:none"}
+    </div>
+  ),
+}));
 
+import { observeProjectsPageQuery } from "src/api/project/observe-project-list";
 import ObserveListView from "./ObserveListView";
 
 const theme = createTheme();
@@ -31,7 +43,18 @@ const project = (overrides) => ({
 
 const respondWith = (table) =>
   axiosGetMock.mockResolvedValue({
-    data: { result: { table, metadata: { total_rows: table.length } } },
+    data: {
+      status: true,
+      result: {
+        table,
+        metadata: {
+          total_rows: table.length,
+          total_pages: table.length > 0 ? 1 : 0,
+          page_number: 0,
+          page_size: 25,
+        },
+      },
+    },
   });
 
 const renderList = () => {
@@ -72,6 +95,28 @@ describe("ObserveListView", () => {
   });
 
   describe("Last Active cell", () => {
+    it("distinguishes an unavailable activity read from genuine zero activity", async () => {
+      respondWith([
+        project({
+          name: "Unavailable Activity Project",
+          last_30_days_vol: null,
+          daily_volume: null,
+          last_active: null,
+          activity_query_complete: false,
+          activity_error_code: "project_activity_unavailable",
+        }),
+      ]);
+
+      renderList();
+
+      await waitFor(() =>
+        expect(
+          screen.getByText("Unavailable Activity Project"),
+        ).toBeInTheDocument(),
+      );
+      expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+    });
+
     it("still renders the row when last_active is an unusable zero date", async () => {
       respondWith([
         project({
@@ -127,6 +172,34 @@ describe("ObserveListView", () => {
         expect(screen.getByText("Fallback Date Project")).toBeInTheDocument(),
       );
       expect(lastActiveCell(container, "p1")).toHaveTextContent("");
+    });
+
+    it("labels the current UTC rollup hour without implying minute precision", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-01-01T00:20:00Z"));
+        respondWith([
+          project({
+            last_active: "2026-01-01T00:00:00Z",
+            activity_query_exact: false,
+          }),
+          project({
+            id: "older",
+            last_active: "2025-12-31T21:00:00Z",
+            activity_query_exact: false,
+          }),
+        ]);
+        const { container } = renderList();
+        await screen.findAllByText("Checkout Service");
+        expect(lastActiveCell(container, "older")).toHaveTextContent(
+          "about 3 hours ago",
+        );
+        const currentCell = lastActiveCell(container, "p1");
+        expect(currentCell).toHaveTextContent("Within the last hour");
+        expect(healthDotColor(currentCell)).toBe(theme.palette.success.main);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("renders a relative label for a readable date", async () => {
@@ -201,13 +274,13 @@ describe("ObserveListView", () => {
   });
 
   describe("failed request", () => {
-    it("still says there are no projects when the request succeeds and is empty", async () => {
+    it("shows the first-trace quickstart when the request succeeds and is empty", async () => {
       respondWith([]);
 
       renderList();
 
       await waitFor(() =>
-        expect(screen.getByText("No projects found")).toBeInTheDocument(),
+        expect(screen.getByText("No traces yet")).toBeInTheDocument(),
       );
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
@@ -237,6 +310,56 @@ describe("ObserveListView", () => {
       fireEvent.click(screen.getByRole("button", { name: /retry/i }));
 
       await waitFor(() => expect(axiosGetMock).toHaveBeenCalledTimes(2));
+    });
+  });
+
+  describe("first view", () => {
+    it("shares one list request with the page wrapper's count", async () => {
+      respondWith([project({ id: "p1", name: "Shared Project" })]);
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      // Stands in for ProjectWrapperView, which only reads the total.
+      const WrapperCount = () => {
+        const { data } = useQuery(observeProjectsPageQuery());
+        return <div data-testid="wrapper-total">{data?.totalRows ?? "-"}</div>;
+      };
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <WrapperCount />
+          <ObserveListView />
+        </QueryClientProvider>,
+        { theme },
+      );
+
+      expect(await screen.findByText("Shared Project")).toBeInTheDocument();
+      expect(screen.getByTestId("wrapper-total")).toHaveTextContent("1");
+      expect(axiosGetMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("Tags cell", () => {
+    it("hands each row's listed tags to its tag cell", async () => {
+      respondWith([
+        project({ id: "p1", name: "Tagged Project", tags: ["prod", "beta"] }),
+        project({ id: "p2", name: "Untagged Project" }),
+      ]);
+
+      renderList();
+
+      expect(await screen.findByTestId("tag-editor-p1")).toHaveTextContent(
+        "tags:prod,beta",
+      );
+      // A row without a tags field still hands over a list (an empty one), so
+      // its cell never falls back to reading the project.
+      expect(screen.getByTestId("tag-editor-p2")).toHaveTextContent("tags:");
+      expect(screen.getByTestId("tag-editor-p2")).not.toHaveTextContent(
+        "tags:none",
+      );
+      // TagEditor is stubbed here, so this only shows ObserveListView makes no
+      // extra reads; TagEditor.test.jsx covers the cell itself not reading.
+      expect(axiosGetMock).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -127,7 +127,7 @@ describe("api surface contract", () => {
     ).toBeGreaterThan(360);
     expect(
       Object.keys(API_SURFACE_CONTRACT.groups.tracer).length,
-    ).toBeGreaterThan(153);
+    ).toBeGreaterThan(152);
     expect(
       Object.keys(API_SURFACE_CONTRACT.groups.accounts).length,
     ).toBeGreaterThan(75);
@@ -139,7 +139,7 @@ describe("api surface contract", () => {
     ).toBeGreaterThan(100);
     expect(
       Object.keys(API_SURFACE_CONTRACT.groups.usage).length,
-    ).toBeGreaterThan(55);
+    ).toBeGreaterThan(47);
     expect(
       Object.keys(API_SURFACE_CONTRACT.groups["falcon-ai"]).length,
     ).toBeGreaterThan(15);

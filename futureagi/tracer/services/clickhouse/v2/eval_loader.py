@@ -54,6 +54,11 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+
+class EvalTelemetryReadError(RuntimeError):
+    """A transient failure to read authoritative eval telemetry from CH."""
+
+
 # Per-execution override of the read source. The new eval engine sets this to
 # "clickhouse" for the duration of one entry's run (see run_entry); the legacy
 # cron path never sets it, so it stays on the settings/env default ("postgres")
@@ -99,11 +104,13 @@ def get_observation_span(
     Mirrors the surface area of `ObservationSpan.objects.select_related(*).get(id=...)`
     so the eval runner can swap call sites mechanically.
 
-    ``project_id`` (the eval task's project — where the target data lives, not
+    ``project_id`` (the eval task's project -- where the target data lives, not
     the project the eval config was authored in) scopes the CH read to one tenant.
     ``spans`` is sorted by ``project_id`` first, so passing it lets ClickHouse
     prune by the primary index instead of scanning every project's parts for the
-    span id — the difference between a whole-table read and a pruned one.
+    span id — the difference between a whole-table read and a pruned one. The
+    CH path requires it (``UnscopedSpanReadError`` otherwise): a span id can be
+    held by several projects and organizations.
 
     Raises `ObservationSpan.DoesNotExist` (same as the Django path) when no
     such span — keeps downstream `except ObservationSpan.DoesNotExist` blocks
@@ -141,19 +148,40 @@ def _hybrid_load_from_ch(
     """Reads the span row from CH and returns a partially-hydrated Django
     ObservationSpan whose FK descriptors will lazy-load from PG on access.
 
-    If the CH read fails or the row isn't there, falls back to PG so the
-    eval runner never sees a transient CH failure.
+    A forced ClickHouse read surfaces transport/query failures separately from
+    an absent row so the Temporal activity can retry transient failures without
+    recording a false ``DoesNotExist`` result. Non-forced legacy callers retain
+    the PostgreSQL fallback.
     """
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
-    try:
-        reader = get_reader()
-        ch_row = reader.get(span_id, project_id=project_id)
-    except Exception as e:  # noqa: BLE001 — CH transient errors → fall back to PG
-        logger.warning(
-            "eval_span_ch_read_fallback_to_pg", span_id=span_id, err=repr(e)[:200]
+    # Refused before the try: the fallback below must not turn a missing
+    # tenant scope into a retry or a Postgres read.
+    if not project_id:
+        raise UnscopedSpanReadError(
+            "an eval span read from ClickHouse needs the span's project_id"
         )
+    try:
+        with get_reader() as reader:
+            ch_row = reader.get(span_id, project_id=project_id)
+    except Exception as e:  # noqa: BLE001 — classify forced CH failures below
+        forced_clickhouse = _forced_clickhouse()
+        logger.warning(
+            (
+                "eval_span_ch_read_failed"
+                if forced_clickhouse
+                else "eval_span_ch_read_fallback_to_pg"
+            ),
+            span_id=span_id,
+            project_id=project_id,
+            error_type=type(e).__name__,
+        )
+        if forced_clickhouse:
+            raise EvalTelemetryReadError(
+                "Evaluation span telemetry could not be loaded from ClickHouse."
+            ) from e
         ch_row = None
 
     if ch_row is None:
@@ -186,7 +214,8 @@ def filter_observation_spans_by_trace(
 
     ``project_id`` scopes the CH read so ClickHouse can prune ``spans`` by the
     ``project_id`` sort-key prefix instead of scanning all projects for the
-    trace's spans.
+    trace's spans. The CH path requires it (``UnscopedSpanReadError``
+    otherwise): a trace id can be held by several projects and organizations.
 
     ``heavy_span_ids`` (optional): ids whose heavy columns (attributes_extra /
     span_events / resource_attrs) are required. A lean pass loads all spans
@@ -200,30 +229,48 @@ def filter_observation_spans_by_trace(
     if src != "clickhouse":
         return list(ObservationSpan.objects.filter(trace_id=trace_id, deleted=deleted))
 
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+    # Refused before the try: the fallback below must not turn a missing
+    # tenant scope into a retry or a Postgres read.
+    if not project_id:
+        raise UnscopedSpanReadError(
+            "an eval trace-span read from ClickHouse needs the trace's project_id"
+        )
     try:
         from tracer.services.clickhouse.v2 import get_reader
 
-        reader = get_reader()
-        ch_rows = reader.list_by_trace(
-            trace_id, include_heavy=False, project_id=project_id
-        )
+        with get_reader() as reader:
+            ch_rows = reader.list_by_trace(
+                trace_id, include_heavy=False, project_id=project_id
+            )
 
-        # Second pass: replace lean rows for the requested heavy span ids.
-        wanted = set(heavy_span_ids or ()) & {r.id for r in ch_rows}
-        if wanted:
-            heavy_map = {
-                r.id: r
-                for r in reader.list_by_ids(
-                    list(wanted), include_heavy=True, project_id=project_id
-                )
-            }
-            ch_rows = [heavy_map.get(r.id, r) for r in ch_rows]
+            # Second pass: replace lean rows for the requested heavy span ids.
+            wanted = set(heavy_span_ids or ()) & {r.id for r in ch_rows}
+            if wanted:
+                heavy_map = {
+                    r.id: r
+                    for r in reader.list_by_ids(
+                        list(wanted), include_heavy=True, project_id=project_id
+                    )
+                }
+                ch_rows = [heavy_map.get(r.id, r) for r in ch_rows]
     except Exception as e:  # noqa: BLE001
-        if _forced_clickhouse():
-            raise
+        forced_clickhouse = _forced_clickhouse()
         logger.warning(
-            "eval_span_filter_ch_fallback_to_pg", trace_id=trace_id, err=repr(e)[:200]
+            (
+                "eval_span_filter_ch_failed"
+                if forced_clickhouse
+                else "eval_span_filter_ch_fallback_to_pg"
+            ),
+            trace_id=trace_id,
+            project_id=project_id,
+            error_type=type(e).__name__,
         )
+        if forced_clickhouse:
+            raise EvalTelemetryReadError(
+                "Evaluation trace spans could not be loaded from ClickHouse."
+            ) from e
         return list(ObservationSpan.objects.filter(trace_id=trace_id, deleted=deleted))
 
     out = []
@@ -326,13 +373,11 @@ def get_trace(
     trace isn't in ClickHouse. Pass ``reader`` to reuse an open CHSpanReader
     across a loop of traces instead of opening (and leaking) one per call.
 
-    ``project_id`` (the eval task's project — where the target data lives, not
+    ``project_id`` (the eval task's project -- where the target data lives, not
     the project the eval config was authored in) scopes the CH read; ``traces``
     is sorted ``(project_id, id)`` and has no bloom on ``id``, so without it a
-    lone-id lookup scans every project's parts — passing it enables the sort-key
-    prefix prune."""
-    import json as _json
-
+    lone-id lookup scans every project's parts -- passing it enables the
+    sort-key prefix prune."""
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -348,10 +393,22 @@ def get_trace(
         else:
             with get_reader() as _reader:
                 row = _reader.get_trace_row(str(trace_id), project_id=project_id)
-    except Exception as e:  # noqa: BLE001 — CH transient errors → fall back to PG
+    except Exception as e:  # noqa: BLE001 — classify forced CH failures below
+        forced_clickhouse = _forced_clickhouse()
         logger.warning(
-            "eval_trace_ch_read_fallback", trace_id=str(trace_id), err=repr(e)[:200]
+            (
+                "eval_trace_ch_read_failed"
+                if forced_clickhouse
+                else "eval_trace_ch_read_fallback"
+            ),
+            trace_id=str(trace_id),
+            project_id=project_id,
+            error_type=type(e).__name__,
         )
+        if forced_clickhouse:
+            raise EvalTelemetryReadError(
+                "Evaluation trace telemetry could not be loaded from ClickHouse."
+            ) from e
         row = None
     if row is None:
         if _forced_clickhouse():
@@ -361,11 +418,20 @@ def get_trace(
             )
         return Trace.objects.get(id=trace_id)
 
+    return trace_from_ch_row(row)
+
+
+def trace_from_ch_row(row: dict) -> Trace:
+    """Hydrate a read-only Trace from CHSpanReader.get_trace_row()."""
+    import json
+
+    from tracer.models.trace import Trace
+
     def _decode(v):
         if not v:
             return None
         try:
-            return _json.loads(v)
+            return json.loads(v)
         except Exception:  # noqa: BLE001 — opaque non-JSON blob
             return v
 
@@ -396,10 +462,10 @@ def get_trace_session(session_id: str, *, project: Project) -> TraceSession:
     uses); PG mode keeps the Django path. Raises TraceSession.DoesNotExist when
     forced-CH and the session isn't in ClickHouse.
 
-    ``project`` is the eval task's project — where the session data lives, not
+    ``project`` is the eval task's project -- where the session data lives, not
     the project the eval config was authored in. It scopes the CH field lookup
-    and is stamped on the returned vehicle, so everything downstream that reads
-    ``session.project_id`` inherits it."""
+    and is stamped on the returned vehicle, so downstream session mapping and
+    context reads inherit the same tenant boundary."""
     from tracer.models.trace_session import TraceSession
 
     if _read_source() != "clickhouse":
@@ -409,9 +475,22 @@ def get_trace_session(session_id: str, *, project: Project) -> TraceSession:
         resolve_session_fields,
     )
 
-    fields = resolve_session_fields([session_id], project_id=str(project.id)).get(
-        str(session_id)
-    )
+    try:
+        fields = resolve_session_fields([session_id], project_id=str(project.id)).get(
+            str(session_id)
+        )
+    except Exception as e:  # noqa: BLE001 — forced CH reads are retryable infra
+        logger.warning(
+            "eval_session_ch_read_failed",
+            session_id=str(session_id),
+            project_id=str(project.id),
+            error_type=type(e).__name__,
+        )
+        if _forced_clickhouse():
+            raise EvalTelemetryReadError(
+                "Evaluation session telemetry could not be loaded from ClickHouse."
+            ) from e
+        raise
     if not fields:
         if _forced_clickhouse():
             raise TraceSession.DoesNotExist(

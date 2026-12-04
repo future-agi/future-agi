@@ -1,0 +1,183 @@
+import { AGENT_TYPES } from "src/sections/agents/constants";
+import {
+  environmentName,
+  HARNESS_STAGE,
+  terminalStages,
+} from "src/pages/dashboard/harness/harnessShared";
+import {
+  AWAITING_APPROVAL_STAGE,
+  ENV_STATUS,
+  BUILD_STATUS,
+  DESIGN_READING,
+  DESIGN_STATE,
+  NOT_PROVIDED,
+} from "../myEnvironments.constants";
+
+// ALK reports the transports it detected in the source under
+// credentials.detected_connectors (see `agentTypeIcon` in harnessShared). A
+// voice agent that also serves HTTP lists both, so a voice transport wins.
+export const VOICE_CONNECTORS = [
+  "livekit",
+  "vapi",
+  "retell",
+  "twilio",
+  "pipecat",
+];
+
+const FINALIZING_STAGES = new Set([
+  HARNESS_STAGE.FINALIZING,
+  HARNESS_STAGE.CLEANING_UP,
+]);
+
+const STAGE_LED_STAGES = new Set([
+  ...FINALIZING_STAGES,
+  HARNESS_STAGE.CANCELED,
+  AWAITING_APPROVAL_STAGE,
+]);
+
+// The harness pipeline reports fine-grained stages; the table only needs the
+// states its status pill knows. "failed" is a real failure, "canceled" is the
+// user's own cancel, cleanup reads as finalizing, and every stage before the
+// terminal ones is still assembling the environment. A finished build is Ready,
+// never Completed: more simulations can always run in it (PRD §7.1).
+export const stageToStatus = (stage) => {
+  if (stage === AWAITING_APPROVAL_STAGE) return ENV_STATUS.AWAITING_APPROVAL;
+  if (stage === HARNESS_STAGE.COMPLETED) return ENV_STATUS.READY;
+  if (stage === HARNESS_STAGE.FAILED) return ENV_STATUS.FAILED;
+  if (stage === HARNESS_STAGE.CANCELED) return ENV_STATUS.CANCELLED;
+  if (FINALIZING_STAGES.has(stage)) return ENV_STATUS.FINALIZING;
+  if (stage === HARNESS_STAGE.RUNNING) return ENV_STATUS.RUNNING;
+  return ENV_STATUS.BUILDING;
+};
+
+// The list endpoint still reports a built environment as "completed"; it reads
+// as Ready here for the same reason stageToStatus says so.
+const LIST_STATUS_COMPLETED = "completed";
+
+export const envStatusFor = (stage, status) => {
+  // Nothing is built until the design is approved, whatever the job is doing meanwhile.
+  if (status === ENV_STATUS.AWAITING_APPROVAL) return status;
+  if (status === ENV_STATUS.READING) return status;
+  if (STAGE_LED_STAGES.has(stage)) return stageToStatus(stage);
+  // A design that hasn't started building is still building to the rest of the list.
+  if (Object.values(DESIGN_STATE).includes(status)) return ENV_STATUS.BUILDING;
+  return status === LIST_STATUS_COMPLETED ? ENV_STATUS.READY : status;
+};
+
+const readsDesign = (job) =>
+  job?.metadata?.design_review?.status === DESIGN_READING;
+
+export const jobStatusFor = (status, job) => {
+  if (status?.cancel_requested_at && !terminalStages.has(status?.stage))
+    return ENV_STATUS.CANCELLING;
+  const byStage = stageToStatus(status?.stage);
+  return byStage === ENV_STATUS.BUILDING && readsDesign(job)
+    ? ENV_STATUS.READING
+    : byStage;
+};
+
+// The environment's build lifecycle from a job stage. Three-way, unlike the old
+// inline `stage === "completed" ? "ready" : "building"` which mislabelled a
+// terminal-failed job as still building (the header stuck on "Building" with the
+// animation never stopping). A failed/canceled stage is now BUILD_STATUS.FAILED.
+export const buildStatusFor = (stage) => {
+  if (stage === HARNESS_STAGE.COMPLETED) return BUILD_STATUS.READY;
+  if (stage === HARNESS_STAGE.FAILED || stage === HARNESS_STAGE.CANCELED)
+    return BUILD_STATUS.FAILED;
+  return BUILD_STATUS.BUILDING;
+};
+
+// A voice transport in the detected connectors wins; any other detected
+// connector is a chat agent. With NOTHING detected we can't tell — return null
+// so the table shows "Not identified" rather than misreporting the env as Chat.
+const agentTypeFor = (connectors = []) => {
+  if (!connectors?.length) return null;
+  return connectors.some((name) => VOICE_CONNECTORS.includes(name))
+    ? AGENT_TYPES.VOICE
+    : AGENT_TYPES.CHAT;
+};
+
+// Map one harness-jobs list item ({ job, status, credentials }) to the flat row
+// the My Environments table reads. The list payload carries no description,
+// tools, scenarios, sub-goals, run count or build progress, so those are left
+// as placeholders until the real environments endpoint lands.
+export function harnessJobToRow(item) {
+  return {
+    id: item?.job?.job_id,
+    name: environmentName(item?.job),
+    status: jobStatusFor(item?.status, item?.job),
+    agentType: agentTypeFor(item?.credentials?.detected_connectors),
+    updatedAt: item?.status?.updated_at ?? null,
+    description: null,
+    tools: null,
+    scenarios: null,
+    subgoals: null,
+    runsTotal: 0,
+    buildProgress: null,
+  };
+}
+
+// The environments list reports agent type as the two live modalities; the
+// table's icon column speaks AGENT_TYPES.
+const ENV_AGENT_TYPE = {
+  voice: AGENT_TYPES.VOICE,
+  chat: AGENT_TYPES.CHAT,
+};
+
+// The value the API sent for `key`, null included, or NOT_PROVIDED when the
+// key isn't in the payload at all.
+const sent = (obj, key) =>
+  obj && Object.hasOwn(obj, key) ? obj[key] : NOT_PROVIDED;
+
+// The last run's pass rate as its run page and the Runs list read it
+// (`graded_pass_rate`), not the receipt-based `pass_rate`.
+const lastRunOf = (run) => {
+  if (!run) return null;
+  return {
+    rate: run.graded_pass_rate ?? null,
+    ordinal: run.run_number ?? null,
+  };
+};
+
+const versionLabelOf = (version) =>
+  version?.version_number != null ? `v${version.version_number}` : null;
+
+// Map one harness-environments list row to the flat row the My Environments
+// table reads. Unlike the harness-jobs projection, this payload carries the
+// real description and the tool / scenario counts, and its `status` is already
+// the four-state pill value.
+export function harnessEnvToRow(item) {
+  return {
+    id: item?.id,
+    name: item?.name,
+    // A design (environment-releases.md §7.9) is followed on its job page, not the workspace.
+    design: item?.source_kind === "design",
+    // §1 always reports status and agent_type, so these are passed through
+    // rather than defaulted — inventing "building"/"chat" for a missing value
+    // would hide a real data gap. `agent_type` is one of two modalities.
+    status: envStatusFor(item?.stage, item?.status),
+    // Still building, but waiting on the person to approve its sources or design.
+    awaitingApproval:
+      item?.stage === "awaiting_source_review" ||
+      item?.status === DESIGN_STATE.AWAITING_APPROVAL,
+    designing: item?.status === DESIGN_STATE.DESIGNING,
+    agentType: ENV_AGENT_TYPE[item?.agent_type],
+    updatedAt: item?.last_updated ?? item?.created_at ?? null,
+    description: item?.description ?? null,
+    domain: item?.domain ?? null,
+    tools: item?.tools_count ?? null,
+    scenarios: item?.scenario_count ?? null,
+    // buildProgress feeds the status pill's inline "n/m steps"; the list
+    // carries no live progress, so it stays absent.
+    subgoals: item?.sub_goals_count ?? null,
+    runsTotal: item?.runs_count ?? null,
+    buildProgress: null,
+    agent: sent(item, "agent"),
+    envVersion: versionLabelOf(item?.environment_version),
+    // An older backend doesn't send last_run at all; null means never run.
+    lastRun:
+      sent(item, "last_run") === NOT_PROVIDED
+        ? NOT_PROVIDED
+        : lastRunOf(item.last_run),
+  };
+}

@@ -1,12 +1,14 @@
 import uuid
 
 from django.contrib.postgres.fields import ArrayField
-from django.db import models
+from django.db import models, transaction
 
 from accounts.models import Organization
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from tfc.utils.base_model import BaseModel
 from tracer.models.observability_provider import ObservabilityProvider
+
+_UNSET_WORKSPACE = object()
 
 
 class AgentDefinitionAuthenticationChoices(models.TextChoices):
@@ -164,6 +166,16 @@ class AgentDefinition(BaseModel):
         blank=True,
         null=True,
     )
+    # The Observe project a code agent's production traces land in, chosen by
+    # the user. Independent of observability_provider, which for a code agent
+    # only gates the export of simulation spans to its hidden project.
+    production_project = models.ForeignKey(
+        "tracer.Project",
+        on_delete=models.SET_NULL,
+        related_name="production_agents",
+        blank=True,
+        null=True,
+    )
 
     authentication_method = models.CharField(
         choices=AgentDefinitionAuthenticationChoices,
@@ -185,6 +197,11 @@ class AgentDefinition(BaseModel):
         help_text="Details of the model",
         default=dict,
     )
+
+    # When someone confirmed what the first reading found of an agent connected
+    # on its own; until then it is not built or run.
+    found_checked_at = models.DateTimeField(null=True, blank=True)
+    source_checked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_agent_definition"
@@ -214,21 +231,58 @@ class AgentDefinition(BaseModel):
         """Get the currently active version of this agent"""
         return self.versions.filter(id=id).first()
 
+    @transaction.atomic
     def create_version(
-        self, description, commit_message, release_notes=None, status="draft"
+        self,
+        description,
+        commit_message,
+        release_notes=None,
+        status="draft",
+        version_number=None,
+        *,
+        organization_id=None,
+        workspace=_UNSET_WORKSPACE,
     ):
-        """Create a new version of this agent"""
-        from .agent_version import AgentVersion
+        """Create a version of this definition, re-fetched under its lock.
 
-        # Create a new version
+        The request's workspace filter must not hide it (a job or another
+        workspace may create the version). A caller that passes an organization
+        or workspace gets the version only inside that scope; one that passes
+        neither already holds this definition, as before.
+        """
+        from simulate.models.agent_version import AgentVersion
+        from simulate.services.voice_binding import workspace_scope_q
+
+        definitions = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=self.pk)
+        )
+        if organization_id is not None:
+            definitions = definitions.filter(organization_id=organization_id)
+        if workspace is not _UNSET_WORKSPACE:
+            scope_org = organization_id or self.organization_id
+            definitions = definitions.filter(workspace_scope_q(workspace, scope_org))
+        definition = definitions.first()
+        if definition is None:
+            raise AgentDefinition.DoesNotExist
+        if version_number is None:
+            # Numbered over every row of the locked agent, in any workspace, so a
+            # caller outside the agent's workspace cannot reuse a taken number.
+            numbers = AgentVersion._base_manager.using("default").filter(
+                agent_definition_id=definition.pk
+            )
+            top = numbers.aggregate(top=models.Max("version_number"))["top"]
+            version_number = (top or 0) + 1
         version = AgentVersion.objects.create(
-            agent_definition=self,
-            organization=self.organization,
+            agent_definition=definition,
+            organization=definition.organization,
             commit_message=commit_message,
             description=description,
             release_notes=release_notes,
             status=status,
-            workspace=self.workspace,
+            workspace=definition.workspace,
+            version_number=version_number,
         )
 
         return version

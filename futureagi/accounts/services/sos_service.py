@@ -1,9 +1,7 @@
 """SOS (support impersonation) session minting.
 
-Both current entry points route through here so that every mint leaves a
-record: the Django admin view, where the operator is the signed-in staff
-user, and the Appsmith-facing API, which authenticates with a shared key and
-therefore has no operator identity.
+The Django admin view, where the operator is the signed-in staff user, routes
+through here so that every mint leaves a record.
 
 This is a convention, not an invariant. `issue_sos_tokens` remains callable
 directly, so a future caller could mint a pair with no audit line; the ruff
@@ -21,7 +19,6 @@ from django.core.exceptions import ValidationError
 
 from accounts.models.user import User
 from accounts.services.token_service import issue_sos_tokens
-from tfc.settings.settings import ssl
 
 logger = structlog.get_logger(__name__)
 
@@ -73,10 +70,10 @@ def build_sos_handoff_url(
     except (User.DoesNotExist, ValidationError, ValueError):
         return None, "Active user not found."
 
-    if not settings.APP_URL:
+    if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
     tokens = start_sos_session(target, source=source, operator=operator)
 
     params = urlencode({"access": tokens["access"], "refresh": tokens["refresh"]})
-    return f"{ssl}{settings.APP_URL}/sos?{params}", None
+    return f"{settings.APP_BASE_URL}/sos?{params}", None

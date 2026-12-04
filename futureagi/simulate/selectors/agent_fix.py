@@ -1,0 +1,2589 @@
+"""Reads for "Fix my agent": the engine's brief, a check run's results, the run list."""
+
+import json
+import re
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from statistics import median
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+import structlog
+from django.conf import settings
+from django.db.models import (
+    Case,
+    Count,
+    DateTimeField,
+    DecimalField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    IntegerField,
+    Max,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+    UUIDField,
+    Value,
+    When,
+)
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce, Greatest, Now
+from django.db.models.lookups import Exact, GreaterThan, IsNull
+from django.utils import timezone
+
+from simulate.models import (
+    AgentFixCandidate,
+    AgentFixIssueJob,
+    AgentFixRun,
+    AgentVersion,
+    CallExecution,
+    HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
+    HarnessSuiteVersion,
+    HostedHarnessConversation,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+    TestExecution,
+)
+from simulate.models.chat_message import ChatMessageModel
+from simulate.models.harness_versioning import TaskSplit
+from simulate.models.test_execution import CallTranscript
+from simulate.pydantic_schemas.agent_fix import (
+    BUDGET_CREDITS_MAX,
+    HELD_BACK_SHARE,
+    HELD_BACK_VERIFIED_MIN,
+    MARGIN_PCT_DEFAULT,
+    MAX_MINUTES_MAX,
+    SCENARIOS_MAX,
+    VARIATIONS_PER_CASE,
+    AgentIdentity,
+    CheckFailure,
+    CheckRecord,
+    CheckRunStatus,
+    EngineBrief,
+    EvalGrading,
+    EvalReview,
+    EvalWarning,
+    FailureOwner,
+    FixRequest,
+    FixStep,
+    InventoryScenario,
+    LaunchBlocked,
+    LaunchDefaults,
+    LaunchEnvironment,
+    LaunchLimits,
+    LaunchOptions,
+    LaunchScenario,
+    LaunchSourceRun,
+    LaunchSuggested,
+    LaunchSurface,
+    ShipPath,
+    ShipReadiness,
+    Surface,
+    VerdictTier,
+    VerdictTierPart,
+)
+from simulate.selectors.evidence_import import evidence_origins
+from simulate.selectors.runs import user_executions
+from simulate.services.agent_fix_agents import (
+    AgentKind,
+    agent_kind,
+    not_editable,
+    pickable_kind,
+)
+from simulate.services.harness_environment import (
+    environment_name,
+    environment_ref,
+    filter_for_list,
+    with_version_contract,
+)
+from simulate.services.harness_evals import (
+    runnable_eval_config_ids,
+    runnable_eval_configs,
+)
+from simulate.services.harness_github import safe_repository, short_ref
+from simulate.services.harness_usage import check_harness_action
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    requested_scenario_keys,
+    run_max_duration_seconds,
+)
+from simulate.services.hosted_harness_ingestion import (
+    SUB_GOAL_PASSED,
+    graded_call_receipt,
+    sub_goal_result,
+)
+from simulate.services.run_compare import REGRESSED, verdict
+from simulate.services.run_results_v3_scoring import (
+    LiveEvals,
+    judge_stored_eval,
+    live_eval_specs,
+)
+from simulate.services.run_traces_v3 import CallUsage, run_traces_source, run_usage
+from simulate.temporal.constants import (
+    AGENT_FIX_VARIATIONS_RUN_GRACE_MINUTES,
+    AGENT_FIX_VARIATIONS_WRITE_MINUTES,
+)
+from simulate.types import is_worker_subject
+from simulate.utils.verdicts import is_pending_placeholder, is_sealed_verdict
+from tracer.services.clickhouse.client import CHError
+
+if TYPE_CHECKING:
+    from simulate.services.harness_versioning.locked_versions import (
+        LockedVersionSplits,
+    )
+
+logger = structlog.get_logger(__name__)
+
+TRANSCRIPT_CHARS = 8000
+# A lost model is skipped for this long after it was lost: a short outage may be over.
+LOST_MODELS_SKIPPED_FOR = timedelta(hours=1)
+FINISHED_RUN_STATES = {
+    HostedHarnessJob.State.COMPLETED,
+    HostedHarnessJob.State.FAILED,
+    HostedHarnessJob.State.CANCELED,
+}
+# The fix's check run of the base version on its failing cases and their variations.
+VARIATIONS_LABEL = "variations"
+
+
+def sub_goal_names(raw: Any) -> list[str]:
+    """Sub-goal names from an authored scenario, whichever shape it stored them in."""
+    names = []
+    for item in raw or []:
+        name = item.get("name") if isinstance(item, Mapping) else item
+        if name:
+            names.append(str(name))
+    return names
+
+
+def written_variations(suite_version: HarnessSuiteVersion | None) -> dict[str, str]:
+    """The variations a fix's builder wrote into the fix's private suite version, each
+    with the failing case it varies; none on any other suite version."""
+    if suite_version is None or suite_version.fix_run_id is None:
+        return {}
+    return dict((suite_version.documents or {}).get("variations") or {})
+
+
+def inventory(fix_run: AgentFixRun) -> list[InventoryScenario]:
+    """Every scenario a check run may select: the fix's suite (the source run's pinned
+    suite, or the fix's own when it wrote variations), or the environment's own
+    scenarios when the source run was not pinned. A variation the base version passed is
+    not a case of the fix, so it is left out."""
+    suite_version_id = fix_run.suite_version_id or (
+        fix_run.source_run.suite_version_id if fix_run.source_run else None
+    )
+    if suite_version_id:
+        kept = FixRequest.model_validate(fix_run.request).variation_parents
+        dropped = set(written_variations(fix_run.suite_version)) - set(kept)
+        members = (
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=suite_version_id
+            )
+            .exclude(scenario_key__in=dropped)
+            .select_related("scenario")
+        )
+        return [
+            _scenario(member.scenario_key, member.content or {}, member.scenario)
+            for member in members.order_by("number")
+        ]
+    rows = HostedHarnessScenario.no_workspace_objects.filter(
+        job_id=fix_run.environment_id
+    ).order_by("number", "created_at")
+    return [_scenario(row.scenario_key, {}, row) for row in rows]
+
+
+def _scenario(
+    key: str, content: Mapping[str, Any], row: HostedHarnessScenario | None
+) -> InventoryScenario:
+    def field(name: str) -> Any:
+        return content.get(name) or (getattr(row, name, None) if row else None) or ""
+
+    return InventoryScenario(
+        key=key,
+        name=str(field("name")),
+        tests=str(field("tests")),
+        use_case=str(field("use_case")),
+        sub_goals=sub_goal_names(
+            content.get("sub_goals") or getattr(row, "sub_goals", None)
+        ),
+    )
+
+
+def fix_deadline(fix_run: AgentFixRun) -> datetime:
+    """When the fix must have ended: its start plus the minutes the user allowed. While its
+    first step writes variations, that step's own cap comes on top: the fix's minutes start
+    once the step ends."""
+    request = FixRequest.model_validate(fix_run.request)
+    minutes = request.max_minutes
+    if request.variations_pending:
+        minutes += variations_minutes(fix_run)
+    return (fix_run.started_at or fix_run.created_at) + timedelta(minutes=minutes)
+
+
+def variations_minutes(fix_run: AgentFixRun) -> int:
+    """The time of a fix's first step: the builder's cap to write the variations, then the
+    current version's run on the failing cases and their variations within that run's own
+    time limit, and a grace for the run to start and report. Until the run exists, its
+    limit is the one a run of every target and its variations would get."""
+    run = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run=fix_run, fix_label=VARIATIONS_LABEL
+        )
+        .order_by("-created_at")
+        .only("payload")
+        .first()
+    )
+    if run is not None:
+        seconds = int(run.payload["runtime"]["max_duration_seconds"])
+    else:
+        targets = len(FixRequest.model_validate(fix_run.request).target_scenario_keys)
+        seconds = run_max_duration_seconds(
+            int(fix_run.environment.payload["runtime"]["max_duration_seconds"]),
+            targets * (1 + VARIATIONS_PER_CASE),
+        )
+    return (
+        AGENT_FIX_VARIATIONS_WRITE_MINUTES
+        + -(-seconds // 60)
+        + AGENT_FIX_VARIATIONS_RUN_GRACE_MINUTES
+    )
+
+
+def queue_deadline(fix_run: AgentFixRun) -> datetime:
+    """When a fix still waiting for room fails. A fix ahead may run its whole limit and end
+    up to the grace after it, so a fix waits its own limit and the grace, or the queue
+    setting when that is longer."""
+    minutes = FixRequest.model_validate(fix_run.request).max_minutes
+    wait = max(
+        settings.AGENT_FIX_MAX_QUEUED_SECONDS,
+        minutes * 60 + settings.AGENT_FIX_TOKEN_GRACE_SECONDS,
+    )
+    return fix_run.created_at + timedelta(seconds=wait)
+
+
+def recent_lost_models(engine_notes: dict[str, Any] | None) -> dict[str, str]:
+    """The fix's lost models, each with when it was lost, that were lost within
+    LOST_MODELS_SKIPPED_FOR."""
+    cutoff = timezone.now() - LOST_MODELS_SKIPPED_FOR
+    lost = (engine_notes or {}).get("lost_models") or {}
+    return {
+        model: lost_at
+        for model, lost_at in lost.items()
+        if datetime.fromisoformat(lost_at) > cutoff
+    }
+
+
+def base_commit(source_run: HostedHarnessJob) -> str:
+    """The commit a GitHub agent's run ran; "" for an uploaded agent."""
+    source = (source_run.payload or {}).get("source") or {}
+    return str(source.get("commit_sha") or "")
+
+
+def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
+    if fix_run.source_run is None:
+        raise HostedHarnessError(
+            "fix_source_deleted",
+            "the run this epoch started from was deleted",
+            status_code=409,
+        )
+    request = FixRequest.model_validate(fix_run.request)
+    return EngineBrief(
+        fix_run_id=str(fix_run.id),
+        environment_name=environment_name(fix_run.environment),
+        base_agent_version_id=str(fix_run.base_agent_version_id),
+        base_commit=base_commit(fix_run.source_run),
+        request=request,
+        inventory=inventory(fix_run),
+        lost_models=list(recent_lost_models(fix_run.engine_notes)),
+        last_attempt=fix_run.candidates.aggregate(last=Max("attempt"))["last"] or 0,
+        committed_usd=float(committed_usd(fix_run)),
+        worst_case_usd_per_execution=float(worst_case_usd_per_execution()),
+        # Evals are reserved and capped only once a winner is graded, so Verify reserves
+        # simulation cost alone — matching check-run budget admission.
+        worst_case_usd_per_graded_execution=float(worst_case_usd_per_execution()),
+        deadline_at=fix_deadline(fix_run).isoformat(),
+        source_failures=source_failures(
+            fix_run.source_run, request, variations_run(fix_run)
+        ),
+    )
+
+
+def variations_run(fix_run: AgentFixRun) -> HostedHarnessJob | None:
+    """The base version's finished run on the fix's failing cases and their variations,
+    which kept the variations it failed; a retry reads the one its failed fix finished."""
+    return (
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=fix_lineage(fix_run),
+            fix_label=VARIATIONS_LABEL,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def source_failures(
+    source_run: HostedHarnessJob,
+    request: FixRequest,
+    variations_run: HostedHarnessJob | None = None,
+) -> list[CheckRecord]:
+    """The source run's evidence on each target the engine searches: the first trial it
+    judged in full that failed a sub-goal, as a check record. A variation's evidence is its
+    trial in ``variations_run``, the run that kept it. The engine reads one such trial a
+    scenario, so the brief holds at most one record for each. The held-back targets stay
+    out, as they do from everything the engine reads."""
+    searched = set(request.target_scenario_keys) - set(request.held_back_scenario_keys)
+    variations = searched & set(request.variation_parents)
+    runs = Q(job=source_run, source_scenario__scenario_key__in=searched - variations)
+    if variations_run is not None:
+        runs |= Q(job=variations_run, source_scenario__scenario_key__in=variations)
+    found: dict[str, tuple[Any, CheckRecord]] = {}
+    for execution in (
+        HostedHarnessExecution.no_workspace_objects.filter(runs)
+        .select_related("source_scenario", "call_execution")
+        .order_by("trial_index", "execution_key")
+    ):
+        key = execution.source_scenario.scenario_key
+        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        if key in found or not isinstance(receipt, Mapping):
+            continue
+        record = _record(key, execution.trial_index, receipt, "")
+        if record.status == "ok" and False in record.sub_goals.values():
+            found[key] = (execution.call_execution_id, record)
+    transcripts = _transcripts(call_id for call_id, _ in found.values())
+    return [
+        record.model_copy(update={"transcript": transcripts.get(call_id, "")})
+        for call_id, record in found.values()
+    ]
+
+
+def check_run_status(
+    run: HostedHarnessJob, reader: AgentFixRun | None = None
+) -> CheckRunStatus:
+    """A check run's finished trials as engine records. A trial without a receipt yet is
+    left out; ``finished`` says when no more will come. ``reader`` is the fix that reads
+    it, when that is not the run's own: a retry reads the runs its failed fix finished,
+    and its request and budget are what its engine works to."""
+    reader = reader or run.fix_run
+    if reader is None:
+        raise HostedHarnessError(
+            "fix_check_run_unknown",
+            "this run is not an epoch's check run",
+            status_code=404,
+        )
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("source_scenario", "call_execution")
+        .order_by("execution_key")
+    )
+    finished = run.state in FINISHED_RUN_STATES
+    # The engine counts records while the run goes and reads them once it ends: the
+    # transcripts, the heavy part, come only then.
+    calls = [execution.call_execution for execution in executions]
+    transcripts = _transcripts(call.id for call in calls) if finished else {}
+    # Only a fix whose source run exported the agent's model calls reads its runs' spans.
+    request = FixRequest.model_validate(reader.request)
+    traced = request.observes_models or request.meters_agent_cost
+    usage, unreadable = {}, False
+    if finished and traced:
+        try:
+            usage = _read_usage(run)
+        except CHError:
+            logger.warning("agent_fix_span_read_failed", run=str(run.id), exc_info=True)
+            unreadable = True
+    latencies = _reply_latencies(calls) if finished else {}
+    records = []
+    for execution in executions:
+        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        if not isinstance(receipt, Mapping):
+            continue
+        records.append(
+            _record(
+                execution.source_scenario.scenario_key,
+                execution.trial_index,
+                receipt,
+                transcripts.get(execution.call_execution_id, ""),
+                usage=usage.get(str(execution.call_execution_id)),
+                reply_latency_ms=latencies.get(execution.call_execution_id),
+            )
+        )
+    return CheckRunStatus(
+        run_id=str(run.id),
+        state=run.state,
+        finished=finished,
+        total=len(executions),
+        failure=(
+            check_failure(run.failure)
+            if run.state == HostedHarnessJob.State.FAILED
+            else None
+        ),
+        records=records,
+        parallelism=ran_at(run, len(executions)) if finished else None,
+        committed_usd=float(committed_usd(reader)),
+        usage_unreadable=unreadable,
+    )
+
+
+def ran_at(run: HostedHarnessJob, trials: int | None = None) -> int:
+    """The parallelism a run really had: what it was admitted at, less any degrade its last
+    attempt recorded. Two arms are only comparable when these match. A run with fewer trials
+    than its parallelism uses a world for each: that is no lower a parallelism, so it reads
+    as what it asked for."""
+    payload = run.payload or {}
+    requested = (payload.get("runtime") or {}).get("parallelism") or 1
+    clamped = (payload.get("metadata") or {}).get("parallelism_clamped") or {}
+    admitted = clamped.get("admitted") or requested
+    attempt = run.attempts.order_by("-attempt_number").first()
+    ran = (attempt.effective_parallelism if attempt else None) or admitted
+    if trials is None:
+        trials = HostedHarnessExecution.no_workspace_objects.filter(job=run).count()
+    return requested if ran >= min(requested, trials) else ran
+
+
+# A plan's limit, met mid-run, is the user's to lift even though the platform reports it.
+_USER_FAILURE_CODES = frozenset({"usage_exhausted"})
+# Certification reports every failure as the environment's. A chat that timed out waiting
+# for the agent's reply, or an agent slower to come up than the wait (infrastructure on any
+# other run), says nothing about the agent. A reply that failed, or a connection the
+# agent's own process refused or never accepted, stays the user's.
+_CERTIFY_FAILED = "authoring_runtime_validation_failed"
+_CERTIFY_TIMED_OUT = re.compile(
+    r"chat_target_failed: (?!Connect|[^;\n]*\bConnection timed out\b)"
+    r"(?:\w*Timeout\w*|\w+: [^;\n]*\btimed out\b)"
+    r"|depends_on/depends_on_timeout"
+)
+
+
+def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
+    """A run's or a trial's failure, with who can fix it: the user for their environment
+    (credentials, source, an agent that never came up) and their plan, else the platform."""
+    if not isinstance(failure, Mapping):
+        return None
+    code = str(failure.get("code") or "unknown")
+    message = str(failure.get("message") or "")
+    user = failure.get("domain") == "environment" or code in _USER_FAILURE_CODES
+    if code == _CERTIFY_FAILED and _CERTIFY_TIMED_OUT.search(message):
+        user = False
+    return CheckFailure(
+        owner=FailureOwner.USER if user else FailureOwner.OURS,
+        code=code,
+        message=message[:500],
+    )
+
+
+# What a trial failed on when no check of its did: a write the world committed twice, or another failure of the agent's.
+REPEATED_WRITE = "committed_a_write_twice"
+FAILED_BEYOND_CHECKS = "failed_beyond_its_checks"
+
+
+def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
+    """Each sub-goal and whether it held (None: undecided); a conversation the agent broke fails every undecided goal.
+    Not applicable and inconclusive sub-goals are left out, and a trial that ended on a failure of ours judges none."""
+    failure = (
+        receipt.get("failure") if isinstance(receipt.get("failure"), Mapping) else None
+    )
+    if (
+        receipt.get("status") == "errored"
+        and failure is not None
+        and failure.get("domain") != "agent"
+    ):
+        return {}
+    # A worker's own check is reported beside the task's verdict, never folded into it: it does not fail the scenario.
+    checks = [
+        one
+        for one in receipt.get("sub_goals") or []
+        if isinstance(one, Mapping) and not is_worker_subject(one.get("subject"))
+    ]
+    results = {
+        str(one["name"]): sub_goal_result(dict(one))
+        for one in checks
+        if one.get("name")
+    }
+    judged = {
+        name: SUB_GOAL_PASSED.get(result)
+        for name, result in results.items()
+        if result is None or result in SUB_GOAL_PASSED
+    }
+    if (receipt.get("failure") or {}).get("domain") == "agent":
+        judged = {name: held is True for name, held in judged.items()}
+    # A check never verified for this scenario is undecided: never the agent's pass, never its failure.
+    judged.update(
+        {name: None for name, result in results.items() if result == "unmeasured"}
+    )
+    # A trial graded failed with no check failing failed beyond its checks: the world committed a write twice.
+    found = receipt.get("call")
+    call: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
+    if (
+        call.get("duplicate_commits") or receipt.get("status") == "failed"
+    ) and False not in judged.values():
+        judged[
+            REPEATED_WRITE if call.get("duplicate_commits") else FAILED_BEYOND_CHECKS
+        ] = False
+    return {
+        name: held if isinstance(held, bool) else None for name, held in judged.items()
+    }
+
+
+def _record(
+    scenario_key: str,
+    trial: int,
+    receipt: Mapping[str, Any],
+    transcript: str,
+    *,
+    usage: CallUsage | None = None,
+    reply_latency_ms: float | None = None,
+) -> CheckRecord:
+    checks = [one for one in receipt.get("sub_goals") or [] if isinstance(one, Mapping)]
+    judged = judged_sub_goals(receipt)
+    undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
+    if not judged:
+        error = f"the trial ended {receipt.get('status') or 'without a result'}"
+    elif undecided:
+        error = f"the judge decided nothing on {', '.join(undecided)}"
+    else:
+        error = ""
+    failure = receipt.get("failure")
+    # An agent that broke the conversation is judged, not excused.
+    agent_broke_it = isinstance(failure, Mapping) and failure.get("domain") == "agent"
+    call = receipt.get("call")
+    duration_ms = call.get("duration_ms") if isinstance(call, Mapping) else None
+    return CheckRecord(
+        scenario_key=scenario_key,
+        trial=trial,
+        status="error" if error else "ok",
+        error=error,
+        failure=check_failure(failure) if error and not agent_broke_it else None,
+        sub_goals={
+            name: held for name, held in judged.items() if isinstance(held, bool)
+        },
+        reasons={
+            str(one["name"]): str(one.get("reason") or "")
+            for one in checks
+            if one.get("name")
+        },
+        transcript=transcript,
+        duration_s=duration_ms / 1000 if duration_ms else None,
+        models=usage.models if usage else [],
+        spans_seen=usage.llm_spans if usage else 0,
+        agent_cost_usd=usage.cost_usd if usage else None,
+        unpriced_models=usage.unpriced_models if usage else [],
+        instrumentation_partial=usage.partial if usage else False,
+        reply_latency_ms=reply_latency_ms,
+    )
+
+
+def _read_usage(run: HostedHarnessJob) -> dict[str, CallUsage]:
+    execution = run.test_execution
+    if execution is None:
+        return {}
+    return run_usage(execution) or {}
+
+
+def measured_automatically(run: HostedHarnessJob) -> bool:
+    """Whether only the sandbox's own measuring could see the run's model calls: its agent
+    names no tracing, so any span carries the model, tokens and timing, never a prompt or
+    a reply."""
+    execution = run.test_execution
+    source = run_traces_source(execution) if execution is not None else None
+    return source is not None and source.measured_automatically
+
+
+def source_run_usage(source_run: HostedHarnessJob) -> dict[str, CallUsage]:
+    """``_read_usage`` for the run a fix starts from, whose spans set what the fix can
+    check for good. A read that fails refuses the launch, to be tried again: a fix
+    frozen as untraced would never check what it could have."""
+    try:
+        return _read_usage(source_run)
+    except CHError as exc:
+        logger.warning(
+            "agent_fix_source_span_read_failed", run=str(source_run.id), exc_info=True
+        )
+        raise HostedHarnessError(
+            "fix_traces_unreadable",
+            "could not read this run's traces; try again",
+            status_code=503,
+            retryable=True,
+        ) from exc
+
+
+def model_key(name: str) -> str:
+    """A model's name as the lock compares it, without its provider: the engine counts
+    "vertex_ai/gemini-3.8-flash" as the allowed "gemini-3.8-flash"."""
+    return name.lower().rsplit("/", 1)[-1]
+
+
+def models_called(usage: Mapping[str, CallUsage]) -> list[str]:
+    return sorted({model for one in usage.values() for model in one.models})
+
+
+def _first_time_ms(content: Any, *, text_only: bool = False) -> int | None:
+    """When a chat row's first timed item was said, or with ``text_only`` its first
+    text, not a tool call or its result: hosted chat stores each segment's start time
+    on its item."""
+    return next(
+        (
+            item["start_time_ms"]
+            for item in content or []
+            if isinstance(item, Mapping)
+            and isinstance(item.get("start_time_ms"), int)
+            and not (text_only and (item.get("kind") or not item.get("content")))
+        ),
+        None,
+    )
+
+
+def _reply_latencies(calls: Iterable[CallExecution]) -> dict[Any, float | None]:
+    """Each call's reply latency in ms. A voice call has its agent's average latency. A
+    chat has the median, over its user turns, of the time from the user's message to
+    the agent's first text after it: a tool loop before the answer is time the user
+    waits. An agent's greeting before any user turn, and a last user turn the agent
+    never answered in text, have no reply."""
+    latencies: dict[Any, float | None] = {}
+    chats = []
+    for call in calls:
+        if call.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+            chats.append(call.id)
+        else:
+            latencies[call.id] = (
+                float(call.avg_agent_latency_ms)
+                if call.avg_agent_latency_ms is not None
+                else None
+            )
+    turns: dict[Any, list[tuple[int | None, Any, str, str, int | None]]] = defaultdict(
+        list
+    )
+    for (
+        call_id,
+        created_at,
+        row_id,
+        role,
+        content,
+    ) in ChatMessageModel.no_workspace_objects.filter(
+        call_execution_id__in=chats,
+        role__in=[
+            ChatMessageModel.RoleChoices.USER,
+            ChatMessageModel.RoleChoices.ASSISTANT,
+        ],
+    ).values_list("call_execution_id", "created_at", "id", "role", "content"):
+        turns[call_id].append(
+            (
+                _first_time_ms(content),
+                created_at,
+                str(row_id),
+                role,
+                _first_time_ms(content, text_only=True),
+            )
+        )
+    for call_id in chats:
+        rows = turns[call_id]
+        # The conversation's order: its own times when every row has one, else the
+        # order the rows were stored in (each row's created_at is its own).
+        if all(at is not None for at, *_ in rows):
+            rows.sort(key=lambda row: (row[0], row[1], row[2]))
+        else:
+            rows.sort(key=lambda row: (row[1], row[2]))
+        gaps = []
+        asked: int | None = None
+        waiting = False
+        for at, _created_at, _row_id, role, answered in rows:
+            if role == ChatMessageModel.RoleChoices.USER:
+                asked, waiting = at, True
+                continue
+            # Rows of tool calls alone keep the user waiting for the text.
+            if not waiting or answered is None:
+                continue
+            if asked is not None and answered >= asked:
+                gaps.append(answered - asked)
+            waiting = False
+        latencies[call_id] = float(median(gaps)) if gaps else None
+    return latencies
+
+
+# The engine's speaker for a chat row's role.
+_CHAT_SPEAKERS = {
+    ChatMessageModel.RoleChoices.USER: "user",
+    ChatMessageModel.RoleChoices.ASSISTANT: "assistant",
+    ChatMessageModel.RoleChoices.TOOL: "tool_call_result",
+}
+# Chat ingestion means one exchange's rows to share a time, its user turn first.
+_USER_TURN_FIRST = Case(
+    When(role=ChatMessageModel.RoleChoices.USER, then=Value(0)), default=Value(1)
+)
+
+
+def _transcripts(call_ids: Iterable[Any]) -> dict[Any, str]:
+    """Each call's conversation as "<role>: <text>" lines, the way the engine reads them: a
+    voice call's CallTranscript rows, else a chat call's ChatMessage rows."""
+    ids = list(call_ids)
+    lines: dict[Any, list[str]] = {}
+    rows = CallTranscript.no_workspace_objects.filter(
+        call_execution_id__in=ids
+    ).order_by("call_execution_id", "start_time_ms", "created_at")
+    for row in rows.values_list("call_execution_id", "speaker_role", "content"):
+        lines.setdefault(row[0], []).append(f"{row[1]}: {row[2]}")
+    if chats := [one for one in ids if one not in lines]:
+        messages = ChatMessageModel.no_workspace_objects.filter(
+            call_execution_id__in=chats
+        ).order_by("call_execution_id", "created_at", _USER_TURN_FIRST)
+        for call_id, *row in messages.values_list(
+            "call_execution_id", "role", "messages", "content", "tool_calls"
+        ):
+            lines.setdefault(call_id, []).extend(_chat_lines(*row))
+    return {
+        call_id: "\n".join(turns)[:TRANSCRIPT_CHARS] for call_id, turns in lines.items()
+    }
+
+
+def _chat_lines(role: str, messages: Any, content: Any, tool_calls: Any) -> list[str]:
+    """One chat row as transcript lines. Hosted chat folds an exchange's agent side into one
+    row: each item is its text, a call it made (``tool_calls``) or a call's result
+    (``tool_call_result``), in order. A text with calls is followed by a line of them."""
+    speaker = _CHAT_SPEAKERS.get(role, "unknown")
+    items = [item for item in content or [] if isinstance(item, Mapping)] or [
+        {"content": text} for text in messages or []
+    ]
+    lines = []
+    for item in items:
+        text = str(item.get("content") or "")
+        if item.get("kind") in ("tool_calls", "tool_call_result"):
+            lines.append(f"{item['kind']}: {text}")
+            continue
+        if text:
+            lines.append(f"{speaker}: {text}")
+        if item.get("tool_calls"):
+            lines.append(f"tool_calls: {_calls_json(item['tool_calls'])}")
+    if tool_calls:
+        lines.append(f"tool_calls: {_calls_json(tool_calls)}")
+    return lines
+
+
+def _calls_json(calls: Any) -> str:
+    """Tool calls as compact JSON of their names and arguments, from either the OpenAI
+    shape (``function.name``, arguments as a JSON string) or a flat one."""
+    named = []
+    for call in calls if isinstance(calls, list) else []:
+        if not isinstance(call, Mapping):
+            continue
+        function = call.get("function")
+        function = function if isinstance(function, Mapping) else call
+        arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                # Arguments that are not JSON are shown as the model sent them.
+                pass
+        named.append({"name": function.get("name"), "arguments": arguments})
+    return json.dumps(named, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
+    """Each scenario of a finished run with the sub-goals that did not hold in any of its
+    trials, in the suite's order. ``passed`` is None when nothing of it was judged."""
+    executions = (
+        HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
+        .select_related("call_execution", "source_scenario")
+        .order_by("source_scenario__number", "source_scenario__scenario_key")
+    )
+    results: dict[str, LaunchScenario] = {}
+    for execution in executions:
+        scenario = execution.source_scenario
+        result = results.setdefault(
+            scenario.scenario_key,
+            LaunchScenario(
+                key=scenario.scenario_key,
+                name=scenario.name or scenario.scenario_key,
+                passed=None,
+                failing_sub_goals=[],
+            ),
+        )
+        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        if not isinstance(receipt, Mapping):
+            continue
+        for name, held in judged_sub_goals(receipt).items():
+            if held is False and name not in result.failing_sub_goals:
+                result.failing_sub_goals.append(name)
+            if held is not None:
+                result.passed = not result.failing_sub_goals
+    return list(results.values())
+
+
+# A check run whose TestExecution ended: its evals are not grading, and a winner's grading
+# moves it back to evaluating until they are.
+_SETTLED_RUN_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+
+
+def _worst_case(evals: Any) -> Any:
+    """What one execution of a check run may cost: its simulation, and each billed eval a
+    winner's grading may run on it. ``evals`` is a count or an expression of one."""
+    return Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION) + evals * Decimal(
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL
+    )
+
+
+def is_graded_label(label: str) -> bool:
+    """Whether a winner's grading reads a check run with this label: the base version's
+    baseline repeats and a candidate's final check. No other check run is ever graded."""
+    return bool(_BASELINE_LABEL.match(label) or _FINALIST_LABEL.match(label))
+
+
+def worst_case_usd_per_execution() -> Decimal:
+    """What a check run reserves of the fix's budget for each execution: its simulation
+    worst case. Platform evals are reserved and capped only once a winner is graded."""
+    return _worst_case(0)
+
+
+# The repeats of the baseline and of the final check an outside attempt is sized for.
+OUTSIDE_REPEATS = 3
+
+
+def inventory_size(source_run: HostedHarnessJob) -> int:
+    """How many scenarios a fix from this run may check, as ``inventory`` reads them: the
+    run's pinned suite, or its environment's scenarios when the run was not pinned."""
+    if source_run.suite_version_id:
+        return HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=source_run.suite_version_id
+        ).count()
+    return HostedHarnessScenario.no_workspace_objects.filter(
+        job_id=source_run.environment_id
+    ).count()
+
+
+def outside_attempt_hold_usd(
+    source_run: HostedHarnessJob,
+    request: FixRequest,
+    attempt_of: AgentFixRun | None,
+) -> Decimal:
+    """The most an outside attempt's check runs and winner grading hold of its budget, so an
+    attempt auto-sized with this budget is never refused for its own runs or forced to drop
+    platform evals when grading its winner.
+
+    The screen runs each searched target twice at most and each held-back case once,
+    ungraded. The final check runs every scenario OUTSIDE_REPEATS times, plus its platform
+    evals if it wins, and its must-pass check may re-run every scenario OUTSIDE_REPEATS
+    times more, ungraded: a re-run the budget refused would read as broken and refuse a good
+    fix. The baseline runs every scenario OUTSIDE_REPEATS times, plus winner evals, except
+    for a repeat an earlier attempt on the run finished that the next one reads again
+    (_reused_baselines): its simulation is already paid, so this attempt only needs budget
+    for its evals unless an earlier winner claimed it and every finished call already holds
+    a verdict of every eval. Unlike check-run admission (which reserves simulation cost
+    only), outside attempts intentionally keep eval headroom in their auto-sized budget so
+    winner grading fits without dropping evals."""
+    environment = source_run.environment
+    if environment is None:
+        raise HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+        )
+    config_ids = runnable_eval_config_ids(environment.run_test_id)
+    ungraded: Decimal = _worst_case(0)
+    graded: Decimal = _worst_case(len(config_ids))
+    every = inventory_size(source_run)
+    held_back = set(request.held_back_scenario_keys)
+    searched = len(set(request.target_scenario_keys) - held_back)
+    reused = [] if attempt_of is None else _reused_baselines(attempt_of)
+    lacking = runs_lacking_verdicts(reused, config_ids)
+    to_grade = sum(1 for run in reused if run.graded_at is None or run.id in lacking)
+    screen = (2 * searched + len(held_back)) * ungraded
+    final = every * OUTSIDE_REPEATS * graded
+    confirm = every * OUTSIDE_REPEATS * ungraded
+    baseline = every * (
+        (OUTSIDE_REPEATS - len(reused)) * graded + to_grade * (graded - ungraded)
+    )
+    return screen + final + confirm + baseline
+
+
+def with_spend(
+    runs: QuerySet[AgentFixRun],
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
+) -> QuerySet[AgentFixRun]:
+    """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls,
+    every check run's sealed usage and what its evals billed. ``committed_usd`` is what the
+    fix's limit is held against: an unsettled simulation holds at least its simulation worst
+    case per execution, and once a winner exists, its graded runs actively in ``EVALUATING``
+    hold the worst case of the queued evals until grading settles. Ungraded runs and
+    pre-winner post-call scoring hold no eval reserve; winner grading caps queued evals to
+    what remains of the budget.
+
+    A retry reads again the runs the failed fix finished, and grades them: their evals count
+    for the retry (``graded_for``), never for the failed fix that paid their simulation.
+
+    ``eval_count`` replaces the queued/live count of billed evals in the holds: a winner's
+    grading passes 0 to read what is held without them, and prices the evals it queues
+    itself."""
+    live = Q(check_runs__deleted=False)
+    money = DecimalField(max_digits=12, decimal_places=4)
+    actual = ExpressionWrapper(
+        Coalesce(F("check_runs__fix_cost_usd"), Value(Decimal(0)))
+        + Case(
+            When(
+                check_runs__graded_for__isnull=True,
+                then=F("check_runs__fix_eval_cost_usd"),
+            ),
+            default=Value(Decimal(0)),
+            output_field=money,
+        ),
+        output_field=money,
+    )
+    live_evals = Coalesce(
+        Subquery(
+            runnable_eval_configs(OuterRef("environment__run_test_id"))
+            .values("run_test_id")
+            .annotate(total=Count("id"))
+            .values("total")
+        ),
+        0,
+        output_field=IntegerField(),
+    )
+    evals: Any = (
+        eval_count
+        if eval_count is not None
+        else Coalesce(
+            Cast(KT("engine_notes__grading_eval_count"), IntegerField()),
+            live_evals,
+            output_field=IntegerField(),
+        )
+    )
+    winner_version = Subquery(
+        AgentFixCandidate.no_workspace_objects.filter(
+            fix_run=OuterRef("pk"),
+            outcome=AgentFixCandidate.Outcome.WINNER,
+        ).values("agent_version_id")[:1],
+        output_field=UUIDField(),
+    )
+    eval_per_execution = evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
+    eval_reserve = ExpressionWrapper(
+        F("check_runs__scenario_count") * eval_per_execution,
+        output_field=money,
+    )
+    sim_held = Greatest(
+        actual,
+        ExpressionWrapper(
+            F("check_runs__scenario_count") * Value(_worst_case(0), output_field=money),
+            output_field=money,
+        ),
+        output_field=money,
+    )
+    # A run a retry adopted holds its simulation's bill here; its evals are the retry's.
+    settled = Q(check_runs__fix_cost_usd__isnull=False) & (
+        Q(check_runs__test_execution__status__in=_SETTLED_RUN_STATUSES)
+        | Q(check_runs__graded_for__isnull=False)
+    )
+    # Evals are held only once a winner exists and its graded runs (baselines and the
+    # winner's own final checks) are actively in EVALUATING — never during pre-winner
+    # post-call CSAT scoring or on a rejected finalist's runs.
+    winner_graded = (
+        Q(check_runs__fix_label__regex=_BASELINE_LABEL.pattern)
+        & Q(IsNull(winner_version, False))
+    ) | (
+        Q(check_runs__fix_label__regex=_FINALIST_LABEL.pattern)
+        & Q(Exact(F("check_runs__agent_version_id"), winner_version))
+    )
+    evaluating = (
+        winner_graded
+        & Q(check_runs__graded_for__isnull=True)
+        & Q(check_runs__test_execution__status=TestExecution.ExecutionStatus.EVALUATING)
+    )
+    grading_held = Greatest(
+        actual,
+        Case(
+            When(
+                check_runs__fix_cost_usd__isnull=False,
+                then=ExpressionWrapper(
+                    F("check_runs__fix_cost_usd") + eval_reserve,
+                    output_field=money,
+                ),
+            ),
+            default=ExpressionWrapper(
+                F("check_runs__scenario_count") * _worst_case(evals),
+                output_field=money,
+            ),
+            output_field=money,
+        ),
+        output_field=money,
+    )
+    spent = Coalesce(Sum(actual, filter=live), Value(Decimal(0)), output_field=money)
+    committed = Coalesce(
+        Sum(
+            Case(
+                When(settled, then=actual),
+                When(evaluating, then=grading_held),
+                default=sim_held,
+                output_field=money,
+            ),
+            filter=live,
+        ),
+        Value(Decimal(0)),
+        output_field=money,
+    )
+    # The runs it read again: what their evals billed, and the worst case of the evals its
+    # winner's grading runs on them, only once a winner exists and grading is in progress.
+    adopted = HostedHarnessJob.no_workspace_objects.filter(
+        graded_for=OuterRef("pk"), deleted=False
+    ).values("graded_for")
+    adopted_billed = Coalesce(
+        Subquery(adopted.annotate(total=Sum("fix_eval_cost_usd")).values("total")),
+        Value(Decimal(0)),
+        output_field=money,
+    )
+
+    def adopted_executions(runs: QuerySet[HostedHarnessJob, Any]) -> Coalesce:
+        return Coalesce(
+            Subquery(runs.annotate(total=Sum("scenario_count")).values("total")), 0
+        )
+
+    grading = adopted.exclude(test_execution__status__in=_SETTLED_RUN_STATUSES)
+    adopted_held = Case(
+        When(
+            IsNull(winner_version, False),
+            then=ExpressionWrapper(
+                adopted_executions(grading) * eval_per_execution,
+                output_field=money,
+            ),
+        ),
+        default=Value(Decimal(0)),
+        output_field=money,
+    )
+    # In-flight model calls reserve budget once per fix, not once per check run.
+    # Locked model admission supplies its freshly pruned total. Other readers
+    # conservatively count the cached total until its last receipt expires.
+    model_held = (
+        Value(model_held_usd, output_field=money)
+        if model_held_usd is not None
+        else Case(
+            When(
+                GreaterThan(
+                    Cast(KT("engine_notes__model_hold_latest_expiry"), DateTimeField()),
+                    Now(),
+                ),
+                then=Cast(KT("engine_notes__model_held_usd"), money),
+            ),
+            default=Value(Decimal(0)),
+            output_field=money,
+        )
+    )
+    return runs.annotate(
+        fix_spent_usd=ExpressionWrapper(
+            F("spent_usd") + spent + adopted_billed, output_field=money
+        ),
+        committed_usd=ExpressionWrapper(
+            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
+            output_field=money,
+        ),
+    )
+
+
+def committed_usd(
+    fix_run: AgentFixRun,
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
+) -> Decimal:
+    """What the fix's limit is held against: its spend, simulation worst cases for unsettled
+    check runs, and active winner-grading eval reserves. ``eval_count`` is ``with_spend``'s."""
+    # committed_usd is with_spend's annotation, which the Django plugin cannot see.
+    committed: Decimal = (
+        with_spend(  # type: ignore[misc]
+            AgentFixRun.no_workspace_objects.filter(id=fix_run.id),
+            eval_count=eval_count,
+            model_held_usd=model_held_usd,
+        )
+        .values_list("committed_usd", flat=True)
+        .get()
+    )
+    return committed
+
+
+def run_number(path: str = "") -> Subquery:
+    """A run's place among its environment's runs, for the run at ``path`` (e.g.
+    ``"source_run__"``); the count ``run_summaries`` shows."""
+    return Subquery(
+        user_executions()
+        .filter(
+            run_test=OuterRef(f"{path}test_execution__run_test"),
+            created_at__lte=OuterRef(f"{path}test_execution__created_at"),
+        )
+        .values("run_test")
+        .annotate(total=Count("id"))
+        .values("total")
+    )
+
+
+def agent_identity(version: AgentVersion) -> AgentIdentity:
+    """How the user names an agent version: its agent, kind, number and, for a GitHub
+    agent, the branch and commit it was built from."""
+    runtime = getattr(version, "harness_runtime", None)
+    source = (runtime.source if runtime else None) or {}
+    kind = str(runtime.source_kind) if runtime else ""
+    ref = None
+    if kind == HarnessAgentVersionRuntime.SourceKind.GITHUB:
+        branch = short_ref(source.get("ref")) or "default branch"
+        commit = str(source.get("commit_sha") or "")[:7]
+        ref = f"{branch} @ {commit}" if commit else branch
+    return AgentIdentity(
+        name=version.agent_definition.agent_name,
+        kind=kind,
+        version_id=str(version.id),
+        version_number=version.version_number,
+        ref=ref,
+    )
+
+
+def with_result_links(runs: QuerySet[HostedHarnessJob]) -> QuerySet[HostedHarnessJob]:
+    """Check runs with the ids their results open by, as ``linked_run_test_id`` and
+    ``linked_test_execution_id``. A deleted run or execution keeps its row, but its
+    page no longer opens: the read names none of it, as for a fix's source run."""
+    run_live = Q(run_test__deleted=False)
+    return runs.annotate(
+        linked_run_test_id=Case(
+            When(run_live, then=F("run_test_id")),
+            default=None,
+            output_field=UUIDField(),
+        ),
+        linked_test_execution_id=Case(
+            When(
+                run_live & Q(test_execution__deleted=False),
+                then=F("test_execution_id"),
+            ),
+            default=None,
+            output_field=UUIDField(),
+        ),
+    )
+
+
+def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """Fixes with everything their read shows: spend, candidates, check runs, and the
+    numbers and names the user knows the fix, its run and its agent by."""
+    check_runs = with_result_links(
+        HostedHarnessJob.no_workspace_objects.only(
+            "id",
+            "fix_run_id",
+            "fix_label",
+            "state",
+            "run_test_id",
+            "test_execution_id",
+            "agent_version_id",
+            "created_at",
+        ).order_by("created_at")
+    )
+    number = (
+        AgentFixRun.no_workspace_objects.filter(
+            environment=OuterRef("environment"), created_at__lte=OuterRef("created_at")
+        )
+        .values("environment")
+        .annotate(total=Count("id"))
+        .values("total")
+    )
+    # A deleted run keeps its row, but its page no longer opens: the fix names no run.
+    source_live = Q(
+        source_run__deleted=False, source_run__test_execution__deleted=False
+    )
+    return (
+        with_spend(runs)
+        .annotate(
+            number=Subquery(number),
+            source_execution_id=Case(
+                When(source_live, then=F("source_run__test_execution_id")),
+                default=None,
+                output_field=UUIDField(),
+            ),
+            source_run_number=Case(
+                When(source_live, then=run_number("source_run__")),
+                default=None,
+                output_field=IntegerField(),
+            ),
+            retry_taken=Exists(
+                retries_taking_the_retry(
+                    Coalesce(
+                        OuterRef("retried_from_id"),
+                        OuterRef("pk"),
+                        output_field=UUIDField(),
+                    )
+                )
+            ),
+        )
+        .select_related(
+            "source_run",
+            "environment__environment_version",
+            "base_agent_version__agent_definition",
+            "base_agent_version__harness_runtime",
+        )
+        .prefetch_related(
+            "candidates__agent_version",
+            "candidates__override_by",
+            Prefetch("check_runs", queryset=check_runs, to_attr="check_run_list"),
+        )
+    )
+
+
+def fix_step(fix_run: AgentFixRun) -> str | None:
+    """The user's step the fix is on. A finished fix is done, whatever the engine last said."""
+    if fix_run.state not in AgentFixRun.ACTIVE_STATES:
+        return FixStep.DONE.value
+    return fix_run.step or None
+
+
+def held_back_cases(fix_run: AgentFixRun) -> int:
+    """The different cases of the run the fix held back, a variation counting as the case
+    it varies."""
+    request = FixRequest.model_validate(fix_run.request)
+    return len(
+        {
+            request.variation_parents.get(key, key)
+            for key in request.held_back_scenario_keys
+        }
+    )
+
+
+def too_few_held_back(fix_run: AgentFixRun) -> bool:
+    """Whether too few cases were held back to call this fix verified, however it scored,
+    none included: they must come from HELD_BACK_VERIFIED_MIN different cases of the run.
+    Its pull request opens as a draft."""
+    return held_back_cases(fix_run) < HELD_BACK_VERIFIED_MIN
+
+
+def limited_validation(fix_run: AgentFixRun) -> bool:
+    """Whether some cases were held back, but too few to call this fix verified. A fix with
+    none held back is proven on the targets only instead."""
+    return held_back_cases(fix_run) > 0 and too_few_held_back(fix_run)
+
+
+# The tiers the engine's final check records for a finalist, in order.
+VERDICT_TIERS = (
+    "static",
+    "target",
+    "held-back",
+    "must-pass",
+    "repeats",
+    "ceilings",
+    "model-lock",
+)
+# The tiers that read skipped when what they check could not be measured. That proves
+# nothing either way, and refuses no candidate.
+UNVERIFIED_TIERS = frozenset({"ceilings", "model-lock"})
+
+
+def verdict_tiers(candidate: AgentFixCandidate) -> list[VerdictTier]:
+    """A candidate's checks as the fix page and the pull request read them, parsed from its
+    stored verdict: a check stored before a field existed reads that field's default.
+
+    An older engine gave the cost and latency check one status. For an agent whose cost the
+    platform does not meter, that status judged the reply time alone and the cost was never
+    measured. So the check reads as its reply time with that status, a cost unknown, and
+    not verified."""
+    tiers = [
+        VerdictTier.model_validate(tier)
+        for tier in (candidate.verdict or {}).get("tiers") or []
+    ]
+    if FixRequest.model_validate(candidate.fix_run.request).meters_agent_cost:
+        return tiers
+    return [
+        _unmetered_ceilings(tier)
+        if tier.name == "ceilings" and not tier.parts
+        else tier
+        for tier in tiers
+    ]
+
+
+def _unmetered_ceilings(tier: VerdictTier) -> VerdictTier:
+    cost = VerdictTierPart(name="agent cost", status="skipped")
+    # A skipped tier may not have measured the reply time either, so it says none.
+    if tier.status not in ("passed", "failed"):
+        return tier.model_copy(update={"parts": [cost]})
+    latency = VerdictTierPart(name="reply latency", status=tier.status)
+    return tier.model_copy(
+        update={
+            "status": "failed" if tier.status == "failed" else "skipped",
+            "parts": [latency, cost],
+        }
+    )
+
+
+def overridable_regressions(candidate: AgentFixCandidate) -> list[str]:
+    """The must-pass checks a refused candidate regressed on, as "scenario key: check",
+    when nothing else refused it: its verdict holds the final check's every tier, each one
+    passed but must-pass, and no check is on a case the user protected. Such a candidate
+    may ship on the user's reason; for any other the list is empty."""
+    if candidate.outcome != AgentFixCandidate.Outcome.REJECTED:
+        return []
+    verdict = candidate.verdict or {}
+    # Fail closed: a verdict missing a tier, or naming one twice, proves too little.
+    recorded = [
+        (tier.get("name"), tier.get("status")) for tier in verdict.get("tiers") or []
+    ]
+    # An engine before the model-lock tier checked the lock inside the screens' tiers,
+    # and every tier it skipped went unrun: its verdicts are read as they always were.
+    locked = any(name == "model-lock" for name, _ in recorded)
+    tiers = [
+        (
+            name,
+            "passed"
+            if locked and name in UNVERIFIED_TIERS and status == "skipped"
+            else status,
+        )
+        for name, status in recorded
+    ]
+    # The frozen plan, not the verdict being checked, says whether the final check owed a
+    # held-back tier: the engine drops that tier when it froze no held-back case.
+    held_back = (candidate.fix_run.plan or {}).get("held_back")
+    if not isinstance(held_back, int) or isinstance(held_back, bool):
+        return []
+    expected = [
+        (name, "failed" if name == "must-pass" else "passed")
+        for name in VERDICT_TIERS
+        if (held_back or name != "held-back") and (locked or name != "model-lock")
+    ]
+    regressions = verdict.get("must_pass_regressions") or []
+    # The engine names a lost protected case only in prose, so every regression on a
+    # protected case counts as one: a protected case is never shipped regressed.
+    protected = candidate.fix_run.request.get("protected_scenario_keys") or []
+    if tiers != expected or any(
+        check.startswith(f"{key}: ") for check in regressions for key in protected
+    ):
+        return []
+    return list(regressions)
+
+
+def retries_taking_the_retry(original_id: Any) -> QuerySet[AgentFixRun]:
+    """The retries of a failed fix that took its one retry: each that started, or still
+    waits to start. One that ended before it started (it could not be scheduled, or waited
+    too long for a slot) spent nothing, so the retry stays free."""
+    return AgentFixRun.no_workspace_objects.filter(
+        Q(started_at__isnull=False) | Q(state__in=AgentFixRun.ACTIVE_STATES),
+        retried_from_id=original_id,
+    )
+
+
+def was_the_retry(fix_run: AgentFixRun) -> bool:
+    """A retry that started, so it took its failed fix's one retry."""
+    return fix_run.retried_from_id is not None and fix_run.started_at is not None
+
+
+def is_retryable(fix_run: AgentFixRun) -> bool:
+    """Whether Retry starts this failed fix again, or the one it retried when it never
+    started. Whatever failed it, the user may try once more, and only once: a retry that
+    started and fails is not retried again. An outside attempt is never retried: its coding
+    agent submits again. A fix that came through fix_runs_for_read answers without a query."""
+    if (
+        fix_run.state != AgentFixRun.State.FAILED
+        or was_the_retry(fix_run)
+        or is_outside_attempt(fix_run)
+    ):
+        return False
+    taken = getattr(fix_run, "retry_taken", None)
+    if taken is None:
+        original_id = fix_run.retried_from_id or fix_run.id
+        taken = retries_taking_the_retry(original_id).exists()
+    return not taken
+
+
+def is_outside_attempt(fix_run: AgentFixRun) -> bool:
+    """Whether the fix verifies a tree a person's own coding agent submitted."""
+    return bool((fix_run.request or {}).get("outside_candidate"))
+
+
+def fix_lineage(fix_run: AgentFixRun) -> list[Any]:
+    """The fix's id, then the ids of the fixes whose check runs it reuses, newest first:
+    the failed fixes it retries, or the outside attempts on its run before it."""
+    ids, earlier = [fix_run.id], fix_run.retried_from_id or fix_run.attempt_of_id
+    while earlier is not None:
+        ids.append(earlier)
+        before = (
+            AgentFixRun.no_workspace_objects.filter(id=earlier)
+            .values_list("retried_from_id", "attempt_of_id")
+            .first()
+        )
+        earlier = (before[0] or before[1]) if before else None
+    return ids
+
+
+def check_run_parallelism(fix_run: AgentFixRun) -> int:
+    """The parallelism a fix's next check run asks for. Arms compare only at one parallelism,
+    and a baseline can run below the setting: a bundle sealed by an older runtime can hold its
+    agent to one world while a new candidate's would not. So candidates follow the baseline."""
+    baseline = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=fix_lineage(fix_run),
+            agent_version_id=fix_run.base_agent_version_id,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if baseline is None:
+        return settings.AGENT_FIX_CHECK_RUN_PARALLELISM
+    return ran_at(baseline)
+
+
+def answers_request(
+    run: HostedHarnessJob,
+    *,
+    scenario_keys: Sequence[str],
+    trials: int | None,
+    parallelism: int,
+) -> bool:
+    """Whether a finished check run answers a request for these scenarios (in any order),
+    trials and parallelism, so a fix reads it again instead of running it. An attempt
+    may ask for the same scenarios in another order, and the hold counts that run as
+    read again (_reused_baselines). A run at another parallelism is not comparable
+    (ran_at), so it runs again."""
+    metadata = (run.payload or {}).get("metadata") or {}
+    return (
+        sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
+        and metadata.get("trials") == trials
+        and ran_at(run) == parallelism
+    )
+
+
+def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
+    """The baseline repeats the next outside attempt after ``attempt_of`` reads again.
+    The next attempt asks what the last asked, so each finished baseline is matched to
+    the newest one's scenarios and trials, at the parallelism the next one runs at. This
+    mirrors _finished_earlier's criteria (answers_request), so the hold never counts a
+    run start_check_run runs again."""
+    finished = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=fix_lineage(attempt_of),
+            fix_label__regex=_BASELINE_LABEL.pattern,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        ).order_by("created_at")
+    )
+    if not finished:
+        return []
+    newest = (finished[-1].payload or {}).get("metadata") or {}
+    parallelism = check_run_parallelism(attempt_of)
+    matching = [
+        run
+        for run in finished
+        if answers_request(
+            run,
+            scenario_keys=requested_scenario_keys(newest),
+            trials=newest.get("trials"),
+            parallelism=parallelism,
+        )
+    ]
+    return _each_repeat(matching, _BASELINE_LABEL)[:OUTSIDE_REPEATS]
+
+
+def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
+    """The base version's check runs a fix's read shows. A retry reuses what the failed fix
+    finished, and those runs stay on the failed fix, so they are added here."""
+    base = fix_run.base_agent_version_id
+    runs = [run for run in fix_run.check_run_list if run.agent_version_id == base]
+    earlier = fix_lineage(fix_run)[1:]
+    if not earlier:
+        return runs
+    labels = {run.fix_label for run in runs}
+    for run in with_result_links(
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=earlier,
+            agent_version_id=base,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
+    ).order_by("-created_at"):
+        if run.fix_label not in labels:
+            labels.add(run.fix_label)
+            runs.append(run)
+    return runs
+
+
+def _eval_trials(
+    run_ids: Iterable[Any], evals: LiveEvals
+) -> dict[str, dict[str, list[int]]]:
+    """Each eval's trials on the given runs, by scenario: [passed, judged]. An eval that
+    errored says nothing about the agent, so it is not a trial."""
+    trials: dict[str, dict[str, list[int]]] = defaultdict(
+        lambda: defaultdict(lambda: [0, 0])
+    )
+    for scenario_key, outputs in HostedHarnessExecution.no_workspace_objects.filter(
+        job_id__in=run_ids
+    ).values_list("source_scenario__scenario_key", "call_execution__eval_outputs"):
+        for config_id, live in evals.items():
+            outcome = judge_stored_eval(
+                (outputs or {}).get(config_id), live.spec
+            ).outcome
+            if outcome in ("passed", "failed"):
+                trials[config_id][scenario_key][0] += outcome == "passed"
+                trials[config_id][scenario_key][1] += 1
+    return trials
+
+
+def _pooled(
+    trials: Mapping[str, list[int]], scenario_keys: Iterable[str]
+) -> tuple[int, int]:
+    rows = [trials[key] for key in scenario_keys]
+    return sum(one[0] for one in rows), sum(one[1] for one in rows)
+
+
+# The base version's repeats and a candidate's final check, the runs a winner's evals compare.
+# A repeat that failed on our side is asked for once more as ``<label>-again``.
+_BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:-again)?$")
+_FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:-again)?$")
+
+
+_UNGRADED_STATES = (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+
+
+def _each_repeat(
+    runs: Iterable[HostedHarnessJob], label: re.Pattern[str]
+) -> list[HostedHarnessJob]:
+    """Each repeat's run: its replacement when the first failed and the engine asked for it
+    again, else the first. A run that failed or was cancelled is never one, so a repeat
+    with no other is left out."""
+    chosen: dict[str, HostedHarnessJob] = {}
+    for run in runs:
+        found = label.match(run.fix_label)
+        if found is None or run.state in _UNGRADED_STATES:
+            continue
+        repeat = found.group(1)
+        if repeat not in chosen or run.fix_label.endswith("-again"):
+            chosen[repeat] = run
+    return [chosen[repeat] for repeat in sorted(chosen, key=int)]
+
+
+def fix_winner(fix_run: AgentFixRun) -> AgentFixCandidate | None:
+    return next(
+        (
+            one
+            for one in fix_run.candidates.all()
+            if one.outcome == AgentFixCandidate.Outcome.WINNER
+        ),
+        None,
+    )
+
+
+def graded_check_runs(
+    fix_run: AgentFixRun, winner: AgentFixCandidate
+) -> tuple[list[HostedHarnessJob], list[HostedHarnessJob]]:
+    """The base version's baseline repeats and the winner's final check: the runs a fix's
+    evals grade once it has a winner, and all they compare. A retry's baselines include the
+    ones it read again from the failed fix, and only those: what its limit holds. A later
+    outside attempt's include the baselines an earlier attempt's winner claimed, which keep
+    that claim (start_check_run): they are read, and topped up only where a finished call
+    lacks a verdict (runs_lacking_verdicts)."""
+    check_runs: list[HostedHarnessJob] | None = getattr(fix_run, "check_run_list", None)
+    if check_runs is None:
+        check_runs = list(
+            with_result_links(
+                HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run)
+            )
+        )
+        fix_run.check_run_list = check_runs
+    own = [
+        run
+        for run in check_runs
+        if run.agent_version_id == fix_run.base_agent_version_id
+    ]
+    adopted = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            graded_for=fix_run, deleted=False
+        ).order_by("created_at")
+    )
+    labels = {run.fix_label for run in [*own, *adopted]}
+    # Newest first, as _finished_earlier reads again: parallelism only falls along
+    # a lineage, so each repeat's newest claimed run is the one this fix compared.
+    graded_earlier = [
+        run
+        for run in HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=fix_lineage(fix_run)[1:],
+            agent_version_id=fix_run.base_agent_version_id,
+            state=HostedHarnessJob.State.COMPLETED,
+            graded_at__isnull=False,
+            deleted=False,
+        )
+        .exclude(fix_label__in=labels)
+        .order_by("-created_at")
+        if _BASELINE_LABEL.match(run.fix_label)
+    ]
+    base = _each_repeat([*own, *adopted, *graded_earlier], _BASELINE_LABEL)
+    final = _each_repeat(
+        (run for run in check_runs if run.agent_version_id == winner.agent_version_id),
+        _FINALIST_LABEL,
+    )
+    return base, final
+
+
+def _graded_calls(runs: Iterable[HostedHarnessJob]) -> list[tuple[Any, dict[str, Any]]]:
+    """Each finished call of ``runs``, as its run's id and its stored eval outputs: the
+    calls a winner's grading queues (queue_evals_for_finished_calls) and its read reads."""
+    return [
+        (job_id, outputs if isinstance(outputs, dict) else {})
+        for job_id, outputs in HostedHarnessExecution.no_workspace_objects.filter(
+            job_id__in=[run.id for run in runs],
+            call_execution__status=CallExecution.CallStatus.COMPLETED,
+        ).values_list("job_id", "call_execution__eval_outputs")
+    ]
+
+
+def _lacking(
+    calls: Iterable[tuple[Any, dict[str, Any]]], config_ids: Collection[str]
+) -> set[Any]:
+    return {
+        job_id
+        for job_id, outputs in calls
+        if not all(is_sealed_verdict(outputs.get(one)) for one in config_ids)
+    }
+
+
+def runs_lacking_verdicts(
+    runs: Iterable[HostedHarnessJob], config_ids: Collection[str]
+) -> set[UUID]:
+    """The runs with a finished call that holds no sealed verdict of one of
+    ``config_ids``: never graded, a grading that failed or was put back, one still
+    pending, or an eval added since. Derived, never stored; empty for no evals or no
+    finished call. A winner's grading tops these up, and their hold keeps their evals."""
+    if not config_ids:
+        return set()
+    return _lacking(_graded_calls(runs), config_ids)
+
+
+def eval_review(fix_run: AgentFixRun) -> EvalReview:
+    """The platform evals the winner does worse on than the base version, on the scenarios
+    both ran, and how far their grading is. A fix grades only its winner's final check and
+    the baseline, so these are all it compares. They do not decide its verdict; the person
+    who ships it reads them, once no grading is pending."""
+    winner = fix_winner(fix_run)
+    if winner is None:
+        return EvalReview(grading=EvalGrading.NONE)
+    run_test_id = fix_run.environment.run_test_id
+    base, final = graded_check_runs(fix_run, winner)
+    billed = set(runnable_eval_config_ids(run_test_id))
+    base_calls, final_calls = _graded_calls(base), _graded_calls(final)
+    calls = base_calls + final_calls
+    rows = [outputs.get(one) for _, outputs in calls for one in billed]
+    scoring = TestExecution.objects.filter(
+        id__in=[run.test_execution_id for run in (*base, *final)],
+        status=TestExecution.ExecutionStatus.EVALUATING,
+    ).exists()
+    if scoring or any(is_pending_placeholder(row) for row in rows):
+        return EvalReview(grading=EvalGrading.PENDING)
+    evals = live_eval_specs(run_test_id)
+    mine = _eval_trials([run.id for run in final], evals)
+    theirs = _eval_trials([run.id for run in base], evals)
+    warnings = []
+    for config_id, live in evals.items():
+        shared = mine[config_id].keys() & theirs[config_id].keys()
+        passed, trials = _pooled(mine[config_id], shared)
+        base_passed, base_trials = _pooled(theirs[config_id], shared)
+        if verdict(passed, trials, base_passed, base_trials)[0] == REGRESSED:
+            warnings.append(
+                EvalWarning(
+                    name=live.config.name,
+                    pass_rate=passed / trials,
+                    base_pass_rate=base_passed / base_trials,
+                    trials=trials,
+                    base_trials=base_trials,
+                )
+            )
+    # Grading with an arm that has no graded call compared nothing: it is not done.
+    compared_both = not billed or bool(base_calls and final_calls)
+    # Done is what a winner's grading reads as nothing left to top up (runs_lacking_verdicts).
+    return EvalReview(
+        grading=(
+            EvalGrading.DONE
+            if compared_both and not _lacking(calls, billed)
+            else EvalGrading.INCOMPLETE
+        ),
+        warnings=warnings,
+        compared=len(evals),
+    )
+
+
+def listed_epochs(
+    environments: QuerySet[HostedHarnessJob],
+    *,
+    states: list[str] | None = None,
+    search: str | None = None,
+) -> QuerySet[AgentFixRun]:
+    """The epochs of ``environments`` a list shows. With ``states``, only those in them;
+    with ``search``, only those whose environment's name, as the Environments list
+    searches it, or whose agent's name holds it."""
+    fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
+    if states:
+        fixes = fixes.filter(state__in=states)
+    term = (search or "").strip()
+    if term:
+        fixes = fixes.filter(
+            Q(environment__in=filter_for_list(environments, search=term).values("id"))
+            | Q(base_agent_version__agent_definition__agent_name__icontains=term)
+        )
+    return fixes
+
+
+def epoch_environments(
+    environments: QuerySet[HostedHarnessJob],
+) -> list[dict[str, Any]]:
+    """The ``environments`` that have an epoch, newest first, as a list's Environment filter
+    offers them: all of them, whichever page, state or search the list is on."""
+    with_epochs = Exists(
+        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    )
+    return [
+        environment_ref(job)
+        for job in with_version_contract(environments.filter(with_epochs))
+        # What ``environment_ref`` reads, so a list call skips the rest of each row.
+        .only("id", "name", "payload", "stage_outputs")
+        .order_by("-created_at", "-id")
+    ]
+
+
+def fix_runs_for_list(fixes: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """``fixes`` (from listed_epochs) newest first, with what a list row reads."""
+    return fix_runs_for_read(
+        fixes.select_related("base_agent_version", "source_run")
+        # The id breaks ties, so a page holds still while fixes are added.
+        .order_by("-created_at", "-id")
+    )
+
+
+def epoch_counts(
+    fixes: QuerySet[AgentFixRun], environment_ids: Collection[UUID]
+) -> dict[UUID, int]:
+    """How many of ``fixes`` each of ``environment_ids`` has, across every page: what an
+    environment's group on a list says, when one page holds only some of them."""
+    return dict(
+        fixes.filter(environment_id__in=environment_ids)
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id"))
+        .values_list("environment_id", "n")
+    )
+
+
+SURFACE_LABELS = {
+    Surface.PROMPT: "Instructions",
+    Surface.TOOLS: "Tools",
+    Surface.SETTINGS: "Settings",
+    Surface.CODE: "Code",
+}
+# What the launch form starts from: the instructions only, within 1,500 credits and the time
+# default_max_minutes gives the run's suite.
+DEFAULT_SURFACES = [Surface.PROMPT]
+DEFAULT_BUDGET_CREDITS = 1500
+DEFAULT_MAX_MINUTES = 180
+
+
+def default_max_minutes(cases: int) -> int:
+    """A fix's default time limit for a suite of ``cases`` scenarios: Reproduce and Verify run
+    every one. Three hours up to 30 cases, then 4 minutes a case (5 hours at 60), within
+    the limit a launch accepts."""
+    return min(MAX_MINUTES_MAX, max(DEFAULT_MAX_MINUTES, 60 + 4 * cases))
+
+
+def launch_blocker(
+    source_run: HostedHarnessJob, *, usage: bool = True
+) -> HostedHarnessError | None:
+    """What would refuse a fix from this run now, in the order launch checks it; None
+    when nothing would. Launch checks usage itself, to answer with the usage refusal."""
+    if source_run.state not in FINISHED_RUN_STATES:
+        return HostedHarnessError(
+            "fix_source_running",
+            "This run is still going. Run an epoch once it finishes.",
+            status_code=409,
+        )
+    environment = source_run.environment
+    if environment is None:
+        # As launch_fix_run and variations_blocker refuse one.
+        return HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+        )
+    if blocked := agent_blocker(environment) or unversioned_blocker(environment):
+        return blocked
+    if blocked := active_fix_blocker(environment):
+        return blocked
+    # An issue's baseline holds the environment for the epoch launched from it.
+    measuring = (
+        AgentFixIssueJob.no_workspace_objects.filter(
+            environment=source_run.environment,
+            baseline_run__isnull=False,
+            fix_run__isnull=True,
+            ending__isnull=True,
+        )
+        .exclude(baseline_run=source_run)
+        .select_related("evidence_import__source_issue")
+        .first()
+    )
+    if measuring is not None:
+        # selectors.agent_fix_issue imports this module.
+        from simulate.selectors.agent_fix_issue import live_issue
+
+        issue = live_issue(measuring.evidence_import.source_issue)
+        if issue is None:
+            # An import's epoch, or a gone issue's: no page to link.
+            return HostedHarnessError(
+                "issue_epoch_measuring",
+                "An epoch is starting in this environment. Wait for it to start.",
+                status_code=409,
+            )
+        return HostedHarnessError(
+            "issue_epoch_measuring",
+            "An epoch from an Error Feed issue is starting in this environment. Wait"
+            " for it, or open it.",
+            status_code=409,
+            # Its issue's page shows it, as the issue's own refusal links it.
+            details={"cluster_id": issue.cluster_id},
+        )
+    if usage:
+        decision = check_harness_action(str(source_run.organization_id), "agent_fix")
+        if not decision["allowed"]:
+            return HostedHarnessError(
+                "usage_limit",
+                decision.get("reason") or "AI credits are used up",
+                status_code=402,
+            )
+    return None
+
+
+def active_fix_blocker(environment: HostedHarnessJob) -> HostedHarnessError | None:
+    """The refusal while an Epoch is already running in the environment: one at a time."""
+    if not AgentFixRun.no_workspace_objects.filter(
+        environment=environment, state__in=AgentFixRun.ACTIVE_STATES
+    ).exists():
+        return None
+    return HostedHarnessError(
+        "fix_run_active",
+        "An epoch is already running in this environment. Open it, or wait for it to"
+        " finish.",
+        status_code=409,
+    )
+
+
+HELD_BACK_MIN_CASES = HELD_BACK_VERIFIED_MIN * HELD_BACK_SHARE
+
+
+def split_held_back(
+    seed: str,
+    failing: Mapping[str, list[str]],
+    parents: Mapping[str, str] | None = None,
+    *,
+    held: Collection[str] = (),
+    excluded: Collection[str] = (),
+) -> list[str]:
+    """The failing cases the worker never sees, so the verdict can prove the fix holds beyond
+    the cases it was made on: one in three, picked by a stable hash of ``seed`` and the key,
+    and never the last cases left to search on for a failing sub-goal. None below twelve.
+
+    A variation (a key of ``parents``) goes with the case it varies: a case and its
+    variations are held back together or not at all.
+
+    ``held`` names cases already held back for another reason (with a case go its
+    variations). They still count towards the floor of twelve and the one in three, so
+    the sample takes only what is left of that share; it never picks them, and they are
+    not left to search on, so a sampled case always leaves another, unheld one for each
+    sub-goal it fails. ``excluded`` names cases earlier Epochs already searched (with
+    their variations): they count towards the floor and share and stay searchable for
+    sub-goal coverage, but are never sampled into held-back."""
+    parents = parents or {}
+    cases = [key for key, names in failing.items() if names]
+    if len(cases) < HELD_BACK_MIN_CASES:
+        return []
+    already = {key for key in cases if key in held or parents.get(key, key) in held}
+    prior_searched = {
+        key for key in cases if key in excluded or parents.get(key, key) in excluded
+    }
+    quota = len(cases) // HELD_BACK_SHARE - len(already)
+    families: dict[str, list[str]] = {}
+    for key in cases:
+        if key not in already and key not in prior_searched:
+            families.setdefault(parents.get(key, key), []).append(key)
+    searched = Counter(
+        name for key in cases if key not in already for name in failing[key]
+    )
+    picked: list[str] = []
+    for parent in sorted(
+        families, key=lambda key: sha256(f"{seed}:{key}".encode()).hexdigest()
+    ):
+        if len(picked) >= quota:
+            break
+        family = families[parent]
+        names = Counter(name for key in family for name in failing[key])
+        if len(picked) + len(family) <= quota and all(
+            searched[name] > count for name, count in names.items()
+        ):
+            picked.extend(family)
+            searched.subtract(names)
+    return picked
+
+
+@dataclass(frozen=True)
+class SplitHistory:
+    """Scenario keys earlier Epochs on an environment held back or searched."""
+
+    held: frozenset[str] = frozenset()
+    searched: frozenset[str] = frozenset()
+
+    @property
+    def carried(self) -> frozenset[str]:
+        """Keys held back by an earlier Epoch that no earlier Epoch searched."""
+        return self.held - self.searched
+
+
+def split_seed(source_run: HostedHarnessJob) -> str:
+    """Stable hash seed for an unlocked run's held-back sample: its environment, so
+    different runs of the same environment pick the same split."""
+    return str(source_run.environment_id or source_run.id)
+
+
+def environment_split_history(
+    environment_id: UUID | None, *, exclude_fix_run_id: UUID | None = None
+) -> SplitHistory:
+    """Every scenario key earlier Epochs on ``environment_id`` held back, and every key
+    they searched (normalized to parent keys when variations ran).
+
+    Uses ``_base_manager`` so soft-deleted Epochs still guard their held-back cases.
+    Outside attempts, verify-change runs, and Epochs that ended as ``TOO_FEW_CASES``
+    never ran the improver's search and are ignored. Settled ``FAILED``, ``STOPPED``,
+    and ``NOT_REPRODUCED`` Epochs conservatively keep their recorded split because
+    their engine may already have read searched targets; runs still in
+    ``variations_pending`` contribute only their held-back keys."""
+    if environment_id is None:
+        return SplitHistory()
+    rows = AgentFixRun._base_manager.filter(environment_id=environment_id)
+    if exclude_fix_run_id is not None:
+        rows = rows.exclude(id=exclude_fix_run_id)
+    held: set[str] = set()
+    searched: set[str] = set()
+    for state, request in rows.values_list("state", "request"):
+        if not isinstance(request, Mapping):
+            continue
+        if (
+            request.get("outside_candidate") is not None
+            or request.get("verify_change") is not None
+            or state == AgentFixRun.State.TOO_FEW_CASES
+        ):
+            continue
+        parents = request.get("variation_parents") or {}
+        run_held = {
+            parents.get(key, key)
+            for key in (request.get("held_back_scenario_keys") or ())
+        }
+        held.update(run_held)
+        if request.get("variations_pending"):
+            continue
+        run_targets = {
+            parents.get(key, key) for key in (request.get("target_scenario_keys") or ())
+        }
+        searched.update(run_targets - run_held)
+    return SplitHistory(held=frozenset(held), searched=frozenset(searched))
+
+
+def carried_held_back_keys(
+    environment_id: UUID | None, *, exclude_fix_run_id: UUID | None = None
+) -> frozenset[str]:
+    """Scenario keys held back by earlier Epochs on ``environment_id`` that no earlier
+    Epoch searched: a later unlocked Epoch never searches or protects them."""
+    return environment_split_history(
+        environment_id, exclude_fix_run_id=exclude_fix_run_id
+    ).carried
+
+
+def unlocked_held_back(
+    seed: str,
+    failing: Mapping[str, list[str]],
+    tested: Collection[str],
+    parents: Mapping[str, str] | None = None,
+    *,
+    excluded: Collection[str] = (),
+) -> list[str]:
+    """Off a locked version: every failing case in ``tested`` (cases an earlier lock
+    tested or an earlier Epoch held back), with its variations (keys of ``parents``),
+    however few, then ``split_held_back``'s sample of the other failing cases (never
+    sampling ``excluded``, cases earlier Epochs already searched). The sample is sized
+    against every failing case, so its floor of twelve and its one in three count
+    ``tested`` and ``excluded`` too, and it takes only what ``tested`` leaves of that
+    share. It never takes the last searchable case of a failing sub-goal: a held-back
+    case is never searched on. With nothing in ``tested`` or ``excluded``, it is
+    ``split_held_back``'s sample of every failing case, as before. When ``tested`` and
+    the sample together would hold back every failing case, only ``tested`` is held
+    back, so something is left to learn from."""
+    parents = parents or {}
+    held_set = set(tested) - set(excluded)
+    held = [
+        key
+        for key, names in failing.items()
+        if names and (key in held_set or parents.get(key, key) in held_set)
+    ]
+    if not held and not excluded:
+        return (
+            split_held_back(seed, failing, parents)
+            if parents
+            else split_held_back(seed, failing)
+        )
+    sample = (
+        split_held_back(seed, failing, parents, held=held, excluded=excluded)
+        if excluded
+        else split_held_back(seed, failing, parents, held=held)
+    )
+    combined = list(dict.fromkeys([*held, *sample]))
+    if all(key in combined for key, names in failing.items() if names):
+        # The forced cases and the sample together would leave nothing to learn from:
+        # the forced cases stay held back and prove the fix; the sample is dropped.
+        return held
+    return combined
+
+
+def held_back_keys(
+    source_run: HostedHarnessJob,
+    failing: Mapping[str, list[str]],
+    locked_version: "LockedVersionSplits | None",
+    *,
+    parents: Mapping[str, str] | None = None,
+    exclude_fix_run_id: UUID | None = None,
+    extra_held: Collection[str] = (),
+    history: SplitHistory | None = None,
+    earlier_tested: Collection[str] | None = None,
+) -> list[str]:
+    """The failing cases the worker never sees. On a run of a locked version they are the
+    failing cases of its test split, however few. On any other run, they are the failing
+    cases an earlier lock tested or earlier Epochs on the same environment held back
+    (carried forward so a later Epoch never searches them), plus ``split_held_back``'s
+    environment-seeded sample of new failing cases (never sampling cases earlier Epochs
+    searched)."""
+    if locked_version is None:
+        from simulate.services.harness_versioning.locked_versions import (
+            earlier_test_keys,
+        )
+
+        resolved = (
+            history
+            if history is not None
+            else environment_split_history(
+                source_run.environment_id, exclude_fix_run_id=exclude_fix_run_id
+            )
+        )
+        tested = (
+            earlier_test_keys(source_run)
+            if earlier_tested is None
+            else frozenset(earlier_tested)
+        )
+        # Anything an earlier lock tested or this launch explicitly held back stays held
+        # back even if an earlier run's history overlaps it.
+        extra = frozenset(extra_held)
+        forced = tested | resolved.carried | extra
+        return unlocked_held_back(
+            split_seed(source_run),
+            failing,
+            forced,
+            parents,
+            excluded=resolved.searched - tested - extra,
+        )
+    return [
+        key
+        for key, names in failing.items()
+        if names and key in locked_version.test_keys
+    ]
+
+
+def agent_blocker(environment: HostedHarnessJob) -> HostedHarnessError | None:
+    """Why Epoch can't change the environment's agent here, checked first on every way
+    an epoch starts: an agent no kind can change, then a deployment that can't change it.
+    Read without the agent version, which unversioned_blocker asks for."""
+    kind = pickable_kind(environment)
+    if kind is None:
+        return not_editable()
+    try:
+        kind.require_available()
+    except HostedHarnessError as exc:
+        return exc
+    return None
+
+
+def unversioned_blocker(environment: HostedHarnessJob) -> HostedHarnessError | None:
+    """An environment with no agent version (made before they were kept, or its version
+    was deleted) has none for an epoch to change, and every later step works on it. More
+    scenarios may pin one, but no later chat, edit or extend saves the first environment
+    versions drafting needs; a new environment's build makes both."""
+    if environment.agent_version_id is not None:
+        return None
+    return HostedHarnessError(
+        "environment_agent_unversioned",
+        "This environment has no saved version of its agent, so Epoch can't change"
+        " it. Build a new environment from the same upload or GitHub repository,"
+        " then Run Epoch there.",
+        status_code=422,
+    )
+
+
+def environment_state_blocker(
+    environment: HostedHarnessJob,
+) -> HostedHarnessError | None:
+    """Why the environment can't take an epoch's work now by its own state, in words that
+    say what to do; None when it can. An environment is built once its first build saved
+    its versions: before that its build is running or did not finish, and after it an
+    update (a rebuild, more scenarios, or a re-run of its calls) is. More scenarios run
+    the environment again, so its state says so; a settled environment's leftover
+    ``scenario_extend`` marker is not an update. A settled one with no agent version
+    answers unversioned_blocker."""
+    from simulate.services.harness_versioning import drafts
+
+    built = environment.environment_version_id is not None
+    ended = environment.state in (
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    )
+    if not built and ended:
+        return HostedHarnessError(
+            "environment_build_failed",
+            "This environment's build didn't finish. Open the environment to build it"
+            " again, then Run Epoch.",
+            status_code=409,
+        )
+    if not built and environment.state != HostedHarnessJob.State.COMPLETED:
+        return HostedHarnessError(
+            "environment_not_built",
+            "This environment is still being built. Run Epoch once its build finishes.",
+            status_code=409,
+        )
+    if built and ended:
+        return HostedHarnessError(
+            "environment_update_failed",
+            "This environment's last update didn't finish. Open the environment to run"
+            " it again, then Run Epoch.",
+            status_code=409,
+        )
+    if blocked := unversioned_blocker(environment):
+        return blocked
+    if not built:
+        # Built before versions were saved: the checks after this one say why.
+        return None
+    updating = environment.state != HostedHarnessJob.State.COMPLETED
+    if not updating:
+        try:
+            drafts.require_no_rebuild(environment)
+        except HostedHarnessError:
+            updating = True
+    if updating:
+        return HostedHarnessError(
+            "environment_updating",
+            "This environment is updating. Run Epoch once the update finishes.",
+            status_code=409,
+        )
+    return None
+
+
+# What a pull request still needs, said before launch: the route's own refusal offers the
+# patch, which exists only once there is a winner.
+_SHIP_BEFORE_LAUNCH = {
+    "fix_github_not_connected": "This agent version isn't connected through the Future"
+    " AGI GitHub App. To get pull requests, connect GitHub, update the agent from its"
+    " repository, and run Epoch on the new version.",
+    "fix_github_commit_unknown": "The commit this run checked out isn't known, so a"
+    " pull request can't be opened from it.",
+    "github_repository_invalid": "The agent's repository name can't be read, so a pull"
+    " request can't be opened.",
+}
+
+
+def _agent_runtime(agent_version_id: Any) -> HarnessAgentVersionRuntime | None:
+    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=agent_version_id
+    ).first()
+
+
+def github_ship_source(
+    agent_version_id: Any, run: HostedHarnessJob | None
+) -> tuple[str, str, str, str]:
+    """The installation, repository, ref and commit a pull request for this GitHub agent
+    version opens from ``run``'s checkout, or the refusal."""
+    return _pull_request_source(_agent_runtime(agent_version_id), run, before_run=False)
+
+
+def _pull_request_source(
+    runtime: HarnessAgentVersionRuntime | None,
+    run: HostedHarnessJob | None,
+    *,
+    before_run: bool,
+) -> tuple[str, str, str, str]:
+    """``github_ship_source`` from the version's runtime, read once. ``before_run``, before
+    the run a fix starts from exists, reads no commit and gives it back empty."""
+    access = (
+        (runtime.agent_payload or {}).get("source_access") or {}
+        if runtime is not None
+        and runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.GITHUB
+        else {}
+    )
+    installation_id = str(access.get("installation_id") or "")
+    if runtime is None or not installation_id:
+        raise HostedHarnessError(
+            "fix_github_not_connected",
+            "A pull request needs the agent's repository connected through the Future AGI"
+            " GitHub App; download the patch instead",
+            status_code=422,
+        )
+    source = runtime.source or {}
+    repository = str(source.get("repository") or "")
+    if not safe_repository(repository):
+        raise HostedHarnessError(
+            "github_repository_invalid", "invalid GitHub repository", status_code=422
+        )
+    commit = ""
+    if not before_run:
+        run_source = ((run.payload if run else None) or {}).get("source") or {}
+        commit = str(run_source.get("commit_sha") or "")
+        if not commit:
+            # The patch was made on the commit the run checked out; a branch tip may differ.
+            raise HostedHarnessError(
+                "fix_github_commit_unknown",
+                "the commit the run checked out is not known; download the patch instead",
+                status_code=409,
+            )
+    return installation_id, repository, str(source.get("ref") or ""), commit
+
+
+_SHIP_PATHS: dict[str, ShipPath] = {
+    HarnessAgentVersionRuntime.SourceKind.GITHUB: ShipPath.PULL_REQUEST,
+    HarnessAgentVersionRuntime.SourceKind.ARCHIVE: ShipPath.MAKE_DEFAULT,
+}
+
+
+def ship_readiness(
+    agent_version_id: Any, run: HostedHarnessJob | None
+) -> ShipReadiness | None:
+    """How a winner of an epoch on this agent version, from ``run`` or from a run still to
+    come (None), would ship: a GitHub agent's as a pull request, with why one couldn't open
+    now; an uploaded one's as the default. None for an agent Epoch can't change."""
+    runtime = _agent_runtime(agent_version_id)
+    path = _SHIP_PATHS.get(runtime.source_kind) if runtime else None
+    if path != ShipPath.PULL_REQUEST:
+        return ShipReadiness(path=path) if path else None
+    try:
+        _pull_request_source(runtime, run, before_run=run is None)
+    except HostedHarnessError as exc:
+        return ShipReadiness(
+            path=ShipPath.PULL_REQUEST,
+            blocked=LaunchBlocked(
+                code=exc.code, message=_SHIP_BEFORE_LAUNCH.get(exc.code, exc.message)
+            ),
+        )
+    return ShipReadiness(path=ShipPath.PULL_REQUEST)
+
+
+def fewest_failing_cases() -> int:
+    """The fewest failing cases a fix starts from: below the floor it writes variations of
+    each, and with every variation failing these just reach it."""
+    floor = settings.AGENT_FIX_MIN_FAILING_CASES
+    return -(-floor // (1 + VARIATIONS_PER_CASE))
+
+
+def verified_cases_min() -> int:
+    """The fewest failing cases a fix that writes variations can end verified from. Its
+    held-back cases must come from HELD_BACK_VERIFIED_MIN cases, held back each with its
+    variations, within one in HELD_BACK_SHARE of all its cases; every case brings at most
+    VARIATIONS_PER_CASE variations, so the cases kept to search on hold at least
+    (HELD_BACK_SHARE - 1) times what is held back."""
+    held = HELD_BACK_VERIFIED_MIN
+    return held + -(-(HELD_BACK_SHARE - 1) * held // (1 + VARIATIONS_PER_CASE))
+
+
+_UNSAVED_WORDS = {"suite": "scenario", "environment": "setup"}
+
+
+def unsaved_changes(pieces: Iterable[str]) -> str | None:
+    """The unsaved changes the given draft pieces hold, in the words the user sees
+    ("scenario", "setup", or both); None when there are none."""
+    held = set(pieces)
+    words = [word for piece, word in _UNSAVED_WORDS.items() if piece in held]
+    return " and ".join(words) or None
+
+
+def fresh_draft_pieces(environment: HostedHarnessJob) -> list[str]:
+    """The pieces with an unsaved draft on the environment's current versions."""
+    from simulate.services.harness_versioning import drafts
+
+    return [
+        piece
+        for piece, ref in drafts.draft_refs(environment).items()
+        if ref.id is not None
+    ]
+
+
+def variations_blocker(source_run: HostedHarnessJob) -> HostedHarnessError | None:
+    """What would refuse a fix that first writes variations of its failing cases, on top of
+    launch_blocker; None when nothing would. The environment's builder writes them in its
+    chat's workspace, which holds any unsaved scenario or setup changes, so those must be
+    saved or discarded first: the variations are written from the run's cases only."""
+    environment = source_run.environment
+    if environment is None:
+        return HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+        )
+    # As launch_blocker says it: a run on an environment with no agent version is
+    # unpinned too, and running it again would not change that.
+    if blocked := agent_blocker(environment) or unversioned_blocker(environment):
+        return blocked
+    if source_run.suite_version_id is None or source_run.environment_version_id is None:
+        return HostedHarnessError(
+            "fix_variations_unpinned",
+            "This run was made before versions were saved. Run the environment again,"
+            " then run the epoch.",
+            status_code=409,
+        )
+    if blocked := environment_state_blocker(environment):
+        return blocked
+    moved = variations_source_moved(environment, source_run)
+    if moved is not None:
+        return moved
+    return environment_variations_blocker(environment)
+
+
+def environment_variations_blocker(
+    environment: HostedHarnessJob,
+) -> HostedHarnessError | None:
+    """What of the environment itself would stop its builder writing variations: its
+    chat's saved files are gone, a rebuild is pending, or unsaved changes are open.
+    A launch that writes variations asks it (variations_blocker), and so does Run
+    Epoch from an issue before its baseline is paid for."""
+    from simulate.services.harness_versioning import drafts
+
+    if HostedHarnessConversation.no_workspace_objects.filter(
+        job=environment, state=HostedHarnessConversation.State.RETIRED
+    ).exists():
+        return HostedHarnessError(
+            "conversation_workspace_not_ready",
+            "This environment's saved files are no longer available; rebuild it to"
+            " write variations.",
+            status_code=409,
+        )
+    try:
+        drafts.require_no_rebuild(environment, piece="suite")
+    except HostedHarnessError as exc:
+        return exc
+    if unsaved := unsaved_changes(fresh_draft_pieces(environment)):
+        return HostedHarnessError(
+            "fix_draft_open",
+            f"This environment has unsaved {unsaved} changes. Save or discard them,"
+            " then run Epoch.",
+            status_code=409,
+        )
+    return None
+
+
+def variations_source_moved(
+    environment: HostedHarnessJob, source_run: HostedHarnessJob
+) -> HostedHarnessError | None:
+    """Why variations can't be written from this run now, if its environment's scenarios
+    or setup moved since it ran: the builder writes them from the environment as it is,
+    and the fix's suite holds the run's cases as they ran, so both must be one basis."""
+    if (environment.suite_version_id, environment.environment_version_id) == (
+        source_run.suite_version_id,
+        source_run.environment_version_id,
+    ):
+        return None
+    return HostedHarnessError(
+        "fix_variations_source_moved",
+        "The environment's scenarios or setup changed since this run. Run the"
+        " environment again and start the epoch from that run: its variations are"
+        " written from the cases as they ran.",
+        status_code=409,
+    )
+
+
+def launch_surfaces(offered: Iterable[Surface]) -> list[LaunchSurface]:
+    """Each part of an agent the launch form names, and whether an epoch may change it
+    on this kind of agent."""
+    allowed = set(offered)
+    return [
+        LaunchSurface(
+            id=surface,
+            label=label,
+            allowed=surface in allowed,
+            reason=None
+            if surface in allowed
+            else f"Epoch can't change the {label.lower()} of this kind of agent.",
+        )
+        for surface, label in SURFACE_LABELS.items()
+    ]
+
+
+def _kind_or_none(environment: HostedHarnessJob) -> AgentKind | None:
+    try:
+        return agent_kind(environment)
+    except HostedHarnessError:
+        return None
+
+
+def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
+    """Everything the launch form shows and prefills for a finished run of an environment."""
+    # Imported here, as drafts is above.
+    from simulate.services.harness_versioning.locked_versions import (
+        earlier_test_keys,
+        run_locked_version,
+    )
+
+    environment = source_run.environment
+    kind = _kind_or_none(environment)
+    version_id = (
+        kind.base_version_id(source_run)
+        if kind
+        else source_run.agent_version_id or environment.agent_version_id
+    )
+    # None with no agent version on the run or its environment: launch_blocker says so.
+    version = (
+        AgentVersion.no_workspace_objects.select_related(
+            "agent_definition", "harness_runtime"
+        )
+        .filter(id=version_id)
+        .first()
+    )
+    scenarios = scenario_results(source_run)
+    # A scenario an evidence import added offers Run Epoch from that evidence.
+    origins = (
+        evidence_origins(environment, [one.key for one in scenarios])
+        if environment is not None
+        else []
+    )
+    imported = {
+        key: origin.import_id for origin in origins for key in origin.scenario_keys
+    }
+    locked_version = run_locked_version(source_run)
+    earlier_tested: frozenset[str] = (
+        frozenset() if locked_version else earlier_test_keys(source_run)
+    )
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
+    # Off a locked version, a case an earlier lock tested still reads as test: a later
+    # lock tests it again, so it is never suggested as must-pass.
+    splits = (
+        locked_version.splits
+        if locked_version
+        else dict.fromkeys(earlier_tested, TaskSplit.TEST.value)
+    )
+    scenarios = [
+        one.model_copy(
+            update={
+                "evidence_import_id": imported.get(one.key),
+                "split": splits.get(one.key),
+            }
+        )
+        for one in scenarios
+    ]
+    targets = {
+        one.key: one.failing_sub_goals for one in scenarios if one.failing_sub_goals
+    }
+    failing = len(targets)
+    # Below the floor a fix's suite also holds the variations it writes.
+    variations = (
+        VARIATIONS_PER_CASE * failing
+        if failing < settings.AGENT_FIX_MIN_FAILING_CASES
+        else 0
+    )
+    offered = kind.surfaces if kind else frozenset()
+    number = (
+        HostedHarnessJob.no_workspace_objects.filter(id=source_run.id)
+        .annotate(number=run_number())
+        .values_list("number", flat=True)
+        .first()
+    )
+    environment_version = (
+        source_run.environment_version or environment.environment_version
+    )
+    blocked = launch_blocker(source_run)
+    variations_blocked = variations_blocker(source_run)
+    try:
+        usage = source_run_usage(source_run)
+    except HostedHarnessError as exc:
+        # The launch would be refused the same way: the form says so, rather than call
+        # the agent untraced.
+        usage = {}
+        blocked = blocked or exc
+    return LaunchOptions(
+        source_run=LaunchSourceRun(
+            id=str(source_run.test_execution_id),
+            number=number,
+            state=source_run.state,
+            finished_at=source_run.terminal_at.isoformat()
+            if source_run.terminal_at
+            else None,
+        ),
+        environment=LaunchEnvironment(
+            id=str(environment.id),
+            name=environment_name(environment),
+            version=environment_version.version_number if environment_version else None,
+        ),
+        agent=agent_identity(version) if version else None,
+        scenarios=scenarios,
+        suggested=LaunchSuggested(
+            target_scenario_keys=[
+                one.key for one in scenarios if one.failing_sub_goals
+            ],
+            # A test-split or carried held-back case can't be must-pass: the search
+            # would learn from it.
+            protected_scenario_keys=[
+                one.key
+                for one in scenarios
+                if one.passed
+                and one.split != TaskSplit.TEST.value
+                and one.key not in history.carried
+            ],
+        ),
+        surfaces=launch_surfaces(offered),
+        defaults=LaunchDefaults(
+            surfaces=[one for one in DEFAULT_SURFACES if one in offered],
+            budget_credits=DEFAULT_BUDGET_CREDITS,
+            max_minutes=default_max_minutes(len(scenarios) + variations),
+            allowed_models=models_called(usage),
+            agent_cost_metered=bool(usage),
+            agent_calls_unmeasured=bool(usage)
+            and all(one.partial for one in usage.values()),
+            reply_latency_margin_pct=MARGIN_PCT_DEFAULT,
+            cost_margin_pct=MARGIN_PCT_DEFAULT,
+        ),
+        limits=LaunchLimits(
+            budget_credits_max=BUDGET_CREDITS_MAX,
+            max_minutes_max=MAX_MINUTES_MAX,
+            scenarios_min=fewest_failing_cases(),
+            cases_min=settings.AGENT_FIX_MIN_FAILING_CASES,
+            variations_per_case=VARIATIONS_PER_CASE,
+            verified_cases_min=verified_cases_min(),
+            scenarios_max=SCENARIOS_MAX,
+        ),
+        blocked=LaunchBlocked(
+            code=blocked.code,
+            message=blocked.message,
+            cluster_id=(blocked.details or {}).get("cluster_id"),
+        )
+        if blocked
+        else None,
+        variations_blocked=LaunchBlocked(
+            code=variations_blocked.code, message=variations_blocked.message
+        )
+        if variations_blocked
+        else None,
+        # As launch picks them for the suggested targets. On a locked pair they are the
+        # failing cases of its test split, known now. Off one, with variations to write
+        # first, they are picked after with the variations unless earlier Epochs already
+        # held back some of these targets.
+        held_back_scenario_keys=held_back_keys(
+            source_run,
+            targets,
+            locked_version,
+            history=history,
+            earlier_tested=earlier_tested,
+        )
+        if locked_version or not variations or bool(history.carried & set(targets))
+        else None,
+        held_back_from="locked_version" if locked_version else "sample",
+        locked_version_label=locked_version.label if locked_version else None,
+        ship=ship_readiness(version_id, source_run),
+    )

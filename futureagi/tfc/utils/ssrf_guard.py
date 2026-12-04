@@ -4,16 +4,30 @@ The IP that gets validated is the exact IP that gets connected to (no
 DNS-rebinding TOCTOU gap), and every redirect hop is re-validated.
 """
 
+import enum
+import io
 import ipaddress
+import math
+import os
 import socket
-from urllib.parse import urljoin, urlparse
+import threading
+import time
+from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import certifi
 import urllib3
 
 _MAX_REDIRECTS = 5
+# Redirects are only followed for these, without a body. Other methods must
+# pass follow_redirects=False and get any 3xx back as the response.
+_REDIRECTABLE_METHODS = frozenset({"HEAD", "GET"})
+_METHODS = _REDIRECTABLE_METHODS | {"POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 _DEFAULT_TIMEOUT_SECONDS = 5
 _DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
+_monotonic = time.monotonic
 
 
 class SsrfBlocked(ValueError):
@@ -24,9 +38,58 @@ class SsrfBlocked(ValueError):
     burning the exponential-backoff budget on a URL that will never succeed.
     """
 
+
+class HostNotResolved(SsrfBlocked):
+    """The URL host has no address. A subclass, so every existing handler of the
+    base error keeps working; callers that show a message can tell it apart."""
+
+
+class IPClass(enum.Enum):
+    """What an address is to a request made on someone else's say-so."""
+
+    PUBLIC = "public"
+    # Private, LAN and reserved ranges: refused unless a caller lets the
+    # operator opt in (a local model server, say).
+    PRIVATE = "private"
+    # Loopback, link-local (cloud metadata answers on 169.254.169.254),
+    # multicast, broadcast, "this network", and the metadata services outside
+    # link-local: never reachable.
+    NEVER = "never"
+
+
+# Never reachable, beyond what ipaddress flags: "this network", broadcast,
+# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS
+# IMDS and GCE metadata over IPv6 inside fc00::/7, Azure's WireServer in
+# public space).
+_NEVER_ALLOWED_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "0.0.0.0/8",
+        "255.255.255.255/32",
+        "100.100.100.200/32",
+        "fd00:ec2::254/128",
+        "fd20:ce::254/128",
+        "168.63.129.16/32",
+    )
+)
+# IPv6 forms that reach an IPv4 address through a translator: NAT64's
+# well-known prefix carries it in the last 32 bits (RFC 6052); the local-use
+# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never public.
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
 # Tailscale). Not covered by ipaddress.is_private/is_reserved.
-_EXTRA_BLOCKED_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"),)
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+# Metadata endpoints by name, for callers that refuse them before any lookup.
+METADATA_HOSTNAMES = frozenset(
+    {
+        "metadata",
+        "metadata.google.internal",
+        "metadata.goog",
+        "instance-data",
+        "instance-data.ec2.internal",
+    }
+)
 
 
 class SsrfResponse:
@@ -44,7 +107,11 @@ class SsrfResponse:
         # HTTPHeaderDict is case-insensitive (matches requests.Response's
         # CaseInsensitiveDict contract): callers can look up 'Content-Type'
         # regardless of the casing the server sent (or a test constructed).
-        self.headers = urllib3.HTTPHeaderDict(headers) if headers is not None else urllib3.HTTPHeaderDict()
+        self.headers = (
+            urllib3.HTTPHeaderDict(headers)
+            if headers is not None
+            else urllib3.HTTPHeaderDict()
+        )
         self.content = content
         self.final_url = final_url
 
@@ -72,39 +139,59 @@ def is_valid_url(url_string: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
 
-def _reject_unsafe_ip(ip_str: str, host: str) -> None:
-    ip = ipaddress.ip_address(ip_str)
+def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPClass:
+    """Classify an address. IPv6 forms that embed an IPv4 address (mapped,
+    6to4, NAT64) count as that IPv4 address; Teredo is never reachable."""
+    ip = ipaddress.ip_address(ip)
+    if ip.version == 6:
+        if ip.teredo:
+            return IPClass.NEVER  # a tunnel to an obfuscated IPv4 address
+        if ip in _NAT64_LOCAL_USE:
+            return IPClass.PRIVATE
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour:
+            ip = ip.sixtofour
+        elif ip in _NAT64_WELL_KNOWN:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     if (
-        ip.is_private
-        or ip.is_loopback
+        ip.is_loopback
         or ip.is_link_local  # covers 169.254.169.254 metadata endpoint
         or ip.is_multicast
-        or ip.is_reserved
         or ip.is_unspecified
-        or any(ip in net for net in _EXTRA_BLOCKED_NETWORKS)
+        or any(ip in net for net in _NEVER_ALLOWED_NETWORKS)
     ):
-        raise SsrfBlocked(
-            f"URL host '{host}' resolves to a private/internal address."
-        )
+        return IPClass.NEVER
+    if ip.is_private or ip.is_reserved or ip in _CGNAT_NETWORK:
+        return IPClass.PRIVATE
+    return IPClass.PUBLIC
 
 
-def _resolve_pinned_ip(host: str) -> str:
-    """Resolve `host` and validate every A/AAAA record. Returns one pinned IP."""
+def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> None:
+    ip_class = classify_ip(ip_str)
+    if ip_class is IPClass.PUBLIC or (allow_private and ip_class is IPClass.PRIVATE):
+        return
+    raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
+
+
+def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
+    """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
+    ``allow_private`` also lets private/LAN addresses through, never the others."""
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as e:
-        raise SsrfBlocked(f"Cannot resolve URL host '{host}': {e}") from None
+        raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
 
-    resolved_ips = sorted({info[4][0] for info in infos})
+    resolved_ips = sorted({str(info[4][0]) for info in infos})
     if not resolved_ips:
-        raise SsrfBlocked(f"Cannot resolve URL host '{host}'.")
+        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
 
     for ip_str in resolved_ips:
-        _reject_unsafe_ip(ip_str, host)
+        _reject_unsafe_ip(ip_str, host, allow_private)
     return resolved_ips[0]
 
 
-def assert_url_host_public(url: str) -> None:
+def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
     """Raise SsrfBlocked unless `url`'s host resolves entirely to public IPs.
 
     A pre-flight guard for streaming/async callers that do their own fetch and
@@ -112,17 +199,174 @@ def assert_url_host_public(url: str) -> None:
     re-resolves at connect time this keeps a small DNS-rebinding TOCTOU gap that
     safe_fetch closes — acceptable when the URL is provider-returned over
     authenticated TLS (e.g. a recording URL inside a provider's API response).
+    `deadline` (a time.monotonic() value) bounds the lookup as safe_fetch's
+    does; past it, TimeoutError is raised. None keeps the unbounded lookup.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
     if not parsed.hostname:
         raise SsrfBlocked("Invalid URL: missing host.")
-    _resolve_pinned_ip(parsed.hostname)  # resolves + rejects every A/AAAA record
+    # Both resolve and reject every A/AAAA record.
+    if deadline is None:
+        _resolve_pinned_ip(parsed.hostname)
+    else:
+        _resolve_before_deadline(parsed.hostname, deadline)
+
+
+# getaddrinfo has no timeout API. Bound the caller's wait and the number of
+# outstanding resolver threads; an expired lookup can finish but never connect.
+_RESOLVERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="url-resolver")
+_RESOLVER_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _remaining(deadline):
+    remaining = deadline - _monotonic()
+    if remaining <= 0:
+        raise TimeoutError("URL fetch deadline exceeded.")
+    return remaining
+
+
+def _resolving(host: str, allow_private: bool) -> tuple:
+    """``_resolve_pinned_ip``'s arguments, passing the opt-in only when it is on."""
+    return (host, True) if allow_private else (host,)
+
+
+def run_before_deadline(function, args, deadline, pool=None, slots=None):
+    """Return ``function(*args)`` run on ``pool``, or raise TimeoutError at
+    ``deadline`` (a time.monotonic value).
+
+    Each call holds one of ``slots`` until ``function`` really returns, so
+    calls that outlive their caller's deadline never pile up: once every slot
+    is held, a later caller waits for one only until its own deadline.
+    ``pool`` and ``slots`` default to this module's URL resolvers.
+    """
+    pool = _RESOLVERS if pool is None else pool
+    slots = _RESOLVER_SLOTS if slots is None else slots
+    if not slots.acquire(timeout=_remaining(deadline)):
+        raise TimeoutError("URL fetch deadline exceeded.")
+    try:
+        _remaining(deadline)
+        future = pool.submit(function, *args)
+    except BaseException:
+        slots.release()
+        raise
+    # Keep the slot until the call really finishes. Cancelling a queued future
+    # does not remove its work item from ThreadPoolExecutor's unbounded queue,
+    # but the work item then returns without calling ``function``.
+    future.add_done_callback(lambda _: slots.release())
+    try:
+        return future.result(timeout=_remaining(deadline))
+    except TimeoutError:
+        future.cancel()
+        raise TimeoutError("URL fetch deadline exceeded.") from None
+
+
+def _resolve_before_deadline(host, deadline, allow_private=False):
+    return run_before_deadline(
+        _resolve_pinned_ip, _resolving(host, allow_private), deadline
+    )
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Budget every raw receive, including reads hidden inside HTTP buffering.
+
+    Checking response.stream() chunks is insufficient: one chunk (or one HTTP
+    header/chunk-size line) can require arbitrarily many slowly progressing
+    socket reads. Keep urllib3's parser/decompression, but bound each raw read.
+    """
+
+    def __init__(self, sock, deadline):
+        self._sock = sock
+        self._deadline = deadline
+        self._raw = sock.makefile("rb", buffering=0)
+        self._timeout = sock.gettimeout()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = _remaining(self._deadline)
+        timeout = (
+            min(self._timeout, remaining) if self._timeout is not None else remaining
+        )
+        self._sock.settimeout(timeout)
+        return self._raw.readinto(buffer)
+
+    def close(self):
+        try:
+            self._raw.close()
+        finally:
+            super().close()
+
+
+class _DeadlineSocket:
+    def __init__(self, sock, deadline):
+        self._sock = sock
+        self._deadline = deadline
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+    def makefile(self, mode, buffering=None):
+        # http.client requests a buffered binary reader for headers and body.
+        assert mode == "rb"
+        return io.BufferedReader(_DeadlineReader(self._sock, self._deadline))
+
+
+class _DeadlineHTTPConnection(urllib3.connection.HTTPConnection):
+    def __init__(self, *args, deadline, **kwargs):
+        self._deadline = deadline
+        super().__init__(*args, **kwargs)
+
+    def connect(self):
+        self.timeout = min(self.timeout, _remaining(self._deadline))
+        super().connect()
+
+    def _new_conn(self):
+        sock = super()._new_conn()
+        # TCP establishment and TLS negotiation share the same budget.
+        try:
+            sock.settimeout(min(self.timeout, _remaining(self._deadline)))
+            return sock
+        except BaseException:
+            sock.close()
+            raise
+
+    def send(self, data):
+        if self.sock is None:
+            self.connect()
+        # Connection setup (including TLS) has already spent part of the budget.
+        self.sock.settimeout(min(self.timeout, _remaining(self._deadline)))
+        return super().send(data)
+
+    def getresponse(self):
+        _remaining(self._deadline)
+        self.sock = _DeadlineSocket(self.sock, self._deadline)
+        return super().getresponse()
+
+
+class _DeadlineHTTPSConnection(
+    _DeadlineHTTPConnection, urllib3.connection.HTTPSConnection
+):
+    """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
+
+
+def configured_ca_locations() -> tuple[str | None, str | None]:
+    """The (CA file, CA directory) pinned HTTPS pools trust, in the order the
+    httpx clients use (``tfc.utils.ssrf_httpx.tls_verify``): SSL_CERT_FILE, then
+    SSL_CERT_DIR, then certifi's bundle. A deployment CA bundle reaches the pods
+    through these variables. Verification itself is never turned off."""
+    if cafile := os.environ.get("SSL_CERT_FILE"):
+        return cafile, None
+    if capath := os.environ.get("SSL_CERT_DIR"):
+        return None, capath
+    return certifi.where(), None
 
 
 def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
     if scheme == "https":
+        ca_certs, ca_cert_dir = configured_ca_locations()
         return urllib3.HTTPSConnectionPool(
             pinned_ip,
             port=port,
@@ -131,7 +375,8 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
             assert_hostname=host,
             server_hostname=host,
             cert_reqs="CERT_REQUIRED",
-            ca_certs=certifi.where(),
+            ca_certs=ca_certs,
+            ca_cert_dir=ca_cert_dir,
         )
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
@@ -144,35 +389,95 @@ def safe_fetch(
     method: str = "HEAD",
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
     max_bytes: int = _DEFAULT_MAX_BODY_BYTES,
-    headers: dict = None,
+    headers: dict | None = None,
+    allowed_hosts: Collection[str] | None = None,
+    allowed_schemes: Collection[str] | None = None,
+    allowed_ports: Collection[int] | None = None,
+    deadline: float | None = None,
+    allowed_urls: Collection[str] | None = None,
+    allowed_content_encodings: Collection[str] | None = None,
+    total_timeout: float | None = None,
+    follow_redirects: bool = True,
+    allow_private: bool = False,
+    body: bytes | None = None,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
-    Method: HEAD or GET. For GET, the body is buffered up to `max_bytes`.
-    Redirects are followed manually (5 hops max), re-validating each hop.
-    Raises ValueError on any SSRF-relevant rejection.
+    Method: HEAD, GET, POST, PUT, PATCH, DELETE or OPTIONS; `body` is sent as
+    is. For every method but HEAD, a 2xx body is buffered up to `max_bytes`.
+    Redirects are followed manually (5 hops max), re-validating each hop, or
+    returned as they are when not `follow_redirects`; they are only followed
+    for HEAD or GET without a body, so any other request must pass
+    follow_redirects=False. The connection goes to the
+    address that was checked, never to a second lookup. `allow_private` also
+    allows private/LAN addresses (an operator's opt-in), never the others.
+    Raises ValueError when the URL or response is rejected. Optional total_timeout
+    bounds DNS waiting, connection setup, headers and body across all hops;
+    None preserves the existing per-operation inactivity timeout. A deadline
+    raises TimeoutError and closes the active response/pool.
     """
+    if deadline is not None and not math.isfinite(deadline):
+        raise ValueError("deadline must be finite.")
+    if total_timeout is not None:
+        if not math.isfinite(total_timeout) or total_timeout <= 0:
+            raise ValueError("total_timeout must be finite and positive.")
+        relative_deadline = _monotonic() + total_timeout
+        deadline = (
+            relative_deadline if deadline is None else min(deadline, relative_deadline)
+        )
+    if method not in _METHODS:
+        raise ValueError(f"Use one of {', '.join(sorted(_METHODS))}.")
+    if follow_redirects and (method not in _REDIRECTABLE_METHODS or body is not None):
+        raise ValueError(
+            "Redirects are only followed for HEAD or GET without a body; "
+            "pass follow_redirects=False."
+        )
     current_url = url
     caller_headers = headers or {}
     origin_host = urlparse(url).hostname
     for _ in range(_MAX_REDIRECTS):
+        if deadline is not None:
+            _remaining(deadline)
+        if (
+            any(ord(char) < 32 or ord(char) == 127 for char in current_url)
+            or "\\" in current_url
+        ):
+            raise SsrfBlocked("Invalid URL characters.")
+        if allowed_urls is not None and current_url not in allowed_urls:
+            raise SsrfBlocked("URL is outside the allowed resource set.")
         parsed = urlparse(current_url)
+        if parsed.username is not None or parsed.password is not None:
+            raise SsrfBlocked("URL credentials are not allowed.")
+        if allowed_schemes is not None and parsed.scheme not in allowed_schemes:
+            raise SsrfBlocked("URL scheme is not allowed.")
         if parsed.scheme not in ("http", "https"):
             raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
         host = parsed.hostname
         if not host:
             raise SsrfBlocked("Invalid URL: missing host.")
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        pinned_ip = _resolve_pinned_ip(host)
+        if allowed_hosts is not None and host not in allowed_hosts:
+            raise SsrfBlocked("URL host is not allowed.")
+        if allowed_ports is not None and port not in allowed_ports:
+            raise SsrfBlocked("URL port is not allowed.")
+        pinned_ip = (
+            _resolve_pinned_ip(*_resolving(host, allow_private))
+            if deadline is None
+            else _resolve_before_deadline(host, deadline, allow_private)
+        )
 
-        path = parsed.path or "/"
+        # urlsplit keeps ";params" in the path as given; urlparse splits them
+        # off the last segment and loses a bare trailing ';'.
+        path = urlsplit(current_url).path or "/"
         if parsed.query:
             path = f"{path}?{parsed.query}"
 
-        # Host header must include the port for non-default ports so
-        # vhost-routed backends match the correct server_name.
+        # Host header keeps IPv6 literals bracketed and non-default ports explicit.
         default_port = 443 if parsed.scheme == "https" else 80
-        host_header = host if port == default_port else f"{host}:{port}"
+        authority_host = f"[{host}]" if ":" in host else host
+        host_header = (
+            authority_host if port == default_port else f"{authority_host}:{port}"
+        )
 
         # Strip sensitive headers on cross-origin hops so a redirect to
         # attacker.com does not leak Authorization/Cookie/etc.
@@ -183,7 +488,17 @@ def safe_fetch(
                 hop_headers.pop(sensitive.lower(), None)
 
         pool = _open_pinned_pool(parsed.scheme, pinned_ip, host, port, timeout)
+        if deadline is not None:
+            pool.ConnectionCls = (
+                _DeadlineHTTPSConnection
+                if parsed.scheme == "https"
+                else _DeadlineHTTPConnection
+            )
+            pool.conn_kw["deadline"] = deadline
         response = None
+        # The body is passed only when there is one, so callers and fakes of
+        # pool.request that predate it keep working.
+        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
         try:
             response = pool.request(
                 method,
@@ -191,9 +506,19 @@ def safe_fetch(
                 headers={"Host": host_header, **hop_headers},
                 redirect=False,
                 preload_content=False,
+                **body_kwargs,
             )
 
-            if response.status in (301, 302, 303, 307, 308):
+            if deadline is not None:
+                _remaining(deadline)
+            encoding = response.headers.get("Content-Encoding", "").strip().lower()
+            if (
+                allowed_content_encodings is not None
+                and encoding not in allowed_content_encodings
+            ):
+                raise SsrfBlocked("URL content encoding is not allowed.")
+
+            if response.status in (301, 302, 303, 307, 308) and follow_redirects:
                 location = response.headers.get("Location")
                 if not location:
                     raise ValueError("Redirect with no Location header.")
@@ -203,16 +528,19 @@ def safe_fetch(
                 continue
 
             content = b""
-            if method == "GET" and response.status == 200:
-                body = bytearray()
+            if method != "HEAD" and 200 <= response.status < 300:
+                buffer = bytearray()
                 for chunk in response.stream(64 * 1024):
-                    body.extend(chunk)
-                    if len(body) > max_bytes:
-                        raise ValueError(
-                            f"URL body exceeds {max_bytes} byte limit."
-                        )
-                content = bytes(body)
+                    if deadline is not None:
+                        # Second guard after the raw reader's per-read budget.
+                        _remaining(deadline)
+                    buffer.extend(chunk)
+                    if len(buffer) > max_bytes:
+                        raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
+                content = bytes(buffer)
 
+            if deadline is not None:
+                _remaining(deadline)
             return SsrfResponse(
                 status_code=response.status,
                 headers=response.headers,
@@ -220,9 +548,12 @@ def safe_fetch(
                 final_url=current_url,
             )
         except urllib3.exceptions.HTTPError as e:
+            if deadline is not None:
+                _remaining(deadline)
             raise ValueError(f"Cannot access URL: {e}") from None
         finally:
             if response is not None:
+                response.close()
                 response.release_conn()
             pool.close()
 

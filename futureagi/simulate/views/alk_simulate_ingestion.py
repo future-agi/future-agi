@@ -49,6 +49,7 @@ from simulate.services.alk_simulate_ingestion import (
     provision_alk_sim_run_test,
     store_alk_recording,
 )
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -95,17 +96,22 @@ class ALKSimulateIngestionViewSet(ViewSet):
         return bool(getattr(request.user, "is_internal_service", False))
 
     def _test_execution_or_404(self, test_execution_id, request):
+        queryset = TestExecution.objects.select_related(
+            "run_test",
+            "run_test__agent_definition",
+            "run_test__organization",
+            "agent_version",
+        )
+        is_internal_service = self._is_internal_service(request)
+        if not is_internal_service:
+            # Only runs in the caller's active workspace are reachable.
+            queryset = queryset.filter(run_test_workspace_filter(request, "run_test"))
         try:
-            test_execution = TestExecution.objects.select_related(
-                "run_test",
-                "run_test__agent_definition",
-                "run_test__organization",
-                "agent_version",
-            ).get(id=test_execution_id, deleted=False)
+            test_execution = queryset.get(id=test_execution_id, deleted=False)
         except TestExecution.DoesNotExist as exc:
             raise Http404 from exc
         execution_organization = test_execution.run_test.organization
-        if self._is_internal_service(request):
+        if is_internal_service:
             return test_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -114,17 +120,24 @@ class ALKSimulateIngestionViewSet(ViewSet):
         return test_execution, organization
 
     def _call_execution_or_404(self, call_execution_id, request):
+        queryset = CallExecution.objects.select_related(
+            "test_execution",
+            "test_execution__run_test",
+            "test_execution__run_test__organization",
+        )
+        is_internal_service = self._is_internal_service(request)
+        if not is_internal_service:
+            # Only calls of runs in the caller's active workspace are reachable.
+            queryset = queryset.filter(
+                run_test_workspace_filter(request, "test_execution__run_test")
+            )
         call_execution = get_object_or_404(
-            CallExecution.objects.select_related(
-                "test_execution",
-                "test_execution__run_test",
-                "test_execution__run_test__organization",
-            ),
+            queryset,
             id=call_execution_id,
             deleted=False,
         )
         execution_organization = call_execution.test_execution.run_test.organization
-        if self._is_internal_service(request):
+        if is_internal_service:
             return call_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -169,12 +182,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
         try:
             run_test, scenarios, agent_definition = provision_alk_sim_run_test(
                 organization,
+                workspace=getattr(request, "workspace", None),
                 name=payload["name"],
                 personas=payload.get("personas"),
                 scenario_ids=payload.get("scenario_ids"),
                 agent_definition_id=payload.get("agent_definition_id"),
                 agent_name=payload.get("agent_name"),
                 description=payload.get("description", ""),
+                modality=payload.get("modality", "text"),
+                enable_tool_evaluation=payload.get("enable_tool_evaluation", False),
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -230,7 +246,9 @@ class ALKSimulateIngestionViewSet(ViewSet):
             test_execution = create_alk_sim_test_execution(
                 run_test,
                 scenario_ids=payload.get("scenario_ids") or None,
+                scenario_selectors=payload.get("scenario_selectors") or None,
                 simulator_agent=simulator_agent,
+                harness_job_id=payload.get("harness_job_id"),
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -351,6 +369,8 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 call_execution,
                 audio_bytes,
                 filename=filename,
+                expected_sha256=request.validated_data.get("sha256"),
+                kind=request.validated_data.get("kind", "combined"),
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))

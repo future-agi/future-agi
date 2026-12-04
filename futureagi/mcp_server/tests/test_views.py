@@ -1,14 +1,11 @@
+import json
 import uuid
 
 import pytest
-from django.conf import settings
 from rest_framework.test import APIClient
 
-from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
-from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.models.usage import MCPUsageRecord
-
 
 AUTH_REQUIRED_STATUS_CODES = (401, 403)
 
@@ -101,7 +98,11 @@ class TestMCPToolCallView:
         )
         assert response.status_code == 200
         assert response.data["status"] is True
-        assert "Datasets" in response.data["result"]["content"]
+        assert response.data["result"]["data"] == {
+            "datasets": [],
+            "total_pages": 0,
+            "total_count": 0,
+        }
 
     def test_tool_call_unauthenticated(self, db):
         client = APIClient()
@@ -111,6 +112,95 @@ class TestMCPToolCallView:
             format="json",
         )
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
+
+
+DATABASE_URL = "postgres://u:p@h/db"
+PROVIDER_KEY = "vapi-private-key-value"
+
+
+class TestMCPToolCallRedaction:
+    def _call(self, auth_client, tool_name, params):
+        response = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": tool_name, "params": params},
+            format="json",
+        )
+        record = MCPUsageRecord.objects.get(tool_name=tool_name)
+        return response, record
+
+    def _assert_no_values(self, response, record):
+        stored = json.dumps(record.request_params) + record.error_message
+        for value in (DATABASE_URL, PROVIDER_KEY, '"x"'):
+            assert value not in stored
+        assert DATABASE_URL not in json.dumps(response.data)
+
+    def test_connect_agent_env_values(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "connect_agent",
+            {
+                "kind": "archive",
+                "archive_artifact_id": str(uuid.uuid4()),
+                "name": "Support",
+                "env_values": {"DATABASE_URL": DATABASE_URL, "MODE": "x"},
+            },
+        )
+        assert record.request_params["env_values"] == {
+            "DATABASE_URL": "[Filtered]",
+            "MODE": "[Filtered]",
+        }
+        assert record.request_params["name"] == "Support"
+        self._assert_no_values(response, record)
+
+    def test_invalid_env_values_are_not_echoed(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "connect_agent",
+            {"kind": "archive", "name": "Support", "env_values": DATABASE_URL},
+        )
+        assert response.status_code == 400
+        assert "env_values failed the type check" in response.data["message"]
+        assert record.request_params["env_values"] == "[Filtered]"
+        self._assert_no_values(response, record)
+
+    def test_change_agent_version_secret_values(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "change_agent_version",
+            {
+                "agent_id": str(uuid.uuid4()),
+                "kind": "credentials",
+                "secret_values": {"DATABASE_URL": DATABASE_URL},
+            },
+        )
+        assert record.request_params["secret_values"] == {"DATABASE_URL": "[Filtered]"}
+        self._assert_no_values(response, record)
+
+    @pytest.mark.parametrize(
+        "tool_name", ["preflight_environment_build", "create_environment_build"]
+    )
+    def test_build_credential_values_and_nested_env(self, auth_client, tool_name):
+        response, record = self._call(
+            auth_client,
+            tool_name,
+            {
+                "credential_values": {"VAPI_API_KEY": PROVIDER_KEY},
+                "agent": {
+                    "connector": "vapi",
+                    "config": {
+                        "env": {"DATABASE_URL": DATABASE_URL},
+                        "steps": [{"tool_values": {"MODE": "x"}}],
+                    },
+                },
+            },
+        )
+        params = record.request_params
+        assert params["credential_values"] == {"VAPI_API_KEY": "[Filtered]"}
+        config = params["agent"]["config"]
+        assert config["env"] == {"DATABASE_URL": "[Filtered]"}
+        assert config["steps"][0]["tool_values"] == {"MODE": "[Filtered]"}
+        assert params["agent"]["connector"] == "vapi"
+        self._assert_no_values(response, record)
 
 
 class TestMCPToolListView:
@@ -153,7 +243,13 @@ class TestMCPToolGroupsView:
     def test_get_default_groups(self, auth_client):
         response = auth_client.get("/mcp/config/tool-groups/")
         assert response.status_code == 200
-        assert "context" in response.data["result"]["enabled_groups"]
+        result = response.data["result"]
+        assert "context" in result["enabled_groups"]
+        assert "users" not in result["enabled_groups"]
+        slugs = {group["slug"] for group in result["available_groups"]}
+        assert "gateway" in slugs
+        assert "users" not in slugs
+        assert "docs" not in slugs
 
     def test_update_groups(self, auth_client, user, workspace):
         response = auth_client.put(

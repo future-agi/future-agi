@@ -6,6 +6,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from django.db.models import Exists, F, JSONField, OuterRef, Q
+from django.db.models.expressions import RawSQL
+
 from simulate.models.test_execution import CallExecution
 
 
@@ -45,6 +48,61 @@ class CallExecutionRepository:
         except Exception:
             return None
         return str(ce.id) if ce else None
+
+    @staticmethod
+    async def update_egress_files(
+        call_id: str | None, *, room_name: str, egress_id: str
+    ) -> bool:
+        """Drop legacy raw-file references only for the bound room and job."""
+        if not room_name or not egress_id:
+            return False
+        # LiveKit authenticates the installation, not a tenant. Never select
+        # the first SIP room: the stored room/job pair must identify one call.
+        bound = CallExecution.objects.filter(
+            provider_call_data__livekit__egress_id=egress_id
+        )
+        if call_id:
+            try:
+                pk = UUID(call_id)
+            except ValueError:
+                return False
+            bound = bound.filter(
+                Q(service_provider_call_id__isnull=True)
+                | Q(
+                    service_provider_call_id__in=[
+                        "",
+                        room_name,
+                    ]
+                ),
+                Q(provider_call_data__livekit__room_name__isnull=True)
+                | Q(provider_call_data__livekit__room_name=room_name),
+                pk=pk,
+            )
+        else:
+            # Outbound SIP stores the actual bridge room here, while the JSON
+            # room_name can still identify the pre-created dispatch room.
+            bound = bound.filter(service_provider_call_id=room_name)
+            # Resolve ambiguity in the UPDATE's snapshot, not in a prior read.
+            competitors = bound.exclude(pk=OuterRef("pk"))
+            bound = bound.filter(~Exists(competitors))
+
+        # The webhook has no tenant claim. Require the bound scenario and
+        # execution to have the same current owner at the time of the write.
+        owned = CallExecution.objects.filter(
+            scenario__organization_id=F("test_execution__run_test__organization_id")
+        )
+        updated = await bound.filter(
+            pk__in=owned.values("pk"),
+        ).aupdate(
+            # file_results lists the raw input, not the split outputs. Leave
+            # the feeder's recording map intact, including concurrent writes.
+            provider_call_data=RawSQL(
+                "provider_call_data #- '{livekit,recording_files}'",
+                (),
+                output_field=JSONField(),
+            )
+        )
+        return updated > 0
 
     @staticmethod
     async def update_lifecycle(

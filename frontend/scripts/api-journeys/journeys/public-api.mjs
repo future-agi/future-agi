@@ -1,11 +1,5 @@
-import { execFile } from "node:child_process";
-import { createHmac, randomUUID } from "node:crypto";
-import process from "node:process";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { apiPath, assert, requireMutations, skip } from "../lib/api-client.mjs";
+import { apiPath, assert } from "../lib/api-client.mjs";
 
-const execFileAsync = promisify(execFile);
 let publicApiRequestCounter = 0;
 
 export const publicApiJourneys = [
@@ -1656,78 +1650,11 @@ export const publicApiJourneys = [
       "accounts",
       "organization",
       "workspace",
-      "appsmith",
       "marketplace",
     ],
     public: true,
     async run({ apiBase, evidence }) {
       const zeroUuid = "00000000-0000-4000-8000-000000000456";
-
-      const apiKeyGuardEndpoints = [
-        {
-          label: "Appsmith users list",
-          method: "GET",
-          path: apiPath("/accounts/appsmith/users/"),
-        },
-        {
-          label: "Appsmith users patch alias",
-          method: "PATCH",
-          path: apiPath("/accounts/appsmith/users/"),
-          body: {},
-        },
-        {
-          label: "Appsmith users create",
-          method: "POST",
-          path: apiPath("/accounts/appsmith/users/"),
-          body: {},
-        },
-        {
-          label: "Appsmith SOS login",
-          method: "POST",
-          path: apiPath("/accounts/appsmith/users/login"),
-          body: {},
-        },
-        {
-          label: "Appsmith user detail",
-          method: "GET",
-          path: apiPath("/accounts/appsmith/users/{user_id}/", {
-            user_id: zeroUuid,
-          }),
-        },
-        {
-          label: "Appsmith user update",
-          method: "PATCH",
-          path: apiPath("/accounts/appsmith/users/{user_id}/", {
-            user_id: zeroUuid,
-          }),
-          body: {},
-        },
-        {
-          label: "Appsmith user detail post alias",
-          method: "POST",
-          path: apiPath("/accounts/appsmith/users/{user_id}/", {
-            user_id: zeroUuid,
-          }),
-          body: {},
-        },
-      ];
-
-      for (const endpoint of apiKeyGuardEndpoints) {
-        const result = await request(
-          apiBase,
-          endpoint.method,
-          endpoint.path,
-          endpoint.body,
-        );
-        assertJsonClientError(result, "No API key provided", endpoint.label);
-        evidence.push({
-          label: endpoint.label,
-          method: endpoint.method,
-          path: endpoint.path,
-          status: result.status,
-          code: result.body?.code || null,
-        });
-      }
 
       const publicValidationEndpoints = [
         {
@@ -1837,17 +1764,6 @@ export const publicApiJourneys = [
           label: "passkey rename",
           method: "PATCH",
           path: apiPath("/accounts/passkeys/{id}/", { id: zeroUuid }),
-          body: {},
-        },
-        {
-          label: "redis key delete",
-          method: "DELETE",
-          path: apiPath("/accounts/redis-key/"),
-        },
-        {
-          label: "redis key set",
-          method: "POST",
-          path: apiPath("/accounts/redis-key/"),
           body: {},
         },
         {
@@ -3560,11 +3476,10 @@ export const publicApiJourneys = [
   {
     id: "PUBLIC-AUTH-024",
     title:
-      "Generated usage admin routes reject anonymous requests before API-key or superuser billing work",
+      "Generated usage admin routes reject anonymous requests before superuser billing work",
     tags: ["public", "auth", "guard", "usage", "admin", "billing"],
     public: true,
     async run({ apiBase, evidence }) {
-      const usageAdminId = 100000001;
       const adminEndpoints = [
         {
           label: "GET /usage/admin/custom-plan/",
@@ -3628,58 +3543,7 @@ export const publicApiJourneys = [
           path: apiPath("/usage/admin/pricing/"),
         },
       ];
-      const appsmithResources = [
-        {
-          collectionTemplate: "/usage/subscription-tier/",
-          detailTemplate: "/usage/subscription-tier/{subscription_id}/",
-          params: { subscription_id: usageAdminId },
-          methods: ["GET", "POST", "PATCH", "DELETE"],
-        },
-        {
-          collectionTemplate: "/usage/organization-billing/",
-          detailTemplate: "/usage/organization-billing/{billing_id}/",
-          params: { billing_id: usageAdminId },
-          methods: ["GET", "PATCH"],
-        },
-        {
-          collectionTemplate: "/usage/organization-subscription/",
-          detailTemplate:
-            "/usage/organization-subscription/{organization_subscription_id}/",
-          params: { organization_subscription_id: usageAdminId },
-          methods: ["GET", "POST", "PATCH", "DELETE"],
-        },
-        {
-          collectionTemplate: "/usage/pricing/",
-          detailTemplate: "/usage/pricing/{pricing_id}/",
-          params: { pricing_id: usageAdminId },
-          methods: ["GET", "POST", "PATCH", "DELETE"],
-        },
-        {
-          collectionTemplate: "/usage/rate-limits/",
-          detailTemplate: "/usage/rate-limits/{rate_limit_id}/",
-          params: { rate_limit_id: usageAdminId },
-          methods: ["GET", "POST", "PATCH", "DELETE"],
-        },
-        {
-          collectionTemplate: "/usage/resource-limits/",
-          detailTemplate: "/usage/resource-limits/{resource_limit_id}/",
-          params: { resource_limit_id: usageAdminId },
-          methods: ["GET", "POST", "PATCH", "DELETE"],
-        },
-      ];
-      const appsmithEndpoints = appsmithResources.flatMap((resource) =>
-        [resource.collectionTemplate, resource.detailTemplate].flatMap(
-          (template) =>
-            resource.methods.map((method) => ({
-              label: `${method} ${template}`,
-              method,
-              path: apiPath(template, resource.params),
-              body: ["POST", "PUT", "PATCH"].includes(method) ? {} : undefined,
-            })),
-        ),
-      );
-
-      for (const endpoint of [...adminEndpoints, ...appsmithEndpoints]) {
+      for (const endpoint of adminEndpoints) {
         const result = await request(
           apiBase,
           endpoint.method,
@@ -3693,7 +3557,7 @@ export const publicApiJourneys = [
           path: endpoint.path,
           status: result.status,
           code: result.body?.code || null,
-          auth_boundary: "api_key_or_superuser",
+          auth_boundary: "superuser",
         });
       }
     },
@@ -3784,28 +3648,6 @@ export const publicApiJourneys = [
           path: apiPath("/usage/usage-summary/"),
         },
       ];
-      const apiKeyEndpoints = [
-        {
-          label: "GET /usage/api-call-type/",
-          method: "GET",
-          path: apiPath("/usage/api-call-type/"),
-        },
-        {
-          label: "GET /usage/organization-filter/",
-          method: "GET",
-          path: apiPath("/usage/organization-filter/"),
-        },
-        {
-          label: "GET /usage/organizations/",
-          method: "GET",
-          path: apiPath("/usage/organizations/"),
-        },
-        {
-          label: "GET /usage/resource-type/",
-          method: "GET",
-          path: apiPath("/usage/resource-type/"),
-        },
-      ];
 
       for (const endpoint of authGuardEndpoints) {
         const result = await request(
@@ -3825,23 +3667,6 @@ export const publicApiJourneys = [
         });
       }
 
-      for (const endpoint of apiKeyEndpoints) {
-        const result = await request(
-          apiBase,
-          endpoint.method,
-          endpoint.path,
-          endpoint.body,
-        );
-        assertApiKeyOrPermissionGuard(result, endpoint.label);
-        evidence.push({
-          label: endpoint.label,
-          method: endpoint.method,
-          path: endpoint.path,
-          status: result.status,
-          code: result.body?.code || null,
-          auth_boundary: "api_key",
-        });
-      }
 
       const pricing = await request(
         apiBase,
@@ -6093,7 +5918,6 @@ export const publicApiJourneys = [
       "tracer",
       "observe",
       "otlp",
-      "webhook",
       "shared-links",
       "health",
     ],
@@ -6155,140 +5979,6 @@ export const publicApiJourneys = [
         detail: shared.body?.detail || null,
         auth_boundary: "public_share_token",
       });
-
-      const webhook = await request(
-        apiBase,
-        "POST",
-        apiPath("/tracer/webhook/"),
-        {
-          event: "call_analyzed",
-          interaction_type: "voice",
-          call: { agent_id: "fagi-api-journey-missing-agent" },
-        },
-      );
-      assertTracerWebhookNoMatchBoundary(webhook, "POST /tracer/webhook/");
-      evidence.push({
-        label: "POST /tracer/webhook/",
-        method: "POST",
-        path: apiPath("/tracer/webhook/"),
-        status: webhook.status,
-        code: webhook.body?.code || null,
-        detail: webhook.body?.detail || null,
-        auth_boundary: "retell_signed_webhook_no_matching_agent",
-      });
-    },
-  },
-  {
-    id: "PUBLIC-SYSTEM-047",
-    title:
-      "Tracer Retell webhook verifies signatures before dispatching call logs",
-    tags: [
-      "public",
-      "system",
-      "tracer",
-      "observe",
-      "webhook",
-      "retell",
-      "mutating",
-      "db-audit",
-    ],
-    public: true,
-    async run({ apiBase, evidence, cleanup, organizationId, workspaceId }) {
-      requireMutations();
-      assert(
-        organizationId && workspaceId,
-        "Set FUTURE_AGI_ORGANIZATION_ID and FUTURE_AGI_WORKSPACE_ID for the public webhook DB fixture.",
-      );
-
-      let fixture;
-      try {
-        fixture = await seedRetellWebhookFixture({
-          organizationId,
-          workspaceId,
-        });
-      } catch (error) {
-        const reason = backendShellErrorSummary(error);
-        evidence.push({
-          label: "Retell webhook fixture setup",
-          status: "blocked",
-          error: reason,
-        });
-        skip(`Retell webhook fixture setup unavailable: ${reason}`);
-      }
-      cleanup.defer("hard delete Retell webhook fixture", () =>
-        cleanupRetellWebhookFixture(fixture),
-      );
-
-      const payload = {
-        event: "call_analyzed",
-        interaction_type: "voice",
-        call: {
-          agent_id: fixture.assistant_id,
-          call_id: `api-journey-call-${fixture.suffix}`,
-          retell_extra_field: { journey: "PUBLIC-SYSTEM-047" },
-        },
-      };
-
-      const invalidWebhook = await request(
-        apiBase,
-        "POST",
-        apiPath("/tracer/webhook/"),
-        payload,
-        { headers: { "X-Retell-Signature": "bad-signature" } },
-      );
-      assertStatus(invalidWebhook, 400, "invalid Retell webhook signature");
-      assertJsonError(
-        invalidWebhook,
-        "Invalid webhook signature",
-        "invalid Retell webhook signature",
-      );
-      assertNoHtml500(invalidWebhook, "invalid Retell webhook signature");
-      assertNoSensitiveTokens(
-        invalidWebhook.body,
-        "invalid Retell webhook signature",
-      );
-
-      const body = JSON.stringify(payload);
-      const signedWebhook = await request(
-        apiBase,
-        "POST",
-        apiPath("/tracer/webhook/"),
-        payload,
-        {
-          headers: {
-            "X-Retell-Signature": retellWebhookSignature(body, fixture.api_key),
-          },
-        },
-      );
-      assertStatus(signedWebhook, 200, "signed Retell webhook");
-      assert(
-        signedWebhook.body?.status === true &&
-          String(signedWebhook.body?.result || "").includes("Processed: 1"),
-        `signed Retell webhook payload mismatch: ${formatBody(
-          signedWebhook.body,
-        )}`,
-      );
-      assertNoSensitiveTokens(signedWebhook.body, "signed Retell webhook");
-
-      const audit = await loadRetellWebhookFixtureAudit(fixture);
-      assert(
-        Number(audit.agent_count) === 1 &&
-          Number(audit.provider_count) === 1 &&
-          Number(audit.version_count) === 1,
-        `Retell webhook fixture audit mismatch: ${JSON.stringify(audit)}`,
-      );
-
-      evidence.push({
-        label: "POST /tracer/webhook/ signed Retell callback",
-        method: "POST",
-        path: apiPath("/tracer/webhook/"),
-        invalid_status: invalidWebhook.status,
-        signed_status: signedWebhook.status,
-        fixture_agent_id: fixture.agent_id,
-        fixture_provider_id: fixture.provider_id,
-        fixture_project_id: fixture.project_id,
-        audit,
-      });
     },
   },
 ];
@@ -6320,205 +6010,6 @@ function nextPublicApiClientIp() {
   const thirdOctet = Math.floor(publicApiRequestCounter / 64) % 256;
   const fourthOctet = (publicApiRequestCounter % 253) + 1;
   return `198.${secondOctet}.${thirdOctet}.${fourthOctet}`;
-}
-
-async function seedRetellWebhookFixture({ organizationId, workspaceId }) {
-  const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
-  const fixture = {
-    organization_id: organizationId,
-    workspace_id: workspaceId,
-    project_id: randomUUID(),
-    provider_id: randomUUID(),
-    agent_id: randomUUID(),
-    version_id: randomUUID(),
-    suffix,
-    assistant_id: `api-journey-retell-${suffix}`,
-    api_key: `retell-secret-${suffix}`,
-  };
-  const script = `
-import json
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
-from model_hub.models.ai_model import AIModel
-from simulate.models import AgentDefinition, AgentVersion
-from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
-from tracer.models.project import Project
-
-cfg = json.loads(${pythonString(JSON.stringify(fixture))})
-organization = Organization.objects.get(id=cfg["organization_id"])
-workspace = Workspace.no_workspace_objects.get(
-    id=cfg["workspace_id"],
-    organization=organization,
-)
-project = Project.no_workspace_objects.create(
-    id=cfg["project_id"],
-    name=f"API Journey Retell Webhook {cfg['suffix']}",
-    organization=organization,
-    workspace=workspace,
-    model_type=AIModel.ModelTypes.GENERATIVE_LLM,
-    trace_type="observe",
-)
-provider = ObservabilityProvider.no_workspace_objects.create(
-    id=cfg["provider_id"],
-    project=project,
-    provider=ProviderChoices.RETELL,
-    enabled=True,
-    organization=organization,
-    workspace=workspace,
-    metadata={"assistant_id": cfg["assistant_id"], "journey": "PUBLIC-SYSTEM-047"},
-)
-agent = AgentDefinition.no_workspace_objects.create(
-    id=cfg["agent_id"],
-    agent_name=f"API Journey Retell Agent {cfg['suffix']}",
-    agent_type=AgentDefinition.AgentTypeChoices.VOICE,
-    inbound=False,
-    description="Disposable public API journey Retell webhook fixture",
-    assistant_id=cfg["assistant_id"],
-    provider=ProviderChoices.RETELL,
-    organization=organization,
-    workspace=workspace,
-    observability_provider=provider,
-)
-version = AgentVersion.no_workspace_objects.create(
-    id=cfg["version_id"],
-    agent_definition=agent,
-    organization=organization,
-    workspace=workspace,
-    version_number=1,
-    status=AgentVersion.StatusChoices.ACTIVE,
-    description="Disposable public API journey Retell webhook version",
-    commit_message="PUBLIC-SYSTEM-047",
-    configuration_snapshot={
-        "api_key": cfg["api_key"],
-        "assistant_id": cfg["assistant_id"],
-        "provider": ProviderChoices.RETELL,
-    },
-)
-print(json.dumps({
-    **cfg,
-    "project_id": str(project.id),
-    "provider_id": str(provider.id),
-    "agent_id": str(agent.id),
-    "version_id": str(version.id),
-}))
-`;
-  return runBackendShellJson(script);
-}
-
-async function loadRetellWebhookFixtureAudit(fixture) {
-  const script = `
-import json
-from simulate.models import AgentDefinition, AgentVersion
-from tracer.models.observability_provider import ObservabilityProvider
-from tracer.models.project import Project
-
-cfg = json.loads(${pythonString(JSON.stringify(fixture))})
-print(json.dumps({
-    "project_count": Project.no_workspace_objects.filter(id=cfg["project_id"]).count(),
-    "provider_count": ObservabilityProvider.no_workspace_objects.filter(id=cfg["provider_id"]).count(),
-    "agent_count": AgentDefinition.no_workspace_objects.filter(id=cfg["agent_id"]).count(),
-    "version_count": AgentVersion.no_workspace_objects.filter(id=cfg["version_id"]).count(),
-}))
-`;
-  return runBackendShellJson(script);
-}
-
-async function cleanupRetellWebhookFixture(fixture) {
-  const script = `
-import json
-from simulate.models import AgentDefinition, AgentVersion
-from tracer.models.observability_provider import ObservabilityProvider
-from tracer.models.project import Project
-
-cfg = json.loads(${pythonString(JSON.stringify(fixture))})
-AgentVersion.no_workspace_objects.filter(id=cfg["version_id"]).delete()
-AgentDefinition.no_workspace_objects.filter(id=cfg["agent_id"]).delete()
-ObservabilityProvider.no_workspace_objects.filter(id=cfg["provider_id"]).delete()
-Project.no_workspace_objects.filter(id=cfg["project_id"]).delete()
-print(json.dumps({
-    "remaining_projects": Project.no_workspace_objects.filter(id=cfg["project_id"]).count(),
-    "remaining_providers": ObservabilityProvider.no_workspace_objects.filter(id=cfg["provider_id"]).count(),
-    "remaining_agents": AgentDefinition.no_workspace_objects.filter(id=cfg["agent_id"]).count(),
-    "remaining_versions": AgentVersion.no_workspace_objects.filter(id=cfg["version_id"]).count(),
-}))
-`;
-  const result = await runBackendShellJson(script);
-  assert(
-    Number(result.remaining_projects) === 0 &&
-      Number(result.remaining_providers) === 0 &&
-      Number(result.remaining_agents) === 0 &&
-      Number(result.remaining_versions) === 0,
-    `Retell webhook cleanup left residue: ${JSON.stringify(result)}`,
-  );
-  return result;
-}
-
-async function runBackendShellJson(script) {
-  const python = process.env.API_JOURNEY_BACKEND_PYTHON || "python";
-  let stdout;
-  const configuredContainer = process.env.API_JOURNEY_BACKEND_CONTAINER;
-  const containerCandidates = configuredContainer
-    ? [configuredContainer]
-    : ["futureagi-ws2-backend-1", "ws2-backend"];
-
-  for (const container of containerCandidates) {
-    try {
-      const result = await execFileAsync(
-        "docker",
-        ["exec", container, python, "manage.py", "shell", "-c", script],
-        { maxBuffer: 10 * 1024 * 1024 },
-      );
-      stdout = result.stdout;
-      break;
-    } catch (error) {
-      if (configuredContainer || !isBackendContainerUnavailable(error)) {
-        throw error;
-      }
-    }
-  }
-
-  if (!stdout) {
-    const cwd =
-      process.env.API_JOURNEY_BACKEND_CWD ||
-      fileURLToPath(new URL("../../../../futureagi/", import.meta.url));
-    const result = await execFileAsync(
-      "uv",
-      ["run", "python", "manage.py", "shell", "-c", script],
-      { cwd, maxBuffer: 10 * 1024 * 1024 },
-    );
-    stdout = result.stdout;
-  }
-  const jsonLine = stdout
-    .trim()
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .reverse()
-    .find((line) => line.startsWith("{"));
-  assert(jsonLine, "Backend shell returned no JSON object.");
-  return JSON.parse(jsonLine);
-}
-
-function isBackendContainerUnavailable(error) {
-  const message = `${error?.message || ""}\n${error?.stderr || ""}`;
-  return (
-    message.includes("No such container") ||
-    message.includes("Cannot connect to the Docker daemon") ||
-    message.includes("docker: command not found") ||
-    message.includes("executable file not found")
-  );
-}
-
-function retellWebhookSignature(body, apiKey) {
-  const timestamp = Date.now();
-  const digest = createHmac("sha256", apiKey)
-    .update(`${body}${timestamp}`)
-    .digest("hex");
-  return `v=${timestamp},d=${digest}`;
-}
-
-function pythonString(value) {
-  return JSON.stringify(String(value));
 }
 
 function parseBody(text) {
@@ -6748,41 +6239,6 @@ function assertSharedMissingTokenBoundary(result, label) {
   );
 }
 
-function assertTracerWebhookNoMatchBoundary(result, label) {
-  assert(
-    [400, 503].includes(result.status),
-    `${label} expected JSON 400 no-match or 503 service_unavailable, saw ${
-      result.status
-    }: ${formatBody(result.body)}`,
-  );
-  assert(
-    result.body && typeof result.body === "object",
-    `${label} returned non-JSON body: ${formatBody(result.body)}`,
-  );
-  assertNoHtml500(result, label);
-  assertNoSensitiveTokens(result.body, label);
-
-  if (result.status === 400) {
-    assertJsonError(result, "No matching agent definition found", label);
-    assert(
-      result.body?.code === "invalid",
-      `${label} expected invalid code, saw ${formatBody(result.body)}`,
-    );
-    return;
-  }
-
-  assert(
-    result.body?.type === "service_unavailable" &&
-      result.body?.code === "service_unavailable" &&
-      String(result.body?.detail || "").includes(
-        "Webhook agent lookup is temporarily unavailable",
-      ),
-    `${label} expected bounded webhook agent lookup outage envelope: ${formatBody(
-      result.body,
-    )}`,
-  );
-}
-
 function assertWebhookSecretGuard(result, label) {
   assert(
     result.status === 400,
@@ -6920,24 +6376,4 @@ function redactSafeBearerErrorText(value) {
 function formatBody(body) {
   if (typeof body === "string") return body.slice(0, 500);
   return JSON.stringify(body).slice(0, 500);
-}
-
-function firstLine(value) {
-  return String(value || "")
-    .split("\n")[0]
-    .slice(0, 500);
-}
-
-function backendShellErrorSummary(error) {
-  const lines = `${error?.stderr || ""}\n${error?.message || ""}`
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return (
-    lines.find((line) =>
-      /OperationalError|failed to resolve|No such container|docker/i.test(line),
-    ) ||
-    firstLine(error?.message) ||
-    "backend shell command failed"
-  ).slice(0, 500);
 }

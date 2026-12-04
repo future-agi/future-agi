@@ -1,0 +1,968 @@
+"""What the improvement engine asks the platform for during a fix: the agent's source,
+new candidate versions, check runs of them, and progress reports.
+
+Every call that changes something re-reads the fix under its row lock and refuses unless it
+is running: ``close_fix_run`` takes the same lock, so nothing starts after a fix ended.
+"""
+
+import fnmatch
+import hashlib
+import io
+import os
+import subprocess
+import tarfile
+import tempfile
+import zlib
+from collections.abc import Callable
+from decimal import Decimal
+from typing import Any, NamedTuple
+
+import structlog
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+from minio.error import S3Error
+
+from simulate.models import (
+    AgentFixCandidate,
+    AgentFixRun,
+    CallExecution,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+    SimulateEvalConfig,
+    TestExecution,
+)
+from simulate.pydantic_schemas.agent_fix import (
+    CandidateOutcome,
+    CheckRunRequest,
+    Ending,
+    EngineReport,
+    FailureOwner,
+)
+from simulate.selectors.agent_fix import (
+    answers_request,
+    check_run_parallelism,
+    committed_usd,
+    fix_lineage,
+    graded_check_runs,
+    is_graded_label,
+    is_outside_attempt,
+    runs_lacking_verdicts,
+    worst_case_usd_per_execution,
+)
+from simulate.services.agent_fix_agents import agent_kind
+from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.harness_evals import runnable_eval_configs
+from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+from simulate.services.harness_usage import require_harness_call_usage
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_selected_harness_run,
+    fail_unscheduled,
+    run_idempotency_key,
+)
+from simulate.services.hosted_harness_gateway import load_source_archive
+from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+logger = structlog.get_logger(__name__)
+
+_ENDING_STATES = {
+    Ending.READY: AgentFixRun.State.READY,
+    Ending.NO_IMPROVEMENT: AgentFixRun.State.NO_IMPROVEMENT,
+    Ending.NOT_REPRODUCED: AgentFixRun.State.NOT_REPRODUCED,
+    Ending.OUT_OF_BUDGET: AgentFixRun.State.OUT_OF_BUDGET,
+    Ending.FAILED: AgentFixRun.State.FAILED,
+}
+MAX_PATCH_BYTES = 2 * 1024 * 1024
+# The engine asks once more for a check run that failed on the platform's side, under its
+# label with this suffix and the same repeat: either one is the same check.
+AGAIN_SUFFIX = "-again"
+
+
+def _locked_running(fix_run_id: Any) -> AgentFixRun:
+    """The fix, locked for this transaction, if it is still running."""
+    locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
+    if locked.state != AgentFixRun.State.RUNNING:
+        raise HostedHarnessError(
+            "fix_run_not_running", f"the fix is {locked.state}", status_code=409
+        )
+    if locked.source_run_id is None:
+        raise HostedHarnessError(
+            "fix_source_deleted",
+            "the run this epoch started from was deleted",
+            status_code=409,
+        )
+    return locked
+
+
+BASE_SOURCE = "base-source.tar.gz"
+# The tree a person's own coding agent submitted, for an outside attempt.
+SUBMITTED_SOURCE = "submitted-source.tar.gz"
+
+
+def source_archive(fix_run: AgentFixRun) -> bytes:
+    """The agent's editable files as the fix started from them: a `source/`-rooted tar.gz,
+    kept for the whole fix, so every candidate is compared with the same base."""
+    key = _object_key(fix_run, BASE_SOURCE)
+    body = _load_if_stored(key)
+    if body is None:
+        source_run = fix_run.source_run
+        if source_run is None:
+            raise HostedHarnessError(
+                "fix_source_deleted",
+                "the run this epoch started from was deleted",
+                status_code=409,
+            )
+        body = run_source_archive(source_run)
+        _put(key, body, "application/gzip")
+    return body
+
+
+def run_source_archive(source_run: HostedHarnessJob) -> bytes:
+    """The agent's editable files as the run ran them, read again from its source."""
+    environment = source_run.environment
+    if environment is None:
+        raise HostedHarnessError(
+            "fix_source_not_a_run", "Epoch starts from a run", status_code=422
+        )
+    return agent_kind(environment).source_archive(source_run)
+
+
+def submitted_archive(fix_run: AgentFixRun) -> bytes | None:
+    """The tree an outside attempt verifies; None for a fix the engine makes itself."""
+    if not is_outside_attempt(fix_run):
+        return None
+    return _load_if_stored(_object_key(fix_run, SUBMITTED_SOURCE))
+
+
+def store_outside_trees(
+    organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: dict[str, bytes]
+) -> None:
+    """Keep an outside attempt's base and submitted tree before its fix exists, so its
+    engine reads the base the submission was checked on. An object no fix points at is
+    harmless."""
+    _put(
+        fix_object_key(organization_id, fix_run_id, BASE_SOURCE),
+        base,
+        "application/gzip",
+    )
+    _put(
+        fix_object_key(organization_id, fix_run_id, SUBMITTED_SOURCE),
+        pack_tree(submitted),
+        "application/gzip",
+    )
+
+
+def pack_tree(files: dict[str, bytes]) -> bytes:
+    """Files by their path from the agent's root, as a `source/`-rooted tar.gz."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as archive:
+        for path, data in sorted(files.items()):
+            member = tarfile.TarInfo(f"source/{path}")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return out.getvalue()
+
+
+def candidate_patch(
+    base: dict[str, bytes], files: dict[str, bytes], locked_paths: list[str]
+) -> bytes:
+    """The files' change on the base as a git patch, refusing a change git cannot write,
+    a change to a locked path and a patch over the size limit."""
+    refuse_unwritable(base, files)
+    _refuse_locked_changes(locked_paths, base, files)
+    patch = _patch(base, files)
+    if len(patch) > MAX_PATCH_BYTES:
+        raise HostedHarnessError(
+            "fix_patch_too_large",
+            "the candidate's patch is too large",
+            status_code=413,
+        )
+    return patch
+
+
+class ChangedFile(NamedTuple):
+    path: str
+    added: int
+    removed: int
+
+
+def patch_files(patch: bytes) -> list[ChangedFile]:
+    """Each file a git patch changes, in its order, with its added and removed lines, as
+    git itself counts them: a path reads as written, never quoted, and a line is a line
+    whatever characters it holds. A binary file counts no lines."""
+    if not patch.strip():
+        return []
+    with tempfile.TemporaryDirectory(prefix="agent-fix-numstat-") as cwd:
+        counted = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "apply", "--numstat", "-z"],
+            cwd=cwd,
+            input=patch,
+            env=dict(os.environ),
+            capture_output=True,
+            check=True,
+            timeout=60,
+        ).stdout
+    fields = counted.split(b"\0")
+    files, at = [], 0
+    while at < len(fields):
+        entry = fields[at]
+        at += 1
+        if not entry:
+            continue
+        added, removed, path = entry.split(b"\t", 2)
+        if not path:
+            # A rename names its old path, then its new one.
+            path, at = fields[at + 1], at + 2
+        files.append(
+            ChangedFile(
+                path.decode("utf-8", "replace"),
+                int(added) if added.isdigit() else 0,
+                int(removed) if removed.isdigit() else 0,
+            )
+        )
+    return files
+
+
+def counted_files(fix_run: AgentFixRun, patch: bytes) -> list[ChangedFile] | None:
+    """The patch's files; None, said in the log, when git could not count them. What
+    reads them then has no change line, and nothing else stops."""
+    try:
+        return patch_files(patch)
+    except (subprocess.SubprocessError, ValueError) as exc:
+        logger.warning(
+            "agent_fix_patch_not_counted",
+            fix_run=str(fix_run.id),
+            error=type(exc).__name__,
+        )
+        return None
+
+
+def _patch_key(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
+    digest = hashlib.sha256(patch).hexdigest()
+    return _object_key(fix_run, f"candidate-{attempt}-{digest}.patch")
+
+
+def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
+    return candidate.patch_object_key == _object_key(
+        candidate.fix_run, f"candidate-{candidate.attempt}.patch"
+    )
+
+
+def _checked_files(candidate: AgentFixCandidate) -> dict[str, bytes]:
+    org = candidate.fix_run.organization_id
+    source = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=candidate.agent_version_id,
+            organization_id=org,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        )
+        .values_list("source", flat=True)
+        .first()
+    )
+    try:
+        return archive_files(
+            load_source_archive(org, (source or {}).get("archive_artifact_id"))
+        )
+    except HostedHarnessError as exc:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The candidate's checked source archive is missing or unreadable.",
+            status_code=409,
+        ) from exc
+
+
+def verified_candidate_patch(candidate: AgentFixCandidate) -> bytes:
+    """Read a digest-bound patch, or rebuild an old one from the two pinned trees."""
+    key = candidate.patch_object_key
+    if _has_legacy_key(candidate):
+        files = _checked_files(candidate)
+        # Do not reacquire a missing base from a repository that may have moved.
+        base = _load_if_stored(_object_key(candidate.fix_run, BASE_SOURCE))
+        if base is None:
+            raise HostedHarnessError(
+                "fix_patch_unverified",
+                "The fix's base source archive is missing.",
+                status_code=409,
+            )
+        return _patch(archive_files(base), files)
+    body = _load_if_stored(key)
+    if body is None or _patch_key(candidate.fix_run, candidate.attempt, body) != key:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The stored patch cannot be verified against this candidate. Start a new epoch.",
+            status_code=409,
+        )
+    return body
+
+
+def add_candidate(
+    fix_run: AgentFixRun, *, attempt: int, summary: str, tree: bytes
+) -> tuple[AgentFixCandidate, str]:
+    """Store one candidate as a new agent version that is never made the default, check it,
+    and return it with its check status. Only a replay of the checked tree may reuse the
+    same attempt; check again if its check never finished."""
+    kind = agent_kind(fix_run.environment)
+    # Before the same attempt's candidate is returned: a relaunched verify run sends the
+    # submitted tree again as attempt 1, and gets the candidate it made.
+    _refuse_other_than_submitted(fix_run, attempt, tree)
+    files = archive_files(tree)
+    base = archive_files(source_archive(fix_run))
+    patch = candidate_patch(base, files, fix_run.request.get("locked_paths") or [])
+    patch_key = _patch_key(fix_run, attempt, patch)
+    candidate = fix_run.candidates.filter(attempt=attempt).first()
+    if candidate is None:
+        # Prepare outside the lock. A losing upload cannot overwrite different bytes.
+        prepared = kind.prepare_candidate(fix_run, files, attempt)
+        _put(patch_key, patch, "text/x-diff")
+        counted = counted_files(fix_run, patch)
+        with transaction.atomic():
+            locked = _locked_running(fix_run.id)
+            candidate = locked.candidates.filter(attempt=attempt).first()
+            if candidate is None:
+                version = kind.candidate_version(locked, prepared, attempt)
+                candidate = AgentFixCandidate.no_workspace_objects.create(
+                    fix_run=locked,
+                    attempt=attempt,
+                    agent_version=version,
+                    patch_object_key=patch_key,
+                    changed_files=None
+                    if counted is None
+                    else [list(one) for one in counted],
+                    summary=summary[:4000],
+                )
+                logger.info(
+                    "agent_fix_candidate_added",
+                    fix_run=str(fix_run.id),
+                    attempt=attempt,
+                    agent_version=str(candidate.agent_version_id),
+                )
+    if candidate.patch_object_key != patch_key and not (
+        _has_legacy_key(candidate) and _checked_files(candidate) == files
+    ):
+        raise HostedHarnessError(
+            "fix_candidate_conflict",
+            "This attempt already has a candidate with a different or unverified patch.",
+            status_code=409,
+        )
+    return candidate, kind.check(candidate.agent_version)
+
+
+def refuse_unwritable(base: dict[str, bytes], files: dict[str, bytes]) -> None:
+    """Refuse a change to a path git refuses to write: a name that is not UTF-8, or one
+    with a .git part in any case."""
+    changed = base.keys() | files.keys()
+    invalid = sorted(
+        path.encode("utf-8", "backslashreplace").decode()
+        for path in changed
+        if base.get(path) != files.get(path)
+        and (
+            not _is_utf8(path)
+            or any(part.lower() == ".git" for part in path.split("/"))
+        )
+    )
+    if invalid:
+        raise HostedHarnessError(
+            "fix_tree_invalid",
+            f"the tree changes paths git cannot write: {', '.join(invalid[:10])}",
+            status_code=400,
+        )
+
+
+def _is_utf8(path: str) -> bool:
+    # tarfile decodes a name that is not UTF-8 with surrogate escapes.
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _refuse_other_than_submitted(
+    fix_run: AgentFixRun, attempt: int, tree: bytes
+) -> None:
+    """In an outside attempt, refuse any candidate but the submitted tree as attempt 1. An
+    engine template from before verify mode proposes its own, and stops here."""
+    if not is_outside_attempt(fix_run):
+        return
+    if attempt != 1:
+        raise HostedHarnessError(
+            "fix_outside_attempt_invalid",
+            "this epoch verifies the submitted tree as its first attempt only",
+            status_code=422,
+        )
+    submitted = submitted_archive(fix_run)
+    if submitted is None or archive_files(submitted) != archive_files(tree):
+        raise HostedHarnessError(
+            "fix_outside_tree_mismatch",
+            "this epoch verifies the submitted tree only",
+            status_code=422,
+        )
+
+
+def _refuse_locked_changes(
+    locked: list[str], base: dict[str, bytes], files: dict[str, bytes]
+) -> None:
+    """Refuse a candidate whose files differ from the base on any locked path."""
+    hits = sorted(
+        path
+        for path in set(base) | set(files)
+        if any(fnmatch.fnmatch(path, rule) for rule in locked)
+        and base.get(path) != files.get(path)
+    )
+    if hits:
+        raise HostedHarnessError(
+            "fix_locked_path_changed",
+            f"the candidate changes locked files: {', '.join(hits)}",
+            status_code=422,
+        )
+
+
+def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
+    """The files' change on the base as a git patch. The changed files go in as blobs of a
+    scratch repository: no path of the tree is written to disk, and none of the agent's
+    attribute or ignore files changes what is compared."""
+    changed = sorted(
+        path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
+    )
+    # New files have no checkout mode to preserve. Match the checked archive's
+    # shebang rule for them, without introducing mode changes on existing paths.
+    new_executables = {
+        p for p in files.keys() - base.keys() if files[p].startswith(b"#!")
+    }
+    with tempfile.TemporaryDirectory(prefix="agent-fix-patch-") as repo:
+        _git(repo, "init", "-q", "--bare")
+        trees = [
+            _git_tree(
+                repo,
+                name,
+                {path: side[path] for path in changed if path in side},
+                new_executables,
+            )
+            for name, side in (("base", base), ("candidate", files))
+        ]
+        return _git(repo, "diff-tree", "-p", "--binary", *trees)
+
+
+def _git_tree(
+    repo: str, name: str, files: dict[str, bytes], new_executables: set[str]
+) -> str:
+    index = {"GIT_INDEX_FILE": f"{repo}/{name}.index"}
+    entries = b""
+    for path, data in files.items():
+        blob = _git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=data)
+        mode = b"100755" if path in new_executables else b"100644"
+        entries += b"%s %s\t%s\0" % (mode, blob.strip(), path.encode())
+    _git(repo, "update-index", "-z", "--add", "--index-info", stdin=entries, env=index)
+    return _git(repo, "write-tree", env=index).decode().strip()
+
+
+def _git(
+    repo: str, *args: str, stdin: bytes = b"", env: dict[str, str] | None = None
+) -> bytes:
+    return subprocess.run(
+        ["git", f"--git-dir={repo}", *args],
+        input=stdin,
+        env={**os.environ, **(env or {})},
+        capture_output=True,
+        check=True,
+        timeout=60,
+    ).stdout
+
+
+def archive_files(body: bytes) -> dict[str, bytes]:
+    """An agent tree's files by their path from the agent's root, refusing a tree whose
+    unpacked size, file count or entry count is over the limit before reading a file,
+    and one with a path a patch cannot name as it is: absolute, or with an empty, "."
+    or ".." part.
+
+    The headers are read one at a time, and reading stops at the first over the limit: a
+    small gzip of a huge number of entries, files, folders or links, is never expanded."""
+    max_bytes = settings.AGENT_FIX_MAX_TREE_BYTES
+    max_files = settings.AGENT_FIX_MAX_TREE_FILES
+    too_large = HostedHarnessError(
+        "fix_tree_too_large",
+        "the candidate's tree is over the size limit",
+        status_code=413,
+    )
+    try:
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            members: list[tarfile.TarInfo] = []
+            entries = size = 0
+            for member in archive:
+                entries += 1
+                if member.isfile():
+                    size += member.size
+                    members.append(member)
+                # A folder or link is an entry too. A tree has fewer of them than files,
+                # so twice the file limit bounds the entries of every kind.
+                if (
+                    len(members) > max_files
+                    or entries > 2 * max_files
+                    or size > max_bytes
+                ):
+                    raise too_large
+            files = {}
+            for member in members:
+                extracted = archive.extractfile(member)
+                if extracted is not None:
+                    path = member.name.removeprefix("./").removeprefix("source/")
+                    files[path] = extracted.read()
+    # A truncated or corrupt gzip raises past TarError.
+    except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
+        raise HostedHarnessError(
+            "fix_tree_invalid", "the candidate's tree is not a tar.gz", status_code=400
+        ) from exc
+    if invalid := sorted(
+        path
+        for path in files
+        if any(part in ("", ".", "..") for part in path.split("/"))
+    ):
+        raise HostedHarnessError(
+            "fix_tree_invalid",
+            f"the tree has invalid paths: {', '.join(invalid[:10])}",
+            status_code=400,
+        )
+    if not files:
+        raise HostedHarnessError(
+            "fix_tree_empty", "the candidate's tree has no files", status_code=400
+        )
+    return files
+
+
+def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
+    """Run some of the environment's scenarios on the base version or a candidate, the
+    same way the failed run ran. The same label returns the same run, so an engine that
+    resumes does not pay twice."""
+    version_id = str(request.agent_version_id)
+    allowed = {str(fix_run.base_agent_version_id)} | {
+        str(one)
+        for one in fix_run.candidates.values_list("agent_version_id", flat=True)
+    }
+    if version_id not in allowed:
+        raise HostedHarnessError(
+            "fix_version_unknown",
+            "check runs may use the base version or this fix's candidates",
+            status_code=422,
+        )
+    environment = fix_run.environment
+    kind = agent_kind(environment)
+    parallelism = check_run_parallelism(fix_run)
+    finished = _finished_earlier(
+        fix_run, request, kind.run_options(fix_run, version_id), parallelism
+    )
+    idempotency_key = f"fix:{fix_run.id}:{request.label}"
+    replay = (
+        finished is not None
+        or HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment,
+            idempotency_key=run_idempotency_key(environment, idempotency_key),
+        ).exists()
+    )
+    executions = len(request.scenario_keys) * request.trials
+    if not replay:
+        # Before the usage check, which counts against the organization's quota.
+        _require_budget(fix_run, executions)
+        require_harness_call_usage(environment)
+    with transaction.atomic():
+        locked = _locked_running(fix_run.id)
+        if finished is not None:
+            # Read under the fix's lock: the same request, sent twice at once, adopts once.
+            adopted_by, graded_at = (
+                HostedHarnessJob.no_workspace_objects.filter(id=finished.id)
+                .values_list("graded_for_id", "graded_at")
+                .get()
+            )
+            # A run a winner already graded keeps its grading, and its bill, with that
+            # fix: this one reads the grading through its lineage (graded_check_runs).
+            if (
+                is_graded_label(request.label)
+                and adopted_by != locked.id
+                and graded_at is None
+            ):
+                # Reusing a finished baseline costs no simulation; if this retry wins,
+                # _grade_winner caps its evals to what remains of this fix's budget.
+                HostedHarnessJob.no_workspace_objects.filter(id=finished.id).update(
+                    graded_for=locked
+                )
+                finished.graded_for = locked
+            return finished
+        if not replay:
+            _require_budget(locked, executions)
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=request.scenario_keys,
+            trials=request.trials,
+            idempotency_key=idempotency_key,
+            fix_run=locked,
+            seed=_repeat_seed(locked, request.repeat),
+            parallelism=parallelism,
+            **kind.run_options(locked, version_id),
+        )
+        if created:
+            # The engine's name for the run: the read says which candidate and check it served.
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                fix_label=request.label
+            )
+            run.fix_label = request.label
+            transaction.on_commit(lambda: dispatch_run(run))
+    return run
+
+
+def _repeat_seed(fix_run: AgentFixRun, repeat: int) -> int:
+    """One seed for a repeat, in both arms: the arms stay paired and the repeats differ. A
+    retry keeps the seeds of the fix it retries, so it pairs with what it reuses."""
+    digest = hashlib.sha256(f"{fix_lineage(fix_run)[-1]}:{repeat}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") >> 1
+
+
+def _finished_earlier(
+    fix_run: AgentFixRun,
+    request: CheckRunRequest,
+    options: dict[str, Any],
+    parallelism: int,
+) -> HostedHarnessJob | None:
+    """The same check, finished by a failed fix this one retries: the user paid for it
+    once, so it is read again instead of run again. Same label (or the label the engine asked
+    again under), versions, scenarios, trials and parallelism; a run that failed or was
+    canceled is run again."""
+    earlier = fix_lineage(fix_run)[1:]
+    picks = options.get("picks")
+    if not earlier or picks is None:
+        return None
+    wanted = tuple(
+        str(one)
+        for one in (
+            picks.agent_version_id,
+            picks.environment_version_id,
+            picks.suite_version_id,
+        )
+    )
+    for run in HostedHarnessJob.no_workspace_objects.filter(
+        fix_run_id__in=earlier,
+        fix_label__in=(request.label, f"{request.label}{AGAIN_SUFFIX}"),
+        state=HostedHarnessJob.State.COMPLETED,
+        deleted=False,
+    ).order_by("-created_at"):
+        pins = (run.agent_version_id, run.environment_version_id, run.suite_version_id)
+        if tuple(str(one) for one in pins) == wanted and answers_request(
+            run,
+            scenario_keys=request.scenario_keys,
+            trials=request.trials,
+            parallelism=parallelism,
+        ):
+            return run
+    return None
+
+
+def dispatch_run(run: HostedHarnessJob) -> None:
+    """Start the check run's workflow; if it cannot start, the run fails at once instead of
+    waiting queued for a workflow that will never come."""
+    retry = run.payload["retry"]
+    try:
+        start_hosted_harness_gateway_workflow(
+            str(run.id),
+            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            retry["max_infrastructure_attempts"],
+            retry["initial_backoff_seconds"],
+            retry["max_backoff_seconds"],
+        )
+    except Exception:
+        logger.exception("agent_fix_check_run_dispatch_failed", run=str(run.id))
+        _fail_unscheduled(run)
+
+
+def _fail_unscheduled(run: HostedHarnessJob) -> None:
+    message = "the check run could not be scheduled"
+    with transaction.atomic():
+        now = fail_unscheduled(run, message)
+        if now is not None:
+            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
+                status=TestExecution.ExecutionStatus.FAILED,
+                completed_at=now,
+                error_reason=message,
+            )
+
+
+def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
+    budget = Decimal(str(fix_run.request["budget_usd"]))
+    worst = worst_case_usd_per_execution()
+    needed = committed_usd(fix_run) + executions * worst
+    if needed > budget:
+        raise HostedHarnessError(
+            "fix_budget_exhausted",
+            f"this check would bring the fix to ${needed:.2f} of its ${budget:.2f} budget",
+            status_code=402,
+        )
+
+
+def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
+    """Queue the platform's evals of the baseline and the winner's final check, the runs its
+    warnings compare. A fix's check runs are graded only now, so a fix with no winner pays
+    for none. Called inside the report's transaction: the jobs start once it commits."""
+    configs = list(
+        runnable_eval_configs(fix_run.environment.run_test_id).order_by(
+            "created_at", "id"
+        )
+    )
+    if configs:
+        winner = AgentFixCandidate.no_workspace_objects.get(
+            fix_run=fix_run, id=winner_id
+        )
+        base, final = graded_check_runs(fix_run, winner)
+        # A baseline an earlier winner claimed stays that winner's, in its read and its bill.
+        # It is queued and priced again only where a finished call lacks a verdict of a
+        # current eval: a grading that failed or never reached it, or an eval added since.
+        # The queue skips every sealed verdict, so that top-up grades only what is missing.
+        claimed = [
+            run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
+        ]
+        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        runs = [
+            run
+            for run in (*base, *final)
+            if fix_run.id in (run.fix_run_id, run.graded_for_id) or run.id in lacking
+        ]
+        configs = _evals_within_budget(fix_run, configs, runs)
+    else:
+        runs = []
+    # Persist the exact count of queued evals (including 0) inside the report transaction so
+    # committed_usd holds only what was actually queued — even if a run is still in CSAT
+    # EVALUATING or another eval is added to the environment mid-grading.
+    fix_run.engine_notes = {
+        **(fix_run.engine_notes or {}),
+        "grading_eval_count": len(configs),
+    }
+    fix_run.save(update_fields=["engine_notes", "updated_at"])
+    if not configs:
+        return
+    for run in runs:
+        execution = run.test_execution
+        if execution is None:
+            continue
+        # Every config in one pass: queueing one reopens a call's eval side, so a
+        # call per config would leave all but the first config ungraded.
+        try:
+            counts = queue_evals_for_finished_calls(execution, configs)
+        except ValueError:
+            # A cancelled run is never graded; its evals read as not finished.
+            logger.warning(
+                "agent_fix_grading_not_queued",
+                fix_run=str(fix_run.id),
+                run=str(run.id),
+                exc_info=True,
+            )
+            continue
+        # A run with nothing queued, and none graded before, is left for the next
+        # winner. The dispatch runs once the report commits, so the claim comes after it.
+        if any(one["queued"] or one["skipped_existing"] for one in counts.values()):
+            transaction.on_commit(
+                _graded_once_dispatched(run.id, [str(one.id) for one in configs]),
+                robust=True,
+            )
+
+
+def _graded_once_dispatched(run_id: Any, config_ids: list[str]) -> Callable[[], None]:
+    def mark() -> None:
+        """Claim the run once its grading reached a call: the winner's Epoch then pays
+        for its evals and keeps its read. Whether a finished call still lacks a verdict
+        is read from the calls (runs_lacking_verdicts), so a later winner tops up what
+        this grading did not finish."""
+        run = HostedHarnessJob.no_workspace_objects.filter(id=run_id).first()
+        if run is None:
+            return
+        calls = CallExecution.objects.filter(test_execution_id=run.test_execution_id)
+        if not calls.filter(eval_outputs__has_any_keys=config_ids).exists():
+            return
+        HostedHarnessJob.no_workspace_objects.filter(id=run_id).update(
+            graded_at=timezone.now()
+        )
+
+    return mark
+
+
+def _evals_within_budget(
+    fix_run: AgentFixRun,
+    configs: list[SimulateEvalConfig],
+    runs: list[HostedHarnessJob],
+) -> list[SimulateEvalConfig]:
+    """The evals a winner's grading may queue on ``runs`` within the fix's limit: the
+    oldest first, as many as fit at their worst case on every execution graded. Evals are
+    not held while a fix has no winner, so grading runs only the configs that fit within
+    what remains of the budget."""
+    executions = sum(run.scenario_count for run in runs if run.test_execution_id)
+    per_eval = executions * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
+    if per_eval <= 0:
+        return configs
+    budget = Decimal(str(fix_run.request["budget_usd"]))
+    # What the fix holds without any eval's reserve: the evals queued here are priced
+    # below, from this same list, so no eval is counted twice or from another read.
+    left = budget - committed_usd(fix_run, eval_count=0)
+    fitting = max(0, min(len(configs), int(left / per_eval)))
+    if fitting < len(configs):
+        logger.warning(
+            "agent_fix_grading_over_budget",
+            fix_run=str(fix_run.id),
+            graded=[str(one.id) for one in configs[:fitting]],
+            not_graded=[str(one.id) for one in configs[fitting:]],
+        )
+    return configs[:fitting]
+
+
+def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
+    """Record the engine's progress; a report with an ending closes the run."""
+    with transaction.atomic():
+        locked = _locked_running(fix_run.id)
+        locked.stage = report.stage
+        locked.heartbeat_at = timezone.now()
+        # An engine that does not send them keeps what an earlier report said.
+        if report.step is not None:
+            locked.step = report.step
+        if report.plan is not None:
+            locked.plan = report.plan.model_dump(mode="json")
+        if report.diagnosis is not None:
+            locked.diagnosis = report.diagnosis.model_dump(mode="json")
+        if report.lost_models or report.last_error:
+            locked.engine_notes = _engine_notes(locked.engine_notes, report)
+        if report.ending is not None:
+            locked.report = report.model_dump(
+                mode="json",
+                exclude={
+                    "candidates",
+                    "step",
+                    "plan",
+                    "diagnosis",
+                    "lost_models",
+                    "last_error",
+                },
+            )
+        locked.save(
+            update_fields=[
+                "stage",
+                "step",
+                "plan",
+                "diagnosis",
+                "heartbeat_at",
+                "report",
+                "engine_notes",
+                "updated_at",
+            ]
+        )
+        for update in report.candidates:
+            AgentFixCandidate.no_workspace_objects.filter(
+                fix_run=locked, id=update.candidate_id
+            ).update(
+                outcome=update.outcome,
+                verdict=update.verdict.model_dump(mode="json")
+                if update.verdict
+                else None,
+                updated_at=timezone.now(),
+            )
+        if report.winner_candidate_id:
+            AgentFixCandidate.no_workspace_objects.filter(
+                fix_run=locked, id=report.winner_candidate_id
+            ).update(outcome=CandidateOutcome.WINNER, updated_at=timezone.now())
+            _grade_winner(locked, report.winner_candidate_id)
+        if report.ending is not None:
+            # A launch that died left candidates no later report names: none of them won.
+            AgentFixCandidate.no_workspace_objects.filter(
+                fix_run=locked, outcome=CandidateOutcome.PENDING
+            ).exclude(id__in=[one.candidate_id for one in report.candidates]).update(
+                outcome=CandidateOutcome.REJECTED, updated_at=timezone.now()
+            )
+    if report.ending is None:
+        return locked
+    return close_fix_run(
+        locked.id,
+        _ENDING_STATES[report.ending],
+        failure=_ending_failure(locked, report),
+    )
+
+
+LAST_ERROR_CHARS = 500
+
+
+def _engine_notes(
+    stored: dict[str, Any] | None, report: EngineReport
+) -> dict[str, Any]:
+    """Every model a launch lost, with when it was first reported lost, for the next
+    launch's brief, and the last error an engine sent, for the failure of a fix whose
+    launches all stopped. The engine names its brief's models again in every report, so
+    a model already noted keeps its time."""
+    stored = stored or {}
+    now = timezone.now().isoformat()
+    lost = dict(stored.get("lost_models") or {})
+    for model in report.lost_models:
+        lost.setdefault(model, now)
+    return {
+        **stored,  # Preserve server-owned accounting when updating report fields.
+        "lost_models": lost,
+        "last_error": (report.last_error or "")[:LAST_ERROR_CHARS]
+        or stored.get("last_error"),
+    }
+
+
+def _ending_failure(
+    fix_run: AgentFixRun, report: EngineReport
+) -> dict[str, str] | None:
+    """What the read says a failed fix failed on. A failure the user can fix keeps the
+    platform's own words for it; ours gets fixed copy and an alert, since the summary is
+    the engine's own error text."""
+    if report.ending != Ending.FAILED:
+        return None
+    if report.failure is not None and report.failure.owner == FailureOwner.USER:
+        return {"code": report.failure.code, "message": report.failure.message}
+    logger.error(
+        "agent_fix_engine_failed",
+        fix_run=str(fix_run.id),
+        failure=report.failure.model_dump(mode="json") if report.failure else None,
+        summary=report.summary[:1000],
+    )
+    return {
+        "code": "fix_engine_failed",
+        "message": "the engine hit an error it could not recover from",
+    }
+
+
+def load_object(key: str) -> bytes | None:
+    if not key:
+        return None
+    response = None
+    try:
+        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        return response.read()
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
+
+
+def _load_if_stored(key: str) -> bytes | None:
+    try:
+        return load_object(key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return None
+        raise
+
+
+def _object_key(fix_run: AgentFixRun, name: str) -> str:
+    return fix_object_key(fix_run.organization_id, fix_run.id, name)
+
+
+def fix_object_key(organization_id: Any, fix_run_id: Any, name: str) -> str:
+    return f"agent-fix/{organization_id}/{fix_run_id}/{name}"
+
+
+def _put(key: str, body: bytes, content_type: str) -> None:
+    client: Any = get_storage_client()
+    ensure_bucket(client, UPLOAD_BUCKET_NAME)
+    client.put_object(
+        bucket_name=UPLOAD_BUCKET_NAME,
+        object_name=key,
+        data=io.BytesIO(body),
+        length=len(body),
+        content_type=content_type,
+    )

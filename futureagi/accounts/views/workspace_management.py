@@ -20,7 +20,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, Lower
 from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -37,6 +37,7 @@ from accounts.serializers.contracts import (
     DeleteUserResponseSerializer,
     ResendInviteResponseSerializer,
     SwitchWorkspaceResponseSerializer,
+    TeamCreateErrorResponseSerializer,
     TeamCreateResponseSerializer,
     TeamRemoveResponseSerializer,
     TeamUsersResponseSerializer,
@@ -69,19 +70,20 @@ from accounts.services.workspace_membership import (
 from accounts.utils import (
     generate_password,
     persist_pending_org_invite,
+    refresh_pending_invite_expiration,
     resolve_org,
     resolve_org_role,
 )
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
     get_mixpanel_properties,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
-from tfc.constants.roles import RoleMapping, RolePermissions
+from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
@@ -441,6 +443,22 @@ class WorkspaceInviteAPIView(APIView):
             else:
                 # Role is already a workspace-level role
                 workspace_role = role
+
+            # A deactivated account gets no membership here: it comes back
+            # only through Reactivate. The whole request is refused before any
+            # write, with the answer InviteCreateAPIView gives.
+            lowered = [email.lower() for email in emails]
+            accounts = User.objects.annotate(email_lower=Lower("email"))
+            candidates = accounts.filter(email_lower__in=lowered, is_active=False)
+            for inactive_account in candidates:
+                if inactive_account.is_deactivated:
+                    logger.info(
+                        "workspace_invite_refused_deactivated_account",
+                        user_id=str(inactive_account.id),
+                    )
+                    return self._gm.bad_request(
+                        get_error_message("CANNOT_INVITE_ADDRESS")
+                    )
 
             results = []
             errors = []
@@ -1343,9 +1361,21 @@ class ResendInviteAPIView(APIView):
             if current_workspace and current_workspace.organization != organization:
                 current_workspace = None
 
-            # Generate new password and send email
-            from accounts.utils import generate_password
+            if target_user.is_deactivated:
+                # A deactivated account gets no new password and no link: it
+                # comes back only through Reactivate. The answer is the usual
+                # one.
+                logger.info(
+                    "invite_email_skipped_deactivated_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
 
+            # Refresh the matching OrganizationInvite's expiry too, so this
+            # path behaves the same as InviteResendAPIView (#2437).
+            refresh_pending_invite_expiration(organization, target_user.email)
+
+            # Generate new password and send email
             new_password = generate_password()
             target_user.set_password(new_password)
             target_user.save()
@@ -1386,20 +1416,23 @@ class ResendInviteAPIView(APIView):
             except Exception as e:
                 return self._gm.bad_request(f"Failed to send email: {str(e)}")
 
-            response_data = {
-                "message": "Invitation email sent successfully",
-                "user_id": str(target_user_id),
-            }
-
-            # Add workspace context to response
-            if current_workspace:
-                response_data["workspace"] = current_workspace.name
-
-            return self._gm.success_response(response_data)
+            return self._sent_response(target_user_id, current_workspace)
 
         except Exception as e:
             logger.info(f"Error in resending invite: {str(e)}")
             return self._gm.bad_request("Error in resending invite")
+
+    def _sent_response(self, target_user_id, current_workspace):
+        response_data = {
+            "message": "Invitation email sent successfully",
+            "user_id": str(target_user_id),
+        }
+
+        # Add workspace context to response
+        if current_workspace:
+            response_data["workspace"] = current_workspace.name
+
+        return self._gm.success_response(response_data)
 
 
 class DeleteUserAPIView(APIView):
@@ -1602,6 +1635,10 @@ class DeactivateUserAPIView(APIView):
                     if owner_count <= 1:
                         return self._gm.bad_request("Cannot deactivate the last owner")
 
+                    # Lock order: the account row, then its membership rows,
+                    # as in MemberReactivateAPIView.
+                    target_user.lock_row()
+
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
@@ -1620,13 +1657,18 @@ class DeactivateUserAPIView(APIView):
                         user=target_user, is_active=True
                     ).exists()
                     if not has_other_orgs:
-                        target_user.is_active = False
-                        target_user.save(update_fields=["is_active"])
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
             else:
                 # Clear Redis cache for immediate logout
                 clear_user_redis_cache(target_user_id)
 
                 with transaction.atomic():
+                    # Lock order: the account row, then its membership rows,
+                    # as in MemberReactivateAPIView.
+                    target_user.lock_row()
+
                     # Deactivate organization membership for this org
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization
@@ -1642,8 +1684,14 @@ class DeactivateUserAPIView(APIView):
                         user=target_user, is_active=True
                     ).exists()
                     if not has_other_orgs:
-                        target_user.is_active = False
-                        target_user.save(update_fields=["is_active"])
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
+
+            # The membership bulk updates above send no model signal.
+            from sockets.membership import close_sockets_for_membership
+
+            close_sockets_for_membership(target_user_id, organization.id)
 
             return self._gm.success_response(
                 {
@@ -1702,32 +1750,23 @@ class SwitchWorkspaceAPIView(APIView):
                 workspace_role = membership.role
                 access_type = "workspace_member"
             except WorkspaceMembership.DoesNotExist:
-                # Check if user has global access (Owner/Admin only)
-                org_role = resolve_org_role(user, organization)
-                if org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES:
-                    workspace_role = RoleMapping.get_workspace_role(org_role)
-                    access_type = "global_access"
-                else:
+                if not user.has_global_workspace_access(organization):
                     return self._gm.forbidden_response(
                         "You don't have access to this workspace"
                     )
+                workspace_role = OrganizationRoles.WORKSPACE_ADMIN
+                access_type = "global_access"
 
-            # Update user's config with current workspace
-            if not user.config:
-                user.config = {}
-
-            user.config["currentWorkspaceId"] = str(new_workspace_id)
-            user.config["defaultWorkspaceId"] = str(
-                new_workspace_id
-            )  # Also update default for backward compatibility
-
-            # Update orgWorkspaceMap so org switch remembers this workspace
-            org_id = str(organization.id)
-            org_workspace_map = user.config.get("orgWorkspaceMap", {})
-            org_workspace_map[org_id] = str(new_workspace_id)
-            user.config["orgWorkspaceMap"] = org_workspace_map
-
-            user.save(update_fields=["config"])
+            # Update user's config with current workspace (default too, for
+            # backward compatibility), and orgWorkspaceMap so an org switch
+            # remembers this workspace.
+            org_workspace_map = dict((user.config or {}).get("orgWorkspaceMap", {}))
+            org_workspace_map[str(organization.id)] = str(new_workspace_id)
+            user.update_config(
+                currentWorkspaceId=str(new_workspace_id),
+                defaultWorkspaceId=str(new_workspace_id),
+                orgWorkspaceMap=org_workspace_map,
+            )
 
             return self._gm.success_response(
                 {
@@ -1929,7 +1968,11 @@ class ManageTeamView(APIView):
 
     @validated_request(
         request_serializer=TeamCreateRequestSerializer,
-        responses={201: TeamCreateResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+        responses={
+            201: TeamCreateResponseSerializer,
+            **ACCOUNTS_ERROR_RESPONSES,
+            400: TeamCreateErrorResponseSerializer,
+        },
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
@@ -1972,6 +2015,7 @@ class ManageTeamView(APIView):
                     org_id=str(organization.id),
                     org_name=org_display_name,
                     subscription=subscription,
+                    user_id=user.id,
                 )
             organization.is_new = False
             organization.save()
@@ -2151,9 +2195,14 @@ class ManageTeamView(APIView):
                         ).first()
 
                         if existing_user:
-                            return self._gm.bad_request(
-                                "User is already a member of this organization"
+                            errors.append(
+                                {
+                                    "index": index,
+                                    "email": member_data["email"],
+                                    "error": "User is already a member of this organization",
+                                }
                             )
+                            continue
 
                         # Check if user exists in other organizations
                         user_in_other_org = (
@@ -2234,53 +2283,68 @@ class ManageTeamView(APIView):
                             #     )
                             #     continue
 
-                        # Create new user for this organization
-                        new_member = User.objects.create(
-                            email=member_data["email"],
-                            name=member_data["name"],
-                            organization=organization,
-                            organization_role=org_role,  # None for workspace-level roles
-                            is_active=False,
-                            invited_by=request.user,
-                        )
-                        password = generate_password()
-                        new_member.set_password(password)
-                        new_member.save()
+                        # Keep the member, membership and accept-invite record
+                        # together. Email failure must not roll back these records.
+                        with transaction.atomic():
+                            new_member = User.objects.create(
+                                email=member_data["email"],
+                                name=member_data["name"],
+                                organization=organization,
+                                organization_role=org_role,  # None for workspace-level roles
+                                is_active=False,
+                                invited_by=request.user,
+                            )
+                            password = generate_password()
+                            new_member.set_password(password)
+                            new_member.save()
 
-                        # Add user to workspace with determined workspace role
-                        self._add_user_to_workspace(
-                            new_member,
-                            workspace,
-                            workspace_role,
-                            request.user,
-                        )
+                            # Add user to workspace with determined workspace role
+                            self._add_user_to_workspace(
+                                new_member,
+                                workspace,
+                                workspace_role,
+                                request.user,
+                            )
 
-                        persist_pending_org_invite(
-                            organization=organization,
-                            target_email=member_data["email"],
-                            org_role=org_role,
-                            workspace_role=workspace_role,
-                            workspaces=[workspace],
-                            invited_by=request.user,
-                        )
+                            persist_pending_org_invite(
+                                organization=organization,
+                                target_email=member_data["email"],
+                                org_role=org_role,
+                                workspace_role=workspace_role,
+                                workspaces=[workspace],
+                                invited_by=request.user,
+                            )
 
-                        token = default_token_generator.make_token(new_member)
-                        uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                        email_helper(
-                            f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                            "member_invite.html",
-                            {
-                                "password": password,
-                                "email": member_data["email"],
-                                "uid": str(uidb64),
-                                "token": token,
-                                "workspace_name": workspace.name,
-                                "app_url": settings.APP_URL,
-                                "ssl": ssl,
-                            },
-                            [member_data["email"]],
-                        )
-                        created_members.append(UserSerializer(new_member).data)
+                        member_response = UserSerializer(new_member).data
+                        try:
+                            token = default_token_generator.make_token(new_member)
+                            uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
+                            email_helper(
+                                f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
+                                "member_invite.html",
+                                {
+                                    "password": password,
+                                    "email": member_data["email"],
+                                    "uid": str(uidb64),
+                                    "token": token,
+                                    "workspace_name": workspace.name,
+                                    "app_url": settings.APP_URL,
+                                    "ssl": ssl,
+                                },
+                                [member_data["email"]],
+                            )
+                        except Exception:
+                            # Mail exceptions can contain credentials or invite links.
+                            logger.warning(
+                                "invite_email_failed",
+                                user_id=str(new_member.id),
+                            )
+                            member_response["invite_email_warning"] = (
+                                "Member added, but the invitation email could not be sent. "
+                                "Open Members to resend the invite or copy an invite link "
+                                "if available."
+                            )
+                        created_members.append(member_response)
 
                     except IntegrityError:
                         errors.append(
@@ -2314,6 +2378,9 @@ class ManageTeamView(APIView):
             track_mixpanel_event(MixpanelEvents.SET_UP_ORG.value, properties)
 
             if errors:
+                response_data["message"] = (
+                    "Some members could not be added. Correct the errors and try again."
+                )
                 response_data["errors"] = errors
                 return self._gm.bad_request(response_data)
 

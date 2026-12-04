@@ -5,8 +5,12 @@ import {
   POSTHOG_KEY,
   POSTHOG_HOST,
 } from "src/config-global";
-
-const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
+import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  clearOrganizationFlagsPending,
+  currentOrganizationGroup,
+  markOrganizationFlagsPending,
+} from "./organizationFlags";
 
 let initialized = false;
 
@@ -22,7 +26,7 @@ export const initPostHog = () => {
 
   try {
     posthog.init(POSTHOG_KEY, {
-      api_host: posthogHost,
+      api_host: POSTHOG_HOST || "https://us.i.posthog.com",
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
       cross_subdomain_cookie: true,
       cookie_domain: ".futureagi.com",
@@ -35,6 +39,10 @@ export const initPostHog = () => {
         maskInputOptions: {
           password: true,
         },
+        // PostHog is the retained replay provider. Pause replay on grids and
+        // dashboards where a large mutation stream can otherwise dominate the
+        // renderer heap. The SDK automatically resumes after leaving the route.
+        urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
       // Capture performance / web vitals
       capture_performance: true,
@@ -114,11 +122,18 @@ export const identifyPostHogUser = (userData = {}) => {
       Object.keys(setOnce).length ? setOnce : undefined,
     );
 
-    // Group: Organization (type 0)
+    // Group: Organization (type 0). A rename sets only display_name, so it
+    // wins over name, as on the backend (analytics/product_events.py).
     if (organization?.id) {
+      const previousOrganization = currentOrganizationGroup();
       posthog.group("organization", organization.id, {
-        name: organization.name || organization.display_name,
+        name: organization.display_name || organization.name,
       });
+      // The flags PostHog holds were computed without this organization
+      // until the reload group() schedules comes back.
+      if (previousOrganization !== organization.id) {
+        markOrganizationFlagsPending();
+      }
     }
 
     // Group: Workspace (type 1)
@@ -137,6 +152,7 @@ export const identifyPostHogUser = (userData = {}) => {
  */
 export const resetPostHogUser = () => {
   if (!initialized) return;
+  clearOrganizationFlagsPending();
   try {
     posthog.reset();
   } catch (error) {

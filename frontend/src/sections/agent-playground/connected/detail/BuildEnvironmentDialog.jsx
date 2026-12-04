@@ -1,0 +1,603 @@
+import PropTypes from "prop-types";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { LoadingButton } from "@mui/lab";
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  Collapse,
+  MenuItem,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
+import Iconify from "src/components/iconify";
+import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
+import {
+  toVersion,
+  useAgentDetail,
+  useAgentVersion,
+  useBuildPreflight,
+} from "src/api/agents/agentDetail";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  createHarnessJob,
+  harnessIdempotencyKey,
+} from "src/api/harness/harness";
+import { paths } from "src/routes/paths";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { MAX_SCENARIO_COUNT } from "src/pages/dashboard/harness/requestMapper";
+import BuildTestField from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildTestField";
+import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildSourceFields";
+import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
+import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
+import { LabeledField } from "./bits";
+import { MONO } from "./format";
+import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
+import { isHostedPollingSource } from "./autoTracerCatalog";
+import AgentTracingProjectNote from "./AgentTracingProjectNote";
+
+const DEFAULT_SCENARIO_COUNT = 10;
+const DEFAULT_PARALLELISM = 1;
+const SPENT_KEY_TEXT =
+  "This build was already sent with different settings. Press Build environment again to send it as a new build.";
+const LOAD_OLDER = "load-older-versions";
+
+const scenarioCountOf = (text) => {
+  const count = Number(text);
+  return Number.isInteger(count) && count >= 1 && count <= MAX_SCENARIO_COUNT
+    ? count
+    : null;
+};
+
+const checkToneOf = (status) => {
+  if (status === "ok") {
+    return { label: "Verified", color: "status.success.fg" };
+  }
+  if (status === "warning") {
+    return { label: "Warning", color: "status.warning.fg" };
+  }
+  return { label: "Failed", color: "status.danger.fg" };
+};
+
+function PreflightCard({ preflight, warned }) {
+  if (preflight.isLoading) {
+    return (
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.25}
+        data-testid="build-env-preflight-loading"
+        sx={{
+          px: 1.5,
+          py: 1.25,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+        }}
+      >
+        <CircularProgress size={16} />
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          Checking the source and credentials…
+        </Typography>
+      </Stack>
+    );
+  }
+
+  if (preflight.isError) {
+    return (
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.25}
+        data-testid="build-env-preflight-error"
+        sx={{
+          px: 1.5,
+          py: 1.25,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+        }}
+      >
+        <Iconify
+          icon="solar:danger-triangle-bold"
+          width={16}
+          sx={{ color: "status.danger.fg", flexShrink: 0 }}
+        />
+        <Typography
+          sx={{
+            typography: "s2",
+            color: "text.secondary",
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          {errorMessage(preflight.error)}
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => preflight.refetch?.()}
+          sx={{ flexShrink: 0 }}
+        >
+          Retry
+        </Button>
+      </Stack>
+    );
+  }
+
+  if (!preflight.data) return null;
+
+  const checks = preflight.data.checks ?? [];
+  const ok = Boolean(preflight.data.ok);
+  const failedCount = checks.filter(
+    (c) => c.status !== "ok" && c.status !== "warning",
+  ).length;
+  const headerIcon =
+    ok && !warned ? "solar:check-circle-bold" : "solar:danger-triangle-bold";
+  const headerColor = !ok
+    ? "status.danger.fg"
+    : warned
+      ? "status.warning.fg"
+      : "status.success.fg";
+  const headerText = !ok
+    ? failedCount > 0
+      ? `Needs attention — ${failedCount} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+      : "Needs attention"
+    : warned
+      ? "Ready with warnings"
+      : "Ready to build";
+
+  return (
+    <Box
+      data-testid="build-env-preflight"
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1,
+        overflow: "hidden",
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{
+          px: 1.5,
+          py: 1,
+        }}
+      >
+        <Iconify
+          icon={headerIcon}
+          width={16}
+          sx={{ color: headerColor, flexShrink: 0 }}
+        />
+        <Typography
+          sx={{ typography: "s2", fontWeight: 600, flex: 1, minWidth: 0 }}
+        >
+          {headerText}
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          disabled={Boolean(preflight.isFetching)}
+          onClick={() => preflight.refetch?.()}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          sx={{ flexShrink: 0 }}
+        >
+          Re-run
+        </Button>
+      </Stack>
+      {checks.map((check) => {
+        const tone = checkToneOf(check.status);
+        return (
+          <Stack
+            key={check.name}
+            direction="row"
+            alignItems="flex-start"
+            spacing={1.5}
+            sx={{
+              px: 1.5,
+              py: 0.875,
+              borderTop: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Typography
+              sx={{
+                typography: "s2",
+                color: "text.secondary",
+                flex: 1,
+                minWidth: 0,
+                overflowWrap: "anywhere",
+              }}
+            >
+              {check.message}
+            </Typography>
+            <Typography
+              sx={{
+                typography: "s3",
+                fontWeight: 600,
+                color: tone.color,
+                flexShrink: 0,
+                pt: 0.125,
+              }}
+            >
+              {tone.label}
+            </Typography>
+          </Stack>
+        );
+      })}
+    </Box>
+  );
+}
+
+PreflightCard.propTypes = {
+  preflight: PropTypes.object.isRequired,
+  warned: PropTypes.bool.isRequired,
+};
+
+/**
+ * Build an environment from this agent: name it, describe what it should test,
+ * pick a checked version and starting scenario count, attach files or a
+ * Knowledge Base, review preflight, and build.
+ */
+export default function BuildEnvironmentDialog({ agent, open, onClose }) {
+  const navigate = useNavigate();
+  const reduceMotion = usePrefersReducedMotion();
+  const { role } = useAuthContext();
+  const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const needsDetailHydration = Boolean(
+    open &&
+      agent.id &&
+      (agent.observeProject === undefined ||
+        (isHostedPollingSource(agent.source, agent.provider) &&
+          agent.observabilityEnabled === undefined)),
+  );
+  const agentDetailQuery = useAgentDetail(agent.id, {
+    enabled: needsDetailHydration,
+  });
+  const [linkedProject, setLinkedProject] = useState(null);
+  useEffect(() => {
+    setLinkedProject(null);
+  }, [agent.id, open]);
+  const resolvedAgent = agentDetailQuery.data
+    ? { ...agent, ...agentDetailQuery.data }
+    : agent;
+  const effectiveProject = resolvedAgent.observeProject ?? linkedProject;
+  const effectiveAgent = effectiveProject
+    ? { ...resolvedAgent, observeProject: effectiveProject }
+    : resolvedAgent;
+  const waitingForDetail =
+    agent.observeProject === undefined && agentDetailQuery.isLoading;
+  const projectStateKnown =
+    agent.observeProject !== undefined ||
+    Boolean(agentDetailQuery.data) ||
+    Boolean(linkedProject);
+  const lacksTracingProject =
+    projectStateKnown && !waitingForDetail && !effectiveProject;
+  const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
+  const versions = useMemo(
+    () =>
+      (list.data?.pages ?? [])
+        .flatMap((p) => p.results ?? [])
+        .map(toVersion)
+        .filter(readyToBuild),
+    [list.data],
+  );
+  const [versionId, setVersionId] = useState(agent.activeVersionId || "");
+  const [name, setName] = useState(`${agent.name} environment`);
+  const [scenarioText, setScenarioText] = useState(
+    String(DEFAULT_SCENARIO_COUNT),
+  );
+  const scenarioCount = scenarioCountOf(scenarioText);
+  const sources = useBuildSources();
+  const [testFocus, setTestFocus] = useState("");
+  const [building, setBuilding] = useState(false);
+  const inFlight = useRef(false);
+  const buildKey = useRef(null);
+  useEffect(() => {
+    if (open) buildKey.current = harnessIdempotencyKey();
+  }, [open]);
+  // The text outlives `errorOpen` so the alert keeps it while it collapses.
+  const [error, setError] = useState("");
+  const [errorOpen, setErrorOpen] = useState(false);
+  const chosen =
+    versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
+  // The chosen version may be past the first page of the list: its own read
+  // stands in, so an old production version still builds.
+  const detail = useAgentVersion(agent.id, chosen);
+  const listed = versions.find((v) => v.id === chosen);
+  const version =
+    listed ||
+    (detail.data
+      ? {
+          id: detail.data.id,
+          label: detail.data.label,
+          isActive: detail.data.isActive,
+          source: detail.data.source,
+        }
+      : null);
+  const options = listed || !version ? versions : [version, ...versions];
+  const preflight = useBuildPreflight(agent.id, chosen, { enabled: !!chosen });
+  const blocked = !preflight.data?.ok;
+  // Nothing stops the build, so the person chooses: the button says so.
+  const warned =
+    !blocked &&
+    (preflight.data.checks ?? []).some((check) => check.status === "warning");
+  const reason = lacksTracingProject
+    ? "Link a tracing project first"
+    : !name.trim()
+      ? "Name it first"
+      : !scenarioCount
+        ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
+        : !version
+          ? "Pick a version to build from"
+          : preflight.isLoading
+            ? "Checking the version"
+            : preflight.isError
+              ? errorMessage(preflight.error)
+              : preflight.data && !preflight.data.ok
+                ? "Fix what the preflight found first"
+                : "";
+  const canBuild =
+    !lacksTracingProject &&
+    !waitingForDetail &&
+    !!version &&
+    !!name.trim() &&
+    !!scenarioCount &&
+    !blocked &&
+    !sources.blocked;
+
+  const build = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
+    setBuilding(true);
+    setErrorOpen(false);
+    try {
+      const dto = await createHarnessJob(
+        buildFromAgentPayload({
+          agent,
+          version,
+          name: name.trim(),
+          scenarioCount,
+          parallelism: DEFAULT_PARALLELISM,
+          testFocus,
+          sourceSelection: sources.selection,
+        }),
+        buildKey.current,
+      );
+      onClose();
+      navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
+    } catch (e) {
+      const spent = e?.error === "idempotency_conflict";
+      if (spent) buildKey.current = harnessIdempotencyKey();
+      setBuilding(false);
+      setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
+      setErrorOpen(true);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  return (
+    <ClosableDialog
+      open={open}
+      disableEscapeKeyDown={building}
+      onClose={() => {
+        if (building) return;
+        onClose();
+      }}
+      aria-labelledby="build-env-dialog-title"
+      PaperProps={{
+        sx: {
+          borderRadius: 2,
+          maxWidth: 560,
+          width: "100%",
+          maxHeight: "calc(100vh - 64px)",
+          bgcolor: "background.paper",
+          backgroundImage: "none",
+          border: "1px solid",
+          borderColor: "divider",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        },
+      }}
+    >
+      <Box sx={{ px: 3, pt: 2.5, pb: 1, pr: 6, flexShrink: 0 }}>
+        <Typography
+          id="build-env-dialog-title"
+          sx={{ typography: "m3", fontWeight: 600 }}
+        >
+          {`Build an environment for ${agent.name}`}
+        </Typography>
+      </Box>
+
+      <Box sx={{ overflowY: "auto", minHeight: 0, flex: 1 }}>
+        <Stack spacing={2} sx={{ px: 3, py: 2 }}>
+          <LabeledField id="build-env-name" label="Name" required>
+            <TextField
+              id="build-env-name"
+              size="small"
+              fullWidth
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              inputProps={{ "data-testid": "build-env-name" }}
+              InputProps={{ sx: { typography: "s2" } }}
+            />
+          </LabeledField>
+
+          <BuildTestField value={testFocus} onChange={setTestFocus} />
+
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+            <LabeledField
+              id="build-env-version"
+              label="Built from version"
+              sx={{ flex: 1, minWidth: 0 }}
+            >
+              <TextField
+                id="build-env-version"
+                select
+                size="small"
+                fullWidth
+                value={chosen}
+                onChange={(e) =>
+                  e.target.value === LOAD_OLDER
+                    ? list.fetchNextPage()
+                    : setVersionId(e.target.value)
+                }
+                inputProps={{ "data-testid": "build-env-version" }}
+                InputProps={{ sx: { typography: "s2" } }}
+              >
+                {options.map((v) => (
+                  <MenuItem key={v.id} value={v.id} sx={{ typography: "s2" }}>
+                    <Box
+                      component="span"
+                      sx={{ fontFamily: MONO, fontWeight: 600 }}
+                    >
+                      {v.label}
+                    </Box>
+                    {v.isActive && (
+                      <Box
+                        component="span"
+                        sx={{ color: "text.subtitle", ml: 1 }}
+                      >
+                        in production
+                      </Box>
+                    )}
+                  </MenuItem>
+                ))}
+                {list.hasNextPage && (
+                  <MenuItem
+                    value={LOAD_OLDER}
+                    disabled={list.isFetchingNextPage}
+                    sx={{ typography: "s2" }}
+                  >
+                    {list.isFetchingNextPage
+                      ? "Loading older versions…"
+                      : "Load older versions"}
+                  </MenuItem>
+                )}
+              </TextField>
+            </LabeledField>
+
+            <LabeledField
+              id="build-env-scenarios"
+              label="Scenarios to start with"
+              required
+              error={
+                scenarioCount
+                  ? undefined
+                  : `Between 1 and ${MAX_SCENARIO_COUNT}`
+              }
+              sx={{ flex: 1, minWidth: 0 }}
+            >
+              <TextField
+                id="build-env-scenarios"
+                size="small"
+                fullWidth
+                type="number"
+                value={scenarioText}
+                onChange={(e) => setScenarioText(e.target.value)}
+                error={!scenarioCount}
+                inputProps={{
+                  min: 1,
+                  max: MAX_SCENARIO_COUNT,
+                  step: 1,
+                  "data-testid": "build-env-scenarios",
+                }}
+                InputProps={{
+                  sx: {
+                    typography: "s2",
+                    fontVariantNumeric: "tabular-nums",
+                  },
+                }}
+              />
+            </LabeledField>
+          </Stack>
+
+          <BuildSourceFields sources={sources} disabled={building} />
+
+          <PreflightCard preflight={preflight} warned={warned} />
+
+          {!waitingForDetail && projectStateKnown && (
+            <AgentTracingProjectNote
+              agent={effectiveAgent}
+              canEdit={canEdit}
+              showObservabilitySwitch
+              onLinked={(proj) => {
+                setLinkedProject(proj);
+                preflight.refetch?.();
+              }}
+            />
+          )}
+
+          <Collapse
+            in={errorOpen}
+            timeout={reduceMotion ? 0 : "auto"}
+            unmountOnExit
+            // The gap lives inside, so the closed alert adds no Stack gap.
+            sx={{ mt: -2 }}
+          >
+            <Alert severity="error" sx={{ mt: 2 }}>
+              {error}
+            </Alert>
+          </Collapse>
+        </Stack>
+      </Box>
+
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="flex-end"
+        spacing={1}
+        sx={{
+          px: 3,
+          py: 1.75,
+          borderTop: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
+      >
+        <Button
+          size="small"
+          color="inherit"
+          disabled={building}
+          onClick={onClose}
+          sx={{ color: "text.secondary" }}
+        >
+          Cancel
+        </Button>
+        <Tooltip arrow title={reason || ""}>
+          <span>
+            <LoadingButton
+              loading={building}
+              variant="contained"
+              color="primary"
+              size="small"
+              disabled={!canBuild}
+              onClick={build}
+            >
+              {warned ? "Build anyway" : "Build environment"}
+            </LoadingButton>
+          </span>
+        </Tooltip>
+      </Stack>
+    </ClosableDialog>
+  );
+}
+
+BuildEnvironmentDialog.propTypes = {
+  agent: PropTypes.object.isRequired,
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+};

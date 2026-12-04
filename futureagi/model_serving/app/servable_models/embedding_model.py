@@ -8,19 +8,13 @@ from sentence_transformers import SentenceTransformer
 class EmbeddingModel(ModelServing):
     _model_instance = None
 
-    def __init__(
-        self, model_name=MODEL_NAME_TO_SENTENCE_TRANSFORMER_MODEL_MAPPING["embedding"]
-    ):
-        """
-        Initialize the EmbeddingModel instance by loading the SentenceTransformer model.
-
-        Args:
-            model_name (str): The name of the pre-trained SentenceTransformer model to load.
-        """
-        # Ensure that only one instance of the model is created (singleton pattern)
+    def __init__(self):
+        """Load the deployment's default embedding model (DEFAULT_EMBEDDING_MODEL),
+        once. Requests cannot choose another one."""
         if EmbeddingModel._model_instance is None:
             EmbeddingModel._model_instance = SentenceTransformer(
-                model_name, trust_remote_code=True
+                MODEL_NAME_TO_SENTENCE_TRANSFORMER_MODEL_MAPPING["embedding"],
+                trust_remote_code=True,
             )
         self.model = EmbeddingModel._model_instance
 
