@@ -7,7 +7,10 @@ reader looks first (`run_config.data_injection` when the template has one, else 
 import pytest
 
 from simulate.services import harness_evals
-from simulate.services.harness_evals import bind_eval_config, create_selected_eval_configs
+from simulate.services.harness_evals import (
+    bind_eval_config,
+    create_selected_eval_configs,
+)
 from simulate.tests.test_hosted_harness_eval_selection import _template
 
 pytestmark = [pytest.mark.integration]
@@ -31,7 +34,9 @@ def test_the_harness_s_own_selection_turns_call_context_on(organization, workspa
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "harness-own")
 
-    [config] = create_selected_eval_configs(run_test, ["conversation_coherence"], "voice")
+    [config] = create_selected_eval_configs(
+        run_test, ["conversation_coherence"], "voice"
+    )
 
     assert config.config["data_injection"] == {"call_context": True}
     assert config.config["required_keys"] == ["conversation"]
@@ -40,7 +45,9 @@ def test_the_harness_s_own_selection_turns_call_context_on(organization, workspa
 
 
 @pytest.mark.django_db
-def test_a_binding_made_without_the_harness_flag_is_left_as_the_template_says(organization, workspace):
+def test_a_binding_made_without_the_harness_flag_is_left_as_the_template_says(
+    organization, workspace
+):
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "person-own")
 
@@ -52,13 +59,21 @@ def test_a_binding_made_without_the_harness_flag_is_left_as_the_template_says(or
 @pytest.mark.django_db
 def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
-    template.config = {"required_keys": ["conversation"], "run_config": {"data_injection": {"full_row": True}}}
+    template.config = {
+        "required_keys": ["conversation"],
+        "run_config": {"data_injection": {"full_row": True}},
+    }
     template.save(update_fields=["config"])
     run_test = _run_test(organization, workspace, "nested")
 
-    config = bind_eval_config(run_test, template, {"conversation": "transcript"}, harness_context=True)
+    config = bind_eval_config(
+        run_test, template, {"conversation": "transcript"}, harness_context=True
+    )
 
-    assert config.config["run_config"]["data_injection"] == {"full_row": True, "call_context": True}
+    assert config.config["run_config"]["data_injection"] == {
+        "full_row": True,
+        "call_context": True,
+    }
     assert "data_injection" not in config.config
 
 
@@ -66,28 +81,43 @@ def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
 def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "revived")
-    first = bind_eval_config(run_test, template, {"conversation": "transcript"}, harness_context=True)
+    first = bind_eval_config(
+        run_test, template, {"conversation": "transcript"}, harness_context=True
+    )
     first.delete()
 
-    again = bind_eval_config(run_test, template, {"conversation": "transcript"}, harness_context=True)
+    again = bind_eval_config(
+        run_test, template, {"conversation": "transcript"}, harness_context=True
+    )
 
     assert again.id == first.id
     assert again.config["data_injection"] == {"call_context": True}
 
 
 @pytest.mark.django_db
-def test_the_harness_choosing_a_bound_eval_again_adds_only_the_flag(organization, workspace):
+def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
+    organization, workspace
+):
+    # A person's eval and the harness's pick of the same template share one binding row. The person's binding
+    # never gains the call context (it carries their call's phone number and recording link) because the
+    # harness picked the same eval afterwards.
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "chosen-again")
-    before = bind_eval_config(run_test, template, {"conversation": "transcript"})
+    before = harness_evals.add_selected_eval(
+        run_test, "conversation_coherence", "voice"
+    )
     before.config = {**before.config, "threshold": 0.7}
     before.save(update_fields=["config"])
+    kept = (dict(before.config), dict(before.mapping))
 
-    again = bind_eval_config(run_test, template, {"conversation": "other"}, harness_context=True)
+    again = bind_eval_config(
+        run_test, template, {"conversation": "other"}, harness_context=True
+    )
 
+    again.refresh_from_db()
     assert again.id == before.id
-    assert again.config == {"required_keys": ["conversation"], "threshold": 0.7, "data_injection": {"call_context": True}}
-    assert again.mapping == {"conversation": "transcript"}
+    assert (again.config, again.mapping) == kept
+    assert "data_injection" not in again.config
 
 
 @pytest.mark.django_db

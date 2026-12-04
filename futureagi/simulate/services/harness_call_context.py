@@ -1,10 +1,11 @@
 """A hosted harness call's scenario context, for the evals that grade it.
 
-The harness already stores, per call, what the scenario was (``row_data``), how its sub-goals were
-graded (the receipt), the tool calls the agent made (the ingested tool trace) and what the world
-recorded (the trial state). An eval bound with ``data_injection.call_context`` receives this under
+The harness already stores, per call, what the scenario was (``row_data``), which sub-goals it checks
+(the receipt), the tool calls the agent made (the ingested tool trace) and what the world recorded (the
+trial state). An eval bound with ``data_injection.call_context`` receives this under
 ``call_context["harness"]``, so it can judge against the scenario's expected outcome and the agent's
-actual tool timeline rather than the conversation alone.
+actual tool timeline rather than the conversation alone. The harness's own verdicts are never part of
+it: a platform eval grades the call on its own, not by repeating them.
 
 Read-only and null-safe: a call with no harness receipt gets ``None`` (a native simulation keeps
 today's ``call_context`` exactly), and every piece the call did not record is left out, never
@@ -27,11 +28,24 @@ WORKERS_KEY = "harness_workers"
 MAX_TOOL_CALLS = 60
 MAX_RECORD_CHANGES = 60
 MAX_TEXT = 2000
+# The whole harness context, as JSON, stays under this; the longest lists are cut first, and what is cut is
+# counted.
+MAX_CONTEXT_CHARS = 60_000
 
 # `at` is seconds into the call (ingestion puts it on the transcript's clock): the judge can see which
 # turn a call belongs to.
-_TOOL_FIELDS = ("at", "name", "arguments", "result", "ok", "error", "refused", "agent", "delegated_to", "kind")
-_SUB_GOAL_FIELDS = ("name", "verdict", "reason", "judged", "evidence")
+_TOOL_FIELDS = (
+    "at",
+    "name",
+    "arguments",
+    "result",
+    "ok",
+    "error",
+    "refused",
+    "agent",
+    "delegated_to",
+    "kind",
+)
 
 
 def _text(value: Any) -> Any:
@@ -69,7 +83,9 @@ def _persona(value: Any) -> Any:
     return _clipped(value)
 
 
-def _scenario(metadata: Mapping[str, Any], receipt: Mapping[str, Any], channel: str | None) -> dict[str, Any]:
+def _scenario(
+    metadata: Mapping[str, Any], receipt: Mapping[str, Any], channel: str | None
+) -> dict[str, Any]:
     row = _mapping(metadata.get("row_data"))
     found = {
         "key": metadata.get("harness_scenario_key") or receipt.get("scenario_key"),
@@ -81,14 +97,13 @@ def _scenario(metadata: Mapping[str, Any], receipt: Mapping[str, Any], channel: 
     return {key: value for key, value in found.items() if value not in (None, "", {})}
 
 
-def _sub_goals(receipt: Mapping[str, Any]) -> list[dict[str, Any]]:
-    goals = []
-    for goal in _entries(receipt.get("sub_goals")):
-        shown = {field: goal[field] for field in _SUB_GOAL_FIELDS if field in goal}
-        if "judged" in shown:
-            shown["graded_by"] = "judge" if shown.pop("judged") else "check"
-        goals.append(_clipped(shown))
-    return goals
+def _sub_goals(receipt: Mapping[str, Any]) -> list[str]:
+    """What the scenario checks: each sub-goal's name only, never how the harness graded it."""
+    return [
+        _text(goal["name"])
+        for goal in _entries(receipt.get("sub_goals"))
+        if isinstance(goal.get("name"), str) and goal["name"]
+    ]
 
 
 def _tool_calls(provider_call_data: Any) -> tuple[list[dict[str, Any]], int]:
@@ -111,22 +126,30 @@ def _world(metadata: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(records, Mapping):
         changes = _entries(records.get("changes"))
         if changes:
-            world["changes"] = [_clipped(dict(one)) for one in changes[:MAX_RECORD_CHANGES]]
+            world["changes"] = [
+                _clipped(dict(one)) for one in changes[:MAX_RECORD_CHANGES]
+            ]
         try:
-            cut = max(int(records.get("truncated") or 0), 0) + max(len(changes) - MAX_RECORD_CHANGES, 0)
+            cut = max(int(records.get("truncated") or 0), 0) + max(
+                len(changes) - MAX_RECORD_CHANGES, 0
+            )
         except (TypeError, ValueError):
             cut = max(len(changes) - MAX_RECORD_CHANGES, 0)
         if cut:
             world["changes_not_shown"] = cut
     state_changes = _entries(trial.get("state_changes"))
     if state_changes:
-        world["state_changes"] = [_clipped(dict(one)) for one in state_changes[:MAX_RECORD_CHANGES]]
+        world["state_changes"] = [
+            _clipped(dict(one)) for one in state_changes[:MAX_RECORD_CHANGES]
+        ]
     end_state = trial.get("end_state_artifact")
     if isinstance(end_state, str) and end_state:
         world["end_state_artifact"] = end_state
     actions = _entries(metadata.get(WORLD_ACTIONS_KEY))
     if actions:
-        world["world_actor_actions"] = [_clipped(dict(one)) for one in actions[:MAX_RECORD_CHANGES]]
+        world["world_actor_actions"] = [
+            _clipped(dict(one)) for one in actions[:MAX_RECORD_CHANGES]
+        ]
     return world
 
 
@@ -147,15 +170,21 @@ def _workers(metadata: Mapping[str, Any]) -> dict[str, Any]:
 
 def _injection(config: Mapping[str, Any] | None) -> Mapping[str, Any]:
     config = config or {}
-    return (config.get("run_config") or {}).get("data_injection") or config.get("data_injection") or {}
+    return (
+        (config.get("run_config") or {}).get("data_injection")
+        or config.get("data_injection")
+        or {}
+    )
 
 
-def call_context_for(call_execution: Any, config: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def call_context_for(
+    call_execution: Any, config: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
     """The ``call_context`` an eval bound with ``config`` receives for this call, or ``None``.
 
     Built only when the binding turns ``data_injection.call_context`` on, because the call row holds
-    personal data (``phone_number``, ``recording_url``). The fields are today's, unchanged; a hosted
-    harness call also carries its scenario context under ``harness``.
+    personal data (``phone_number``, ``recording_url``). The fields are today's, unchanged, for any other
+    call; a hosted harness call carries its scenario context under ``harness`` instead of those two.
     """
     from common.utils.data_injection import is_enabled
 
@@ -167,7 +196,9 @@ def call_context_for(call_execution: Any, config: Mapping[str, Any] | None) -> d
         "call_type": call_execution.call_type,
         "simulation_call_type": call_execution.simulation_call_type,
         "phone_number": call_execution.phone_number,
-        "started_at": str(call_execution.started_at) if call_execution.started_at else None,
+        "started_at": str(call_execution.started_at)
+        if call_execution.started_at
+        else None,
         "ended_at": str(call_execution.ended_at) if call_execution.ended_at else None,
         "duration_seconds": call_execution.duration_seconds,
         "recording_url": call_execution.recording_url,
@@ -175,10 +206,16 @@ def call_context_for(call_execution: Any, config: Mapping[str, Any] | None) -> d
         "ended_reason": call_execution.ended_reason,
         "error_message": call_execution.error_message,
         "message_count": call_execution.message_count,
-        "overall_score": float(call_execution.overall_score) if call_execution.overall_score is not None else None,
+        "overall_score": float(call_execution.overall_score)
+        if call_execution.overall_score is not None
+        else None,
     }
     harness = harness_call_context(call_execution)
     if harness is not None:
+        # A hosted harness call turns the context on by itself, with no opt-in from the person: its phone
+        # number and recording link are not sent.
+        context.pop("phone_number")
+        context.pop("recording_url")
         context["harness"] = harness
     return context
 
@@ -189,7 +226,9 @@ def harness_call_context(call: Any) -> dict[str, Any] | None:
     receipt = metadata.get(RECEIPT_KEY)
     if not isinstance(receipt, Mapping):
         return None
-    channel = metadata.get("call_channel") or getattr(call, "simulation_call_type", None)
+    channel = metadata.get("call_channel") or getattr(
+        call, "simulation_call_type", None
+    )
     context: dict[str, Any] = {}
     scenario = _scenario(metadata, receipt, str(channel) if channel else None)
     if scenario:
@@ -208,10 +247,40 @@ def harness_call_context(call: Any) -> dict[str, Any] | None:
     workers = _workers(metadata)
     if workers:
         context["workers"] = workers
-    listed = _mapping(receipt.get("call")).get("recording_artifacts")
-    recording = [
-        one for one in (listed if isinstance(listed, list) else []) if isinstance(one, (str, Mapping))
-    ]
-    if recording:
-        context["recording_artifacts"] = recording
+    return _within_size(context)
+
+
+# The lists a context is cut down along when it is too large, longest first: (parent key or None, list key).
+_CUTTABLE = (
+    (None, "tool_calls"),
+    ("world", "changes"),
+    ("world", "state_changes"),
+    ("world", "world_actor_actions"),
+    ("workers", "events"),
+)
+
+
+def _size(context: Mapping[str, Any]) -> int:
+    return len(json.dumps(context, default=str))
+
+
+def _within_size(context: dict[str, Any]) -> dict[str, Any]:
+    """Halve the longest list until the context fits ``MAX_CONTEXT_CHARS``; each cut is counted beside it."""
+    while _size(context) > MAX_CONTEXT_CHARS:
+        lists = [
+            (parent, key, holder[key])
+            for parent, key in _CUTTABLE
+            for holder in [context if parent is None else context.get(parent)]
+            if isinstance(holder, dict)
+            and isinstance(holder.get(key), list)
+            and holder[key]
+        ]
+        if not lists:
+            break
+        parent, key, longest = max(lists, key=lambda found: _size({"list": found[2]}))
+        holder = context if parent is None else context[parent]
+        kept = len(longest) // 2
+        holder[key] = longest[:kept]
+        counter = f"{key}_not_shown"
+        holder[counter] = int(holder.get(counter) or 0) + len(longest) - kept
     return context
