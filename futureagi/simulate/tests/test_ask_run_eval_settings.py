@@ -1,0 +1,1309 @@
+"""Open-build tests for config-backed ask settings, refusals, launch gate, and summary.
+
+Runs without the enterprise folder: exercises named settings placement, refusal codes,
+lifted evaluator building (with a stub evaluator class), no-write checks with the real
+resolve_version, launch gate separation, check-to-launch immutability, resolved-model
+routing into size/usage checks, and summary serialization.
+"""
+
+from __future__ import annotations
+
+import copy
+import inspect
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from evaluations.engine.instance import _RUNTIME_ALLOWED_KEYS
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.views.utils import evals as evals_module
+from simulate.models import (
+    AgentDefinition,
+    Scenarios,
+    SimulateAsk,
+    SimulateEvalConfig,
+    SimulateEvalResult,
+)
+from simulate.models.run_test import RunTest
+from simulate.models.simulator_agent import SimulatorAgent
+from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.selectors.run_asks import ask_summary
+from simulate.serializers.run_ask import AskConfiguredEvalSummarySerializer
+from simulate.services import ask_engine, run_asks
+from simulate.services.ask_selection import (
+    FrozenSelection,
+    LaunchRefused,
+    SelectionKind,
+    launch_gate,
+)
+
+_WRITE_PREFIXES = ("INSERT", "UPDATE", "DELETE")
+
+
+class _StubEvaluator:
+    """Minimal evaluator stand-in for open-build tests; mirrors _model and _effective_model."""
+
+    def __init__(self, **kwargs):
+        self.init_kwargs = copy.deepcopy(kwargs)
+        self._model = kwargs.get("model")
+        self._effective_model = self._model
+        self.read_inputs_as_text = False
+        self.run_calls = []
+
+    def run(self, **kwargs):
+        self.run_calls.append(kwargs)
+        return SimpleNamespace(
+            eval_results=[
+                {
+                    "data": {"score": 1.0, "choice": "Yes"},
+                    "failure": False,
+                    "reason": "stub ok",
+                    "runtime": 0.01,
+                    "model": self._model,
+                    "metrics": {},
+                    "metadata": {},
+                }
+            ]
+        )
+
+
+def _write_queries(captured) -> list[str]:
+    return [
+        q["sql"]
+        for q in captured.captured_queries
+        if q["sql"].lstrip().upper().startswith(_WRITE_PREFIXES)
+    ]
+
+
+def _make_template(
+    organization,
+    workspace,
+    user,
+    *,
+    model="turing_large",
+    config_model=None,
+    criteria="Judge {{agent_prompt}}. Answer Yes or No.",
+    keys=("agent_prompt",),
+    output="choices",
+    choices=("Yes", "No"),
+    choice_scores=None,
+    multi_choice=False,
+    pass_threshold=0.5,
+    reverse_output=False,
+    version_model=None,
+    versioned=True,
+):
+    choice_scores = {"Yes": 1.0, "No": 0.0} if choice_scores is None else choice_scores
+    config = {
+        "eval_type_id": "AgentEvaluator",
+        "output": output,
+        "required_keys": list(keys),
+        "rule_prompt": criteria,
+        "agent_mode": "quick",
+        "reverse_output": reverse_output,
+    }
+    if config_model is not None:
+        config["model"] = config_model
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"run-eval-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="agent",
+        config=config,
+        criteria=criteria,
+        choices=list(choices),
+        choice_scores=choice_scores,
+        multi_choice=multi_choice,
+        pass_threshold=pass_threshold,
+        model=model,
+        visible_ui=True,
+    )
+    if versioned:
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            prompt_messages=[{"role": "system", "content": criteria}],
+            config_snapshot=config,
+            criteria=criteria,
+            model=model if version_model is None else version_model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+    return template
+
+
+def _make_run_with_calls(organization, workspace, user, *, count=2):
+    agent = AgentDefinition.objects.create(
+        agent_name=f"run-eval-agent-{uuid.uuid4().hex[:6]}",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        contact_number="+1234567890",
+        inbound=True,
+        description="You are a refunds agent.",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(
+        description="You are a refunds agent. Never refund over 100.",
+        commit_message="v1",
+    )
+    version.configuration_snapshot = {
+        **(version.configuration_snapshot or {}),
+        "description": "You are a refunds agent. Never refund over 100.",
+    }
+    version.save(update_fields=["configuration_snapshot"])
+    simulator = SimulatorAgent.objects.create(
+        name=f"run-eval-sim-{uuid.uuid4().hex[:6]}",
+        prompt="You are a caller.",
+        voice_provider="elevenlabs",
+        voice_name="marissa",
+        model="gpt-4",
+        organization=organization,
+        workspace=workspace,
+    )
+    scenario = Scenarios.objects.create(
+        name=f"run-eval-scenario-{uuid.uuid4().hex[:6]}",
+        description="Customer asks for a refund.",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.GRAPH,
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+    )
+    run_test = RunTest.objects.create(
+        name=f"run-eval-run-test-{uuid.uuid4().hex[:6]}",
+        description="Run under test",
+        agent_definition=agent,
+        simulator_agent=simulator,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(scenario)
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=1,
+        total_calls=count,
+        simulator_agent=simulator,
+        agent_definition=agent,
+        agent_version=version,
+        scenario_ids=[str(scenario.id)],
+    )
+    created_calls = [
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            phone_number=f"+15550000{index:02d}",
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.VOICE,
+            provider_call_data={"vapi": {"id": f"v{index}"}},
+        )
+        for index in range(count)
+    ]
+    return execution, created_calls
+
+
+def _selection_for(execution, calls, user):
+    return FrozenSelection(
+        kind=SelectionKind.RUNS,
+        call_ids=tuple(str(c.id) for c in calls),
+        description={"run_ids": [str(execution.id)], "note": ""},
+        agent_definition_id=str(execution.agent_definition_id),
+        organization_id=str(execution.run_test.organization_id),
+        workspace_id=str(execution.run_test.workspace_id),
+        asked_by_id=str(user.id),
+    )
+
+
+@pytest.fixture
+def stub_agent_eval():
+    """Stand in for AgentEvaluator in open-build runs without reading ee/."""
+    with (
+        patch("simulate.ee_boundary.agent_evaluator_present", return_value=True),
+        patch(
+            "simulate.services.ask_engine.agent_criteria_read_context",
+            return_value=False,
+        ),
+        patch(
+            "evaluations.engine.registry.get_eval_class",
+            return_value=_StubEvaluator,
+        ),
+        patch.dict(evals_module.__dict__, {"AgentEvaluator": _StubEvaluator}),
+    ):
+        yield
+
+
+# --- Named settings placement table & engine-key-gain guard -------------------------
+
+
+def test_condition2_placement_table_matches_engine_allowed_keys_and_binding_inputs():
+    engine_keys = _RUNTIME_ALLOWED_KEYS["AgentEvaluator"]
+    placements = ask_engine.AGENT_SETTING_PLACEMENTS
+
+    assert set(placements) == engine_keys
+    assert set(ask_engine.CARRIED_RUN_CONFIG_KEYS) == {
+        "model",
+        "agent_mode",
+        "check_internet",
+        "tools",
+        "knowledge_base_id",
+        "knowledge_bases",
+        "summary",
+    }
+    assert set(ask_engine.REFUSED_DIFF_RUN_CONFIG_CODES) == {
+        "output_type",
+        "choices",
+        "choice_scores",
+        "multi_choice",
+        "reverse_output",
+        "pass_threshold",
+    }
+    assert set(ask_engine.REFUSED_ENABLED_RUN_CONFIG_CODES) == {"data_injection"}
+    assert set(ask_engine.CARRIED_CONFIG_INPUTS) == {
+        "eval_config.model",
+        "config.model",
+        "eval_config.kb_id",
+    }
+    # Disjoint and exhaustive over engine keys.
+    buckets = [
+        set(ask_engine.CARRIED_RUN_CONFIG_KEYS),
+        set(ask_engine.REFUSED_DIFF_RUN_CONFIG_CODES),
+        set(ask_engine.REFUSED_ENABLED_RUN_CONFIG_CODES),
+    ]
+    assert set().union(*buckets) == engine_keys
+    assert sum(len(b) for b in buckets) == len(engine_keys)
+    for _key, (placement, reason) in placements.items():
+        assert placement in (
+            "carried",
+            "refused_when_different",
+            "refused_when_enabled",
+        )
+        assert isinstance(reason, str) and reason.strip()
+
+
+def test_condition2_all_refusal_codes_are_distinct():
+    all_codes = [
+        *ask_engine.REFUSED_DIFF_RUN_CONFIG_CODES.values(),
+        *ask_engine.REFUSED_ENABLED_RUN_CONFIG_CODES.values(),
+        ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
+        ask_engine.REFUSAL_ENTITLEMENT_DENIED,
+        ask_engine.REFUSAL_MAPPING_ERROR,
+        ask_engine.REFUSAL_MISSING_KEY,
+        ask_engine.REFUSAL_DECISION_MODEL_UNSUPPORTED,
+    ]
+    assert len(all_codes) == len(set(all_codes))
+
+
+def test_ruling2_simulate_has_no_model_source_precedence_logic():
+    source = inspect.getsource(ask_engine) + inspect.getsource(run_asks)
+    assert "resolve_binding_model" not in source
+    assert "binding_model" not in source
+
+
+# --- Carried settings & exact call parity with test_executor ------------------------
+
+
+@pytest.mark.django_db
+def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_whole_config(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    kb = KnowledgeBaseFile.objects.create(
+        name="Refund Policy KB",
+        organization=organization,
+        workspace=workspace,
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        kb_id=kb,
+        error_localizer=True,
+        filters={"scenario": "vip"},
+        config={
+            # Simulate harness_evals copying template bloat + top-level model.
+            "model": "gpt-4o-mini",
+            "rule_prompt": "STALE_COPIED_TEMPLATE_PROMPT_MUST_NOT_TRAVEL",
+            "few_shot_examples": [{"input": "x", "output": "Yes"}],
+            "unrelated_blob": "x" * 2048,
+            "run_config": {
+                "model": "claude-3-5-sonnet",
+                "agent_mode": "deep",
+                "check_internet": False,
+                "tools": {"web_search": False, "kb": True},
+                "knowledge_base_id": "run-kb-id",
+                "knowledge_bases": ["kb-a", "kb-b"],
+                "summary": {"type": "detailed"},
+                "unknown_extra_key": "must-not-be-copied",
+            },
+        },
+    )
+
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    # Resolved model came from the lifted builder (_StubEvaluator received run_config["model"]).
+    assert defn.model == "claude-3-5-sonnet"
+    assert defn.eval_config_id == str(eval_config.id)
+
+    stored = defn.as_json()
+    assert "STALE_COPIED_TEMPLATE_PROMPT_MUST_NOT_TRAVEL" not in str(stored)
+    assert "unrelated_blob" not in str(stored)
+    assert "unknown_extra_key" not in str(stored)
+    assert "few_shot_examples" not in str(stored)
+
+    # Build BOTH calls — the run's executor and the ask — on the exact same eval_config
+    # and compare their model argument, kb_id argument, and carried runtime settings.
+    from simulate.services.test_executor import TestExecutor
+
+    run_captured = {}
+
+    def fake_executor_run_eval_func(*args, **kwargs):
+        run_captured["config"] = copy.deepcopy(kwargs.get("config"))
+        run_captured["model"] = kwargs.get("model")
+        run_captured["kb_id"] = kwargs.get("kb_id")
+        return {
+            "output": {"choice": "Yes", "score": 1.0},
+            "reason": "ok",
+            "metadata": {},
+        }
+
+    # Scenarios without a backing Dataset return None for dataset__column_order;
+    # keep scenario_ids empty for this executor call so chain.from_iterable sees [].
+    execution.scenario_ids = []
+    execution.save(update_fields=["scenario_ids"])
+    executor = TestExecutor.__new__(TestExecutor)
+    with (
+        patch("simulate.services.test_executor.close_old_connections"),
+        patch(
+            "simulate.services.test_executor.run_eval_func", fake_executor_run_eval_func
+        ),
+    ):
+        executor._run_single_simulate_evaluation(eval_config, calls[0], {})
+
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+        patch("simulate.services.ask_engine._too_large", return_value=False),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+        row = SimulateEvalResult.objects.get(ask=ask)
+        ask_captured = {}
+
+        def fake_ask_run_eval_func(config, mappings, template, org, **kwargs):
+            ask_captured["config"] = copy.deepcopy(config)
+            ask_captured["model"] = kwargs.get("model")
+            ask_captured["kb_id"] = kwargs.get("kb_id")
+            ask_captured["with_examples"] = kwargs.get("with_examples")
+            ask_captured["read_inputs_as_text"] = kwargs.get("read_inputs_as_text")
+            return {
+                "output": {"choice": "Yes", "score": 1.0},
+                "reason": "ok",
+                "metadata": {},
+            }
+
+        with patch(
+            "simulate.services.ask_engine.run_eval_func", fake_ask_run_eval_func
+        ):
+            ask_engine.grade_row(str(row.id))
+
+    # Direct call-to-call comparison between the run's executor and the ask.
+    assert ask_captured["model"] == run_captured["model"] == "gpt-4o"
+    assert (
+        str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == "Refund Policy KB"
+    )
+    assert (
+        ask_captured["config"]["model"]
+        == run_captured["config"]["model"]
+        == "gpt-4o-mini"
+    )
+    expected_carried = {
+        key: run_captured["config"]["run_config"][key]
+        for key in ask_engine.CARRIED_RUN_CONFIG_KEYS
+    }
+    assert ask_captured["config"]["run_config"] == expected_carried
+    assert ask_captured["config"]["run_config"]["check_internet"] is False
+    # An ask never carries examples, media as media, error_localizer, or whole config bloat.
+    assert "unrelated_blob" not in ask_captured["config"]
+    assert "unknown_extra_key" not in ask_captured["config"]["run_config"]
+    assert ask_captured["with_examples"] is False
+    assert ask_captured["read_inputs_as_text"] is True
+    assert "error_localizer" not in ask_captured
+
+
+# --- Unsupported settings & build refusals: one test per refusal code ---------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("config_patch", "expected_code"),
+    [
+        (
+            {"run_config": {"output_type": "score"}},
+            "eval_setting_output_type_unsupported",
+        ),
+        (
+            {"run_config": {"choices": ["Pass", "Fail"]}},
+            "eval_setting_choices_unsupported",
+        ),
+        (
+            {"run_config": {"choice_scores": {"Yes": 0.5, "No": 0.0}}},
+            "eval_setting_choice_scores_unsupported",
+        ),
+        (
+            {"run_config": {"multi_choice": True}},
+            "eval_setting_multi_choice_unsupported",
+        ),
+        (
+            {"run_config": {"reverse_output": True}},
+            "eval_setting_reverse_output_unsupported",
+        ),
+        (
+            {"run_config": {"pass_threshold": 0.8}},
+            "eval_setting_pass_threshold_unsupported",
+        ),
+        (
+            {"pass_threshold": 0.8},
+            "eval_setting_pass_threshold_unsupported",
+        ),
+        (
+            {"run_config": {"data_injection": {"call_context": True}}},
+            "eval_setting_data_injection_unsupported",
+        ),
+        (
+            {"data_injection": {"full_row": True}},
+            "eval_setting_data_injection_unsupported",
+        ),
+    ],
+    ids=[
+        "output_type",
+        "choices",
+        "choice_scores",
+        "multi_choice",
+        "reverse_output",
+        "pass_threshold_run_config",
+        "pass_threshold_top_level",
+        "data_injection_run_config",
+        "data_injection_top_level",
+    ],
+)
+def test_condition4_unsupported_settings_refused_with_distinct_codes(
+    organization, workspace, user, stub_agent_eval, config_patch, expected_code
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        config=config_patch,
+    )
+
+    with pytest.raises(LaunchRefused) as refused:
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert refused.value.code == expected_code
+
+
+@pytest.mark.django_db
+def test_condition4_matching_template_values_and_variables_only_are_not_refused(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(
+        organization,
+        workspace,
+        user,
+        choices=("Yes", "No"),
+        choice_scores={"Yes": 1.0, "No": 0.0},
+        multi_choice=False,
+        pass_threshold=0.5,
+        reverse_output=False,
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={
+            "pass_threshold": 0.5,
+            "data_injection": {"call_context": True},
+            "run_config": {
+                "output_type": "choices",
+                "choices": ["Yes", "No"],
+                "choice_scores": {"Yes": 1, "No": 0},
+                "multi_choice": False,
+                "reverse_output": False,
+                "pass_threshold": 0.5,
+                # Explicit run_config dict overrides top-level data_injection (matches test_executor.py).
+                "data_injection": {"call_context": False, "variables_only": True},
+            },
+        },
+    )
+
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    assert defn.model == "gpt-4o"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("resolved_model",),
+    [("jev-latest",), ("decision/openai/gpt-6-luna-decisions",), ("jev-custom",)],
+    ids=["decision_model", "decision_prefix", "jev_prefix"],
+)
+def test_ruling4_refuses_on_model_read_back_not_evaluator_class(
+    organization, workspace, user, stub_agent_eval, resolved_model
+):
+    """Even when a non-Jev evaluator class returns a decision/prefix _model, ask refuses it."""
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+
+    stub_instance = _StubEvaluator(model=resolved_model)
+    with (
+        patch(
+            "simulate.services.ask_engine.build_eval_instance",
+            return_value=stub_instance,
+        ),
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert refused.value.code == ask_engine.REFUSAL_DECISION_MODEL_UNSUPPORTED
+
+
+@pytest.mark.django_db
+def test_ruling4_engine_build_refusals_translated_to_distinct_codes(
+    organization, workspace, user, stub_agent_eval
+):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+    from tfc.capabilities.errors import CapabilityDenied
+
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+
+    class _FakeMappingError(ValueError):
+        pass
+
+    cases = [
+        (
+            _FakeMappingError("unknown"),
+            {"code": "JEV_MODEL_UNKNOWN", "message": "Unknown decision model."},
+            ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
+        ),
+        (
+            _FakeMappingError("unknown-decision"),
+            {"code": "DECISION_MODEL_UNKNOWN", "message": "Unknown decision model."},
+            ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
+        ),
+        (
+            CapabilityDenied(
+                feature_id="jev_models", reason_code="plan_denied", detail="No plan."
+            ),
+            None,
+            ask_engine.REFUSAL_ENTITLEMENT_DENIED,
+        ),
+        (
+            _FakeMappingError("bad mapping"),
+            {"code": "JEV_SCORE_LEVELS_REQUIRED", "message": "Levels required."},
+            ask_engine.REFUSAL_MAPPING_ERROR,
+        ),
+        (
+            MissingProviderKeyError("typesafe"),
+            None,
+            ask_engine.REFUSAL_MISSING_KEY,
+        ),
+        (
+            RuntimeError("gateway missing key"),
+            {"code": "DECISION_KEY_MISSING", "message": "Missing provider key."},
+            ask_engine.REFUSAL_MISSING_KEY,
+        ),
+    ]
+
+    for exc, described, expected_code in cases:
+        with (
+            patch("simulate.services.ask_engine.build_eval_instance", side_effect=exc),
+            patch(
+                "simulate.services.ask_engine.describe_jev_error",
+                return_value=described,
+            ),
+            pytest.raises(LaunchRefused) as refused,
+        ):
+            ask_engine.configured_eval(
+                "q1",
+                template,
+                modality="voice",
+                mapping={"agent_prompt": "agent_instructions"},
+                eval_config=eval_config,
+                organization=organization,
+                workspace=workspace,
+            )
+        assert refused.value.code == expected_code
+
+
+# --- Lifted build helper does nothing that matters & writes zero SQL ----------------
+
+
+@pytest.mark.django_db
+def test_ruling1_and_3_build_does_no_writes_with_real_resolver_and_calls_no_client_or_emitter(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=2)
+    template = _make_template(
+        organization, workspace, user, model="turing_large", version_model="gpt-4o-mini"
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "deep"}},
+    )
+
+    sel = _selection_for(execution, calls, user)
+
+    def _forbidden(*args, **kwargs):
+        raise AssertionError("must not be called while building evaluator")
+
+    with (
+        patch.object(_StubEvaluator, "run", side_effect=_forbidden),
+        patch(
+            "model_hub.views.utils.evals.log_and_deduct_cost_for_api_request",
+            side_effect=_forbidden,
+        ),
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        # 1. Check: zero INSERT/UPDATE/DELETE SQL with the real resolve_version.
+        with CaptureQueriesContext(connection) as check_queries:
+            defn = ask_engine.configured_eval(
+                "q1",
+                template,
+                modality="voice",
+                mapping={"agent_prompt": "agent_instructions"},
+                eval_config=eval_config,
+                organization=organization,
+                workspace=workspace,
+            )
+            checked = run_asks.check_run_ask(sel, [defn], organization=organization)
+        assert checked["refusal"] is None
+        assert _write_queries(check_queries) == []
+
+        # 2. Build at launch (_configured_template): zero INSERT/UPDATE/DELETE SQL with real resolve_version.
+        with CaptureQueriesContext(connection) as launch_build_queries:
+            loaded_template, version = ask_engine._configured_template(
+                defn, organization, workspace.id
+            )
+        assert loaded_template.id == template.id
+        assert version == 1
+        assert _write_queries(launch_build_queries) == []
+
+
+# --- Launch gate, scoped lookup, edit between check & launch ------------------------
+
+
+@pytest.mark.django_db
+def test_condition6_launched_row_with_config_model_differing_from_template_passes_gate(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(
+        organization,
+        workspace,
+        user,
+        model="turing_large",
+        version_model="turing_large",
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+
+    question = ask.questions[0]
+    assert question["model"] == "gpt-4o"
+    assert question["template_model"] == "turing_large"
+    assert question["version_model"] == "turing_large"
+    # Gate passes even though config model != template model.
+    assert ask_engine._as_launched(template, question, organization.id, workspace.id)
+
+    # Editing version.model in place trips the launch gate.
+    EvalTemplateVersion.objects.filter(eval_template=template, is_default=True).update(
+        model="claude-3-5-sonnet"
+    )
+    assert not ask_engine._as_launched(
+        template, question, organization.id, workspace.id
+    )
+
+
+@pytest.mark.django_db
+def test_condition7_config_edited_between_check_and_launch_refused_and_immutable_after_launch(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=2)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "quick"}},
+    )
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    # Edit config between check and launch -> refused as question_changed, writes nothing.
+    eval_config.config = {"run_config": {"agent_mode": "deep"}}
+    eval_config.save(update_fields=["config"])
+
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue") as queued,
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=2,
+            answers_required=True,
+        )
+
+    assert refused.value.code == "question_changed"
+    assert "changed" in refused.value.message.lower()
+    assert SimulateAsk.objects.count() == 0
+    assert SimulateEvalResult.objects.count() == 0
+    queued.assert_not_called()
+
+    # Re-check with edited config, launch, THEN edit config again -> grades with stored inputs.
+    fresh_defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [fresh_defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=2,
+            answers_required=True,
+        )
+
+    eval_config.model = "turing_flash"
+    eval_config.config = {"run_config": {"agent_mode": "quick"}}
+    eval_config.save(update_fields=["model", "config"])
+
+    seen = []
+
+    def fake_run_eval_func(config, mappings, template, org, **kwargs):
+        seen.append((copy.deepcopy(config), kwargs.get("model")))
+        return {
+            "output": {"choice": "Yes", "score": 1.0},
+            "reason": "ok",
+            "metadata": {},
+        }
+
+    rows = list(SimulateEvalResult.objects.filter(ask=ask))
+    with (
+        patch("simulate.services.ask_engine._too_large", return_value=False),
+        patch("simulate.services.ask_engine.run_eval_func", fake_run_eval_func),
+    ):
+        for row in rows:
+            ask_engine.grade_row(str(row.id))
+
+    assert len(seen) == 2
+    for cfg, passed_model in seen:
+        assert passed_model == "gpt-4o"
+        assert cfg["run_config"]["agent_mode"] == "deep"
+
+
+@pytest.mark.django_db
+def test_ruling5_built_once_at_check_once_at_launch_never_per_row(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=5)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    sel = _selection_for(execution, calls, user)
+
+    real_build = evals_module.build_eval_instance
+    with patch(
+        "simulate.services.ask_engine.build_eval_instance", side_effect=real_build
+    ) as build_spy:
+        defn = ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert build_spy.call_count == 1
+
+        build_spy.reset_mock()
+        with (
+            patch("simulate.services.ask_engine.launch_gate"),
+            patch("simulate.services.ask_engine._queue"),
+        ):
+            ask = ask_engine.launch_ask(
+                sel,
+                [defn],
+                organization=organization,
+                workspace_id=workspace.id,
+                asked_by=user,
+                accepted_credits=None,
+                accepted_answers=5,
+                answers_required=True,
+            )
+        assert build_spy.call_count == 1
+
+        build_spy.reset_mock()
+        with (
+            patch("simulate.services.ask_engine._too_large", return_value=False),
+            patch(
+                "simulate.services.ask_engine.run_eval_func",
+                return_value={
+                    "output": {"choice": "Yes", "score": 1.0},
+                    "reason": "ok",
+                    "metadata": {},
+                },
+            ),
+        ):
+            for row in SimulateEvalResult.objects.filter(ask=ask):
+                ask_engine.grade_row(str(row.id))
+        assert build_spy.call_count == 0
+
+
+@pytest.mark.django_db
+def test_ruling5_http_check_and_launch_each_build_evaluator_once(
+    auth_client, organization, workspace, user, stub_agent_eval
+):
+    from django.test import TestCase
+
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=2)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    question = {
+        "configured_eval": {
+            "name": template.name,
+            "eval_config_id": str(eval_config.id),
+        },
+        "mapping": {"agent_prompt": "agent_instructions"},
+    }
+    selection_body = {"kind": "runs"}
+    real_build = evals_module.build_eval_instance
+
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch(
+            "simulate.services.ask_selection._usage_check",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch("simulate.services.ask_engine._queue"),
+        patch(
+            "simulate.services.ask_engine.build_eval_instance", side_effect=real_build
+        ) as build_spy,
+    ):
+        checked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {"selection": selection_body, "questions": [question]},
+            format="json",
+        )
+        assert checked.status_code == 200, checked.data
+        assert build_spy.call_count == 1
+
+        build_spy.reset_mock()
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            launched = auth_client.post(
+                f"/simulate/v3/test-executions/{execution.id}/asks/",
+                {
+                    "selection": selection_body,
+                    "questions": [question],
+                    "accepted": {
+                        "requested": 2,
+                        "credits_estimate": None,
+                        "answers": 2,
+                    },
+                    "launch_key": str(uuid.uuid4()),
+                },
+                format="json",
+            )
+        assert launched.status_code == 201, launched.data
+        assert build_spy.call_count == 1
+
+
+# --- Size check and usage check receive resolved model alone ------------------------
+
+
+@pytest.mark.django_db
+def test_condition8_size_and_usage_checks_receive_resolved_model_alone(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="turing_small",
+        config={"run_config": {"model": "turing_flash", "agent_mode": "deep"}},
+    )
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert defn.model == "turing_flash"
+
+    # Usage check receives resolved model alone (no template or runtime_config).
+    seen_usage_calls = []
+
+    def capture_api_call_type(model, *args, **kwargs):
+        seen_usage_calls.append((model, args, kwargs))
+        return "turing_flash_evaluator"
+
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch(
+            "sdk.utils.helpers._get_api_call_type", side_effect=capture_api_call_type
+        ),
+        patch(
+            "simulate.ee_boundary.eval_usage_check",
+            return_value=SimpleNamespace(allowed=True),
+        ) as meter,
+    ):
+        launch_gate(
+            organization=organization,
+            workspace_id=workspace.id,
+            questions=[defn.as_question()],
+            answers=1,
+            priced_answers=0,
+        )
+
+    assert seen_usage_calls == [("turing_flash", (), {})]
+    meter.assert_called_once_with(organization.id, "turing_flash_evaluator")
+
+    # Size check during grading receives resolved model alone.
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+    row = SimulateEvalResult.objects.get(ask=ask)
+    with patch(
+        "simulate.services.ask_engine._too_large", return_value=True
+    ) as too_large:
+        ask_engine.grade_row(str(row.id))
+
+    too_large.assert_called_once()
+    assert too_large.call_args.args[0] == "turing_flash"
+    row.refresh_from_db()
+    assert (row.state, row.cause) == (SimulateEvalResult.State.UNMEASURED, "too_large")
+
+
+# --- Summary serves eval_config_id together with applied_settings -------------------
+
+
+@pytest.mark.django_db
+def test_condition9_summary_serves_config_id_and_applied_settings(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    kb = KnowledgeBaseFile.objects.create(
+        name="Refund KB", organization=organization, workspace=workspace
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        kb_id=kb,
+        config={
+            "run_config": {
+                "agent_mode": "deep",
+                "check_internet": True,
+                "summary": {"type": "concise"},
+            }
+        },
+    )
+    with_cfg = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    by_name = ask_engine.configured_eval(
+        "q2",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        organization=organization,
+        workspace=workspace,
+    )
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [with_cfg, by_name],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=2,
+            answers_required=True,
+        )
+
+    summary = ask_summary(ask)
+    q1_cfg = summary["questions"][0]["configured_eval"]
+    q2_cfg = summary["questions"][1]["configured_eval"]
+
+    assert q1_cfg == {
+        "name": template.name,
+        "eval_config_id": str(eval_config.id),
+        "mapping": {"agent_prompt": "agent_instructions"},
+        "applied_settings": {
+            "model": "gpt-4o",
+            "agent_mode": "deep",
+            "check_internet": True,
+            "summary": {"type": "concise"},
+            "kb_id": str(kb.id),
+        },
+    }
+    assert q2_cfg == {
+        "name": template.name,
+        "eval_config_id": None,
+        "mapping": {"agent_prompt": "agent_instructions"},
+        "applied_settings": None,
+    }
+    # Serializer round-trip validates the contract shape.
+    serialized_q1 = AskConfiguredEvalSummarySerializer(q1_cfg).data
+    assert serialized_q1["eval_config_id"] == str(eval_config.id)
+    assert serialized_q1["applied_settings"] == q1_cfg["applied_settings"]
+    serialized_q2 = AskConfiguredEvalSummarySerializer(q2_cfg).data
+    assert serialized_q2["eval_config_id"] is None
+    assert serialized_q2["applied_settings"] is None
+
+
+@pytest.mark.django_db
+def test_condition7_and_9_launch_key_retry_distinguishes_eval_config_id(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    cfg_a = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=execution.run_test, name=template.name
+    )
+    cfg_b = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=execution.run_test, name=template.name
+    )
+    (sent_a,) = run_asks.sent_questions(
+        [
+            {
+                "configured_eval": {"name": template.name, "eval_config_id": cfg_a.id},
+                "mapping": {"agent_prompt": "agent_instructions"},
+            }
+        ]
+    )
+    (sent_b,) = run_asks.sent_questions(
+        [
+            {
+                "configured_eval": {"name": template.name, "eval_config_id": cfg_b.id},
+                "mapping": {"agent_prompt": "agent_instructions"},
+            }
+        ]
+    )
+    (sent_none,) = run_asks.sent_questions(
+        [
+            {
+                "configured_eval": {"name": template.name},
+                "mapping": {"agent_prompt": "agent_instructions"},
+            }
+        ]
+    )
+    defn_a = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg_a,
+        organization=organization,
+        workspace=workspace,
+    ).as_json()
+    assert run_asks.same_question(defn_a, sent_a)
+    assert not run_asks.same_question(defn_a, sent_b)
+    assert not run_asks.same_question(defn_a, sent_none)
+
+
+@pytest.mark.django_db
+def test_open_build_without_ee_refuses_config_backed_eval(
+    organization, workspace, user
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    with (
+        patch("simulate.ee_boundary.agent_evaluator_present", return_value=False),
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+    assert refused.value.code == "AGENT_EVALUATOR_UNAVAILABLE"

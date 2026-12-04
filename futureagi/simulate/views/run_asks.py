@@ -256,6 +256,7 @@ class RunAsksView(APIView):
                     organization=_organization(request),
                     asked_by=request.user,
                     launch_key=launch_key,
+                    definitions_built=True,
                 )
             except LaunchKeyTaken:
                 # The same launch, sent twice at once, saved first elsewhere.

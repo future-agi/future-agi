@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **simulate:** Asking a question over a run's calls using one of the run's evaluations now grades with the same model, knowledge-base, and supported runtime settings as the run, refuses unsupported settings with distinct codes, checks size and usage against the resolved model, and includes the config ID with its applied settings in the ask summary.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.

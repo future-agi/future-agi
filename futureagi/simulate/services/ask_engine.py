@@ -31,6 +31,7 @@ Rules:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -49,7 +50,7 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import Case, Count, Q, Value, When
 from django.utils import timezone
 
-from model_hub.views.utils.evals import run_eval_func
+from model_hub.views.utils.evals import build_eval_instance, run_eval_func
 from simulate.ee_boundary import (
     agent_criteria_read_context,
     agent_message_too_large,
@@ -177,7 +178,7 @@ class Definition:
     key: str
     name: str
     criteria: str
-    model: str
+    model: str | None
     answer_type: AnswerType
     labels: tuple[str, ...]
     inputs: tuple[tuple[str, Kind], ...]
@@ -189,6 +190,19 @@ class Definition:
     # The run's modality a configured eval's keys were read for, so the launch can
     # offer it again on what the library holds then.
     modality: str | None = None
+    # Run eval config binding inputs and applied summary settings (None when chosen by name).
+    eval_config_id: str | None = None
+    run_test_id: str | None = None
+    config_model: str | None = None
+    runtime_config: Mapping[str, Any] = field(default_factory=dict)
+    kb_id: str | None = None
+    kb_arg: str | None = None
+    applied_settings: Mapping[str, Any] | None = None
+    # Template and current-version inputs pinned at check/launch for the launch gate.
+    template_model: str | None = None
+    template_digest: str | None = None
+    template_version: int | None = None
+    version_model: str | None = None
 
     @property
     def kinds(self) -> tuple[Kind, ...]:
@@ -196,7 +210,7 @@ class Definition:
 
     @property
     def decision_model(self) -> str:
-        return self.model
+        return self.model or ""
 
     @property
     def priced_by_use(self) -> bool:
@@ -211,11 +225,36 @@ class Definition:
 
     def as_question(self) -> Question:
         return Question(
-            self.name, self.kinds, self.model, priced_by_use=self.priced_by_use
+            self.name, self.kinds, self.model or "", priced_by_use=self.priced_by_use
         )
 
-    def as_json(self) -> dict[str, Any]:
+    def launch_inputs(self) -> dict[str, Any]:
+        """Inputs compared between check and launch: equal inputs give the same model."""
         return {
+            "key": self.key,
+            "name": self.name,
+            "criteria": self.criteria,
+            "own_criteria": (
+                self.criteria if self.own_criteria is None else self.own_criteria
+            ),
+            "answer_type": self.answer_type.value,
+            "labels": list(self.labels),
+            "inputs": [[key, kind.value] for key, kind in self.inputs],
+            "modality": self.modality,
+            "eval_template_id": self.eval_template_id,
+            "eval_config_id": self.eval_config_id,
+            "config_model": self.config_model,
+            "runtime_config": copy.deepcopy(dict(self.runtime_config)),
+            "kb_id": self.kb_id,
+            "kb_arg": self.kb_arg,
+            "template_model": self.template_model,
+            "template_digest": self.template_digest,
+            "template_version": self.template_version,
+            "version_model": self.version_model,
+        }
+
+    def as_json(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
             "key": self.key,
             "name": self.name,
             "criteria": self.criteria,
@@ -231,6 +270,21 @@ class Definition:
             "modality": self.modality,
             "configured": self.configured,
         }
+        if self.configured:
+            data["eval_config_id"] = self.eval_config_id
+            data["template_model"] = self.template_model
+            data["version_model"] = self.version_model
+            data["applied_settings"] = (
+                None
+                if self.applied_settings is None
+                else copy.deepcopy(dict(self.applied_settings))
+            )
+            if self.eval_config_id is not None:
+                data["config_model"] = self.config_model
+                data["runtime_config"] = copy.deepcopy(dict(self.runtime_config))
+                data["kb_id"] = self.kb_id
+                data["kb_arg"] = self.kb_arg
+        return data
 
 
 def typed_question(
@@ -385,21 +439,347 @@ def _sendable_kind(value: Any) -> Kind | None:
     return kind if kind in SENDABLE_KINDS else None
 
 
+# Every runtime setting the agent evaluator reads (evaluations.engine.instance._RUNTIME_ALLOWED_KEYS["AgentEvaluator"]),
+# plus the three binding-level inputs (eval_config.model, top-level config["model"], eval_config.kb_id).
+CARRIED_RUN_CONFIG_KEYS: tuple[str, ...] = (
+    "model",
+    "agent_mode",
+    "check_internet",
+    "tools",
+    "knowledge_base_id",
+    "knowledge_bases",
+    "summary",
+)
+REFUSED_DIFF_RUN_CONFIG_CODES: Mapping[str, str] = {
+    "output_type": "eval_setting_output_type_unsupported",
+    "choices": "eval_setting_choices_unsupported",
+    "choice_scores": "eval_setting_choice_scores_unsupported",
+    "multi_choice": "eval_setting_multi_choice_unsupported",
+    "reverse_output": "eval_setting_reverse_output_unsupported",
+    "pass_threshold": "eval_setting_pass_threshold_unsupported",
+}
+REFUSED_ENABLED_RUN_CONFIG_CODES: Mapping[str, str] = {
+    "data_injection": "eval_setting_data_injection_unsupported",
+}
+CARRIED_CONFIG_INPUTS: tuple[str, ...] = (
+    "eval_config.model",
+    "config.model",
+    "eval_config.kb_id",
+)
+AGENT_SETTING_PLACEMENTS: Mapping[str, tuple[str, str]] = {
+    "model": ("carried", "Passed in run_config to match the run."),
+    "agent_mode": ("carried", "Passed in run_config to match the run."),
+    "check_internet": ("carried", "Passed in run_config to match the run."),
+    "tools": ("carried", "Passed in run_config to match the run."),
+    "knowledge_base_id": ("carried", "Passed in run_config to match the run."),
+    "knowledge_bases": ("carried", "Passed in run_config to match the run."),
+    "summary": ("carried", "Passed in run_config to match the run."),
+    "output_type": (
+        "refused_when_different",
+        "Ask answers use the template's labels and scores.",
+    ),
+    "choices": (
+        "refused_when_different",
+        "Ask answers use the template's labels and scores.",
+    ),
+    "choice_scores": (
+        "refused_when_different",
+        "Ask answers use the template's labels and scores.",
+    ),
+    "multi_choice": (
+        "refused_when_different",
+        "Ask answers use single-choice labels from the template.",
+    ),
+    "reverse_output": (
+        "refused_when_different",
+        "Ask answers use the template's scoring direction.",
+    ),
+    "pass_threshold": (
+        "refused_when_different",
+        "Ask answers use the template's pass threshold.",
+    ),
+    "data_injection": (
+        "refused_when_enabled",
+        "An ask passes no call or row context to the evaluator.",
+    ),
+}
+
+REFUSAL_UNKNOWN_DECISION_MODEL = "eval_unknown_decision_model"
+REFUSAL_ENTITLEMENT_DENIED = "eval_entitlement_denied"
+REFUSAL_MAPPING_ERROR = "eval_mapping_error"
+REFUSAL_MISSING_KEY = "eval_missing_key"
+REFUSAL_DECISION_MODEL_UNSUPPORTED = "eval_decision_model_unsupported"
+
+
+def scoped_eval_config(config_id: Any, *, run_test_id: Any):
+    """The run's own eval config, belonging to this run test and not deleted."""
+    from simulate.models.eval_config import SimulateEvalConfig
+
+    if config_id is None or run_test_id is None:
+        return None
+    return (
+        SimulateEvalConfig.objects.select_related("kb_id")
+        .filter(id=config_id, run_test_id=run_test_id, deleted=False)
+        .first()
+    )
+
+
+def _template_output_type(template) -> Any:
+    raw_output = (template.config or {}).get("output")
+    if template.choice_scores and raw_output != "Pass/Fail":
+        return "choices"
+    return raw_output
+
+
+def _template_choices(template) -> list[Any]:
+    return list(
+        template.choices
+        or (list(template.choice_scores.keys()) if template.choice_scores else [])
+    )
+
+
+def _data_injection_enabled(value: Any) -> bool:
+    if not value:
+        return False
+    if not isinstance(value, Mapping):
+        return True
+    from common.utils.data_injection import normalize
+
+    return any(on for flag, on in normalize(value).items() if flag != "variables_only")
+
+
+def _extract_eval_config_settings(
+    template, eval_config
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate named settings on a run's SimulateEvalConfig and extract carried inputs.
+
+    Returns ``(runtime_config, applied_carried)`` where ``runtime_config`` holds only the
+    named carried ``run_config`` keys plus top-level ``model`` when set (never a copy of
+    whole ``eval_config.config``).
+    """
+    raw_config = eval_config.config if isinstance(eval_config.config, Mapping) else {}
+    raw_run_config = (
+        raw_config.get("run_config")
+        if isinstance(raw_config.get("run_config"), Mapping)
+        else {}
+    )
+
+    if raw_run_config.get("output_type") is not None and raw_run_config[
+        "output_type"
+    ] != _template_output_type(template):
+        raise LaunchRefused(
+            REFUSED_DIFF_RUN_CONFIG_CODES["output_type"],
+            "This run's evaluation changes output_type from the template, which an ask can't carry.",
+        )
+
+    if raw_run_config.get("choices") is not None:
+        override_choices = raw_run_config["choices"]
+        if not isinstance(
+            override_choices, list
+        ) or override_choices != _template_choices(template):
+            raise LaunchRefused(
+                REFUSED_DIFF_RUN_CONFIG_CODES["choices"],
+                "This run's evaluation changes choices from the template, which an ask can't carry.",
+            )
+
+    if (
+        raw_run_config.get("choice_scores") is not None
+        and raw_run_config["choice_scores"] != template.choice_scores
+    ):
+        raise LaunchRefused(
+            REFUSED_DIFF_RUN_CONFIG_CODES["choice_scores"],
+            "This run's evaluation changes choice_scores from the template, which an ask can't carry.",
+        )
+
+    if raw_run_config.get("multi_choice") is not None and bool(
+        raw_run_config["multi_choice"]
+    ) != bool(getattr(template, "multi_choice", False)):
+        raise LaunchRefused(
+            REFUSED_DIFF_RUN_CONFIG_CODES["multi_choice"],
+            "This run's evaluation changes multi_choice from the template, which an ask can't carry.",
+        )
+
+    if raw_run_config.get("reverse_output") is not None and bool(
+        raw_run_config["reverse_output"]
+    ) != bool((template.config or {}).get("reverse_output", False)):
+        raise LaunchRefused(
+            REFUSED_DIFF_RUN_CONFIG_CODES["reverse_output"],
+            "This run's evaluation changes reverse_output from the template, which an ask can't carry.",
+        )
+
+    raw_pass_threshold = raw_run_config.get("pass_threshold")
+    if raw_pass_threshold is None:
+        raw_pass_threshold = raw_config.get("pass_threshold")
+    if raw_pass_threshold is not None:
+        template_threshold = (
+            float(template.pass_threshold)
+            if template.pass_threshold is not None
+            else 0.5
+        )
+        try:
+            differs = float(raw_pass_threshold) != template_threshold
+        except (TypeError, ValueError):
+            differs = True
+        if differs:
+            raise LaunchRefused(
+                REFUSED_DIFF_RUN_CONFIG_CODES["pass_threshold"],
+                "This run's evaluation changes pass_threshold from the template, which an ask can't carry.",
+            )
+
+    di_cfg = (
+        raw_run_config.get("data_injection") or raw_config.get("data_injection") or {}
+    )
+    if _data_injection_enabled(di_cfg):
+        raise LaunchRefused(
+            REFUSED_ENABLED_RUN_CONFIG_CODES["data_injection"],
+            "This run's evaluation enables data injection, which an ask can't supply.",
+        )
+
+    carried_run_config = {
+        key: copy.deepcopy(raw_run_config[key])
+        for key in CARRIED_RUN_CONFIG_KEYS
+        if key in raw_run_config and raw_run_config[key] is not None
+    }
+    runtime_config: dict[str, Any] = {}
+    if "model" in raw_config and raw_config["model"] is not None:
+        runtime_config["model"] = raw_config["model"]
+    if carried_run_config:
+        runtime_config["run_config"] = carried_run_config
+
+    applied_carried: dict[str, Any] = {
+        key: copy.deepcopy(value)
+        for key, value in carried_run_config.items()
+        if key != "model"
+    }
+    if eval_config.kb_id_id is not None:
+        applied_carried["kb_id"] = str(eval_config.kb_id_id)
+    return runtime_config, applied_carried
+
+
+def _translate_build_error(exc: Exception) -> LaunchRefused | None:
+    """Translate an engine evaluator-build refusal into an ask refusal without leaking keys."""
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidCustomModelKeyError,
+        MissingProviderKeyError,
+    )
+    from tfc.capabilities.errors import CapabilityDenied
+    from tfc.licensing.types import DenialReason
+
+    if isinstance(exc, CapabilityDenied):
+        if exc.reason_code == DenialReason.EE_CODE_UNAVAILABLE.value:
+            return LaunchRefused(
+                "JEV_UNAVAILABLE",
+                "This evaluation's model isn't available in this build.",
+            )
+        return LaunchRefused(
+            REFUSAL_ENTITLEMENT_DENIED,
+            "This evaluation's model isn't enabled for your organization's plan.",
+        )
+    if isinstance(exc, PermissionError):
+        return LaunchRefused(
+            REFUSAL_ENTITLEMENT_DENIED,
+            "This evaluation's model isn't enabled for your organization's plan.",
+        )
+    if isinstance(exc, (MissingProviderKeyError, InvalidCustomModelKeyError)):
+        return LaunchRefused(
+            REFUSAL_MISSING_KEY,
+            "Add the provider API key for this evaluation's model before asking.",
+        )
+    described = describe_jev_error(exc)
+    if described is not None:
+        code = described.get("code") or ""
+        if code in ("JEV_MODEL_UNKNOWN", "DECISION_MODEL_UNKNOWN"):
+            return LaunchRefused(
+                REFUSAL_UNKNOWN_DECISION_MODEL,
+                "This evaluation uses an unsupported decision model.",
+            )
+        if code in ("JEV_KEY_MISSING", "DECISION_KEY_MISSING"):
+            return LaunchRefused(
+                REFUSAL_MISSING_KEY,
+                "Add the provider API key for this evaluation's model before asking.",
+            )
+        return LaunchRefused(
+            REFUSAL_MAPPING_ERROR,
+            "This evaluation's mapping isn't valid for its model.",
+        )
+    if isinstance(exc, ValueError) and "No API key found" in str(exc):
+        return LaunchRefused(
+            REFUSAL_MISSING_KEY,
+            "Add the provider API key for this evaluation's model before asking.",
+        )
+    return None
+
+
+def _resolve_eval_model(
+    template,
+    *,
+    runtime_config: Mapping[str, Any],
+    model_arg: Any,
+    kb_id: Any,
+    organization: Any,
+    workspace: Any,
+) -> str | None:
+    """Build the evaluator the way grading does, read ``_model`` back, and drop it."""
+    from tfc.middleware.workspace_context import (
+        get_current_workspace,
+        set_workspace_context,
+    )
+
+    org = organization if organization is not None else template.organization
+    scope = get_current_workspace()
+    set_workspace_context(workspace=None)
+    eval_instance = None
+    try:
+        eval_instance = build_eval_instance(
+            copy.deepcopy(dict(runtime_config)),
+            template,
+            org,
+            model=model_arg,
+            workspace=workspace,
+            kb_id=kb_id,
+            source=EVAL_SOURCE,
+            with_examples=False,
+        )
+        resolved = getattr(eval_instance, "_model", None)
+    except Exception as exc:
+        refused = _translate_build_error(exc)
+        if refused is not None:
+            raise refused from None
+        raise
+    finally:
+        # Drop the built evaluator at once; never log it or any key it read.
+        eval_instance = None
+        set_workspace_context(workspace=scope)
+
+    if _is_decision_model_or_prefix(resolved):
+        raise LaunchRefused(
+            REFUSAL_DECISION_MODEL_UNSUPPORTED,
+            "An ask over a run's evaluation can't run on a decision model.",
+        )
+    return None if resolved is None else str(resolved)
+
+
 def configured_eval(
     key: str,
     template,
     *,
     modality: str,
     mapping: Mapping[str, Any] | None = None,
+    eval_config=None,
+    organization: Any = None,
+    workspace: Any = None,
+    _resolve_model: bool = True,
 ) -> Definition:
     """A configured eval as a definition: its own keys, each read as the one kind the
     ``mapping`` gives it; its own criteria, with one block after them naming any input
-    they don't name; its model and labels. Only an agent evaluator with a choice answer
-    is offered here, whose limits the step checks before sending. The template is not
-    changed.
+    they don't name; its resolved model, labels and carried run settings. Only an agent
+    evaluator with a choice answer is offered here, whose limits the step checks before
+    sending. The template is not changed.
 
     There is one path and it takes a mapping. With none, the mapping the check
     proposes is used, and an eval it cannot map every key of is not offered."""
+    from model_hub.models.evals_metric import EvalTemplateVersion
+
     # The code first: without it every check below that asks the evaluator answers
     # "not offered", which would hide why.
     refuse_without_agent_evaluator()
@@ -411,7 +791,7 @@ def configured_eval(
         or getattr(template, "multi_choice", False)
         or not labels
         or any(label not in (template.choice_scores or {}) for label in labels)
-        or _is_decision_model(template.model)
+        or (eval_config is None and _is_decision_model_or_prefix(template.model))
     ):
         # A decision model is billed per answer and keyed per organisation, which
         # the gate checks only for a typed question.
@@ -443,11 +823,70 @@ def configured_eval(
             f"{KIND_LABELS[kind]} ({k}):\n{{{{{k}}}}}" for k, kind in unnamed
         )
         criteria = f"{own}\n\n{CONFIGURED_BLOCK_HEAD}\n\n{named}"
+
+    current = EvalTemplateVersion.objects.get_default(template)
+    current_version = None if current is None else current.version_number
+    current_version_model = None if current is None else current.model
+    digest = template_digest(template)
+    resolved_workspace = (
+        workspace if workspace is not None else getattr(template, "workspace", None)
+    )
+
+    if eval_config is not None:
+        runtime_config, applied_carried = _extract_eval_config_settings(
+            template, eval_config
+        )
+        config_model = eval_config.model
+        kb_id_uuid = (
+            str(eval_config.kb_id_id) if eval_config.kb_id_id is not None else None
+        )
+        kb_arg = str(eval_config.kb_id) if eval_config.kb_id_id is not None else None
+        resolved_model = (
+            _resolve_eval_model(
+                template,
+                runtime_config=runtime_config,
+                model_arg=config_model,
+                kb_id=eval_config.kb_id,
+                organization=organization,
+                workspace=resolved_workspace,
+            )
+            if _resolve_model
+            else None
+        )
+        applied_settings: dict[str, Any] | None = {
+            "model": resolved_model,
+            **applied_carried,
+        }
+        eval_config_id = str(eval_config.id)
+        run_test_id = str(eval_config.run_test_id)
+    else:
+        runtime_config = {}
+        config_model = None
+        kb_id_uuid = None
+        kb_arg = None
+        applied_settings = None
+        eval_config_id = None
+        run_test_id = None
+        if _resolve_model:
+            name_runtime = (
+                {"run_config": {"model": template.model}} if template.model else {}
+            )
+            resolved_model = _resolve_eval_model(
+                template,
+                runtime_config=name_runtime,
+                model_arg=template.model,
+                kb_id=None,
+                organization=organization,
+                workspace=resolved_workspace,
+            )
+        else:
+            resolved_model = template.model
+
     return Definition(
         key=key,
         name=template.name,
         criteria=criteria,
-        model=template.model,
+        model=resolved_model,
         answer_type=(
             AnswerType.YES_NO if labels == YES_NO_LABELS else AnswerType.CATEGORY
         ),
@@ -456,6 +895,17 @@ def configured_eval(
         eval_template_id=str(template.id),
         own_criteria=own,
         modality=modality,
+        eval_config_id=eval_config_id,
+        run_test_id=run_test_id,
+        config_model=config_model,
+        runtime_config=runtime_config,
+        kb_id=kb_id_uuid,
+        kb_arg=kb_arg,
+        applied_settings=applied_settings,
+        template_model=template.model,
+        template_digest=digest,
+        template_version=current_version,
+        version_model=current_version_model,
     )
 
 
@@ -464,6 +914,12 @@ def _is_decision_model(model: Any) -> bool:
     from tfc.ee_gates import is_jev_model
 
     return bool(is_jev_model(model)) or get_decision_model(model) is not None
+
+
+def _is_decision_model_or_prefix(model: Any) -> bool:
+    from evaluations.decision_models import has_decision_prefix
+
+    return _is_decision_model(model) or has_decision_prefix(model)
 
 
 def _names(criteria: str, key: str) -> bool:
@@ -499,10 +955,12 @@ def _clean_labels(labels: Sequence[str]) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
-def question_version(definition: Definition, template_id: str, version: int) -> str:
+def question_version(
+    definition: Definition, template_id: str, version: int | None
+) -> str:
     """A hash of what decides the answer: the template and its version, the model,
     the criteria as sent, the labels, the kinds it reads and the reader's version."""
-    decided = {
+    decided: dict[str, Any] = {
         "template_id": template_id,
         "template_version": version,
         "model": definition.model,
@@ -513,6 +971,11 @@ def question_version(definition: Definition, template_id: str, version: int) -> 
         "inputs": [[key, kind.value] for key, kind in definition.inputs],
         "reader_version": READER_VERSION,
     }
+    if definition.eval_config_id is not None:
+        decided["eval_config_id"] = definition.eval_config_id
+        decided["config_model"] = definition.config_model
+        decided["runtime_config"] = dict(definition.runtime_config)
+        decided["kb_id"] = definition.kb_id
     encoded = json.dumps(decided, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -703,6 +1166,7 @@ def launch_ask(
     accepted_answers: int | None = None,
     answers_required: bool = False,
     launch_key: uuid.UUID | None = None,
+    rebuild: bool = True,
 ) -> SimulateAsk:
     """Launch an ask the person has seen and accepted. The check before launch and
     its gate run again here; a cost that changed since it was shown is refused, and
@@ -763,7 +1227,7 @@ def launch_ask(
         for index, definition in enumerate(definitions):
             if definition.eval_template_id is not None:
                 template, version = _configured_template(
-                    definition, organization, workspace_id
+                    definition, organization, workspace_id, rebuild=rebuild
                 )
             else:
                 template, version = save_question_template(
@@ -775,15 +1239,16 @@ def launch_ask(
                 )
             # Read back as stored, so a grading compares like with like.
             template.refresh_from_db()
-            questions.append(
-                {
-                    **definition.as_json(),
-                    "eval_template_id": str(template.id),
-                    "template_version": version,
-                    "template_digest": template_digest(template),
-                    "version": question_version(definition, str(template.id), version),
-                }
-            )
+            stored_question: dict[str, Any] = {
+                **definition.as_json(),
+                "eval_template_id": str(template.id),
+                "template_version": version,
+                "template_digest": template_digest(template),
+                "version": question_version(definition, str(template.id), version),
+            }
+            if definition.configured:
+                stored_question["template_model"] = template.model
+            questions.append(stored_question)
         ask = SimulateAsk.objects.create(
             organization=organization,
             workspace_id=workspace_id,
@@ -814,12 +1279,12 @@ def launch_ask(
     return ask
 
 
-def _configured_template(definition: Definition, organization, workspace_id):
+def _configured_template(
+    definition: Definition, organization, workspace_id, *, rebuild: bool = True
+):
     """A configured eval's own template and its current version number, as the
     definition read them. One the run offer doesn't show is refused as gone; one
     that would not be offered as it was chosen is refused as changed."""
-    from model_hub.models.evals_metric import EvalTemplateVersion
-
     template = (
         _offered_templates(organization.id, workspace_id)
         .filter(id=definition.eval_template_id)
@@ -832,21 +1297,36 @@ def _configured_template(definition: Definition, organization, workspace_id):
     changed = LaunchRefused(
         "question_changed", "This eval was changed. Choose it again."
     )
+    eval_config = None
+    if definition.eval_config_id is not None:
+        eval_config = scoped_eval_config(
+            definition.eval_config_id, run_test_id=definition.run_test_id
+        )
+        if eval_config is None:
+            raise LaunchRefused("not_found", "This eval can't be found.")
+        if str(eval_config.eval_template_id) != str(template.id):
+            raise changed
     try:
-        # Rebuilt from the mapping the question holds, by the same function the check
-        # used, so a mapping that is not the table's proposal is not "changed".
+        # Rebuilt from the mapping and run config the question holds, by the same
+        # function the check used, so a mapping that is not the table's proposal is
+        # not "changed".
         offered = configured_eval(
             definition.key,
             template,
             modality=definition.modality or "",
             mapping=dict(definition.inputs),
+            eval_config=eval_config,
+            organization=organization,
+            workspace=_workspace(workspace_id),
+            _resolve_model=rebuild,
         )
     except LaunchRefused:
         raise changed from None
-    if offered.as_json() != definition.as_json():
+    if offered.launch_inputs() != definition.launch_inputs():
         raise changed
-    current = EvalTemplateVersion.objects.get_default(template)
-    return template, None if current is None else current.version_number
+    if rebuild and offered.model != definition.model:
+        raise changed
+    return template, offered.template_version
 
 
 def _offered_templates(organization_id, workspace_id):
@@ -1336,15 +1816,23 @@ def _grade(row) -> dict[str, Any]:
             "ask started, so it wasn't graded.",
             "evidence": evidence,
         }
-    if _too_large(question["model"], template, values, question["criteria"]):
+    if _too_large(question["model"] or "", template, values, question["criteria"]):
         return {"state": RESULT.UNMEASURED, "cause": "too_large", "evidence": evidence}
     organization = row.ask.organization
     # The row's id travels into the evaluator's log row, so a row closed as a dead
     # worker's can still name the call that was charged.
-    run_config: dict[str, Any] = {
-        "run_config": {"model": question["model"]},
-        ROW_ID_KEY: str(row.id),
-    }
+    if question.get("eval_config_id") is not None:
+        run_config: dict[str, Any] = copy.deepcopy(question.get("runtime_config") or {})
+        run_config[ROW_ID_KEY] = str(row.id)
+        passed_model = question.get("config_model")
+        passed_kb_id = question.get("kb_arg")
+    else:
+        run_config = {
+            "run_config": {"model": question["model"]},
+            ROW_ID_KEY: str(row.id),
+        }
+        passed_model = question["model"]
+        passed_kb_id = None
     if question["criteria"] != question.get("own_criteria", question["criteria"]):
         # A configured eval's block: sent with this grading, not saved on the
         # template. The evaluator reads a rule prompt it is given over the
@@ -1356,7 +1844,8 @@ def _grade(row) -> dict[str, Any]:
             dict(values),
             template,
             organization,
-            model=question["model"],
+            model=passed_model,
+            kb_id=passed_kb_id,
             workspace=row.ask.workspace,
             source=EVAL_SOURCE,
             input_data_types=dict.fromkeys(values, "text"),
@@ -1410,10 +1899,15 @@ def _as_launched(
     template, question: Mapping[str, Any], organization_id, workspace_id
 ) -> bool:
     """Whether the template still grades what the launch saved: every field the
-    library can change in place, and its current version."""
+    library can change in place, and its current version and version model."""
     from model_hub.models.evals_metric import EvalTemplateVersion
 
     current = EvalTemplateVersion.objects.get_default(template)
+    expected_template_model = question.get("template_model", question["model"])
+    version_model_matches = (
+        "version_model" not in question
+        or (None if current is None else current.model) == question["version_model"]
+    )
     return (
         # Still one the run offer shows this workspace: the organisation's own or a
         # system template, in this workspace or none, and not a draft.
@@ -1423,11 +1917,12 @@ def _as_launched(
         # The criteria may be held by the current version, outside the digest.
         and _own_criteria(template)[0]
         == question.get("own_criteria", question["criteria"])
-        and template.model == question["model"]
+        and template.model == expected_template_model
         and list(_labels_of(template)) == list(question["labels"])
         and template_digest(template) == question.get("template_digest")
         and (None if current is None else current.version_number)
         == question["template_version"]
+        and version_model_matches
     )
 
 

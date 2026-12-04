@@ -244,10 +244,13 @@ class AskCountsSerializer(serializers.Serializer):
 
 
 class AskConfiguredEvalSummarySerializer(serializers.Serializer):
-    """The eval a question ran and what each of its inputs read, by kind."""
+    """The eval a question ran, what each of its inputs read, and the run config
+    settings that were applied."""
 
     name = serializers.CharField()
+    eval_config_id = serializers.UUIDField(allow_null=True)
     mapping = serializers.DictField(child=serializers.CharField())
+    applied_settings = serializers.DictField(allow_null=True)
 
 
 class AskQuestionSummarySerializer(serializers.Serializer):

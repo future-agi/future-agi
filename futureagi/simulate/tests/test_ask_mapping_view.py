@@ -9,7 +9,6 @@ is held to what the check showed.
 
 from __future__ import annotations
 
-import json
 import uuid
 from unittest.mock import patch
 
@@ -476,24 +475,35 @@ def test_a_launch_with_a_chosen_mapping_stores_it_and_the_summary_shows_it_by_ki
     listed = auth_client.get(view.ASKS.format(run.id))
     assert listed.status_code == status.HTTP_200_OK, listed.data
     typed_summary, summary = listed.data["results"][0]["questions"]
-    assert summary["configured_eval"] == {"name": template.name, "mapping": mapping}
+    assert summary["configured_eval"] == {
+        "name": template.name,
+        "eval_config_id": str(config.id),
+        "mapping": mapping,
+        "applied_settings": {"model": None},
+    }
     assert summary["kinds"] == ["scenario", "agent_instructions"]
     assert typed_summary["configured_eval"] is None
     detail = auth_client.get(view.ASK.format(run.id, ask.id))
     assert detail.data["questions"][1]["configured_eval"]["mapping"] == mapping
+    assert detail.data["questions"][1]["configured_eval"]["eval_config_id"] == str(
+        config.id
+    )
     assert typed_stored["configured"] is False
     queued.assert_called_once()
 
 
 @pytest.mark.django_db
-def test_no_stored_question_or_summary_carries_a_runs_config_id(
+def test_a_runs_config_id_is_served_together_with_its_applied_settings(
     auth_client, run, calls, template, gate_passes, by_use, queued
 ):
-    """A config id sent with the eval picks the exact eval and nothing more: the
-    ask grades with the eval's own settings, not the ones this run applied, so
-    neither the stored question nor what the ask serves names the config."""
+    """A config id sent with the eval applies the run config's carried settings and
+    serves the config id together with those applied settings in the summary."""
     config = SimulateEvalConfig.objects.create(
-        eval_template=template, run_test=run.run_test, name=template.name
+        eval_template=template,
+        run_test=run.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "deep", "check_internet": True}},
     )
     response = _launch(
         auth_client,
@@ -506,12 +516,21 @@ def test_no_stored_question_or_summary_carries_a_runs_config_id(
     ask = SimulateAsk.objects.get(id=response.data["id"])
     listed = auth_client.get(view.ASKS.format(run.id))
     detail = auth_client.get(view.ASK.format(run.id, ask.id))
-    for served in (ask.questions, listed.data, detail.data):
-        text = json.dumps(served, default=str)
-        assert str(config.id) not in text
-        assert "eval_config_id" not in text
-    (summary,) = listed.data["results"][0]["questions"]
-    assert summary["configured_eval"]["name"] == template.name
+    expected_configured = {
+        "name": template.name,
+        "eval_config_id": str(config.id),
+        "mapping": DEFAULT_MAPPING,
+        "applied_settings": {
+            "model": "gpt-4o",
+            "agent_mode": "deep",
+            "check_internet": True,
+        },
+    }
+    assert (
+        listed.data["results"][0]["questions"][0]["configured_eval"]
+        == expected_configured
+    )
+    assert detail.data["questions"][0]["configured_eval"] == expected_configured
 
 
 @pytest.mark.django_db
@@ -531,7 +550,9 @@ def test_an_eval_chosen_by_name_alone_shows_no_config_id(
     (summary,) = listed.data["results"][0]["questions"]
     assert summary["configured_eval"] == {
         "name": template.name,
+        "eval_config_id": None,
         "mapping": DEFAULT_MAPPING,
+        "applied_settings": None,
     }
 
 
