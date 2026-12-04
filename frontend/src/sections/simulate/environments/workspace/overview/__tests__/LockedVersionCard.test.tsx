@@ -510,7 +510,7 @@ describe("an environment built from a ready one", () => {
     const line = screen.getByTestId("lock-comparison");
     expect(within(line).getByText("Comparable")).toBeInTheDocument();
     expect(line).toHaveTextContent(
-      "Same tasks, split and scorer as the ready environment Retail returns",
+      "Same Test scenarios, split and scorer as the ready environment Retail returns",
     );
   });
 
@@ -538,7 +538,7 @@ describe("an environment built from a ready one", () => {
     render(<LockedVersionCard envId="env" />);
 
     expect(screen.getByTestId("lock-comparison")).toHaveTextContent(
-      "don't compare with its locked scores",
+      "Scores do not represent the full ready benchmark",
     );
   });
 
@@ -559,4 +559,22 @@ describe("versionLine", () => {
       }),
     ).toBe("agent v2 · environment v1 · scenarios v3");
   });
+});
+
+it("shows partial Test coverage without claiming comparable scores, including old inherited locks", () => {
+  state.server = answer({
+    lockedVersions: [
+      {
+        ...LOCKED_VERSION,
+        train: 45,
+        test: 18,
+        ready_release: { id: "ready-1", name: "Banking", train: 70, test: 30 },
+        comparable_with_ready: true,
+      },
+    ],
+  });
+  render(<LockedVersionCard envId="env" />);
+  const line = screen.getByTestId("lock-comparison");
+  expect(line).toHaveTextContent("45/70 Train · 18/30 Test scenarios runnable");
+  expect(within(line).getByText("Not comparable")).toBeInTheDocument();
 });

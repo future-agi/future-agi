@@ -201,8 +201,9 @@ def test_later_releases_keep_existing_splits_even_after_removal(package):
 
 
 def test_unchanged_adoption_inherits_source_lock_and_unlock_is_not_reversed(
-    package, organization, workspace
+    package, organization, workspace, settings
 ):
+    settings.HARNESS_VERSIONING_ENABLED = True
     _, suite = package()
     source = lock_release(suite)
     job = compositions._hosted(organization, workspace, suite)
@@ -606,3 +607,86 @@ def test_pinned_canonical_release_is_locked_during_seeding_or_reported_failed(
         assert lock.document["split_schema"] == "futureagi.ready-splits.v1"
     else:
         assert not HarnessReleaseLock.objects.exists()
+
+
+@pytest.mark.parametrize("test_count", [0, 2, 4, 6])
+def test_auto_lock_and_manual_relock_have_identical_eligibility(
+    package, organization, workspace, settings, test_count
+):
+    from django.utils import timezone
+
+    from simulate.services.harness_release_locks import inherit_release_lock
+    from simulate.services.harness_versioning.locked_versions import lock_preview
+
+    settings.HARNESS_VERSIONING_ENABLED = False
+    _, suite = package()
+    source = lock_release(suite)
+    job = compositions._hosted(organization, workspace, suite)
+    assert not HarnessLockedVersion.objects.filter(environment=job).exists()
+    test_keys = [
+        key for key, split in source.document["splits"].items() if split == "test"
+    ]
+    assert len(test_keys) == 6
+    job.payload["metadata"]["release_composition"]["alignment"] = {
+        "unscorable": [
+            {"scenario_key": key, "reason": "Missing tool"}
+            for key in test_keys[test_count:]
+        ]
+    }
+    job.save(update_fields=["payload"])
+    settings.HARNESS_VERSIONING_ENABLED = True
+    before = lock_preview(job)
+    inherit_release_lock(job)
+    lock = HarnessLockedVersion.objects.filter(environment=job).first()
+    if test_count < 4:
+        assert lock is None
+        assert before["refusal"]["code"] == "lock_too_few_ready_test"
+        assert before["test"] == test_count
+        assert before["ready_release"]["test"] == 6
+    else:
+        assert lock.test_count == before["test"] == test_count
+        assert lock.train_count == before["train"] == 14
+        assert lock.comparable_with_ready is (test_count == 6)
+        lock.unlocked_at = timezone.now()
+        lock.save(update_fields=["unlocked_at"])
+        after = lock_preview(job)
+        assert (after["train"], after["test"], after["can_lock"]) == (
+            14,
+            test_count,
+            True,
+        )
+        inherit_release_lock(job)
+        assert HarnessLockedVersion.objects.filter(environment=job).count() == 1
+        lock.refresh_from_db()
+        assert lock.unlocked_at is not None
+    source.refresh_from_db()
+    assert source.document["test"] == 6
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_cached_release_split_reads_do_not_lock_or_write(
+    package, published, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.harness_versioning.ready_splits import release_splits
+
+    _, suite = package()
+    if published:
+        expected = lock_release(suite).document["splits"]
+    else:
+        expected = {f"s{i}": "test" if i < 6 else "train" for i in range(20)}
+        suite.splits = expected
+        suite.save(update_fields=["splits"])
+
+    def no_download(_):
+        raise AssertionError("Cached preview must not download an archive")
+
+    monkeypatch.setattr(releases, "_download", no_download)
+    with CaptureQueriesContext(connection) as queries:
+        assert release_splits(suite) == expected
+    assert not any(
+        "FOR UPDATE" in q["sql"] or q["sql"].startswith(("UPDATE ", "INSERT "))
+        for q in queries
+    )

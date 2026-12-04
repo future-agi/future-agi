@@ -489,7 +489,30 @@ def release_fit(
     scenarios = _solution_tools(
         suite.object_key, json.dumps(suite.manifest, sort_keys=True)
     )
+    from simulate.models import HarnessReleaseLock
+
+    published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
+    split_coverage = None
+    if published is not None:
+        measurable = {
+            key
+            for key, _name, routes in scenarios
+            if any(route <= reached for route in routes)
+        }
+        assignments = published.document["splits"]
+        split_coverage = {
+            split: {
+                "runnable": sum(
+                    key in measurable
+                    for key, assigned in assignments.items()
+                    if assigned == split
+                ),
+                "total": sum(assigned == split for assigned in assignments.values()),
+            }
+            for split in ("train", "test")
+        }
     return {
+        "split_coverage": split_coverage,
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",

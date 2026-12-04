@@ -545,7 +545,7 @@ export const lockedVersionFromApi = (item = {}) => ({
 // (false for a copy or an edit of its scenarios). Null for any other lock.
 const readyLine = (item) => ({
   readyRelease: item.ready_release
-    ? { id: item.ready_release.id, name: item.ready_release.name || "" }
+    ? { ...item.ready_release, name: item.ready_release.name || "" }
     : null,
   comparableWithReady: item.comparable_with_ready ?? null,
 });

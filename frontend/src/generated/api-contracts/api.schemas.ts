@@ -29549,6 +29549,16 @@ export interface HarnessAdaptationCaseApi {
   title: string;
 }
 
+export interface HarnessReleaseSplitCountApi {
+  runnable: number;
+  total: number;
+}
+
+export interface HarnessReleaseSplitCoverageApi {
+  train: HarnessReleaseSplitCountApi;
+  test: HarnessReleaseSplitCountApi;
+}
+
 export type HarnessReleaseFitRowApiKind =
   (typeof HarnessReleaseFitRowApiKind)[keyof typeof HarnessReleaseFitRowApiKind];
 
@@ -29574,6 +29584,7 @@ export interface HarnessReleaseFitCaseApi {
 }
 
 export interface HarnessReleaseFitResponseApi {
+  split_coverage: HarnessReleaseSplitCoverageApi;
   agent: HarnessReleaseFitAgentApi;
   agent_tools: HarnessReleaseFitToolApi[];
   rows: HarnessReleaseFitRowApi[];
@@ -34710,6 +34721,8 @@ export interface HarnessReadyReleaseApi {
   id: string;
   /** @minLength 1 */
   name: string;
+  train: number;
+  test: number;
 }
 
 export interface HarnessLockedVersionApi {

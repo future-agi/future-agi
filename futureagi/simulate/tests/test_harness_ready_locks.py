@@ -488,6 +488,8 @@ class TestCopiesAndEdits:
         assert preview["ready_release"] == {
             "id": str(ready.id),
             "name": "Retail returns",
+            "train": 21,
+            "test": 9,
         }
         assert preview["comparable_with_ready"] is False
         listed = auth_client.get(f"{BASE}/{customized.id}/versions/").json()

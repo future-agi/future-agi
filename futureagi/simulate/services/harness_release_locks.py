@@ -19,11 +19,8 @@ from django.utils import timezone
 
 from simulate.models import (
     HarnessLockedVersion,
-    HarnessLockedVersionMember,
     HarnessReleaseLock,
-    HarnessSuiteMember,
     HarnessSuiteRelease,
-    HarnessTaskSplit,
 )
 from simulate.services.hosted_harness import HostedHarnessError, canonical_digest
 
@@ -291,77 +288,46 @@ def lock_summary(lock):
     }
 
 
-def inherit_release_lock(job, environment, suite):
-    """An unchanged adoption uses the published assignments, never a new random split.
+def inherit_release_lock(job):
+    """Auto-lock a completed, unchanged adoption using the manual lock planner.
 
-    Copies with an extended world or suite have no matching lock. Previously
-    unlocked workspace versions are not silently re-locked on subsequent reads.
-    Caller holds the job row lock and transaction used by land_release_pair.
+    Ineligible copies remain usable as previews. Never re-lock a pair the user
+    unlocked, and never run this from indexing/backfill or a read path.
     """
+    from simulate.services.harness_versioning.locked_versions import lock_version
+    from simulate.services.harness_versioning.versions import default_pair
+
+    pair = default_pair(job)
+    if pair is None:
+        return
     source = HarnessReleaseLock._base_manager.filter(
-        suite__digest=suite.hash,
-        suite__environment__digest=environment.hash,
+        suite__digest=pair.suite.hash,
+        suite__environment__digest=pair.environment.hash,
         suite__organization__isnull=True,
         suite__environment__organization__isnull=True,
     ).first()
     if (
         source is None
         or HarnessLockedVersion._base_manager.filter(
-            environment_version=environment,
-            suite_version=suite,
+            environment_version=pair.environment,
+            suite_version=pair.suite,
         ).exists()
     ):
         return
-    members = list(HarnessSuiteMember._base_manager.filter(suite_version=suite))
-    splits = source.document["splits"]
-    if {member.scenario_key for member in members} != set(splits):
-        _refuse("The adopted tasks do not match the locked source release.")
-    prior = dict(
-        HarnessTaskSplit._base_manager.filter(
-            scenario_id__in=[member.scenario_id for member in members],
-        ).values_list("scenario_id", "split")
-    )
-    if any(
-        prior.get(member.scenario_id, splits[member.scenario_key])
-        != splits[member.scenario_key]
-        for member in members
-    ):
-        _refuse(
-            "The workspace's existing split assignments differ from the source lock."
+    try:
+        lock_version(
+            job,
+            environment_version_id=pair.environment.id,
+            suite_version_id=pair.suite.id,
         )
-    from simulate.services.harness_versioning.locked_versions import _next_label
-
-    now = timezone.now()
-    lock = HarnessLockedVersion._base_manager.create(
-        environment=job,
-        environment_version=environment,
-        suite_version=suite,
-        source_release_lock=source,
-        ready_release=source.suite,
-        comparable_with_ready=True,
-        label=_next_label(job, now),
-        locked_at=now,
-        train_count=source.document["train"],
-        test_count=source.document["test"],
-    )
-    HarnessLockedVersionMember._base_manager.bulk_create(
-        [
-            HarnessLockedVersionMember(
-                locked_version=lock,
-                scenario_id=member.scenario_id,
-                split=splits[member.scenario_key],
-            )
-            for member in members
-        ]
-    )
-    HarnessTaskSplit._base_manager.bulk_create(
-        [
-            HarnessTaskSplit(
-                scenario_id=member.scenario_id,
-                split=splits[member.scenario_key],
-                first_locked_version=lock,
-            )
-            for member in members
-            if member.scenario_id not in prior
-        ]
-    )
+    except HostedHarnessError as exc:
+        if exc.code not in {
+            "versioning_disabled",
+            "lock_not_ready",
+            "version_already_locked",
+            "lock_too_few_ready_test",
+            "lock_too_few_test",
+            "lock_too_few_train",
+        }:
+            raise
+        # The ordinary lock preview returns this same eligibility refusal to the UI.

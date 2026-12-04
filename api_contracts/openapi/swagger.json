@@ -194473,6 +194473,39 @@
                 }
             }
         },
+        "HarnessReleaseSplitCount": {
+            "required": [
+                "runnable",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "runnable": {
+                    "title": "Runnable",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "HarnessReleaseSplitCoverage": {
+            "required": [
+                "train",
+                "test"
+            ],
+            "type": "object",
+            "properties": {
+                "train": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCount"
+                },
+                "test": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCount"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessReleaseFitRow": {
             "required": [
                 "world",
@@ -194524,6 +194557,7 @@
         },
         "HarnessReleaseFitResponse": {
             "required": [
+                "split_coverage",
                 "agent",
                 "agent_tools",
                 "rows",
@@ -194533,6 +194567,9 @@
             ],
             "type": "object",
             "properties": {
+                "split_coverage": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCoverage"
+                },
                 "agent": {
                     "$ref": "#/definitions/HarnessReleaseFitAgent"
                 },
@@ -207025,7 +207062,9 @@
         "HarnessReadyRelease": {
             "required": [
                 "id",
-                "name"
+                "name",
+                "train",
+                "test"
             ],
             "type": "object",
             "properties": {
@@ -207038,6 +207077,16 @@
                     "title": "Name",
                     "type": "string",
                     "minLength": 1
+                },
+                "train": {
+                    "title": "Train",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -207123,7 +207172,7 @@
                 },
                 "comparable_with_ready": {
                     "title": "Comparable with ready",
-                    "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+                    "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
                     "type": "boolean",
                     "x-nullable": true
                 }

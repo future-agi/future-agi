@@ -693,6 +693,12 @@ def _plan_lock(
         line = replace(
             line,
             comparable=line.comparable
+            and {
+                task.key
+                for task in tasks
+                if plan.splits.get(task.scenario_id) == TaskSplit.TEST
+            }
+            == {key for key, split in line.splits.items() if split == TaskSplit.TEST}
             and all(
                 plan.splits.get(task.scenario_id) == line.splits.get(task.key)
                 for task in tasks
@@ -897,6 +903,8 @@ class ReadyReleaseRef(TypedDict):
 
     id: str
     name: str
+    train: int | None
+    test: int | None
 
 
 def _ready_names(release_ids: Collection[UUID]) -> dict[UUID, str]:
@@ -920,7 +928,24 @@ def _ready_ref(
 ) -> ReadyReleaseRef | None:
     if release_id is None:
         return None
-    return {"id": str(release_id), "name": names.get(release_id, "")}
+    published = HarnessReleaseLock._base_manager.filter(suite_id=release_id).first()
+    splits = (
+        published.document["splits"]
+        if published is not None
+        else HarnessSuiteRelease._base_manager.filter(pk=release_id)
+        .values_list("splits", flat=True)
+        .first()
+    )
+    return {
+        "id": str(release_id),
+        "name": names.get(release_id, ""),
+        "train": sum(value == "train" for value in splits.values())
+        if splits is not None
+        else None,
+        "test": sum(value == "test" for value in splits.values())
+        if splits is not None
+        else None,
+    }
 
 
 class LockedVersionItem(TypedDict):
@@ -1035,6 +1060,14 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         ready_release=None,
         comparable_with_ready=None,
     )
+    line = ready_line(job) if pair is not None else None
+    if line is not None:
+        preview["ready_release"] = _ready_ref(
+            line.release.id, _ready_names([line.release.id])
+        )
+        preview["test_target"] = sum(
+            split == TaskSplit.TEST for split in line.splits.values()
+        )
     try:
         plan, line = _plan_lock(job, pair)
     except HostedHarnessError as refused:

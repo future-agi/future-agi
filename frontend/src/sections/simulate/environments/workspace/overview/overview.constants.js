@@ -364,12 +364,12 @@ export const LOCK_COPY = {
       ? {
           badge: "Comparable",
           role: "success",
-          line: `Same tasks, split and scorer as the ready environment ${name}, so scores compare with its other locks.`,
+          line: `Same Test scenarios, split and scorer as the ready environment ${name}. Compare runs that cover the same Test cases.`,
         }
       : {
           badge: "Not comparable",
           role: "warning",
-          line: `Changed from the ready environment ${name}, so scores start a new comparison line and don't compare with its locked scores.`,
+          line: `Changed content or incomplete Test coverage for ${name}. Scores do not represent the full ready benchmark.`,
         },
   // An unlocked row says so; a locked one adds nothing.
   earlierLine: (lockedVersion, at) =>

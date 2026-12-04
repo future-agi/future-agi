@@ -64078,6 +64078,16 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     }),
   ),
   fit: zod.object({
+    split_coverage: zod.object({
+      train: zod.object({
+        runnable: zod.number(),
+        total: zod.number(),
+      }),
+      test: zod.object({
+        runnable: zod.number(),
+        total: zod.number(),
+      }),
+    }),
     agent: zod.object({
       name: zod.string().min(1),
       version: zod.string().min(1),
@@ -76806,6 +76816,8 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
             zod.object({
               id: zod.string().uuid(),
               name: zod.string().min(1),
+              train: zod.number(),
+              test: zod.number(),
             }),
             zod.null(),
           ]),
@@ -76813,7 +76825,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
             zod
               .boolean()
               .describe(
-                "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+                "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
               ),
             zod.null(),
           ]),
@@ -85423,6 +85435,8 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         zod.object({
           id: zod.string().uuid(),
           name: zod.string().min(1),
+          train: zod.number(),
+          test: zod.number(),
         }),
         zod.null(),
       ]),
@@ -85430,7 +85444,7 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         zod
           .boolean()
           .describe(
-            "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+            "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
           ),
         zod.null(),
       ]),
@@ -85907,6 +85921,8 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           zod.object({
             id: zod.string().uuid(),
             name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
           }),
           zod.null(),
         ]),
@@ -85914,7 +85930,7 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           zod
             .boolean()
             .describe(
-              "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
             ),
           zod.null(),
         ]),
@@ -85993,6 +86009,8 @@ export const SimulateApiHarnessEnvironmentsVersionsLockPreviewResponse =
       zod.object({
         id: zod.string().uuid(),
         name: zod.string().min(1),
+        train: zod.number(),
+        test: zod.number(),
       }),
       zod.null(),
     ]),
@@ -86427,6 +86445,8 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           zod.object({
             id: zod.string().uuid(),
             name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
           }),
           zod.null(),
         ]),
@@ -86434,7 +86454,7 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           zod
             .boolean()
             .describe(
-              "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
             ),
           zod.null(),
         ]),
@@ -86955,6 +86975,8 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           zod.object({
             id: zod.string().uuid(),
             name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
           }),
           zod.null(),
         ]),
@@ -86962,7 +86984,7 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           zod
             .boolean()
             .describe(
-              "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
             ),
           zod.null(),
         ]),
@@ -87391,6 +87413,8 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           zod.object({
             id: zod.string().uuid(),
             name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
           }),
           zod.null(),
         ]),
@@ -87398,7 +87422,7 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           zod
             .boolean()
             .describe(
-              "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
             ),
           zod.null(),
         ]),
@@ -90531,6 +90555,16 @@ export const SimulateApiHarnessReleasesFitBody = zod.object({
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
+  split_coverage: zod.object({
+    train: zod.object({
+      runnable: zod.number(),
+      total: zod.number(),
+    }),
+    test: zod.object({
+      runnable: zod.number(),
+      total: zod.number(),
+    }),
+  }),
   agent: zod.object({
     name: zod.string().min(1),
     version: zod.string().min(1),

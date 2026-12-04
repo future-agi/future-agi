@@ -2093,6 +2093,8 @@ class HarnessReadyReleaseSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     name = serializers.CharField()
+    train = serializers.IntegerField(allow_null=True)
+    test = serializers.IntegerField(allow_null=True)
 
 
 class HarnessLockedVersionSerializer(serializers.Serializer):
@@ -2117,7 +2119,7 @@ class HarnessLockedVersionSerializer(serializers.Serializer):
         allow_null=True,
         help_text=(
             "Whether this lock's scores are comparable with every other lock of the"
-            " ready release: true when the environment runs its scenarios unchanged,"
+            " ready release: true when the unchanged environment covers its full Test set,"
             " false for a copy or an edit of them (a new comparison line). Null for"
             " any other lock."
         ),

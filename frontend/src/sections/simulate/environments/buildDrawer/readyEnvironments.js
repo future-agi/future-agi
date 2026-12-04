@@ -10,19 +10,6 @@ import { useHarnessReleases } from "src/api/harness/releases";
 
 const TYPE_LABEL = { voice: "Voice", chat: "Chat" };
 
-// Short catalogue copy for the cards; the World tab retains the sealed description.
-const CARD_SUMMARIES = {
-  banking: "Manage cards, transfers and disputes",
-  clinic_scheduling: "Book or reschedule a clinic appointment",
-  hr: "Resolve employee requests and leave queries",
-  internal_it: "Resolve device, access and support requests",
-  internal_knowledge: "Find answers in company policies and documents",
-  retail: "Resolve order issues, returns and exchanges",
-  saas_subscriptions: "Manage subscriptions, invoices and billing",
-  sales_intake: "Qualify leads and arrange sales follow-ups",
-  service_scheduling: "Book or reschedule a service appointment",
-};
-
 // Gmail, Drive, Slack and Calendar capabilities are named for the official MCP server they
 // mirror; the card names the app.
 const APP_LABEL = {
@@ -72,10 +59,7 @@ export function readyEnvironmentFrom(release) {
     digest: release.digest,
     system: release.system,
     tagline: catalogue?.summary || "",
-    cardTagline:
-      (release.system && CARD_SUMMARIES[release.name]) ||
-      catalogue?.summary ||
-      "",
+    cardTagline: catalogue?.summary || "",
     type,
     typeLabel: TYPE_LABEL[type],
     // The browser filters and groups by domain; a release is its own domain.

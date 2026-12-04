@@ -1009,6 +1009,9 @@ def create_composition(
                 "updated_at",
             ]
         )
+        from simulate.services.harness_release_locks import inherit_release_lock
+
+        inherit_release_lock(job)
     return job
 
 

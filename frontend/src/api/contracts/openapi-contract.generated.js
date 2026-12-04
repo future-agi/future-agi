@@ -87645,6 +87645,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseFitResponse: {
       required: [
+        "split_coverage",
         "agent",
         "agent_tools",
         "rows",
@@ -87654,6 +87655,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        split_coverage: {
+          $ref: "#/definitions/HarnessReleaseSplitCoverage",
+        },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
         },
@@ -139385,7 +139389,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReadyRelease: {
-      required: ["id", "name"],
+      required: ["id", "name", "train", "test"],
       type: "object",
       properties: {
         id: {
@@ -139397,6 +139401,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          "x-nullable": true,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          "x-nullable": true,
         },
       },
       "x-nullable": true,
@@ -139863,6 +139877,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseSplitCoverage: {
+      required: ["train", "test"],
+      type: "object",
+      properties: {
+        train: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+        test: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessRelease: {
       required: [
@@ -141702,7 +141729,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         comparable_with_ready: {
           title: "Comparable with ready",
           description:
-            "Whether this lock's scores are comparable with every other lock of the ready release: true when the environment runs its scenarios unchanged, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+            "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
           type: "boolean",
           "x-nullable": true,
         },
@@ -174266,6 +174293,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    HarnessReleaseSplitCount: {
+      required: ["runnable", "total"],
+      type: "object",
+      properties: {
+        runnable: {
+          title: "Runnable",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
     },
     HarnessReleaseCatalogue: {
       description:

@@ -201,9 +201,6 @@ def land_release_pair(
                 for key in keys
             ]
         )
-    from simulate.services.harness_release_locks import inherit_release_lock
-
-    inherit_release_lock(job, environment, suite)
     return LandedPair(environment, suite, environment_created or created)
 
 

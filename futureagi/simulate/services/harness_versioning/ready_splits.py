@@ -139,6 +139,16 @@ def release_splits(root: HarnessSuiteRelease) -> dict[str, str]:
     """
     from simulate.services.harness_releases import _download, archive_files
 
+    published = HarnessReleaseLock._base_manager.filter(suite_id=root.pk).first()
+    if published is not None:
+        return dict(published.document["splits"])
+    cached = (
+        HarnessSuiteRelease._base_manager.filter(pk=root.pk)
+        .values_list("splits", flat=True)
+        .get()
+    )
+    if cached is not None:
+        return dict(cached)
     with transaction.atomic():
         current = HarnessSuiteRelease._base_manager.select_for_update().get(pk=root.pk)
         published = HarnessReleaseLock._base_manager.filter(suite=current).first()

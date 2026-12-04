@@ -48,6 +48,8 @@ export interface LockedVersion {
 interface ReadyRelease {
   id: string;
   name: string;
+  train?: number | null;
+  test?: number | null;
 }
 
 // A version as useEnvironmentVersions maps it (versions.js::versionFromApi), with
@@ -212,7 +214,9 @@ export default function LockedVersionCard({
   const comparison = compared.readyRelease
     ? LOCK_COPY.comparison(
         compared.readyRelease.name,
-        Boolean(compared.comparableWithReady),
+        Boolean(compared.comparableWithReady) &&
+          (compared.readyRelease.test == null ||
+            compared.test === compared.readyRelease.test),
       )
     : null;
   const confirmLock = confirm && "lock" in confirm ? confirm : null;
@@ -274,6 +278,10 @@ export default function LockedVersionCard({
           />
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
             {comparison.line}
+            {compared.readyRelease?.test != null &&
+              compared.train != null &&
+              compared.test != null &&
+              ` ${compared.train}/${compared.readyRelease.train} Train · ${compared.test}/${compared.readyRelease.test} Test scenarios runnable.`}
           </Typography>
         </Stack>
       )}
