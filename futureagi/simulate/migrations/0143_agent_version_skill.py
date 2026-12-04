@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("model_hub", "0123_skills_hub"),
-        ("simulate", "0141_backfill_hosted_production_projects"),
+        ("simulate", "0142_agent_fix_lifecycle_fields"),
     ]
 
     operations = [
