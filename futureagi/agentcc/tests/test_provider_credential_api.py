@@ -12,6 +12,11 @@ from integrations.services.credentials import CredentialManager
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
+_PUSH_TARGET = (
+    "agentcc.views.provider_credential.AgentccProviderCredentialViewSet"
+    "._push_config_to_gateway"
+)
+
 
 @pytest.fixture
 def secondary_org_context(user):
@@ -991,7 +996,10 @@ class TestProviderBaseURLIsCheckedOnSave:
 
         response = secondary_org_client.patch(
             f"/agentcc/provider-credentials/{cred.id}/",
-            {"base_url": "http://mock-llm:11434/v1"},
+            {
+                "base_url": "http://mock-llm:11434/v1",
+                "credentials": {"api_key": "sk-local-next"},
+            },
             format="json",
         )
         assert response.status_code == 200, response.json()
@@ -1056,12 +1064,19 @@ class TestProviderBaseURLIsCheckedOnSave:
         assert cred.base_url == "http://10.0.0.12:8080"
         assert cred.display_name == "Renamed"
 
-        response = secondary_org_client.patch(
-            url, {"base_url": "https://api.openai.com/v1"}, format="json"
-        )
-        assert response.status_code == 200, response.json()
+        # An allowed new URL still needs the key re-entered: the saved one is
+        # not sent to a URL it was not saved for. Nothing is written or pushed.
+        saved = bytes(cred.encrypted_credentials)
+        with patch(_PUSH_TARGET) as mock_push:
+            response = secondary_org_client.patch(
+                url, {"base_url": "https://api.openai.com/v1"}, format="json"
+            )
+        assert response.status_code == 400, response.json()
+        assert "Re-enter the API key" in response.json()["message"]
+        mock_push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.base_url == "https://api.openai.com/v1"
+        assert cred.base_url == "http://10.0.0.12:8080"
+        assert bytes(cred.encrypted_credentials) == saved
 
     def test_credential_api_put_is_checked_like_patch(
         self, monkeypatch, secondary_org_context, secondary_org_client
@@ -1092,3 +1107,630 @@ class TestProviderBaseURLIsCheckedOnSave:
         cred.refresh_from_db()
         assert cred.base_url == "https://api.openai.com/v1"
         assert cred.display_name == "Local vLLM"
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUpdateNeedsAKeyToChangeTheDestination:
+    """A saved key stays with the base URL and API format it was saved for."""
+
+    SAVED_URL = "https://api.provider.example/v1"
+    SAVED_KEY = "sk-synthetic-saved-0001"
+    NEW_URL = "https://api.next.example/v1"
+    NEW_KEY = "sk-synthetic-next-0002"
+
+    @pytest.fixture(autouse=True)
+    def dns(self, provider_dns):
+        # No real lookups. A name that does not resolve may still be saved
+        # (the gateway checks it on every request), so none is answered.
+        return provider_dns({})
+
+    @pytest.fixture(autouse=True)
+    def push(self):
+        with patch(_PUSH_TARGET, return_value=True) as mock_push:
+            yield mock_push
+
+    def _credential(self, org, **fields):
+        values = {
+            "provider_name": "custom",
+            "display_name": "Synthetic",
+            "encrypted_credentials": CredentialManager.encrypt(
+                {"api_key": self.SAVED_KEY}
+            ),
+            "base_url": self.SAVED_URL,
+            "api_format": "openai",
+            "models_list": ["model-a"],
+        }
+        values.update(fields)
+        return AgentccProviderCredential.no_workspace_objects.create(
+            organization=org, **values
+        )
+
+    def _patch(self, client, cred, body, method="patch"):
+        return getattr(client, method)(
+            f"/agentcc/provider-credentials/{cred.id}/", body, format="json"
+        )
+
+    def _assert_unchanged(self, cred, saved_bytes):
+        cred.refresh_from_db()
+        assert cred.base_url == self.SAVED_URL
+        assert cred.api_format == "openai"
+        assert cred.display_name == "Synthetic"
+        assert cred.models_list == ["model-a"]
+        assert bytes(cred.encrypted_credentials) == saved_bytes
+        assert cred.last_rotated_at is None
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"base_url": "https://api.next.example/v1"},
+            {"api_format": "anthropic"},
+            {"display_name": "Moved", "api_format": "google"},
+            # Empty means the provider's default endpoint: also a new URL.
+            {"base_url": ""},
+        ],
+    )
+    def test_a_destination_change_without_a_key_is_refused(
+        self, secondary_org_context, secondary_org_client, push, body
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(secondary_org_client, cred, body)
+
+        assert response.status_code == 400, response.json()
+        assert "Re-enter the API key" in response.json()["message"]
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    def test_unchanged_values_resent_without_a_key_are_saved(
+        self, secondary_org_context, secondary_org_client, push, method
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {
+                "display_name": "Renamed",
+                "base_url": self.SAVED_URL,
+                "api_format": "openai",
+                "models_list": ["model-b"],
+            },
+            method=method,
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.display_name == "Renamed"
+        assert cred.models_list == ["model-b"]
+        assert bytes(cred.encrypted_credentials) == saved
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            "https://api.provider.example/v1/",
+            "HTTPS://API.Provider.Example/v1",
+            "  https://api.provider.example/v1//  ",
+        ],
+    )
+    def test_trailing_slash_and_case_only_differences_are_unchanged(
+        self, secondary_org_context, secondary_org_client, base_url
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"base_url": base_url, "models_list": ["model-b"]},
+        )
+
+        assert response.status_code == 200, response.json()
+        cred.refresh_from_db()
+        assert cred.models_list == ["model-b"]
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_the_typesafe_alias_is_not_a_new_format(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, api_format="systemone")
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"api_format": "typesafe", "models_list": ["model-b"]},
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.models_list == ["model-b"]
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_a_path_case_difference_is_a_new_url(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"base_url": "https://api.provider.example/V1"},
+        )
+
+        assert response.status_code == 400, response.json()
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"base_url": "https://api.next.example/v1"},
+            {"api_format": "anthropic"},
+            {"base_url": "https://api.next.example/v1", "api_format": "anthropic"},
+        ],
+    )
+    def test_a_new_destination_with_a_new_key_saves_both(
+        self, secondary_org_context, secondary_org_client, push, change
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {**change, "credentials": {"api_key": self.NEW_KEY}},
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self.NEW_KEY not in response.content.decode()
+        assert self.SAVED_KEY not in response.content.decode()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.base_url == change.get("base_url", self.SAVED_URL)
+        assert cred.api_format == change.get("api_format", "openai")
+        assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
+            "api_key": self.NEW_KEY
+        }
+        assert cred.last_rotated_at is not None
+
+    def test_a_key_alone_is_rotated(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"credentials": {"api_key": self.NEW_KEY}},
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self.NEW_KEY not in response.content.decode()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.base_url == self.SAVED_URL
+        assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
+            "api_key": self.NEW_KEY
+        }
+        assert cred.last_rotated_at is not None
+
+    @pytest.mark.parametrize("credentials", [{"api_key": ""}, {"api_key": "   "}, {}])
+    @pytest.mark.parametrize(
+        "change", [{}, {"base_url": "https://api.next.example/v1"}]
+    )
+    def test_an_empty_key_is_refused(
+        self, secondary_org_context, secondary_org_client, push, credentials, change
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client, cred, {**change, "credentials": credentials}
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "api_key" in str(response.json())
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    @pytest.mark.parametrize("masked", ["****", "sk-o...ld01"])
+    def test_a_masked_key_from_an_older_read_is_refused(
+        self, secondary_org_context, secondary_org_client, push, masked
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"base_url": self.NEW_URL, "credentials": {"api_key": masked}},
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "not the masked value" in str(response.json())
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    def test_a_read_sent_back_whole_keeps_the_saved_key(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+        url = f"/agentcc/provider-credentials/{cred.id}/"
+        shown = secondary_org_client.get(url).json()["result"]
+        assert shown["credentials"]["api_key"] != self.SAVED_KEY
+
+        response = self._patch(
+            secondary_org_client, cred, {**shown, "display_name": "Renamed"}, "put"
+        )
+        assert response.status_code == 200, response.json()
+        cred.refresh_from_db()
+        assert cred.display_name == "Renamed"
+        assert bytes(cred.encrypted_credentials) == saved
+
+        # The masked key is not a new key, so it cannot carry a move.
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {**shown, "base_url": self.NEW_URL},
+            "put",
+        )
+        assert response.status_code == 400, response.json()
+        assert "Re-enter the API key" in response.json()["message"]
+        cred.refresh_from_db()
+        assert cred.base_url == self.SAVED_URL
+        assert bytes(cred.encrypted_credentials) == saved
+
+        # Nor is the masked key saved as a key when the rest of the dict differs.
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"credentials": {**shown["credentials"], "region": "synthetic"}},
+        )
+        assert response.status_code == 400, response.json()
+        assert "not the masked value" in str(response.json())
+        push.assert_called_once()  # only the first, accepted resend pushed
+        cred.refresh_from_db()
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_a_keyless_read_sent_back_whole_is_saved(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        # A keyless row reads back ``credentials: {}``; sending that back is
+        # not an empty key.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            provider_name="custom-systemone",
+            encrypted_credentials=CredentialManager.encrypt({}),
+            base_url="https://decider.provider.example",
+            api_format="systemone",
+        )
+        saved = bytes(cred.encrypted_credentials)
+        url = f"/agentcc/provider-credentials/{cred.id}/"
+        shown = secondary_org_client.get(url).json()["result"]
+        assert shown["credentials"] == {}
+
+        response = self._patch(
+            secondary_org_client, cred, {**shown, "display_name": "Renamed"}, "put"
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.display_name == "Renamed"
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_a_keyless_endpoint_moves_without_a_key(
+        self, secondary_org_context, secondary_org_client
+    ):
+        # Nothing is saved to carry over, so there is nothing to re-enter.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            provider_name="custom-systemone",
+            encrypted_credentials=CredentialManager.encrypt({}),
+            base_url="https://decider.provider.example",
+            api_format="systemone",
+        )
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"base_url": "https://decider.next.example"},
+        )
+
+        assert response.status_code == 200, response.json()
+        cred.refresh_from_db()
+        assert cred.base_url == "https://decider.next.example"
+
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    def test_another_orgs_credential_is_404_without_writes(
+        self, user, secondary_org_client, push, method
+    ):
+        cred = self._credential(user.organization)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {
+                "base_url": self.NEW_URL,
+                "credentials": {"api_key": self.NEW_KEY},
+            },
+            method=method,
+        )
+
+        assert response.status_code == 404, response.json()
+        assert response.json()["message"] == "Provider credential not found"
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUpdateProviderNeedsAKeyToChangeTheDestination:
+    """The gateway UI saves through update-provider; the same rule holds there."""
+
+    URL = "/agentcc/gateways/default/update-provider/"
+    SAVED_URL = "https://api.provider.example/v1"
+    SAVED_KEY = "sk-synthetic-saved-0001"
+    NEW_URL = "https://api.next.example/v1"
+    NEW_KEY = "sk-synthetic-next-0002"
+
+    @pytest.fixture(autouse=True)
+    def dns(self, provider_dns):
+        # No real lookups; an unresolvable name is left to the gateway.
+        return provider_dns({})
+
+    @pytest.fixture(autouse=True)
+    def push(self):
+        with patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._push_current_config",
+            return_value=True,
+        ) as mock_push:
+            yield mock_push
+
+    def _credential(self, org, credentials=None, **fields):
+        values = {
+            "provider_name": "custom",
+            "display_name": "Synthetic",
+            "encrypted_credentials": CredentialManager.encrypt(
+                {"api_key": self.SAVED_KEY} if credentials is None else credentials
+            ),
+            "base_url": self.SAVED_URL,
+            "api_format": "openai",
+            "models_list": ["model-a"],
+        }
+        values.update(fields)
+        return AgentccProviderCredential.no_workspace_objects.create(
+            organization=org, **values
+        )
+
+    def _update(self, client, name="custom", **config):
+        body = {
+            "base_url": self.SAVED_URL,
+            "api_format": "openai",
+            "models": ["model-b"],
+            **config,
+        }
+        return client.post(self.URL, {"name": name, "config": body}, format="json")
+
+    def _assert_unchanged(self, cred, saved_bytes):
+        cred.refresh_from_db()
+        assert cred.base_url == self.SAVED_URL
+        assert cred.api_format == "openai"
+        assert cred.display_name == "Synthetic"
+        assert cred.models_list == ["model-a"]
+        assert bytes(cred.encrypted_credentials) == saved_bytes
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"base_url": "https://api.next.example/v1"},
+            {"api_format": "anthropic"},
+            {"base_url": "https://api.next.example/v1", "api_format": "anthropic"},
+            # Empty means the provider's default endpoint: also a new URL.
+            {"base_url": ""},
+            # A region is not a key, so it cannot carry a move.
+            {"base_url": "https://api.next.example/v1", "aws_region": "us-east-1"},
+        ],
+    )
+    def test_a_destination_change_without_a_key_is_refused(
+        self, secondary_org_context, secondary_org_client, push, change
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(secondary_org_client, **change)
+
+        assert response.status_code == 400, response.json()
+        assert "Re-enter the API key" in response.json()["message"]
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            "https://api.provider.example/v1",
+            "https://api.provider.example/v1/",
+            "HTTPS://API.Provider.Example/v1",
+        ],
+    )
+    def test_unchanged_values_resent_without_a_key_are_saved(
+        self, secondary_org_context, secondary_org_client, push, base_url
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(secondary_org_client, base_url=base_url)
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.models_list == ["model-b"]
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_the_typesafe_alias_is_not_a_new_format(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, api_format="systemone")
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(secondary_org_client, api_format="typesafe")
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert bytes(cred.encrypted_credentials) == saved
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"base_url": "https://api.next.example/v1"},
+            {"api_format": "anthropic"},
+        ],
+    )
+    def test_a_new_destination_with_a_new_key_saves_only_the_new_key(
+        self, secondary_org_context, secondary_org_client, push, change
+    ):
+        # Nothing saved for the old destination rides along with the new key.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            credentials={"api_key": self.SAVED_KEY, "api_secret": "synthetic-old"},
+        )
+
+        response = self._update(secondary_org_client, api_key=self.NEW_KEY, **change)
+
+        assert response.status_code == 200, response.json()
+        assert self.NEW_KEY not in response.content.decode()
+        assert self.SAVED_KEY not in response.content.decode()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.base_url == change.get("base_url", self.SAVED_URL)
+        assert cred.api_format == change.get("api_format", "openai")
+        assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
+            "api_key": self.NEW_KEY
+        }
+
+    def test_a_key_alone_is_rotated(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._update(secondary_org_client, api_key=self.NEW_KEY)
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.base_url == self.SAVED_URL
+        assert CredentialManager.decrypt(bytes(cred.encrypted_credentials)) == {
+            "api_key": self.NEW_KEY
+        }
+
+    def test_an_empty_key_moves_a_keyless_endpoint_without_the_saved_key(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        # The dialog sends an empty key when a keyless endpoint moves: the
+        # saved key is cleared, not sent to the new endpoint.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            provider_name="custom-systemone",
+            base_url="https://decider.provider.example",
+            api_format="systemone",
+        )
+
+        response = self._update(
+            secondary_org_client,
+            name="custom-systemone",
+            base_url="https://decider.next.example",
+            api_format="systemone",
+            api_key="",
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.base_url == "https://decider.next.example"
+        stored = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+        assert not stored.get("api_key")
+
+    def test_an_empty_key_cannot_move_a_vendor_endpoint(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(secondary_org_client, base_url=self.NEW_URL, api_key="")
+
+        assert response.status_code == 400, response.json()
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    def test_a_keyless_endpoint_moves_without_a_key(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        # Nothing is saved to carry over, so there is nothing to re-enter.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            credentials={},
+            provider_name="custom-systemone",
+            base_url="https://decider.provider.example",
+            api_format="systemone",
+        )
+
+        response = self._update(
+            secondary_org_client,
+            name="custom-systemone",
+            base_url="https://decider.next.example",
+            api_format="systemone",
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.base_url == "https://decider.next.example"
+
+    def test_another_orgs_credential_is_not_touched(
+        self, user, secondary_org_context, secondary_org_client, push
+    ):
+        # update-provider finds the provider by name in the caller's own
+        # organization; a same-named row elsewhere is never read or written.
+        cred = self._credential(user.organization)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(
+            secondary_org_client, base_url=self.NEW_URL, api_key=self.NEW_KEY
+        )
+
+        assert response.status_code == 200, response.json()
+        self._assert_unchanged(cred, saved)
+        org_b, _ = secondary_org_context
+        created = AgentccProviderCredential.no_workspace_objects.get(
+            organization=org_b, provider_name="custom", deleted=False
+        )
+        assert created.pk != cred.pk

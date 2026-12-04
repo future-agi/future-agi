@@ -296,6 +296,36 @@ const STORED_KEY_UNVERIFIED =
   "Couldn't list this provider's models with the stored key. Enter a new API " +
   "key, or add model IDs manually below, to save changes.";
 
+const REENTER_KEY_FOR_DESTINATION =
+  "Re-enter the API key to change the base URL or API format.";
+
+const REENTER_AWS_KEYS_FOR_DESTINATION =
+  "Re-enter the AWS keys to change the region or API format.";
+
+const REENTER_VERTEX_KEY_FOR_DESTINATION =
+  "Paste the service-account JSON again to change the project or location.";
+
+const KEYLESS_MOVE_DROPS_KEY =
+  "A saved key is not kept for a new endpoint. Enter it again, or leave " +
+  "blank for an endpoint that does not require authentication.";
+
+// A base URL as the backend compares it for a move: surrounding blanks and
+// trailing slashes dropped, scheme and host lowercased, the path as typed.
+const comparableBaseUrl = (value) => {
+  const trimmed = String(value ?? "").trim();
+  const url = trimmed.replace(/\/+$/, "");
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(url);
+  if (!match) return url;
+  const [, scheme, authority, rest] = match;
+  const at = authority.lastIndexOf("@");
+  return (
+    scheme.toLowerCase() +
+    authority.slice(0, at + 1) +
+    authority.slice(at + 1).toLowerCase() +
+    rest
+  );
+};
+
 // Summary labels, in form order so the summary reads like the dialog.
 const FIELD_LABELS = {
   name: "Provider Name",
@@ -391,6 +421,10 @@ const AddProviderDialog = ({
   // field is told apart from the dialog hydrating it.
   const byNameFetchPrefix = useRef(null);
 
+  // The base URL and API format the stored key was saved for, as the dialog
+  // opened them. Moving away from either needs the key typed again.
+  const savedDestination = useRef(null);
+
   const doFetchModels = useCallback(
     ({ providerName, url, key, format, prefix }) => {
       const seq = fetchSeqRef.current + 1;
@@ -473,6 +507,12 @@ const AddProviderDialog = ({
         ? SYSTEMONE_API_FORMAT
         : normalizeApiFormat(c.api_format ?? c.apiFormat ?? "openai");
       setApiFormat(storedFormat);
+      // The format the key was saved for, not the repaired one shown: saving
+      // a decision preset's chat format as System One moves the key too.
+      savedDestination.current = {
+        baseUrl: c.base_url ?? c.baseUrl ?? "",
+        apiFormat: normalizeApiFormat(c.api_format ?? c.apiFormat ?? "openai"),
+      };
       const storedPrefix = getApiPathPrefix(c);
       setApiPathPrefix(storedPrefix);
       setModels(normalizeModels(c.models));
@@ -523,6 +563,18 @@ const AddProviderDialog = ({
   const requiresDeploymentIds = apiFormat === "azure";
   const isSystemOne = isSystemOneFormat(apiFormat);
   const keyIsOptional = allowsKeylessSystemOne(name, apiFormat, baseUrl);
+  const savedFor = isEditMode ? savedDestination.current : null;
+  // Vertex's endpoint is built from the project and location on save.
+  const savedVertex = savedFor
+    ? vertexSettingsFromUrl(savedFor.baseUrl)
+    : null;
+  const movesStoredKey =
+    savedFor !== null &&
+    (isVertexAuth
+      ? gcpProject.trim() !== savedVertex.project ||
+        gcpLocation.trim() !== savedVertex.location
+      : comparableBaseUrl(baseUrl) !== comparableBaseUrl(savedFor.baseUrl) ||
+        apiFormat !== savedFor.apiFormat);
 
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
@@ -671,6 +723,7 @@ const AddProviderDialog = ({
     setSummaryDismissed(false);
     offeredModels.current = new Set();
     storedKeyResult.current = null;
+    savedDestination.current = null;
   };
 
   const handleClose = () => {
@@ -806,6 +859,9 @@ const AddProviderDialog = ({
       }
       if (!isEditMode && !serviceAccountJSON) {
         newErrors.serviceAccountJSON = "Paste the Google service-account JSON";
+      } else if (movesStoredKey && !serviceAccountJSON) {
+        // The saved key only goes to the project and location it was for.
+        newErrors.serviceAccountJSON = REENTER_VERTEX_KEY_FOR_DESTINATION;
       } else if (serviceAccountJSON) {
         try {
           const parsed = JSON.parse(serviceAccountJSON);
@@ -831,6 +887,13 @@ const AddProviderDialog = ({
       if (!isEditMode && !awsSecretAccessKey.trim()) {
         newErrors.awsSecretAccessKey = "AWS Secret Access Key is required";
       }
+      // The saved keys only go to the region and format they were saved for.
+      if (movesStoredKey && !awsAccessKeyId.trim()) {
+        newErrors.awsAccessKeyId = REENTER_AWS_KEYS_FOR_DESTINATION;
+      }
+      if (movesStoredKey && !awsSecretAccessKey.trim()) {
+        newErrors.awsSecretAccessKey = REENTER_AWS_KEYS_FOR_DESTINATION;
+      }
     } else {
       // Base URL validation — required for providers without a preset URL
       const preset = providerPresetFor(name);
@@ -849,6 +912,17 @@ const AddProviderDialog = ({
       // Only Generic System One with an explicit valid endpoint may be keyless.
       if (!isEditMode && !keyIsOptional && !apiKey.trim()) {
         newErrors.apiKey = "API key is required";
+      }
+
+      // The stored key only goes where it was saved for, so a valid new base
+      // URL or API format needs the key typed again.
+      if (
+        movesStoredKey &&
+        !keyIsOptional &&
+        !apiKey.trim() &&
+        !newErrors.baseUrl
+      ) {
+        newErrors.apiKey = REENTER_KEY_FOR_DESTINATION;
       }
 
       // Only a listing that came back empty counts, and only until models are
@@ -898,6 +972,11 @@ const AddProviderDialog = ({
       if (awsSessionToken) config.aws_session_token = awsSessionToken;
     } else if (apiKey.trim()) {
       config.api_key = apiKey.trim();
+    } else if (movesStoredKey) {
+      // Reached only for an endpoint that may be keyless (validate asks for
+      // the key otherwise): an empty key clears the saved one, so it is not
+      // carried to the new endpoint.
+      config.api_key = "";
     }
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
@@ -1078,7 +1157,7 @@ const AddProviderDialog = ({
               <TextField
                 label="Service-account JSON"
                 fullWidth
-                required={!isEditMode}
+                required={!isEditMode || movesStoredKey}
                 type="password"
                 autoComplete="off"
                 value={serviceAccountJSON}
@@ -1090,7 +1169,7 @@ const AddProviderDialog = ({
                   }));
                 }}
                 placeholder={
-                  isEditMode
+                  isEditMode && !movesStoredKey
                     ? "Leave blank to keep current key"
                     : "Paste the entire JSON key"
                 }
@@ -1121,14 +1200,16 @@ const AddProviderDialog = ({
               <TextField
                 label="AWS Access Key ID"
                 fullWidth
-                required={!isEditMode}
+                required={!isEditMode || movesStoredKey}
                 value={awsAccessKeyId}
                 onChange={(e) => {
                   setAwsAccessKeyId(e.target.value);
                   setErrors((prev) => ({ ...prev, awsAccessKeyId: undefined }));
                 }}
                 placeholder={
-                  isEditMode ? "Leave blank to keep current" : "AKIA..."
+                  isEditMode && !movesStoredKey
+                    ? "Leave blank to keep current"
+                    : "AKIA..."
                 }
                 error={!!errors.awsAccessKeyId}
                 helperText={errors.awsAccessKeyId}
@@ -1137,7 +1218,7 @@ const AddProviderDialog = ({
               <TextField
                 label="AWS Secret Access Key"
                 fullWidth
-                required={!isEditMode}
+                required={!isEditMode || movesStoredKey}
                 type="password"
                 autoComplete="off"
                 value={awsSecretAccessKey}
@@ -1149,7 +1230,7 @@ const AddProviderDialog = ({
                   }));
                 }}
                 placeholder={
-                  isEditMode
+                  isEditMode && !movesStoredKey
                     ? "Leave blank to keep current"
                     : "Enter secret key"
                 }
@@ -1193,7 +1274,7 @@ const AddProviderDialog = ({
               <TextField
                 label="API Key"
                 fullWidth
-                required={!isEditMode && !keyIsOptional}
+                required={(!isEditMode || movesStoredKey) && !keyIsOptional}
                 type="password"
                 value={apiKey}
                 onChange={(e) => {
@@ -1203,7 +1284,7 @@ const AddProviderDialog = ({
                   setKeyFetchError("");
                 }}
                 placeholder={
-                  isEditMode
+                  isEditMode && !movesStoredKey
                     ? "Leave blank to keep current key"
                     : preset.keyPlaceholder
                 }
@@ -1214,6 +1295,11 @@ const AddProviderDialog = ({
                   errors.apiKey ||
                   keyFetchError ||
                   (savedKeyUnverified ? STORED_KEY_UNVERIFIED : undefined) ||
+                  (movesStoredKey && !apiKey.trim()
+                    ? keyIsOptional
+                      ? KEYLESS_MOVE_DROPS_KEY
+                      : REENTER_KEY_FOR_DESTINATION
+                    : undefined) ||
                   (keyIsOptional
                     ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
                     : undefined)

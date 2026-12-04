@@ -63,8 +63,11 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.provider_credential import (
+    REENTER_KEY_FOR_DESTINATION,
     ProviderBaseURLField,
     allows_keyless_system_one,
+    changes_destination,
+    holds_saved_credentials,
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
@@ -92,6 +95,19 @@ logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = (
     "Config saved but gateway sync failed. Changes will apply on next gateway restart."
+)
+
+# The update-provider credential fields that are a key or other secret; a
+# region alone is not one, so it cannot carry a move to a new destination.
+_SECRET_CREDENTIAL_FIELDS = (
+    "api_key",
+    "api_secret",
+    "access_key",
+    "secret_key",
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "service_account_json",
 )
 
 
@@ -847,11 +863,28 @@ class AgentccGatewayViewSet(ViewSet):
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
 
+                # A saved key only goes where it was saved for. Moving the
+                # provider to another base URL or API format takes the
+                # credentials sent with the move, and nothing saved carries
+                # over: an explicit empty key clears it (keyless rules below).
+                moves = cred is not None and changes_destination(
+                    cred,
+                    {
+                        "base_url": defaults["base_url"],
+                        "api_format": defaults["api_format"],
+                    },
+                )
+                sends_secret = any(
+                    field in new_cred_values for field in _SECRET_CREDENTIAL_FIELDS
+                )
+                if moves and not sends_secret and holds_saved_credentials(cred):
+                    return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+
                 # Omitted keys keep the stored credentials; an explicit empty
                 # key must still pass the same rules as a new provider.
                 credentials = (
                     CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-                    if cred is not None
+                    if cred is not None and not moves
                     else {}
                 )
                 credentials.update(new_cred_values)

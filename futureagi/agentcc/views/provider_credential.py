@@ -10,9 +10,12 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
+    REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialSerializer,
     AgentccProviderCredentialUpdateSerializer,
+    changes_destination,
+    holds_saved_credentials,
 )
 from agentcc.services.config_push import push_org_config
 from agentcc.services.url_safety import (
@@ -168,6 +171,15 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
+            # A saved key only goes where it was saved for: moving the provider
+            # to another URL or API format takes a key sent with the move.
+            data = serializer.validated_data
+            if (
+                changes_destination(instance, data)
+                and "credentials" not in data
+                and holds_saved_credentials(instance)
+            ):
+                return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
 
             safe_fields = {
                 "display_name",
@@ -185,6 +197,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 if field in safe_fields:
                     setattr(instance, field, value)
                     update_fields.append(field)
+            if "credentials" in data:
+                instance.encrypted_credentials = CredentialManager.encrypt(
+                    data["credentials"]
+                )
+                instance.last_rotated_at = timezone.now()
+                update_fields += ["encrypted_credentials", "last_rotated_at"]
             instance.save(update_fields=update_fields)
 
             synced = self._push_config_to_gateway(instance.organization)

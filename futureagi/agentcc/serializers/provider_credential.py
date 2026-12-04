@@ -1,4 +1,6 @@
-from urllib.parse import urlsplit
+import re
+from collections.abc import Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 from django.core.validators import URLValidator
 from rest_framework import serializers
@@ -139,9 +141,102 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
         return attrs
 
 
-class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
-    """Partial update serializer — credentials can be rotated via the rotate action."""
+def _saved_credentials(instance):
+    """The decrypted saved credentials, or ``None`` if they cannot be read."""
+    try:
+        data = CredentialManager.decrypt(bytes(instance.encrypted_credentials))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
 
+
+def holds_saved_credentials(instance):
+    """Whether the row has a saved key (or other secret) to carry over.
+
+    A row whose credentials cannot be read counts as holding one.
+    """
+    data = _saved_credentials(instance)
+    if data is None:
+        return True
+    return any(v.strip() if isinstance(v, str) else v for v in data.values())
+
+
+REENTER_KEY_FOR_DESTINATION = (
+    "Re-enter the API key to change the base URL or API format. "
+    "Send it in the same request."
+)
+
+
+def normalized_base_url(url):
+    """``url`` as compared for a destination change.
+
+    Surrounding whitespace and trailing slashes are dropped and the scheme and
+    host are lowercased; the path keeps its case. Empty and ``None`` are both
+    the provider's default endpoint.
+    """
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    userinfo, at, hostport = parts.netloc.rpartition("@")
+    return urlunsplit(
+        (
+            parts.scheme.lower(),
+            userinfo + at + hostport.lower(),
+            parts.path,
+            parts.query,
+            parts.fragment,
+        )
+    )
+
+
+def _normalized_api_format(api_format):
+    # "typesafe" is the gateway's alias for System One, not another protocol.
+    return "systemone" if api_format == "typesafe" else api_format or ""
+
+
+def changes_destination(instance, data):
+    """Whether saving ``data`` moves ``instance`` to another URL or API format.
+
+    Only the keys ``data`` carries are compared, so a partial update that
+    leaves ``base_url`` or ``api_format`` out does not move the provider.
+    """
+    if "base_url" in data:
+        new_url = normalized_base_url(data["base_url"])
+        if new_url != normalized_base_url(instance.base_url):
+            return True
+    if "api_format" not in data:
+        return False
+    new_format = _normalized_api_format(data["api_format"])
+    return new_format != _normalized_api_format(instance.api_format)
+
+
+def _shown_credentials(instance):
+    """The masked ``credentials`` a read of ``instance`` returns."""
+    return AgentccProviderCredentialSerializer().get_credentials(instance)
+
+
+# The shapes ``mask_key`` gives a key in a read.
+_MASKED_KEY = re.compile(r"\*{4}|.{4}\.\.\..{4}")
+
+
+class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
+    """Partial update serializer.
+
+    ``credentials`` is optional and write-only. When sent, it replaces the
+    saved credentials the way create stores them, so a key can be rotated
+    here as well as through the rotate action. The view requires it whenever
+    ``base_url`` or ``api_format`` changes on a row with saved credentials.
+    """
+
+    credentials = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        write_only=True,
+    )
     display_name = serializers.CharField(max_length=255, required=False)
     base_url = ProviderBaseURLField(max_length=500, required=False, allow_blank=True)
     api_format = serializers.CharField(max_length=50, required=False)
@@ -163,10 +258,41 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     extra_config = serializers.DictField(required=False)
     is_active = serializers.BooleanField(required=False)
 
+    def to_internal_value(self, data):
+        # A client that reads a credential and sends the whole object back
+        # carries the masked ``credentials`` the read returned (``{}`` for a
+        # keyless row). That is not a new key, so it is treated as absent
+        # before the field is validated.
+        if (
+            self.instance is not None
+            and isinstance(data, Mapping)
+            and "credentials" in data
+            and data["credentials"] == _shown_credentials(self.instance)
+        ):
+            data = {k: v for k, v in data.items() if k != "credentials"}
+        return super().to_internal_value(data)
+
+    def validate_credentials(self, value):
+        api_key = value.get("api_key")
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise serializers.ValidationError(
+                "credentials must contain a non-empty 'api_key' field"
+            )
+        # A masked key a read returned (this one or an older one) is not saved
+        # as a key, whatever else the dict carries.
+        if _MASKED_KEY.fullmatch(api_key):
+            raise serializers.ValidationError(
+                "Send the full API key, not the masked value."
+            )
+        return value
+
     def validate(self, attrs):
-        if self.instance is not None and self.instance.api_format in (
-            "systemone",
-            "typesafe",
+        # A new key in this request ends the keyless case, so only a request
+        # without one has to keep the keyless endpoint's requirements.
+        if (
+            self.instance is not None
+            and "credentials" not in attrs
+            and self.instance.api_format in ("systemone", "typesafe")
         ):
             credentials = CredentialManager.decrypt(
                 bytes(self.instance.encrypted_credentials)

@@ -290,6 +290,57 @@ describe("AddProviderDialog validation", () => {
     expect(await screen.findByText("Fix 2 issues before saving")).toBeTruthy();
   });
 
+  it("asks for the key again before moving a provider to a new base URL", async () => {
+    // The stored key only goes to the URL it was saved for.
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://proxy.example.test/v1" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "sk-synthetic-moved" },
+    });
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "Save Changes" }).disabled,
+        ).toBe(false),
+      { timeout: 3000 },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      base_url: "https://proxy.example.test/v1",
+      api_key: "sk-synthetic-moved",
+    });
+  });
+
+  it("keeps the stored key when the base URL differs only by case or a trailing slash", async () => {
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "HTTPS://API.OpenAI.com/v1/" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("api_key");
+  });
+
   it("holds Save while the provider's models are still loading", () => {
     // Saving mid-fetch validates against an empty model list and rejects a
     // valid API key, so the action stays disabled until the request settles.
@@ -653,6 +704,79 @@ describe("AddProviderDialog validation", () => {
 
     const save = await screen.findByRole("button", { name: "Save Changes" });
     expect(save.disabled).toBe(false);
+  });
+
+  it("asks for the AWS keys again before moving Bedrock to another region", async () => {
+    renderEditDialogFor("bedrock", {
+      base_url: "https://bedrock-runtime.us-east-1.amazonaws.com",
+      api_format: "anthropic",
+      default_timeout: 30,
+      models: ["anthropic.claude-v2"],
+    });
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /^AWS Region/ }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: /eu-west-1/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the AWS keys/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+      target: { value: "synthetic-access-id" },
+    });
+    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+      target: { value: "synthetic-secret" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+      aws_access_key_id: "synthetic-access-id",
+      aws_secret_access_key: "synthetic-secret",
+      aws_region: "eu-west-1",
+    });
+  });
+
+  it("asks for the service-account JSON again before moving Vertex", async () => {
+    renderEditDialogFor("vertex", {
+      base_url:
+        "https://us-central1-aiplatform.googleapis.com/v1beta1/" +
+        "projects/demo-project/locations/us-central1",
+      api_format: "gemini",
+      default_timeout: 30,
+      models: ["vertex_ai/gemini-3.7-flash"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Vertex AI location/), {
+      target: { value: "europe-west4" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Paste the service-account JSON again/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^Service-account JSON/), {
+      target: {
+        value: JSON.stringify({
+          type: "service_account",
+          project_id: "demo-project",
+          client_email: "demo@example.iam.gserviceaccount.com",
+          private_key: "test-key",
+          token_uri: "https://oauth2.googleapis.com/token",
+        }),
+      },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.gcp_location).toBe("europe-west4");
+    expect(config.service_account_json).toContain('"type":"service_account"');
   });
 
   it.each(["Add", "Edit"])(
@@ -1291,8 +1415,42 @@ describe("AddProviderDialog System One presets", () => {
     });
 
     expect(apiFormatField().textContent).toBe("System One (decision models)");
+    // The key was saved for the chat format, so the repair takes it again.
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(updateMutate.mock.calls[0][0].config.api_format).toBe("systemone");
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    await userEvent.type(screen.getByLabelText(/^API Key/), "key-repaired");
+    await pastDebounce();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_format: "systemone",
+      api_key: "key-repaired",
+    });
+    expect(fetchMutate).not.toHaveBeenCalled();
+  });
+
+  it("clears the saved key when a keyless endpoint moves without one", async () => {
+    // The dialog cannot tell whether a key was saved; an empty key makes the
+    // backend drop it rather than send it to the new endpoint.
+    renderEditDialogFor("custom-systemone", {
+      base_url: "https://decider.example.com",
+      api_format: "systemone",
+      models: ["strands-decider"],
+    });
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://decider.next.example.com" },
+    });
+    expect(screen.getByText(/A saved key is not kept/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      base_url: "https://decider.next.example.com",
+      api_key: "",
+    });
     expect(fetchMutate).not.toHaveBeenCalled();
   });
 
