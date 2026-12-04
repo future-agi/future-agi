@@ -79610,13 +79610,27 @@
                     {
                         "name": "split",
                         "in": "query",
-                        "description": "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+                        "description": "Only the scenarios a run of this split would run, as the run plan names them: send the run plan's environment_version_id and agent_version_id picks, absent for the defaults. Absent lists every scenario.",
                         "required": false,
                         "type": "string",
                         "enum": [
                             "train",
                             "test"
                         ]
+                    },
+                    {
+                        "name": "agent_version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "environment_version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -222450,6 +222464,62 @@
                 }
             }
         },
+        "RunUnfinishedReason": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "stopped",
+                        "timed_out",
+                        "usage_limit",
+                        "platform_error",
+                        "could_not_start",
+                        "not_started",
+                        "other"
+                    ],
+                    "readOnly": true
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 1
+                }
+            }
+        },
+        "RunUnfinished": {
+            "description": "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 1
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "readOnly": true,
+                    "minimum": 1
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunUnfinishedReason"
+                    },
+                    "readOnly": true
+                },
+                "resumable": {
+                    "title": "Resumable",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionItemResponse": {
             "required": [
                 "graded_passed",
@@ -222747,6 +222817,9 @@
                 },
                 "locked_version": {
                     "$ref": "#/definitions/RunLockedVersionLabel"
+                },
+                "unfinished": {
+                    "$ref": "#/definitions/RunUnfinished"
                 }
             }
         },

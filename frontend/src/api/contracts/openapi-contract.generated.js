@@ -42403,6 +42403,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 enum: ["train", "test"],
               },
             },
+            agent_version_id: {
+              required: false,
+              schema: {
+                type: "string",
+                format: "uuid",
+              },
+            },
+            environment_version_id: {
+              required: false,
+              schema: {
+                type: "string",
+                format: "uuid",
+              },
+            },
           },
           responses: {
             200: {
@@ -151002,6 +151016,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         locked_version: {
           $ref: "#/definitions/RunLockedVersionLabel",
         },
+        unfinished: {
+          $ref: "#/definitions/RunUnfinished",
+        },
       },
     },
     RunTestNameResult: {
@@ -180678,6 +180695,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunUnfinished: {
+      description:
+        "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+          readOnly: true,
+          minimum: 1,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          readOnly: true,
+          minimum: 1,
+        },
+        reasons: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunUnfinishedReason",
+          },
+          readOnly: true,
+        },
+        resumable: {
+          title: "Resumable",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+      "x-nullable": true,
+    },
     SAML: {
       type: "object",
       properties: {
@@ -192196,6 +192245,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         calls: {
           title: "Calls",
           type: "integer",
+        },
+      },
+    },
+    RunUnfinishedReason: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+            "not_started",
+            "other",
+          ],
+          readOnly: true,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          readOnly: true,
+          minimum: 1,
         },
       },
     },
