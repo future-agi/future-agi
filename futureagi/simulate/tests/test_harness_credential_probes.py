@@ -972,6 +972,8 @@ def test_routing_probe_reports_rejected_credentials(status):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
+    assert result.rejected is True
+    assert result.aliases == ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
     assert result.message == (
         f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})"
     )

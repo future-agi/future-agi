@@ -701,6 +701,7 @@ def probe_livekit_agent(
 
 
 LIVEKIT_ROUTING_ALIASES = (*LIVEKIT_ALIASES, "LIVEKIT_AGENT_NAME")
+LIVEKIT_KEY_ALIASES = ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 # Twirp answers a service the server does not expose with 404 (bad_route) or 501
 # (unimplemented); self-hosted LiveKit has no PhoneNumberService.
 _LIVEKIT_NO_PHONE_NUMBER_SERVICE = frozenset({404, 501})
@@ -850,7 +851,7 @@ def probe_livekit_phone_routing(
         return ProbeResult(
             "livekit_routing",
             "LiveKit phone routing",
-            LIVEKIT_ROUTING_ALIASES,
+            LIVEKIT_KEY_ALIASES if rejected else LIVEKIT_ROUTING_ALIASES,
             ok,
             message,
             agent_name if ok else "",
