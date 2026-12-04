@@ -1021,6 +1021,26 @@ class OptimizeDatasetMutationRequestSerializer(StrictInputSerializer):
     prompt = serializers.CharField(required=False, allow_blank=True)
     variables = serializers.JSONField(required=False)
 
+    VERSION_MAX_LENGTH = 255
+
+    def validate_environment(self, value):
+        # Accept an environment label ("Training") or its numeric code ("1");
+        # the model UI posts the numeric code.
+        labels = set(AIModel.EnvTypes.values)
+        codes = {str(AIModel.EnvTypes.get_env_num_types(label)) for label in labels}
+        if value not in labels and value not in codes:
+            raise serializers.ValidationError(
+                "Environment must be one of: " + ", ".join(sorted(labels)) + "."
+            )
+        return value
+
+    def validate_version(self, value):
+        if len(value) > self.VERSION_MAX_LENGTH:
+            raise serializers.ValidationError(
+                f"Version must be at most {self.VERSION_MAX_LENGTH} characters."
+            )
+        return value
+
 
 class OptimizeDatasetFilterSerializer(serializers.Serializer):
     key = serializers.ChoiceField(

@@ -207,7 +207,7 @@ class OptimizedDatasetView(APIView):
                 return self._gm.bad_request("Payload model must match the URL model.")
 
             model = get_object_or_404(
-                scoped_ai_model_queryset(request).only("id"),
+                scoped_ai_model_queryset(request).only("id", "organization"),
                 id=model_id,
             )
 
@@ -265,6 +265,7 @@ class OptimizedDatasetView(APIView):
                         optim_obj_id,
                         start_date,
                         end_date,
+                        str(model.organization_id),
                     )
                 )
 

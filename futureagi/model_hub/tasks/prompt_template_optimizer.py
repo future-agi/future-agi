@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections
 from django.db.models import Case, When
 
@@ -415,6 +416,60 @@ def process_gen_text(inference, metrics_list, top_k_prompts_list, optim_obj_id):
         logger.exception(f"{e} error in process_gen_text:")
 
 
+def _environment_code(environment):
+    """Return the numeric ClickHouse environment code, or None if unknown.
+
+    Accepts an environment label ("Training"), its numeric code as a string
+    ("1") or as an int (1).
+    """
+    code = AIModel.EnvTypes.get_env_num_types(environment)
+    if code is not None:
+        return code
+    if isinstance(environment, bool):
+        return None
+    try:
+        code = int(str(environment).strip())
+    except (TypeError, ValueError):
+        return None
+    if AIModel.EnvTypes.get_env_types(code) is None:
+        return None
+    return code
+
+
+def _model_organization_id(model_id):
+    try:
+        return (
+            AIModel.all_objects.filter(id=model_id)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    except (DjangoValidationError, ValueError, TypeError):
+        return None
+
+
+def _mark_optimization_failed(optim_obj_id, message):
+    optim_obj = OptimizeDataset.no_workspace_objects.filter(id=optim_obj_id).first()
+    if optim_obj is not None:
+        optim_obj.mark_as_failed(message)
+
+
+TOPK_PROMPTS_QUERY = """
+    SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue,
+    Tags.Key AS TagKeys,
+    Tags.Value AS TagValues
+    FROM events
+    WHERE AIModel = %(model_id)s
+    AND OrgID = %(org_id)s
+    AND ( Environment = %(environment)s
+        AND ModelVersion = %(version)s
+        AND EventDate >= %(start_date)s
+        AND EventDate <= %(end_date)s )
+    AND has(Features.Key, 'node_id')
+    AND deleted=0
+    ORDER BY EventDateTime ASC
+"""
+
+
 @temporal_activity(time_limit=3600 * 24, queue="default")
 def get_topk_prompts(
     model_name,
@@ -424,37 +479,42 @@ def get_topk_prompts(
     optim_obj_id,
     start_date,
     end_date,
+    org_id=None,
 ):
+    # Runs queued before org_id was passed carry seven arguments; resolve the
+    # organization from the model in that case.
+    if org_id is None:
+        org_id = _model_organization_id(model_name)
+    if org_id is None:
+        logger.warning(
+            "get_topk_prompts_organization_not_found",
+            optim_obj_id=str(optim_obj_id),
+        )
+        _mark_optimization_failed(optim_obj_id, "Model not found.")
+        return
+
+    environment_code = _environment_code(environment)
+    if environment_code is None:
+        logger.warning(
+            "get_topk_prompts_unknown_environment",
+            optim_obj_id=str(optim_obj_id),
+        )
+        _mark_optimization_failed(optim_obj_id, "Unknown environment.")
+        return
+
     client = ClickHouseClientSingleton()
-    dataset_filter_query = []
-    dataset_filter_query.append(
-        f"""
-                    ( Environment = {environment}
-                    AND ModelVersion = '{version}'
-                    AND EventDate>='{start_date}'
-                    AND EventDate<='{end_date}')
-
-                """
-    )
-
-    dataset_filter_query = " OR ".join(dataset_filter_query)
-
-    dataset_filter_query = f""" AND ( {dataset_filter_query} )"""
-
-    filter_query = f"""
-                    SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue,
-                    Tags.Key AS TagKeys,
-                    Tags.Value AS TagValues
-                    FROM events
-                    WHERE AIModel = '{model_name}'
-                    {dataset_filter_query}
-                    AND has(Features.Key, 'node_id')
-                    AND deleted=0
-                    ORDER BY EventDateTime ASC
-
-                """
+    # Every value reaches ClickHouse as a bound parameter; the SQL text only
+    # carries placeholders.
+    query_params = {
+        "model_id": str(model_name),
+        "org_id": str(org_id),
+        "environment": environment_code,
+        "version": "" if version is None else str(version),
+        "start_date": str(start_date),
+        "end_date": str(end_date),
+    }
     data_to_process = []
-    clickhouse_data = client.execute_read(filter_query)
+    clickhouse_data = client.execute_read(TOPK_PROMPTS_QUERY, query_params)
 
     node_ids = [d[0] for d in clickhouse_data]
     # clickhouse_data will now return tuples (FeatureValue, TagKeys, TagValues)
