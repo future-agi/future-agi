@@ -101,13 +101,13 @@ export default function ChangeDiffTable({
       </Stack>
 
       <TableContainer>
-        <Table size="small">
+        <Table size="small" sx={{ tableLayout: "fixed", width: "100%" }}>
           <TableHead>
             <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
-              <TableCell sx={{ width: 92 }} />
-              <TableCell sx={{ width: 220 }}>Setting</TableCell>
+              <TableCell sx={{ width: 88 }} />
+              <TableCell sx={{ width: 225 }}>Setting</TableCell>
               <TableCell>Change</TableCell>
-              <TableCell sx={{ width: 112 }}>Undo</TableCell>
+              <TableCell sx={{ width: 100 }}>Undo</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -135,7 +135,7 @@ export default function ChangeDiffTable({
                   <TableCell
                     sx={{
                       fontFamily: "monospace",
-                      whiteSpace: "nowrap",
+                      overflowWrap: "anywhere",
                       verticalAlign: "top",
                     }}
                   >
@@ -161,11 +161,25 @@ export default function ChangeDiffTable({
                             />
                           )}
                           {itemResult.status === "failed" && (
-                            <StatusBadge
-                              role="danger"
-                              variant="dot"
-                              label={itemResult.message || "Failed"}
-                            />
+                            <Stack spacing={0.25}>
+                              <Box>
+                                <StatusBadge
+                                  role="danger"
+                                  variant="dot"
+                                  label="Failed"
+                                />
+                              </Box>
+                              {itemResult.message && (
+                                <Typography
+                                  sx={{
+                                    typography: "s3",
+                                    color: "status.danger.fg",
+                                  }}
+                                >
+                                  {itemResult.message}
+                                </Typography>
+                              )}
+                            </Stack>
                           )}
                           {itemResult.status === "not_started" && (
                             <StatusBadge
