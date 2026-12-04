@@ -1310,8 +1310,30 @@ def _rl_admissions_open() -> bool:
 
 
 RL_ADMISSIONS_OPEN = _rl_admissions_open()
-# Sandboxes one organization's trainers may hold at once.
-RL_MAX_LIVE_SANDBOXES = int(os.getenv("RL_MAX_LIVE_SANDBOXES", "20"))
+
+
+def _rl_max_live_sandboxes() -> int:
+    """Sandboxes one organization's trainers may hold at once: a positive whole number, 20
+    when unset. Zero, a negative number or a typo refuses to start, as 0 would refuse every
+    session with a message that the places are in use."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_MAX_LIVE_SANDBOXES", "").strip()
+    if not value:
+        return 20
+    try:
+        cap = int(value)
+    except ValueError:
+        cap = 0
+    if cap < 1:
+        raise ImproperlyConfigured(
+            f"RL_MAX_LIVE_SANDBOXES must be a positive whole number, not {value!r}"
+        )
+    return cap
+
+
+RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(

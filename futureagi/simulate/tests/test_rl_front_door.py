@@ -1191,6 +1191,27 @@ class TestKillSwitch:
         with pytest.raises(ImproperlyConfigured):
             tfc_settings._rl_admissions_open()
 
+    @pytest.mark.parametrize(("value", "cap"), [("", 20), ("5", 5), (" 40 ", 40)])
+    def test_the_sandbox_cap_reads_a_positive_whole_number(
+        self, monkeypatch, value, cap
+    ):
+        from tfc.settings import settings as tfc_settings
+
+        monkeypatch.setenv("RL_MAX_LIVE_SANDBOXES", value)
+        assert tfc_settings._rl_max_live_sandboxes() == cap
+
+    @pytest.mark.parametrize("value", ["0", "-3", "twenty", "2.5"])
+    def test_a_cap_that_is_not_a_positive_whole_number_refuses_to_start(
+        self, monkeypatch, value
+    ):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from tfc.settings import settings as tfc_settings
+
+        monkeypatch.setenv("RL_MAX_LIVE_SANDBOXES", value)
+        with pytest.raises(ImproperlyConfigured, match="RL_MAX_LIVE_SANDBOXES"):
+            tfc_settings._rl_max_live_sandboxes()
+
     def test_closed_admissions_refuse_new_sessions_and_first_episodes_but_running_ones_finish(
         self, trainer, lock, provider, settings
     ):
