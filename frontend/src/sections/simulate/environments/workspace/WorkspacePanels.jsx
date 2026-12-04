@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { Alert, Box, IconButton, Stack, Tab } from "@mui/material";
+import { useEffect, useState } from "react";
+import { Alert, Box, IconButton, Stack, Tab, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
@@ -18,6 +19,7 @@ import VersionsPanel from "./versions/VersionsPanel";
 import ImprovementsPanel from "./improvements/ImprovementsPanel";
 import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
+import SideDrawer from "../components/SideDrawer";
 import { BUILD_STATUS } from "../myEnvironments.constants";
 import TabWaiting from "./TabWaiting";
 import {
@@ -36,7 +38,8 @@ import {
 //
 // The rail is the theme's own tabs, with no restyling. It lists the view groups
 // (Overview · Setup · Scenarios · Evaluations · Runs · History); a group with more than one
-// view lists them in a second row, and Settings is a gear at the end. The tabs
+// view lists them in a second row, and Settings is a gear at the end that opens
+// a drawer over whatever tab is open. The tabs
 // carry no hover hints: they fired on every pass of the cursor across the rail.
 // Numeric counts are hidden while
 // the builder streams — the parent passes `counts={null}` then. A deep-linked
@@ -108,7 +111,9 @@ export default function WorkspacePanels({
       (t.id !== "improvements" || showImprovements) &&
       (t.id !== "versions" || showVersions) &&
       (t.id !== "actors" || Boolean(env?.actorsTab)) &&
-      (t.id !== "composition" || Boolean(env?.composition)),
+      (t.id !== "composition" || Boolean(env?.composition)) &&
+      // Settings opens in a drawer from the gear, never as the page body.
+      t.id !== "settings",
   );
 
   // Default landing is the Overview, which is also the first tab in the rail.
@@ -130,10 +135,19 @@ export default function WorkspacePanels({
       .map((id) => tabs.find((t) => t.id === id))
       .filter(Boolean),
   })).filter((g) => g.kids.length);
-  // Settings sits outside the rail (the gear), so no group is lit for it.
   const activeGroup =
     groups.find((g) => g.kids.some((t) => t.id === current.id)) || null;
-  const onSettings = current.id === "settings";
+  // Settings is a drawer over the open tab. An old ?tab=settings link opens it
+  // over the Overview, so bookmarks still land on settings.
+  const [settingsOpen, setSettingsOpen] = useState(tab === "settings");
+  useEffect(() => {
+    if (tab === "settings") setSettingsOpen(true);
+  }, [tab]);
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    // Drop the old link's ?tab=settings so a refresh doesn't reopen it.
+    if (tab === "settings") onTabChange("overview");
+  };
   // The second row shows when a group has more than one view, or when its only
   // view isn't the one it's named after (Runs holding just Epochs), so the page
   // always says which view is open.
@@ -253,8 +267,6 @@ export default function WorkspacePanels({
         return <VersionsPanel env={env} />;
       case "composition":
         return <CompositionPanel composition={env.composition} />;
-      case "settings":
-        return <SettingsPanel env={env} locked={locked} backed={backed} />;
       default:
         return (
           // The next-steps checklist's "Add evaluations" step and its CTA
@@ -340,22 +352,20 @@ export default function WorkspacePanels({
             />
           ))}
         </CustomTabs>
-        {tabs.some((t) => t.id === "settings") && (
-          <IconButton
-            size="small"
-            aria-label="Settings"
-            aria-pressed={onSettings}
-            onClick={() => onTabChange("settings")}
-            sx={{
-              flexShrink: 0,
-              ml: 1,
-              color: onSettings ? "text.primary" : "text.subtitle",
-              bgcolor: onSettings ? "action.selected" : "transparent",
-            }}
-          >
-            <Iconify icon="solar:settings-linear" width={16} />
-          </IconButton>
-        )}
+        <IconButton
+          size="small"
+          aria-label="Settings"
+          aria-pressed={settingsOpen}
+          onClick={() => setSettingsOpen(true)}
+          sx={{
+            flexShrink: 0,
+            ml: 1,
+            color: settingsOpen ? "text.primary" : "text.subtitle",
+            bgcolor: settingsOpen ? "action.selected" : "transparent",
+          }}
+        >
+          <Iconify icon="solar:settings-linear" width={16} />
+        </IconButton>
       </Stack>
 
       {showViews && (
@@ -393,6 +403,18 @@ export default function WorkspacePanels({
       <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>
         {renderBody()}
       </Box>
+
+      <SideDrawer open={settingsOpen} onClose={closeSettings} width={600}>
+        <Box
+          component="header"
+          sx={{ px: 2, py: 1.5, pr: 5, borderBottom: 1, borderColor: "divider" }}
+        >
+          <Typography variant="h6">Settings</Typography>
+        </Box>
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <SettingsPanel env={env} locked={locked} backed={backed} />
+        </Box>
+      </SideDrawer>
     </Stack>
   );
 }

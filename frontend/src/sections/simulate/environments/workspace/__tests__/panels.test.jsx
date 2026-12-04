@@ -77,6 +77,9 @@ vi.mock("../versions/VersionsPanel", () => ({
 vi.mock("../improvements/ImprovementsPanel", () => ({
   default: () => <div>improvements-body</div>,
 }));
+vi.mock("../settings/SettingsPanel", () => ({
+  default: () => <div>settings-body</div>,
+}));
 
 // No fixes unless an Improvements case says otherwise.
 const NO_FIXES = { fixes: [], count: 0, isLoading: false };
@@ -184,21 +187,34 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
   });
 
-  it("opens Settings from the gear, lighting no rail tab", async () => {
+  it("opens Settings in a drawer over the open tab, without changing the tab", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
-    const { unmount } = renderPanels({ onTabChange });
+    renderPanels({ onTabChange, tab: "scenarios" });
+    expect(screen.queryByText("settings-body")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    expect(onTabChange).toHaveBeenCalledWith("settings");
-    unmount();
-    renderPanels({ tab: "settings" });
-    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute(
+    expect(await screen.findByText("settings-body")).toBeInTheDocument();
+    expect(screen.getByText("scenarios-body")).toBeInTheDocument();
+    expect(onTabChange).not.toHaveBeenCalled();
+    // The open drawer is modal, so the page behind it is hidden from queries.
+    expect(screen.getByRole("button", { name: "Settings", hidden: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+  });
+
+  it("opens an old ?tab=settings link as the drawer over the Overview, and drops it on close", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    renderPanels({ onTabChange, tab: "settings" });
+    expect(screen.getByText("settings-body")).toBeInTheDocument();
+    expect(screen.getByText(/^overview-body:/)).toBeInTheDocument();
     expect(
-      screen.getAllByRole("tab").filter((t) => t.getAttribute("aria-selected") === "true"),
-    ).toHaveLength(0);
+      screen.getByRole("tab", { name: "Overview", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onTabChange).toHaveBeenCalledWith("overview");
   });
 
   it.each([
