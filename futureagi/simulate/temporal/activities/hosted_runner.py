@@ -23,6 +23,7 @@ import shutil
 import tempfile
 from typing import Any
 
+import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import close_old_connections
@@ -37,6 +38,8 @@ from simulate.temporal.types.hosted_runner import (
     RunHostedJobInput,
     RunHostedJobOutput,
 )
+
+logger = structlog.get_logger(__name__)
 
 # Per-worker cap on concurrent child processes. Real capacity tuning (weighted
 # units per §9.2) lands in Slice 4; this is a simple safety ceiling.
@@ -403,6 +406,107 @@ def _runs_base() -> str:
     )
 
 
+# Worker env names the child inherits. Everything else in the worker env is
+# dropped. Each entry cites where agent-learning-kit (fc38bf93f, paths relative
+# to its src/ tree) reads the name, or "runtime" for interpreter, locale, CA
+# and proxy basics. Names the runner sets itself (FI_*, LIVEKIT_API_KEY,
+# LIVEKIT_API_SECRET, LIVEKIT_INBOUND_DID, VAPI_API_KEY, RETELL_API_KEY,
+# ALK_RUNNER_TARGET_API_KEY) are overlaid after filtering and are not listed.
+# Google Cloud identity and project names (GOOGLE_APPLICATION_CREDENTIALS,
+# GOOGLE_CLOUD_PROJECT, VERTEX_PROJECT, GOOGLE_CLOUD_LOCATION, VERTEX_LOCATION)
+# are left out on purpose: the worker's cloud identity does not reach the
+# child, and Gemini voices use GEMINI_API_KEY / GOOGLE_API_KEY instead.
+_CHILD_ENV_ALLOW_EXACT = frozenset(
+    {
+        # runtime: interpreter lookup and import path
+        "PATH",
+        "PYTHONPATH",
+        # runtime: interpreter output, encoding and hygiene knobs
+        "PYTHONUNBUFFERED",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "PYTHONHASHSEED",
+        "PYTHONDONTWRITEBYTECODE",
+        # runtime: locale (other LC_* names via _CHILD_ENV_ALLOW_PREFIXES)
+        "LANG",
+        "LC_ALL",
+        # runtime: home, temp dir and time zone
+        "HOME",
+        "TMPDIR",
+        "TZ",
+        # runtime: CA bundles
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        # runtime: proxies, both spellings
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
+        # fi/simulate/endpoints/actor_sources.py:37,57;
+        # fi/simulate/hosted/targets.py:41
+        "ALK_UNSAFE_INPROCESS_CODE_ACTORS",
+        # fi/simulate/simulation/livekit_models.py:69
+        "OPENAI_API_KEY",
+        # fi/simulate/simulation/livekit_models.py:70
+        "OPENAI_BASE_URL",
+        # fi/simulate/simulation/livekit_models.py:63
+        "SIMULATOR_LLM_API_KEY",
+        # fi/simulate/simulation/livekit_models.py:64-67
+        "SIMULATOR_LLM_BASE_URL",
+        # fi/simulate/simulation/livekit_models.py:75-77
+        "SIMULATOR_LLM_API_KEY_HEADER",
+        # fi/simulate/simulation/livekit_models.py:341
+        "SIMULATOR_LLM_THINKING",
+        # fi/simulate/simulation/livekit_models.py:462-466
+        "SIMULATOR_LLM_FALLBACK_MODELS",
+        # fi/agentcc.py:57
+        "AGENTCC_API_KEY",
+        # fi/agentcc.py:60
+        "AGENTCC_BASE_URL",
+        # fi/simulate/simulation/livekit_models.py:120
+        "DEEPGRAM_API_KEY",
+        # fi/simulate/simulation/livekit_models.py:137
+        "CARTESIA_API_KEY",
+        # fi/simulate/simulation/livekit_models.py:98
+        "ELEVEN_API_KEY",
+        "ELEVENLABS_API_KEY",
+        # fi/simulate/simulation/livekit_models.py:247
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        # fi/simulate/simulation/engines/livekit.py:586
+        "ALK_VOICE_MAX_CASE_CONCURRENCY",
+        # fi/simulate/simulation/engines/livekit.py:5999
+        "LIVEKIT_INBOUND_TRUNK_ID",
+        # fi/simulate/endpoints/vapi.py:86
+        "VAPI_ASSISTANT_ID",
+        # fi/simulate/endpoints/vapi.py:87
+        "VAPI_PHONE_NUMBER_ID",
+        # fi/simulate/endpoints/vapi.py:101
+        "VAPI_PUBLIC_API_KEY",
+        # fi/simulate/endpoints/vapi.py:76
+        "VAPI_API_BASE_URL",
+        # fi/simulate/endpoints/retell.py:171
+        "RETELL_API_BASE_URL",
+    }
+)
+_CHILD_ENV_ALLOW_PREFIXES = (
+    # runtime: locale categories (LC_CTYPE, LC_MESSAGES, ...)
+    "LC_",
+)
+
+
+def _is_child_env_allowed(key: str) -> bool:
+    return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
+
+
+# Backend-only names. The child never inherits these (none is on the allowlist
+# above); this list is what _refuse_denied_secret_env_sources checks, so a
+# secret_env ref cannot hand one of them to the child by name either.
 _CHILD_ENV_DENY_EXACT = frozenset(
     {
         "INTERNAL_API_SECRET",
@@ -412,7 +516,7 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         "PGPASSWORD",
         # Worker-side runner values. The child only ever receives a target key
         # resolved from the customer's ProviderCredentials and a submit secret
-        # set from the sink ref, both overlaid after this filter.
+        # set from the sink ref, both overlaid after filtering.
         "ALK_RUNNER_TARGET_API_KEY",
         "ALK_RUNNER_INTERNAL_SECRET",
         "FI_INTERNAL_SUBMIT_SECRET",
@@ -422,14 +526,17 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         "PG_USER",
         "CH_PASSWORD",
         "CH_USERNAME",
+        "CH25_PASSWORD",
+        "CH25_USER",
         "PROPERTY_CATALOG_CH_PASSWORD",
         # Backend encryption key and object-store keys the child never uses.
         "INTEGRATION_ENCRYPTION_KEY",
         "S3_SECRET_KEY",
         "GCS_HMAC_SECRET_KEY",
+        "MINIO_ROOT_PASSWORD",
         # Gateway admin/internal/webhook/harness secrets. Exact names on
         # purpose: the child's own gateway values (AGENTCC_API_KEY,
-        # AGENTCC_BASE_URL) must still be inherited, so no AGENTCC_ prefix.
+        # AGENTCC_BASE_URL) are on the allowlist, so no AGENTCC_ prefix.
         "AGENTCC_INTERNAL_API_KEY",
         "AGENTCC_ADMIN_TOKEN",
         "AGENTCC_WEBHOOK_SECRET",
@@ -437,10 +544,10 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         # Channel-layer broker URL (carries its credentials).
         "CHANNEL_REDIS_URL",
         # An org-bound platform API key pair (and the SDK's alias names for
-        # it). If inherited, the child's sink sends it instead of the job's
-        # internal submit secret. Blocked from inheritance only: a sink ref
-        # with purpose api_key/secret_key is still overlaid after this filter
-        # (_SINK_ENV_BY_PURPOSE).
+        # it). If the child had it, its sink would send it instead of the
+        # job's internal submit secret. Refused as a secret_env source only:
+        # a sink ref with purpose api_key/secret_key is still overlaid after
+        # filtering (_SINK_ENV_BY_PURPOSE).
         "FI_API_KEY",
         "FI_SECRET_KEY",
         "FUTURE_AGI_API_KEY",
@@ -462,6 +569,8 @@ _CHILD_ENV_DENY_PREFIXES = (
     "CLICKHOUSE_",
     "CH_",
     "CHANNEL_",
+    # SQL workbench store logins.
+    "SQL_WORKBENCH_",
 )
 
 
@@ -491,38 +600,42 @@ def _secret_env_ref_keys(job: dict[str, Any]) -> set[str]:
 
 
 def _child_environment(job: dict[str, Any]) -> dict[str, str]:
+    """Build the SDK child's environment from an allowlist of worker names.
+
+    The child starts from only the worker env names on _CHILD_ENV_ALLOW_EXACT
+    or matching _CHILD_ENV_ALLOW_PREFIXES: runtime basics (PATH, locale, CA
+    bundles, proxies) plus the provider and operator names agent-learning-kit
+    reads on the hosted path. Every other worker name is dropped, and one info
+    line records only how many names were dropped and kept, never a name or a
+    value. Values the runner resolves itself (the sink secret, FI_BASE_URL,
+    FI_RUN_TEST_ID, FI_TEST_EXECUTION_ID, the leased DID, and in
+    run_hosted_sdk_job the voice and target secret refs and FI_RUN_ROOT) are
+    overlaid after filtering, so they do not need to be on the allowlist.
+
+    The allowlist covers what agent-learning-kit itself reads. A callable chat
+    target is the operator's own module, imported inside the child; its
+    environment needs are not covered here, and operators must not rely on it
+    inheriting anything from the worker env.
+    """
     # A secret_env ref that would read a denied name from the worker is
     # refused before anything is copied or resolved.
     _refuse_denied_secret_env_sources(job)
-    # Copy the worker env MINUS backend-only secrets the SDK child never needs
-    # (DB and ClickHouse creds, the internal API secret — the child instead
-    # receives that by ref below via _SINK_ENV_BY_PURPOSE — the platform API
-    # key pair, gateway admin secrets, encryption/object-store keys, plus
-    # Temporal/Celery/broker/cache/channel-layer creds). A strict allowlist is
-    # the stronger posture but risks omitting a provider/LiveKit var the child
-    # depends on; the denylist closes the named leak without that breakage
-    # risk. TODO(follow-up card to be filed): tighten to an allowlist once the
-    # child's required env is enumerated.
-    env = {k: v for k, v in os.environ.items() if not _is_backend_only_secret(k)}
-    # Deny every CUSTOMER-provider secret key by its EXACT name — derived
-    # from the same profile table as the hoisted customer-key raise in
-    # _resolve_voice_secret_env, so a new provider with an api_key_env is
-    # denied automatically. Key-scoped complement to the ref-scoped
-    # scrub below (_secret_env_ref_keys): that scrub only pops a name a job's
-    # OWN secret_env/sink/target refs declare, so a job shape that declares
-    # no ref for the OTHER provider's key (e.g. a Vapi sip_inbound job never
-    # mentions RETELL_API_KEY) would otherwise inherit it straight from the
-    # worker process. Deliberately EXACT-KEY, not prefix: non-secret
-    # RETELL_*/VAPI_* config the SDK reads from env — base URLs, phone
-    # number ids, assistant ids — is NOT stripped, only the platform's own
-    # provider API key is. This cannot starve a legitimate resolution: a job
-    # that DOES declare its own provider's key ref still gets it back via the
-    # provider_credentials overlay applied after _child_environment returns
-    # (run_hosted_sdk_job: child_env.update(...)), because that overlay reads
-    # os.environ directly, not this dict. LiveKit is unaffected: its
-    # api_key_env is None, so it never joins _customer_provider_env_keys() —
-    # LiveKit system creds are the platform's own runtime vars by design (C5)
-    # and stay inherited-then-scrubbed via the ref-scoped pop only.
+    worker_env = dict(os.environ)
+    env = {k: v for k, v in worker_env.items() if _is_child_env_allowed(k)}
+    # Counts only: never log a name or a value from the worker env.
+    logger.info(
+        "hosted_runner_child_env_filtered",
+        dropped=len(worker_env) - len(env),
+        kept=len(env),
+    )
+    # Customer-provider API keys by exact name, derived from the profile table
+    # used by the customer-key raise in _resolve_voice_secret_env. None of them
+    # is on the allowlist, so this pop is a second guard: a job's own
+    # provider key reaches the child only through the provider_credentials
+    # overlay applied after _child_environment returns (run_hosted_sdk_job:
+    # child_env.update(...)), which reads its own source, not this dict.
+    # LiveKit's api_key_env is None, so it never joins this set; its system
+    # runtime values reach the child only through the job's secret_env refs.
     for name in _customer_provider_env_keys():
         env.pop(name, None)
     # A job-declared secret ref (provider key, sink/target secret) must never
@@ -531,10 +644,6 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     # overlay in run_hosted_sdk_job) can put it back.
     for name in _secret_env_ref_keys(job):
         env.pop(name, None)
-    # Child cwd is a mkdtemp dir; absolutize a relative key path so it resolves.
-    creds = env.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if creds and not os.path.isabs(creds):
-        env["GOOGLE_APPLICATION_CREDENTIALS"] = os.path.abspath(creds)
     sink = job.get("sink") or {}
     if sink.get("api_url"):
         env["FI_BASE_URL"] = str(sink["api_url"])
@@ -595,8 +704,8 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
     A provider_credentials ref reads only its own credential row. Every other
     manager (env passthrough, setting, or one added later) reads the worker's
     own environment or settings, so a ref whose key, source or setting is a
-    denied name or prefix would hand the child exactly what
-    _child_environment strips. A setting ref must also name a setting on
+    denied name or prefix would hand the child a backend-only value that
+    _child_environment never inherits. A setting ref must also name a setting on
     _SECRET_ENV_SETTING_NAMES, because other settings (DATABASES, CACHES,
     CLICKHOUSE, ...) hold backend logins under names no denylist covers. The
     whole list is checked before any ref resolves, and the named value is

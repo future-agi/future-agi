@@ -4753,11 +4753,11 @@ class TestHostedRunnerActivityHelpers:
         assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "shared-service-secret"
 
     def test_child_environment_denies_customer_provider_api_keys(self, monkeypatch):
-        # Exact-key, not prefix: a chat job
-        # declares no secret_env ref at all, so the ref-scoped scrub never
-        # touches RETELL_API_KEY/VAPI_API_KEY — the exact-key deny in
-        # _child_environment is what keeps them out of a job shape that has
-        # no business seeing either provider's key.
+        # A chat job declares no secret_env ref at all, so the ref-scoped
+        # scrub never touches RETELL_API_KEY/VAPI_API_KEY. Neither name is on
+        # the child env allowlist, and the exact-key pop in
+        # _child_environment is a second guard, so a job shape that has no
+        # business seeing either provider's key never gets it.
         from simulate.temporal.activities.hosted_runner import _child_environment
 
         monkeypatch.setenv("RETELL_API_KEY", "platform-retell")
@@ -4773,9 +4773,10 @@ class TestHostedRunnerActivityHelpers:
         assert "VAPI_API_KEY" not in child_env
 
     def test_child_environment_keeps_non_secret_provider_config(self, monkeypatch):
-        # The deny is by exact key, not by RETELL_/VAPI_ prefix, so
-        # non-secret config the SDK child reads straight from env — base
-        # URLs, phone number ids, assistant ids — must still reach it.
+        # Non-secret provider config the SDK child reads straight from env —
+        # base URLs, phone number ids, assistant ids — is on the child env
+        # allowlist by exact name, so it must still reach the child while the
+        # provider API keys do not.
         from simulate.temporal.activities.hosted_runner import _child_environment
 
         monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "+15551234567")
@@ -4790,11 +4791,13 @@ class TestHostedRunnerActivityHelpers:
         assert child_env["VAPI_PHONE_NUMBER_ID"] == "+15551234567"
         assert child_env["RETELL_API_BASE_URL"] == "https://api.retellai.com"
 
-    def test_child_environment_still_inherits_livekit_system_key(self, monkeypatch):
-        # Complement to the exact-key deny above: LiveKit's api_key_env is
-        # None in _PROVIDER_PROFILES, so LIVEKIT_API_KEY never joins
-        # _customer_provider_env_keys() — it is the platform's own runtime
-        # var by design (C5) and must stay inherited when no ref scrubs it.
+    def test_child_environment_does_not_inherit_livekit_system_key(self, monkeypatch):
+        # LIVEKIT_API_KEY is a runner-set name: it is not on the child env
+        # allowlist, so _child_environment never copies the worker's value.
+        # The platform's LiveKit runtime key (C5) reaches a voice child only
+        # through the job's secret_env env-passthrough ref, overlaid in
+        # run_hosted_sdk_job (see
+        # test_env_passthrough_system_livekit_key_still_reaches_child).
         from simulate.temporal.activities.hosted_runner import _child_environment
 
         monkeypatch.setenv("LIVEKIT_API_KEY", "system-lk-key")
@@ -4805,7 +4808,7 @@ class TestHostedRunnerActivityHelpers:
         }
         child_env = _child_environment(job)
 
-        assert child_env["LIVEKIT_API_KEY"] == "system-lk-key"
+        assert "LIVEKIT_API_KEY" not in child_env
 
     def test_child_environment_pops_stale_inbound_did_without_lease(self, monkeypatch):
         # _child_environment only ever SETS LIVEKIT_INBOUND_DID when a DID
@@ -6287,11 +6290,10 @@ class TestRunHostedSdkJob:
         # A declared secret_env ref that resolves to
         # nothing (here, a falsy credential_id -> _resolve_provider_credential
         # returns None) must not fall back to whatever the worker process
-        # happens to have under that name. Only the ref-scoped scrub in
-        # _child_environment (_secret_env_ref_keys pop) protects this —
-        # deleting that pop lets the platform's own LIVEKIT_API_KEY leak
-        # through, since the overlay from _resolve_voice_secret_env adds
-        # nothing back for an unresolved ref.
+        # happens to have under that name. LIVEKIT_API_KEY is not on the
+        # child env allowlist, and the ref-scoped scrub in _child_environment
+        # (_secret_env_ref_keys pop) also removes it; the overlay from
+        # _resolve_voice_secret_env adds nothing back for an unresolved ref.
         import asyncio
 
         from simulate.temporal.activities import hosted_runner as hr
@@ -6449,6 +6451,80 @@ _NEWLY_DENIED_CHILD_ENV = [
     "PG_SOMETHING",
     "CH_SOMETHING",
     "CHANNEL_SOMETHING",
+]
+
+# Worker env names that are not on the child env allowlist, so the child never
+# inherits them. Literal on purpose; the last entry is an arbitrary name.
+_NOT_ALLOWLISTED_CHILD_ENV = [
+    "CH25_PASSWORD",
+    "CH25_USER",
+    "MINIO_ROOT_PASSWORD",
+    "SQL_WORKBENCH_PRIMARY_CH_PASSWORD",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "CELERY_BROKER_URL",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "INTERNAL_API_SECRET",
+    "FI_API_KEY",
+    "FI_SECRET_KEY",
+    "FUTURE_AGI_API_URL",
+    "HARNESS_ACTOR_WORLD",
+    "SOME_UNKNOWN_SETTING",
+]
+
+# Every exact name on the child env allowlist. Literal on purpose, and pinned
+# to the module constant by test_allowlist_literal_matches_the_module.
+_ALLOWLISTED_CHILD_ENV_EXACT = [
+    "PATH",
+    "PYTHONPATH",
+    "PYTHONUNBUFFERED",
+    "PYTHONIOENCODING",
+    "PYTHONUTF8",
+    "PYTHONHASHSEED",
+    "PYTHONDONTWRITEBYTECODE",
+    "LANG",
+    "LC_ALL",
+    "HOME",
+    "TMPDIR",
+    "TZ",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+    "ALK_UNSAFE_INPROCESS_CODE_ACTORS",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "SIMULATOR_LLM_API_KEY",
+    "SIMULATOR_LLM_BASE_URL",
+    "SIMULATOR_LLM_API_KEY_HEADER",
+    "SIMULATOR_LLM_THINKING",
+    "SIMULATOR_LLM_FALLBACK_MODELS",
+    "AGENTCC_API_KEY",
+    "AGENTCC_BASE_URL",
+    "DEEPGRAM_API_KEY",
+    "CARTESIA_API_KEY",
+    "ELEVEN_API_KEY",
+    "ELEVENLABS_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "ALK_VOICE_MAX_CASE_CONCURRENCY",
+    "LIVEKIT_INBOUND_TRUNK_ID",
+    "VAPI_ASSISTANT_ID",
+    "VAPI_PHONE_NUMBER_ID",
+    "VAPI_PUBLIC_API_KEY",
+    "VAPI_API_BASE_URL",
+    "RETELL_API_BASE_URL",
 ]
 
 # Django settings that hold backend logins under names the child-env denylist
@@ -6683,6 +6759,102 @@ class TestHostedChatTargetKey:
 
         assert name not in child_env
 
+    @pytest.mark.parametrize("name", _NOT_ALLOWLISTED_CHILD_ENV)
+    def test_unlisted_worker_value_is_not_inherited(self, monkeypatch, name):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv(name, "test-value")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert name not in child_env
+
+    @pytest.mark.parametrize("name", [*_ALLOWLISTED_CHILD_ENV_EXACT, "LC_CTYPE"])
+    def test_allowlisted_worker_value_is_passed_through(self, monkeypatch, name):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv(name, "test-value")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert child_env[name] == "test-value"
+
+    def test_allowlist_literal_matches_the_module(self):
+        from simulate.temporal.activities import hosted_runner as hr
+
+        assert set(_ALLOWLISTED_CHILD_ENV_EXACT) == hr._CHILD_ENV_ALLOW_EXACT
+        assert len(_ALLOWLISTED_CHILD_ENV_EXACT) == len(hr._CHILD_ENV_ALLOW_EXACT)
+        assert hr._CHILD_ENV_ALLOW_PREFIXES == ("LC_",)
+        # No allowlisted name is also a backend-only name.
+        assert not [
+            name
+            for name in hr._CHILD_ENV_ALLOW_EXACT
+            if hr._is_backend_only_secret(name)
+        ]
+
+    def test_runner_set_values_are_added_after_filtering(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv("INTERNAL_API_SECRET", "test-sink-value")
+        monkeypatch.setenv("FI_BASE_URL", "http://worker.example.test")
+        job = _chat_job({})
+        job["sink"]["secret_refs"] = {
+            "internal_api_secret": {
+                "manager": "env",
+                "key": "INTERNAL_API_SECRET",
+                "purpose": "internal_api_secret",
+            }
+        }
+
+        child_env = _child_environment(job)
+
+        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "test-sink-value"
+        assert child_env["FI_BASE_URL"] == "http://localhost:8000"
+        assert "INTERNAL_API_SECRET" not in child_env
+
+        # Without a job api_url the worker's own FI_BASE_URL is not inherited.
+        job_without_url = _chat_job({})
+        del job_without_url["sink"]["api_url"]
+
+        assert "FI_BASE_URL" not in _child_environment(job_without_url)
+
+    def test_filter_log_line_carries_counts_only(self):
+        from structlog.testing import capture_logs
+
+        from simulate.temporal.activities.hosted_runner import (
+            _child_environment,
+            _customer_provider_env_keys,
+        )
+
+        # Fill the provider-key cache before the worker env is replaced.
+        _customer_provider_env_keys()
+        worker_env = {
+            "PATH": "/test/bin",
+            "LANG": "C.UTF-8",
+            "SOME_UNKNOWN_SETTING": "test-unknown-value",
+            "DATABASE_URL": "test-database-value",
+            "HARNESS_ACTOR_WORLD": "test-world-value",
+        }
+
+        with patch.dict("os.environ", worker_env, clear=True), capture_logs() as logs:
+            _child_environment(_chat_job({}))
+
+        entries = [
+            entry
+            for entry in logs
+            if entry["event"] == "hosted_runner_child_env_filtered"
+        ]
+        assert len(entries) == 1
+        entry = entries[0]
+        assert set(entry) == {"event", "log_level", "dropped", "kept"}
+        assert entry["log_level"] == "info"
+        assert entry["dropped"] == 3
+        assert entry["kept"] == 2
+        rendered = repr(logs)
+        for name, value in worker_env.items():
+            assert name not in rendered
+            assert value not in rendered
+
     def test_hosted_chat_job_starts_with_the_env_the_child_needs(
         self, monkeypatch, tmp_path
     ):
@@ -6746,6 +6918,14 @@ class TestHostedChatTargetKey:
             {"key": "SIM_VALUE", "manager": "setting", "setting": "CHANNEL_REDIS_URL"},
             {"key": "SIM_VALUE", "manager": "setting", "setting": "SECRET_KEY"},
             {"key": "DATABASE_URL", "manager": "setting", "setting": "SIM_VALUE"},
+            {"key": "SIM_VALUE", "manager": "env", "source": "CH25_PASSWORD"},
+            {"key": "SIM_VALUE", "manager": "env", "source": "CH25_USER"},
+            {"key": "SIM_VALUE", "manager": "env", "source": "MINIO_ROOT_PASSWORD"},
+            {
+                "key": "SIM_VALUE",
+                "manager": "env",
+                "source": "SQL_WORKBENCH_PRIMARY_CH_PASSWORD",
+            },
         ],
     )
     def test_secret_env_ref_cannot_source_a_denied_name(self, monkeypatch, ref):
