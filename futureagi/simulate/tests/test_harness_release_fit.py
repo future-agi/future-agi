@@ -2135,7 +2135,9 @@ def test_proof_blocker_waits_for_user_and_never_enables_approval(
     recovery = {
         "kind": "adaptation_recovery",
         "reason": "The combined tool cannot lock only.",
-        "failed": [{"scenario_key": "lock-only", "reason": "No transaction to dispute"}],
+        "failed": [
+            {"scenario_key": "lock-only", "reason": "No transaction to dispute"}
+        ],
         "proved": 10,
         "unscorable": 88,
     }

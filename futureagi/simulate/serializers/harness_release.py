@@ -348,7 +348,12 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
 
     state = serializers.ChoiceField(
         choices=(
-            "checking", "needs_input", "awaiting_approval", "building", "ready", "failed"
+            "checking",
+            "needs_input",
+            "awaiting_approval",
+            "building",
+            "ready",
+            "failed",
         ),
         help_text=(
             "checking: the mapping is still being checked on every case; awaiting_approval: "
