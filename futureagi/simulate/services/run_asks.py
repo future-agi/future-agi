@@ -14,7 +14,7 @@ from typing import Any
 
 import structlog
 from django.db import IntegrityError
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from simulate.models.agent_definition import AgentDefinition
@@ -246,13 +246,12 @@ def list_run_evaluations(
     modality = run_modality(execution)
     offered = ask_engine._offered_templates(organization.id, workspace_id)
     applied: dict[Any, Any] = {}
+    from simulate.services import harness_evals
+
+    # The rows the run grades with: a row with no mapping is a column the
+    # harness's own ingestion made, not an evaluation the person applied.
     configs = (
-        SimulateEvalConfig.objects.filter(
-            run_test_id=execution.run_test_id, deleted=False
-        )
-        # A row with no mapping is a column the harness's own ingestion made, not
-        # an evaluation the person applied.
-        .exclude(Q(mapping__isnull=True) | Q(mapping=None) | Q(mapping={}))
+        harness_evals.runnable_eval_configs(execution.run_test_id)
         .order_by("created_at", "id")
         .values_list("id", "eval_template_id")
     )

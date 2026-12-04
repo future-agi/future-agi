@@ -16,6 +16,8 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // 2. write the applied template's instructions with another input key than the one expected: the listed keys are
 //    not [inputKey, 'tool_calls'].
 // 3. send 'audio' where the listing has no kind for an input: the check answers 400, not 200.
+// 3b. in the second check, send 'transcript' in place of the scenario (the seeded call has none): ready is 0 and
+//    the refusal is nothing_ready, not ready 1 with no refusal.
 // 4. mint the refused evaluation as an agent eval with a Yes/No choice: it is listed, and the check takes it.
 
 // Routes, pinned from simulate/urls.py: the listing (v3-test-execution-ask-evaluations), the check, and the route

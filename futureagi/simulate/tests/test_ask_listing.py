@@ -15,6 +15,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
+from structlog.testing import capture_logs
 
 from accounts.tests.test_rbac_regressions import _viewer_client
 from model_hub.models.choices import OwnerChoices
@@ -219,15 +220,22 @@ def test_a_system_and_an_organisation_evaluation_of_one_name_list_the_one_the_ch
     gate_passes,
     agent_evals_allowed,
 ):
+    # The system one is made last, so it is the newest: templates are read newest
+    # first, and the organisation's must win by being the organisation's, not by
+    # coming first. An organisation can't hold two of one name, so its own is
+    # renamed while the other is made, then named back.
+    templates = EvalTemplate.no_workspace_objects
+    own = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
+    _described(own, "organisation")
+    templates.filter(id=own.id).update(name="shared-aside")
     system = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
-    EvalTemplate.no_workspace_objects.filter(id=system.id).update(
+    templates.filter(id=system.id).update(
         owner=OwnerChoices.SYSTEM.value,
         organization=None,
         workspace=None,
         description="system",
     )
-    own = _eval(organization, workspace, user, "shared", criteria=CRITERIA)
-    _described(own, "organisation")
+    templates.filter(id=own.id).update(name="shared")
 
     (one,) = _list(auth_client, run).data["evaluations"]
 
@@ -325,10 +333,18 @@ def test_a_template_whose_check_raises_is_left_out_and_the_rest_are_listed(
     )
     _eval(organization, workspace, user, "fine", criteria=CRITERIA)
 
-    response = _list(auth_client, run)
+    with capture_logs() as logs:
+        response = _list(auth_client, run)
 
     assert response.status_code == status.HTTP_200_OK, response.data
     assert _names(response) == ["fine"]
+    # It is not left out silently: the failure is logged with the template's id
+    # and nothing it holds.
+    failed = [
+        one for one in logs if one["event"] == "simulate_ask_listing_template_failed"
+    ]
+    assert [one["template_id"] for one in failed] == [str(broken.id)]
+    assert "123" not in str(failed)
 
 
 @pytest.mark.django_db
