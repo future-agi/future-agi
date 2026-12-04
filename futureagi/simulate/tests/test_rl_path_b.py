@@ -205,7 +205,7 @@ def test_a_ready_environment_is_refused_with_its_own_code_and_keeps_no_key(
 
     assert (response.status_code, response.json()["error"]) == (
         422,
-        "path_b_needs_own_environment",
+        "environment_not_runnable",
     )
     assert started == []
     assert not HostedHarnessSecret.no_workspace_objects.exists()

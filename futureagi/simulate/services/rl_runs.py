@@ -159,9 +159,9 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
             # A run plays the environment's own agent from its source, which a ready
             # environment from the catalogue does not give us.
             raise _refuse(
-                "path_b_needs_own_environment",
-                f"{env_name!r} is a ready environment, which training sessions can use but"
-                " a run of your own model cannot. Start the run on one of your"
+                "environment_not_runnable",
+                f"{env_name!r} is a ready environment. Training sessions can use it, but runs"
+                " need an environment you locked: start the run on one of your"
                 " organization's locked environments.",
                 422,
             )

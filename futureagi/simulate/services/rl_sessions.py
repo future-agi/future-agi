@@ -26,7 +26,6 @@ and relays each episode call to it with the sandbox's own bearer token.
 from __future__ import annotations
 
 import json
-import logging
 import secrets
 import time
 import uuid
@@ -36,6 +35,7 @@ from datetime import timedelta
 from typing import Any
 
 import requests
+import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import transaction
@@ -80,7 +80,7 @@ from simulate.services.sandbox_relay import (
 )
 from tfc.ee_gating import is_oss
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 IDLE_SECONDS = 15 * 60
 # The sandbox is created with this lifetime and never renewed, so no session outlives it.
@@ -820,7 +820,9 @@ def ensure_booting(session: RlSession) -> bool:
             RlSession.no_workspace_objects.filter(
                 id=session.id, state=RlSession.State.STARTING
             ).update(state=RlSession.State.OPEN, boot_started_at=None)
-            logger.exception("rl session boot not scheduled session=%s", session.id)
+            logger.exception(
+                "rl_session_boot_not_scheduled", session_id=str(session.id)
+            )
             raise HostedHarnessError(
                 "sandbox_start_unavailable",
                 "the session's sandbox could not be started; retry",
@@ -902,7 +904,7 @@ def _delete_sandbox(session_id) -> bool:
     except SandboxNotFoundError:
         pass
     except Exception:
-        logger.exception("rl session sandbox deletion failed session=%s", session_id)
+        logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_deleted_at=timezone.now()
@@ -1056,9 +1058,7 @@ def boot(session_id) -> None:
         except _BootTimedOut:
             # One retry, on a boot timeout only. The timed-out sandbox is deleted first, so
             # nothing left behind keeps billing; if it cannot be, there is no retry.
-            logger.warning(
-                "rl session boot timed out, retrying once session=%s", session_id
-            )
+            logger.warning("rl_session_boot_retry", session_id=str(session_id))
             if not _forget_timed_out_sandbox(session_id):
                 raise
             _boot(session_id)
@@ -1075,7 +1075,7 @@ def boot(session_id) -> None:
             )
         )
         if not isinstance(exc, HostedHarnessError):
-            logger.exception("rl session boot failed session=%s", session_id)
+            logger.exception("rl_session_boot_failed", session_id=str(session_id))
         RlSession.no_workspace_objects.filter(
             id=session_id, state=RlSession.State.STARTING
         ).update(
@@ -1248,11 +1248,13 @@ def _boot(session_id) -> None:
             served.text, _secret_fragments(one["value"] for one in secrets.values())
         )
         logger.warning(
-            "rl serve refused session=%s status=%s detail=%s",
-            session.id,
-            served.status_code,
+            "rl_serve_refused",
+            session_id=str(session.id),
+            status=served.status_code,
             # The head names what failed; a process's last output, the why, is the tail.
-            detail if len(detail) <= 1500 else f"{detail[:300]} … {detail[-1200:]}",
+            detail=detail
+            if len(detail) <= 1500
+            else f"{detail[:300]} … {detail[-1200:]}",
         )
         raise _refuse(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
@@ -1262,7 +1264,9 @@ def _boot(session_id) -> None:
         rl_built.remember_unserved(built_lock, unserved)
         if unserved:
             logger.info(
-                "rl built scenarios not served session=%s %s", session.id, unserved
+                "rl_built_scenarios_not_served",
+                session_id=str(session.id),
+                unserved=unserved,
             )
     opened = requests.post(
         target_url(preview.url, "create_session", ""),
@@ -1322,7 +1326,10 @@ def _upstream(
         raise
     except Exception as exc:
         logger.warning(
-            "rl relay failed session=%s: %s: %s", session.id, type(exc).__name__, exc
+            "rl_relay_failed",
+            session_id=str(session.id),
+            error_type=type(exc).__name__,
+            error=str(exc),
         )
         _PREVIEWS.pop(session.provider_ref, None)
         if _sandbox_gone(session):
@@ -1421,7 +1428,9 @@ async def _chunks(
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
-                logger.warning("rl relay response cut at %s bytes", MAX_RESPONSE_BYTES)
+                logger.warning(
+                    "rl_relay_response_too_large", limit_bytes=MAX_RESPONSE_BYTES
+                )
                 if event_stream:
                     yield b"\n\nevent: error\ndata: response_too_large\n\n"
                     return
@@ -1434,7 +1443,7 @@ async def _chunks(
                 # Thread-sensitive, as ORM work must be: the same connection as the request.
                 await sync_to_async(on_done, thread_sensitive=True)(b"".join(seen))
             except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
-                logger.exception("rl episode record failed")
+                logger.exception("rl_episode_record_failed")
     finally:
         upstream.close()
 
@@ -1635,10 +1644,8 @@ def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
     if not serializer.is_valid() or serializer.validated_data["action"] != "text_call":
         logger.warning(
             "rl_usage_record_rejected",
-            extra={
-                "session_id": str(session.id),
-                "errors": serializer.errors if serializer.errors else "not a chat call",
-            },
+            session_id=str(session.id),
+            errors=serializer.errors if serializer.errors else "not a chat call",
         )
         return None
     return dict(serializer.validated_data)

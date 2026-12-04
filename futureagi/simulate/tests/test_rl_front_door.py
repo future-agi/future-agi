@@ -14,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from minio.error import S3Error
 from rest_framework.test import APIClient
+from structlog.testing import capture_logs
 
 from accounts.models import Organization, OrgApiKey, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -1531,32 +1532,34 @@ class TestBuiltEnvironments:
         }
 
     def test_a_serve_refusal_that_quotes_the_request_is_not_logged_with_its_secrets(
-        self, trainer, with_secret, provider, caplog
+        self, trainer, with_secret, provider
     ):
         provider.serve_refusal = lambda request: request
-        with caplog.at_level("DEBUG"):
+        with capture_logs() as logs:
             sid = _open(trainer)
             _create(trainer, sid, {"split": "train", "index": 0})
         session = RlSession.no_workspace_objects.get(id=sid)
         assert session.failure["code"] == "sandbox_serve_failed"
         assert "secrets" in provider.server.served
-        assert self.VALUE not in caplog.text
+        assert self.VALUE not in repr(logs)
         # Redacted, not withheld: the operator still reads what the sandbox refused.
-        assert "status=422" in caplog.text and "[REDACTED]" in caplog.text
+        (refused,) = [entry for entry in logs if entry["event"] == "rl_serve_refused"]
+        assert refused["status"] == 422 and "[REDACTED]" in refused["detail"]
 
     def test_an_operator_reads_why_the_lanes_did_not_start_with_secrets_present(
-        self, trainer, with_secret, provider, caplog
+        self, trainer, with_secret, provider
     ):
         provider.serve_refusal = lambda request: (
             "the runtime lanes could not be started: build/build_failed (agent): "
             + "x" * 3000
             + "ModuleNotFoundError: No module named 'openhands.tools'"
         )
-        with caplog.at_level("DEBUG"):
+        with capture_logs() as logs:
             sid = _open(trainer)
             response = _create(trainer, sid, {"split": "train", "index": 0})
-        assert "build/build_failed (agent)" in caplog.text
-        assert "No module named 'openhands.tools'" in caplog.text
+        (refused,) = [entry for entry in logs if entry["event"] == "rl_serve_refused"]
+        assert "build/build_failed (agent)" in refused["detail"]
+        assert "No module named 'openhands.tools'" in refused["detail"]
         # The trainer gets the public code only: a sandbox's detail may quote hidden checks.
         assert "build_failed" not in response.content.decode()
 
