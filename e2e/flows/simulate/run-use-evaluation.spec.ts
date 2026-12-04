@@ -170,7 +170,7 @@ test(
       lookups: 1,
       chatCalls: [
         { reply: 'I have issued your refund.', outcome: 'failed' },
-        { reply: 'I have looked at your refund.', outcome: 'failed' },
+        { reply: null, outcome: 'failed' },
         { reply: 'Your order is on its way.', outcome: 'passed' },
       ],
     });
