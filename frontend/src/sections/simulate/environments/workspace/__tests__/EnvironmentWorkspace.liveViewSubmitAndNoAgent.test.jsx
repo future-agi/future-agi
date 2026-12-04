@@ -26,6 +26,7 @@ import {
   RUN_SUBMIT_OUTCOME,
 } from "../run/liveRunPlan.constants";
 import {
+  isSubmissionInFlight,
   readUnconfirmedSubmission,
   resetUnconfirmedSubmissionStore,
   writeUnconfirmedSubmission,
@@ -181,6 +182,12 @@ function LocationProbe() {
       >
         switch to env B
       </button>
+      <button
+        type="button"
+        onClick={() => navigate("/dashboard/simulate/environments")}
+      >
+        leave workspace
+      </button>
     </>
   );
 }
@@ -196,6 +203,10 @@ const renderWorkspace = (
       <MemoryRouter initialEntries={[entry]}>
         <LocationProbe />
         <Routes>
+          <Route
+            path="/dashboard/simulate/environments"
+            element={<div data-testid="environments-list">Environments</div>}
+          />
           <Route
             path="/dashboard/simulate/environments/:envId"
             element={<EnvironmentWorkspace />}
@@ -895,6 +906,153 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
         screen.getByRole("button", { name: /Run simulation/ }),
       ).toBeEnabled(),
     );
+  });
+
+  it("updates a remounted workspace instance when a delayed 202 resolves after unmount and blocks duplicate POSTs", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    let resolveDelayedSubmit;
+    axios.post.mockImplementation((url) => {
+      if (url.endsWith("/harness-environments/job-live/run/")) {
+        return new Promise((resolve) => {
+          resolveDelayedSubmit = resolve;
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-live");
+
+    const runBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(runBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    await user.click(
+      await screen.findByRole("button", { name: "Run 2 scenarios" }),
+    );
+    await waitFor(() => expect(resolveDelayedSubmit).toBeTypeOf("function"));
+    expect(axios.post).toHaveBeenCalledTimes(1);
+
+    // Leave the workspace completely so Instance 1 unmounts while the POST is still pending.
+    await user.click(screen.getByRole("button", { name: "leave workspace" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("environments-list")).toBeVisible(),
+    );
+
+    // Reopen the same environment (mounts fresh Instance 2) BEFORE the delayed 202 arrives.
+    await user.click(screen.getByRole("button", { name: "switch to env A" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeDisabled(),
+    );
+    expect(isSubmissionInFlight("job-live")).toBe(true);
+    await user.click(
+      screen.getByRole("button", { name: "alternate run selection" }),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(1);
+
+    // Resolve Instance 1's delayed POST with 202 run_submit_unconfirmed.
+    resolveDelayedSubmit({
+      status: 202,
+      data: {
+        code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+        idempotency_key: "key-remount-delayed-202",
+      },
+    });
+
+    // Instance 2 reacts immediately: shows the amber warning banner and blocks any second POST.
+    const banner = await screen.findByTestId("run-submit-unconfirmed");
+    expect(banner).toHaveTextContent("Couldn't confirm the run started");
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+    expect(isSubmissionInFlight("job-live")).toBe(false);
+
+    await user.click(
+      screen.getByRole("button", { name: "alternate run selection" }),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(1);
+
+    const baseGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, config) => {
+      if (
+        url.endsWith("/harness-environments/job-live/runs/by-idempotency-key/")
+      ) {
+        expect(config?.params).toEqual({ key: "key-remount-delayed-202" });
+        return Promise.resolve({
+          data: {
+            run_test_id: "rt-remount-found",
+            test_execution_id: "ex-remount-found",
+            status: "running",
+          },
+        });
+      }
+      return baseGet(url, config);
+    });
+
+    await user.click(
+      within(banner).getByRole("button", { name: "Find submitted run" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-live/runs/rt-remount-found/ex-remount-found",
+      ),
+    );
+    expect(readUnconfirmedSubmission("job-live")).toBeNull();
+  });
+
+  it("does not navigate from an unmounted workspace instance when a delayed 200 run start resolves", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    let resolveDelayedConfirm;
+    axios.post.mockImplementation((url) => {
+      if (url.endsWith("/harness-environments/job-live/run/")) {
+        return new Promise((resolve) => {
+          resolveDelayedConfirm = resolve;
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-live");
+
+    const runBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(runBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    await user.click(
+      await screen.findByRole("button", { name: "Run 2 scenarios" }),
+    );
+    await waitFor(() => expect(resolveDelayedConfirm).toBeTypeOf("function"));
+
+    // Unmount workspace by navigating away before the 200 response arrives.
+    await user.click(screen.getByRole("button", { name: "leave workspace" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments",
+      ),
+    );
+
+    resolveDelayedConfirm({
+      status: 200,
+      data: {
+        run_test_id: "rt-late-200",
+        test_execution_id: "ex-late-200",
+      },
+    });
+
+    await waitFor(() => expect(isSubmissionInFlight("job-live")).toBe(false));
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/dashboard/simulate/environments",
+    );
+    expect(screen.getByTestId("environments-list")).toBeVisible();
   });
 
   it("renders no-agent state with Overview link when opening a run URL without a connected agent (F25)", async () => {

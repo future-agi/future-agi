@@ -1,4 +1,10 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
 import {
@@ -95,9 +101,13 @@ import NoAgentRunState from "./run/NoAgentRunState";
 import RunSubmitOutcomeBanner from "./run/RunSubmitOutcomeBanner";
 import {
   captureUnconfirmedSubmissionScope,
+  clearSubmissionInFlight,
   clearUnconfirmedSubmission,
   isSameUnconfirmedSubmissionScope,
+  isSubmissionInFlight,
+  markSubmissionInFlight,
   readUnconfirmedSubmission,
+  subscribeUnconfirmedSubmissionStore,
   writeUnconfirmedSubmission,
 } from "./run/unconfirmedSubmissionStore";
 import useWorkspaceTab, {
@@ -256,6 +266,13 @@ export default function EnvironmentWorkspace() {
   const [runDialog, setRunDialog] = useState(null);
   const submissionEnvId = env?.id || envId;
   const currentSubmissionScope = captureUnconfirmedSubmissionScope();
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const currentSubmissionTargetRef = useRef({
     envId: submissionEnvId,
     scope: currentSubmissionScope,
@@ -265,18 +282,22 @@ export default function EnvironmentWorkspace() {
     scope: currentSubmissionScope,
   };
   const isCurrentSubmissionTarget = (targetEnvId, targetScope) =>
+    isMountedRef.current &&
     currentSubmissionTargetRef.current.envId === targetEnvId &&
     isSameUnconfirmedSubmissionScope(
       currentSubmissionTargetRef.current.scope,
       targetScope,
     );
-  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(() =>
-    readUnconfirmedSubmission(submissionEnvId, currentSubmissionScope),
+  const unconfirmedSubmission = useSyncExternalStore(
+    subscribeUnconfirmedSubmissionStore,
+    () => readUnconfirmedSubmission(submissionEnvId, currentSubmissionScope),
+  );
+  const submissionInFlight = useSyncExternalStore(
+    subscribeUnconfirmedSubmissionStore,
+    () => isSubmissionInFlight(submissionEnvId, currentSubmissionScope),
   );
   const previousSubmissionEnvRef = useRef(submissionEnvId);
   useEffect(() => {
-    const scope = captureUnconfirmedSubmissionScope();
-    setUnconfirmedSubmission(readUnconfirmedSubmission(submissionEnvId, scope));
     if (
       previousSubmissionEnvRef.current &&
       submissionEnvId &&
@@ -302,83 +323,99 @@ export default function EnvironmentWorkspace() {
       seed,
       split,
       targetEnvId,
+      targetScope,
       unscorableKeys,
+      liveViewAtDispatch,
     }) => {
       const dispatchEnvId = targetEnvId || env.id;
       const dispatchUnscorable = unscorableKeys ?? unscorable;
-      // Run-all names no scenarios, so a suite past 1,000 can start; a composition
-      // with unscorable cases names the rest instead. Run-all of a split sends no
-      // keys: the server runs the split's.
-      const scenarioIds =
-        ids === undefined && !split && dispatchUnscorable.size
-          ? (
-              await resolveScenarioSelection(dispatchEnvId, {
-                mode: "all",
-                pick: runnableScenarioKey,
-              })
-            ).filter((key) => key && !dispatchUnscorable.has(key))
-          : ids;
-      const selection = JSON.stringify([
-        dispatchEnvId,
-        scenarioIds ?? null,
-        trials || 1,
-        picks?.agent ?? null,
-        picks?.environment ?? null,
-        picks?.suite ?? null,
-        seed ?? null,
-        split ?? null,
-      ]);
-      if (pendingSubmission.current?.selection !== selection) {
-        pendingSubmission.current = {
-          envId: dispatchEnvId,
-          selection,
-          key: harnessIdempotencyKey(),
-        };
+      const dispatchToken = Symbol("run-submission");
+      markSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+      try {
+        // Run-all names no scenarios, so a suite past 1,000 can start; a composition
+        // with unscorable cases names the rest instead. Run-all of a split sends no
+        // keys: the server runs the split's.
+        const scenarioIds =
+          ids === undefined && !split && dispatchUnscorable.size
+            ? (
+                await resolveScenarioSelection(dispatchEnvId, {
+                  mode: "all",
+                  pick: runnableScenarioKey,
+                })
+              ).filter((key) => key && !dispatchUnscorable.has(key))
+            : ids;
+        const selection = JSON.stringify([
+          dispatchEnvId,
+          scenarioIds ?? null,
+          trials || 1,
+          picks?.agent ?? null,
+          picks?.environment ?? null,
+          picks?.suite ?? null,
+          seed ?? null,
+          split ?? null,
+        ]);
+        if (pendingSubmission.current?.selection !== selection) {
+          pendingSubmission.current = {
+            envId: dispatchEnvId,
+            selection,
+            key: harnessIdempotencyKey(),
+          };
+        }
+        const idempotencyKey = pendingSubmission.current.key;
+        const run = await runHarnessEnvironment(
+          dispatchEnvId,
+          scenarioIds,
+          trials || 1,
+          idempotencyKey,
+          picks,
+          seed,
+          split,
+        );
+        if (
+          (liveViewAtDispatch ?? liveViewEnabled) &&
+          isRunSubmitUnconfirmed(run)
+        ) {
+          const resolvedKey = run.idempotency_key || idempotencyKey || null;
+          const record = {
+            code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+            idempotencyKey: resolvedKey,
+          };
+          writeUnconfirmedSubmission(dispatchEnvId, record, targetScope);
+          clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+          return {
+            run,
+            idempotencyKey: resolvedKey,
+            unconfirmedRecord: record,
+          };
+        }
+        clearUnconfirmedSubmission(dispatchEnvId, targetScope);
+        clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+        return { run, idempotencyKey, unconfirmedRecord: null };
+      } catch (err) {
+        clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
+        throw err;
       }
-      const idempotencyKey = pendingSubmission.current.key;
-      const run = await runHarnessEnvironment(
-        dispatchEnvId,
-        scenarioIds,
-        trials || 1,
-        idempotencyKey,
-        picks,
-        seed,
-        split,
-      );
-      return { run, idempotencyKey };
     },
     onSuccess: (
-      { run, idempotencyKey },
-      { targetEnvId, targetScope, liveViewAtDispatch },
+      { run, idempotencyKey, unconfirmedRecord },
+      { targetEnvId, targetScope },
     ) => {
       const dispatchEnvId = targetEnvId || env.id;
       const stillCurrent = isCurrentSubmissionTarget(
         dispatchEnvId,
         targetScope,
       );
-      if (
-        (liveViewAtDispatch ?? liveViewEnabled) &&
-        isRunSubmitUnconfirmed(run)
-      ) {
-        const resolvedKey = run.idempotency_key || idempotencyKey || null;
-        const record = {
-          code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
-          idempotencyKey: resolvedKey,
-        };
-        writeUnconfirmedSubmission(dispatchEnvId, record, targetScope);
+      if (unconfirmedRecord) {
         if (stillCurrent) {
           findSubmittedRunMutation.reset();
-          setUnconfirmedSubmission(record);
         }
         return;
       }
       if (pendingSubmission.current?.key === idempotencyKey) {
         pendingSubmission.current = null;
       }
-      clearUnconfirmedSubmission(dispatchEnvId, targetScope);
       refreshAfterRunStart(queryClient, dispatchEnvId, run.run_test_id);
       if (stillCurrent) {
-        setUnconfirmedSubmission(null);
         setRunDialog(null);
         navigate(
           paths.dashboard.simulate.environments.execution(
@@ -432,16 +469,17 @@ export default function EnvironmentWorkspace() {
   });
   const findSubmittedRunMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ idempotencyKey, targetEnvId }) =>
-      getRunByIdempotencyKey(targetEnvId, idempotencyKey),
+    mutationFn: async ({ idempotencyKey, targetEnvId, targetScope }) => {
+      const found = await getRunByIdempotencyKey(targetEnvId, idempotencyKey);
+      clearUnconfirmedSubmission(targetEnvId, targetScope);
+      return found;
+    },
     onSuccess: (found, { idempotencyKey, targetEnvId, targetScope }) => {
       if (pendingSubmission.current?.key === idempotencyKey) {
         pendingSubmission.current = null;
       }
-      clearUnconfirmedSubmission(targetEnvId, targetScope);
       refreshAfterRunStart(queryClient, targetEnvId, found.run_test_id);
       if (isCurrentSubmissionTarget(targetEnvId, targetScope)) {
-        setUnconfirmedSubmission(null);
         setRunDialog(null);
         navigate(
           paths.dashboard.simulate.environments.execution(
@@ -473,7 +511,9 @@ export default function EnvironmentWorkspace() {
       runMutation.variables.targetEnvId,
       runMutation.variables.targetScope,
     );
-  const runPendingForCurrent = runMutation.isPending && runMatchesCurrent;
+  const runPendingForCurrent =
+    (runMutation.isPending && runMatchesCurrent) ||
+    (liveViewEnabled && submissionInFlight);
   const runErrorForCurrent = runMatchesCurrent ? runMutation.error : null;
   const findMatchesCurrent =
     Boolean(findSubmittedRunMutation.variables) &&
@@ -489,7 +529,7 @@ export default function EnvironmentWorkspace() {
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
   const startRun = (ids, trials, { initialPicks, seed } = {}) => {
-    if (submitUnconfirmed) return;
+    if (submitUnconfirmed || runPendingForCurrent) return;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
@@ -497,7 +537,6 @@ export default function EnvironmentWorkspace() {
     if (env?.versioning?.enabled) {
       runMutation.reset();
       findSubmittedRunMutation.reset();
-      setUnconfirmedSubmission(null);
       runRequests.current += 1;
       setRunDialog({
         ids,
@@ -512,7 +551,7 @@ export default function EnvironmentWorkspace() {
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
-    if (submitUnconfirmed && !runDialog) return;
+    if ((submitUnconfirmed || runPendingForCurrent) && !runDialog) return;
     if (!runDialog) {
       startRun(undefined, 1);
       return;

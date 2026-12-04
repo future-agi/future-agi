@@ -8,6 +8,19 @@ import { RUN_SUBMIT_OUTCOME } from "./liveRunPlan.constants";
 const STORAGE_PREFIX = "simulate.liveView.unconfirmedRunSubmission";
 const DEFAULT_SCOPE = "default";
 const memoryStore = new Map();
+const memoryOnlyKeys = new Set();
+const inFlightTokensByKey = new Map();
+const listeners = new Set();
+
+const notifyListeners = () => {
+  listeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Never let one subscriber break store notifications.
+    }
+  });
+};
 
 const getSessionStorage = () => {
   try {
@@ -65,6 +78,14 @@ const isValidSubmission = (record) =>
       record.idempotencyKey.length > 0,
   );
 
+export const subscribeUnconfirmedSubmissionStore = (listener) => {
+  if (typeof listener !== "function") return () => {};
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
 export const readUnconfirmedSubmission = (envId, scope = null) => {
   if (!envId) return null;
   const key = unconfirmedSubmissionStorageKey(envId, scope);
@@ -75,9 +96,21 @@ export const readUnconfirmedSubmission = (envId, scope = null) => {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (isValidSubmission(parsed)) {
+          const cached = memoryStore.get(key);
+          if (
+            cached &&
+            cached.code === parsed.code &&
+            cached.idempotencyKey === parsed.idempotencyKey
+          ) {
+            return cached;
+          }
           memoryStore.set(key, parsed);
           return parsed;
         }
+      }
+      if (!memoryOnlyKeys.has(key)) {
+        memoryStore.delete(key);
+        return null;
       }
     } catch {
       // Ignore storage access or malformed JSON and fall back to memory.
@@ -95,20 +128,29 @@ export const writeUnconfirmedSubmission = (envId, submission, scope = null) => {
     idempotencyKey: submission.idempotencyKey,
   };
   memoryStore.set(key, record);
+  let persisted = false;
   const storage = getSessionStorage();
   if (storage) {
     try {
       storage.setItem(key, JSON.stringify(record));
+      persisted = true;
     } catch {
-      // Memory store retains the record if sessionStorage is unavailable.
+      persisted = false;
     }
   }
+  if (persisted) {
+    memoryOnlyKeys.delete(key);
+  } else {
+    memoryOnlyKeys.add(key);
+  }
+  notifyListeners();
 };
 
 export const clearUnconfirmedSubmission = (envId, scope = null) => {
   if (!envId) return;
   const key = unconfirmedSubmissionStorageKey(envId, scope);
   memoryStore.delete(key);
+  memoryOnlyKeys.delete(key);
   const storage = getSessionStorage();
   if (storage) {
     try {
@@ -117,22 +159,58 @@ export const clearUnconfirmedSubmission = (envId, scope = null) => {
       // Ignore storage access errors.
     }
   }
+  notifyListeners();
+};
+
+export const markSubmissionInFlight = (envId, token, scope = null) => {
+  if (!envId || !token) return;
+  const key = unconfirmedSubmissionStorageKey(envId, scope);
+  let tokens = inFlightTokensByKey.get(key);
+  if (!tokens) {
+    tokens = new Set();
+    inFlightTokensByKey.set(key, tokens);
+  }
+  tokens.add(token);
+  notifyListeners();
+};
+
+export const clearSubmissionInFlight = (envId, token, scope = null) => {
+  if (!envId || !token) return;
+  const key = unconfirmedSubmissionStorageKey(envId, scope);
+  const tokens = inFlightTokensByKey.get(key);
+  if (!tokens) return;
+  tokens.delete(token);
+  if (tokens.size === 0) {
+    inFlightTokensByKey.delete(key);
+  }
+  notifyListeners();
+};
+
+export const isSubmissionInFlight = (envId, scope = null) => {
+  if (!envId) return false;
+  const key = unconfirmedSubmissionStorageKey(envId, scope);
+  const tokens = inFlightTokensByKey.get(key);
+  return Boolean(tokens && tokens.size > 0);
 };
 
 export const resetUnconfirmedSubmissionStore = () => {
   memoryStore.clear();
+  memoryOnlyKeys.clear();
+  inFlightTokensByKey.clear();
   const storage = getSessionStorage();
-  if (!storage) return;
-  try {
-    const keysToRemove = [];
-    for (let index = 0; index < storage.length; index += 1) {
-      const key = storage.key(index);
-      if (key?.startsWith(`${STORAGE_PREFIX}:`)) {
-        keysToRemove.push(key);
+  if (storage) {
+    try {
+      const keysToRemove = [];
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (key?.startsWith(`${STORAGE_PREFIX}:`)) {
+          keysToRemove.push(key);
+        }
       }
+      keysToRemove.forEach((key) => storage.removeItem(key));
+    } catch {
+      // Ignore storage access errors.
     }
-    keysToRemove.forEach((key) => storage.removeItem(key));
-  } catch {
-    // Ignore storage access errors.
   }
+  notifyListeners();
 };
