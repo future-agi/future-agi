@@ -6,7 +6,7 @@ query builders inherit from.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -56,6 +56,42 @@ def exact_datetime_bound_sql(params: dict[str, Any], name: str) -> str:
         params[exact_name] = _unix_microseconds(value)
         return f"fromUnixTimestamp64Micro(%({exact_name})s, 'UTC')"
     return f"%({name})s"
+
+
+def exact_datetime_bounds_in_sql(
+    query: str, params: dict[str, Any], names: Iterable[str]
+) -> str:
+    """Render every ``%(name)s`` request bound already in ``query`` exactly.
+
+    Some statements are assembled from parameterless SQL templates (shared
+    membership sources, candidate subqueries) whose bound values only the
+    executing reader knows. Each named bound that appears in ``query`` and in
+    ``params`` goes through :func:`exact_datetime_bound_sql`, so a whole-second
+    bound keeps its historical text and params byte-identical, and a bound the
+    statement never references adds no ``_exact_us`` param.
+    """
+
+    for name in names:
+        placeholder = f"%({name})s"
+        if placeholder in query and name in params:
+            query = query.replace(placeholder, exact_datetime_bound_sql(params, name))
+    return query
+
+
+def filtered_window_statement(
+    query: str,
+    params: dict[str, Any],
+    filters: Iterable[dict[str, Any]],
+    bounds: tuple[str, ...] = ("start_date", "end_date"),
+) -> tuple[str, dict[str, Any]]:
+    """Keep filtered results and embedded candidate windows on the same bounds.
+
+    A declared system metric can resolve to an attribute comparison. Don't
+    duplicate the compiler's family dispatch to decide timestamp precision.
+    """
+    if any(not BaseQueryBuilder.is_datetime_filter(item) for item in filters):
+        query = exact_datetime_bounds_in_sql(query, params, bounds)
+    return query, params
 
 
 @dataclass(frozen=True)

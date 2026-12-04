@@ -715,6 +715,25 @@ class TestSettle:
         # The launch picked the locked version: its unlock changes nothing.
         assert request.held_back_scenario_keys == [PARENT, *names]
 
+    def test_off_a_lock_a_case_the_launch_held_back_keeps_its_variations_held_back(
+        self, environment, source_run, fix_run, storage
+    ):
+        # Launched off any locked version, with a case an earlier lock tested: the
+        # launch held it back, however few the cases.
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            request={**fix_run.request, "held_back_scenario_keys": [PARENT]}
+        )
+        _land(fix_run, storage, _builder_save(environment))
+        names = [_named(fix_run, n) for n in (1, 2, 3)]
+        _finish(_base_run(fix_run), failed=names)
+
+        assert variations.advance(str(fix_run.id)) == VariationsStep.DONE
+
+        fix_run.refresh_from_db()
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.locked_version_id is None
+        assert request.held_back_scenario_keys == [PARENT, *names]
+
     def test_a_lock_after_the_launch_keeps_the_launch_s_sample(
         self, environment, source_run, fix_run, storage
     ):

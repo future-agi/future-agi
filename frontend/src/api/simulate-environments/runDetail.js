@@ -274,6 +274,21 @@ export function useRunDetail(
             history: execution.resume.history ?? [],
           }
         : null,
+      // Re-gradable eval changes or tool-call evaluation turned on since this
+      // run was graded; null when nothing changed or the run can't be re-graded.
+      regradeAvailable: execution.regrade_available
+        ? {
+            changedEvals: execution.regrade_available.changed_evals ?? [],
+            toolEvaluationAdded: Boolean(
+              execution.regrade_available.tool_evaluation_added,
+            ),
+            regradeCallCount:
+              execution.regrade_available.regrade_call_count ?? 0,
+            scenarioCount: execution.regrade_available.scenario_count ?? 0,
+            estimatedCredits:
+              execution.regrade_available.estimated_credits ?? null,
+          }
+        : null,
     };
   }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(

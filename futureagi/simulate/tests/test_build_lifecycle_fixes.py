@@ -8,6 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 
+from accounts.models import Workspace
+from model_hub.models.choices import StatusType
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.constants.hosted_harness import USER_CANCELED
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob
 from simulate.services.agent_contracts import contract_bytes
@@ -33,6 +36,7 @@ from simulate.services.harness_design_review import (
     stored_review,
     sweep_stale_readings,
 )
+from simulate.services.harness_design_review_sources import source_items
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
@@ -406,6 +410,62 @@ def test_a_client_cannot_send_its_own_design_review(
         workspace=workspace
     ).exists()
     gates.start.assert_not_called()
+
+
+def _workspace_beside(user, workspace):
+    return Workspace.objects.create(
+        name="Other",
+        organization=workspace.organization,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _knowledge_base_build(user, workspace, kb):
+    payload = _v1_payload(scenario_count=3)
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "build_source_selection": {
+            "document_ids": [],
+            "document_purposes": {},
+            "knowledge_base": [{"kb_id": str(kb.id), "file_ids": []}],
+        },
+    }
+    job, _ = create_hosted_job(
+        user.organization,
+        payload,
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=HostedHarnessJob.State.RECEIVED,
+    )
+    return job
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("where", "named"),
+    [
+        ("own", "Payroll handbook"),
+        ("none", "Payroll handbook"),
+        ("another workspace", "Knowledge Base"),
+    ],
+)
+def test_review_sources_name_only_knowledge_bases_of_the_environments_workspace(
+    user, workspace, where, named
+):
+    kb_workspace = workspace if where == "own" else None
+    if where == "another workspace":
+        kb_workspace = _workspace_beside(user, workspace)
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Payroll handbook",
+        organization=user.organization,
+        workspace=kb_workspace,
+        status=StatusType.COMPLETED.value,
+    )
+
+    items = source_items(_knowledge_base_build(user, workspace, kb))
+
+    assert items == [{"key": f"kb:{kb.id}", "kind": "knowledge_base", "name": named}]
 
 
 @pytest.mark.django_db

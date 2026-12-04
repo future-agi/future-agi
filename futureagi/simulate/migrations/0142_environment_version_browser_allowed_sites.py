@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0139_release_backed_versions"),
+        ("simulate", "0141_backfill_hosted_production_projects"),
     ]
 
     operations = [
