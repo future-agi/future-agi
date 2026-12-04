@@ -94050,7 +94050,7 @@ export const SimulateApiRunGroupsRetrieveResponse = zod.object({
                     simulateApiRunGroupsRetrieveResponseMembersItemCountsOneNotScoredMin,
                   )
                   .describe(
-                    "Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).",
+                    "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
                   ),
                 interrupted: zod
                   .number()
@@ -94058,7 +94058,7 @@ export const SimulateApiRunGroupsRetrieveResponse = zod.object({
                     simulateApiRunGroupsRetrieveResponseMembersItemCountsOneInterruptedMin,
                   )
                   .describe(
-                    "Trials started but interrupted by cancellation or non-agent failure.",
+                    "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
                   ),
                 not_started: zod
                   .number()
@@ -94066,7 +94066,7 @@ export const SimulateApiRunGroupsRetrieveResponse = zod.object({
                     simulateApiRunGroupsRetrieveResponseMembersItemCountsOneNotStartedMin,
                   )
                   .describe(
-                    "Trials that never started because the run ended early.",
+                    "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
                   ),
               })
               .describe(
@@ -103447,18 +103447,20 @@ export const SimulateV3SharedRunRetrieveResponse = zod.object({
         .number()
         .min(simulateV3SharedRunRetrieveResponseCountsNotScoredMin)
         .describe(
-          "Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).",
+          "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
         ),
       interrupted: zod
         .number()
         .min(simulateV3SharedRunRetrieveResponseCountsInterruptedMin)
         .describe(
-          "Trials started but interrupted by cancellation or non-agent failure.",
+          "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
         ),
       not_started: zod
         .number()
         .min(simulateV3SharedRunRetrieveResponseCountsNotStartedMin)
-        .describe("Trials that never started because the run ended early."),
+        .describe(
+          "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
+        ),
     })
     .describe(
       "Live trial summary counts for this member, or null if launch failed.",
@@ -103607,7 +103609,7 @@ export const SimulateV3SharedRunRetrieveResponse = zod.object({
             .enum(["passed", "failed", "unmeasured"])
             .nullable()
             .describe(
-              "Agent verdict once done (passed, failed, unmeasured), or null while unfinished.",
+              "Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state.",
             ),
           ended_reason: zod.union([
             zod
@@ -103668,10 +103670,12 @@ export const SimulateV3SharedRunRetrieveResponse = zod.object({
             .describe("Number of turns observed for this trial so far."),
         })
         .describe(
-          "Read-only finished trial summary rows (no live listen URLs).",
+          "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
         ),
     )
-    .describe("Read-only finished trial summary rows (no live listen URLs)."),
+    .describe(
+      "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
+    ),
   shared_at: zod
     .string()
     .datetime({ offset: true })
@@ -106420,7 +106424,7 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
     .string()
     .max(simulateV3TestExecutionLiveResponseCursorMax)
     .describe(
-      "Opaque monotonic cursor for subsequent /live/events/?after= catch-up.",
+      "Opaque cursor for subsequent /live/events/?after= catch-up (str(seq) of the highest platform-assigned live-view seq, or '' when empty).",
     ),
   server_now: zod
     .string()
@@ -106579,18 +106583,20 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
             .number()
             .min(simulateV3TestExecutionLiveResponseRunCountsNotScoredMin)
             .describe(
-              "Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).",
+              "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
             ),
           interrupted: zod
             .number()
             .min(simulateV3TestExecutionLiveResponseRunCountsInterruptedMin)
             .describe(
-              "Trials started but interrupted by cancellation or non-agent failure.",
+              "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
             ),
           not_started: zod
             .number()
             .min(simulateV3TestExecutionLiveResponseRunCountsNotStartedMin)
-            .describe("Trials that never started because the run ended early."),
+            .describe(
+              "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
+            ),
         })
         .describe(
           "Live trial summary counts for this member, or null if launch failed.",
@@ -106967,7 +106973,7 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
             .enum(["passed", "failed", "unmeasured"])
             .nullable()
             .describe(
-              "Agent verdict once done (passed, failed, unmeasured), or null while unfinished.",
+              "Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state.",
             ),
           ended_reason: zod.union([
             zod
@@ -107028,10 +107034,12 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
             .describe("Number of turns observed for this trial so far."),
         })
         .describe(
-          "Read-only finished trial summary rows (no live listen URLs).",
+          "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
         ),
     )
-    .describe("Per-trial live state and verdict rows in suite/trial order."),
+    .describe(
+      "Per-trial live state and verdict rows in suite/trial order (bounded to at most 500 trials per run in v1).",
+    ),
 });
 
 export const SimulateV3TestExecutionLiveEventsParams = zod.object({
@@ -107051,7 +107059,7 @@ export const SimulateV3TestExecutionLiveEventsQueryParams = zod.object({
     .max(simulateV3TestExecutionLiveEventsQueryAfterMax)
     .optional()
     .describe(
-      "Opaque monotonic cursor; returns events strictly after this position.",
+      "Opaque cursor from /live/ or a prior /live/events/ response (str(seq)); returns events strictly after this platform-assigned sequence number.",
     ),
   limit: zod
     .number()
@@ -107082,7 +107090,7 @@ export const SimulateV3TestExecutionLiveEventsResponse = zod.object({
             .number()
             .min(1)
             .describe(
-              "Monotonic sequence number within the run's live event stream.",
+              "Platform-assigned 1-based per-run sequence counter, strictly contiguous across LiveViewEventType events (assigned inside the ingest transaction via select_for_update).",
             ),
           type: zod
             .enum([
@@ -107124,13 +107132,15 @@ export const SimulateV3TestExecutionLiveEventsResponse = zod.object({
               "Event-type-specific payload (redacted for call_monitor; never contains listen_url).",
             ),
         })
-        .describe("Live events in ascending seq order."),
+        .describe("Live events in ascending contiguous seq order."),
     )
-    .describe("Live events in ascending seq order."),
+    .describe("Live events in ascending contiguous seq order."),
   cursor: zod
     .string()
     .max(simulateV3TestExecutionLiveEventsResponseCursorMax)
-    .describe("Opaque monotonic cursor after the last returned event."),
+    .describe(
+      "Opaque cursor after the last returned event (str(seq), or '' when empty).",
+    ),
   has_more: zod
     .boolean()
     .describe("True when additional events exist beyond this page."),

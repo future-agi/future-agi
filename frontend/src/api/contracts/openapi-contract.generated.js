@@ -88353,7 +88353,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       description:
-        "Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out.",
+        "Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out. Both return HTTP 202; clients discriminate by checking body.code === 'run_submit_unconfirmed'.",
       "x-anyOf": [
         {
           $ref: "#/definitions/HarnessRunCreateResponse",
@@ -95504,7 +95504,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {
         events: {
-          description: "Live events in ascending seq order.",
+          description: "Live events in ascending contiguous seq order.",
           type: "array",
           items: {
             $ref: "#/definitions/LiveRunEvent",
@@ -95512,7 +95512,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         cursor: {
           title: "Cursor",
-          description: "Opaque monotonic cursor after the last returned event.",
+          description:
+            "Opaque cursor after the last returned event (str(seq), or '' when empty).",
           type: "string",
           maxLength: 128,
         },
@@ -95530,7 +95531,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cursor: {
           title: "Cursor",
           description:
-            "Opaque monotonic cursor for subsequent /live/events/?after= catch-up.",
+            "Opaque cursor for subsequent /live/events/?after= catch-up (str(seq) of the highest platform-assigned live-view seq, or '' when empty).",
           type: "string",
           maxLength: 128,
         },
@@ -95546,7 +95547,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         trials: {
           description:
-            "Per-trial live state and verdict rows in suite/trial order.",
+            "Per-trial live state and verdict rows in suite/trial order (bounded to at most 500 trials per run in v1).",
           type: "array",
           items: {
             $ref: "#/definitions/LiveTrialRow",
@@ -107545,7 +107546,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         trials: {
           description:
-            "Read-only finished trial summary rows (no live listen URLs).",
+            "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
           type: "array",
           items: {
             $ref: "#/definitions/LiveTrialRow",
@@ -144244,14 +144245,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     LiveRunEvent: {
-      description: "Live events in ascending seq order.",
+      description: "Live events in ascending contiguous seq order.",
       required: ["seq", "type", "at", "scenario_key", "payload"],
       type: "object",
       properties: {
         seq: {
           title: "Seq",
           description:
-            "Monotonic sequence number within the run's live event stream.",
+            "Platform-assigned 1-based per-run sequence counter, strictly contiguous across LiveViewEventType events (assigned inside the ingest transaction via select_for_update).",
           type: "integer",
           minimum: 1,
         },
@@ -144456,7 +144457,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     LiveTrialRow: {
       description:
-        "Read-only finished trial summary rows (no live listen URLs).",
+        "Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).",
       required: [
         "call_execution_id",
         "scenario_id",
@@ -144538,7 +144539,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         verdict: {
           title: "Verdict",
           description:
-            "Agent verdict once done (passed, failed, unmeasured), or null while unfinished.",
+            "Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state.",
           type: "string",
           enum: ["passed", "failed", "unmeasured"],
           "x-nullable": true,
@@ -153751,20 +153752,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         not_scored: {
           title: "Not scored",
           description:
-            "Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).",
+            "Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.",
           type: "integer",
           minimum: 0,
         },
         interrupted: {
           title: "Interrupted",
           description:
-            "Trials started but interrupted by cancellation or non-agent failure.",
+            "Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).",
           type: "integer",
           minimum: 0,
         },
         not_started: {
           title: "Not started",
-          description: "Trials that never started because the run ended early.",
+          description:
+            "Trials that never started because the run ended early (verdict=null, outside done, resumable).",
           type: "integer",
           minimum: 0,
         },

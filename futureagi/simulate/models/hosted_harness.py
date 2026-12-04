@@ -6,6 +6,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
+from django.db.models.fields.json import KeyTextTransform
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -225,6 +226,9 @@ class HostedHarnessJob(BaseModel):
     # again reads that grading, and its winner tops up any finished call that still lacks
     # a verdict (runs_lacking_verdicts). Whether grading finished is never stored here.
     graded_at = models.DateTimeField(null=True, blank=True)
+    # Monotonic platform-assigned counter across attempts for contiguous live-view event cursors.
+    # db_default too: older containers during rolling deploys insert jobs without this column.
+    live_event_seq = models.PositiveBigIntegerField(default=0, db_default=0)
 
     class Meta:
         db_table = "simulate_hosted_harness_job"
@@ -306,6 +310,7 @@ class HostedHarnessAttempt(BaseModel):
     source_digest = models.CharField(max_length=71, null=True, blank=True)
     bundle_digest = models.CharField(max_length=71, null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
+    last_guest_event_at = models.DateTimeField(null=True, blank=True)
     diagnostics_object_key = models.CharField(max_length=1024, null=True, blank=True)
     diagnostics_sha256 = models.CharField(max_length=64, null=True, blank=True)
     diagnostics_size = models.BigIntegerField(null=True, blank=True)
@@ -463,6 +468,7 @@ class HostedHarnessEvent(BaseModel):
         HostedHarnessAttempt, on_delete=models.CASCADE, related_name="events"
     )
     sequence = models.PositiveBigIntegerField()
+    live_seq = models.PositiveBigIntegerField(null=True, blank=True)
     stage = models.CharField(max_length=64)
     event_type = models.CharField(max_length=64)
     payload = models.JSONField(null=True, blank=True)
@@ -480,7 +486,19 @@ class HostedHarnessEvent(BaseModel):
             )
         ]
         indexes = [
-            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq")
+            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq"),
+            models.Index(
+                fields=["attempt", "live_seq"],
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_live_seq",
+            ),
+            models.Index(
+                models.F("attempt"),
+                KeyTextTransform("scenario_key", "payload"),
+                models.F("live_seq"),
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_scen_lseq",
+            ),
         ]
 
 
