@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -912,6 +914,37 @@ class TestBootLimits:
         _call(trainer, "post", "/delete_session", first)
         assert (
             _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_a_claim_counts_and_claims_under_its_organizations_lock(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        """Two first episodes at once cannot both see one place free: the count and the
+        claim run while the organization's row is held."""
+        order = []
+        locked = rl_sessions._lock_organization_claims
+        counted = rl_sessions._require_sandbox_capacity
+
+        def lock_claims(organization_id):
+            order.append("lock")
+            locked(organization_id)
+
+        def count(session):
+            order.append("count")
+            counted(session)
+
+        monkeypatch.setattr(rl_sessions, "_lock_organization_claims", lock_claims)
+        monkeypatch.setattr(rl_sessions, "_require_sandbox_capacity", count)
+        sid = _open(trainer)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = _create(trainer, sid, {"split": "train", "index": 0})
+
+        assert response.status_code == 200, response.content
+        assert order == ["lock", "count"]
+        assert any(
+            "FOR UPDATE" in query["sql"] and "accounts_organization" in query["sql"]
+            for query in queries.captured_queries
         )
 
     def test_a_boot_that_cannot_be_scheduled_leaves_the_session_open(

@@ -657,11 +657,14 @@ def ensure_booting(session: RlSession) -> bool:
         return True
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
-        _require_sandbox_capacity(session)
         require_rl_usage(session.locked_version, session.organization_id)
-    claimed = RlSession.no_workspace_objects.filter(
-        id=session.id, state=RlSession.State.OPEN
-    ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
+    with transaction.atomic():
+        if session.state == RlSession.State.OPEN:
+            _lock_organization_claims(session.organization_id)
+            _require_sandbox_capacity(session)
+        claimed = RlSession.no_workspace_objects.filter(
+            id=session.id, state=RlSession.State.OPEN
+        ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
     if claimed:
         try:
             _start_boot(session.id)
@@ -680,9 +683,21 @@ def ensure_booting(session: RlSession) -> bool:
     return False
 
 
+def _lock_organization_claims(organization_id) -> None:
+    """Hold the organization's row until the caller's transaction ends, so its sandbox
+    claims run one at a time: the count a claim checks is the count it adds to."""
+    from accounts.models.organization import Organization
+
+    list(
+        Organization.objects.select_for_update()
+        .filter(id=organization_id)
+        .values_list("id", flat=True)
+    )
+
+
 def _require_sandbox_capacity(session: RlSession) -> None:
-    # shortcut: count-then-claim lets concurrent first episodes overshoot the cap by a few;
-    # lock the organization's row if that ever matters.
+    """Refuse a claim past the organization's cap. Called with its claims locked
+    (``_lock_organization_claims``), in the transaction that makes the claim."""
     held = RlSession.no_workspace_objects.filter(
         organization_id=session.organization_id,
         state__in=(RlSession.State.STARTING, RlSession.State.READY),
