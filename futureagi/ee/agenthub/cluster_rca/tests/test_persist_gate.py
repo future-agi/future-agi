@@ -468,6 +468,83 @@ class TestAgentFlagsTheTextItProduced:
         assert result.synthesis_is_last_resort is False
 
 
+def _call(call_id, name, arguments):
+    return SimpleNamespace(
+        id=call_id, function=SimpleNamespace(name=name, arguments=arguments)
+    )
+
+
+_SUBMIT_ARGS = (
+    '{"synthesis": "Auth pool exhaustion causes the timeout.", '
+    '"fix": "Enlarge the pool.", "confidence": "M"}'
+)
+
+
+class TestWorkspaceCheckEndsTheRun:
+    """Falcon chat passes its workspace check; the agent runs it before every
+    tool call and stops as soon as it fails."""
+
+    def test_check_failing_after_the_first_tool_stops_the_run(self):
+        agent = TestAgentFlagsTheTextItProduced._loop_agent()
+        agent.max_turns = 5
+        answers = [True]
+        agent._workspace_check = lambda: answers.pop(0) if answers else False
+        executed = []
+
+        def _execute_tool(name, args):
+            executed.append(name)
+            if name == "submit_synthesis":
+                return agent._tool_submit_synthesis(**args)
+            return {"items": [], "total_count": 0}
+
+        agent._execute_tool = _execute_tool
+        model_calls = []
+
+        def _fake(_client, **kwargs):
+            model_calls.append(kwargs)
+            return TestAgentFlagsTheTextItProduced._reply(
+                tool_calls=[
+                    _call("call-1", "list", '{"dimension": "traces"}'),
+                    _call("call-2", "submit_synthesis", _SUBMIT_ARGS),
+                ]
+            )
+
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=_fake):
+            result = agent.run()
+
+        assert executed == ["list"], "a tool ran after the workspace check failed"
+        assert len(model_calls) == 1, "the model was called again"
+        assert result.terminated_reason == "workspace_unavailable"
+        assert result.synthesis is None
+
+    def test_forced_synthesis_is_not_written_once_the_check_fails(self):
+        agent = TestAgentFlagsTheTextItProduced._loop_agent()
+        agent._workspace_check = lambda: False
+        executed = []
+
+        def _execute_tool(name, args):
+            executed.append(name)
+            return agent._tool_submit_synthesis(**args)
+
+        agent._execute_tool = _execute_tool
+        replies = [
+            TestAgentFlagsTheTextItProduced._reply(finish="stop"),
+            TestAgentFlagsTheTextItProduced._reply(
+                tool_calls=[_call("call-forced", "submit_synthesis", _SUBMIT_ARGS)]
+            ),
+        ]
+
+        def _fake(_client, **kwargs):
+            return replies.pop(0)
+
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=_fake):
+            result = agent.run()
+
+        assert executed == []
+        assert result.synthesis is None, "not even the fallback text is written"
+        assert result.synthesis_is_last_resort is False
+
+
 class _AlreadySet:
     """A stop signal the run sees set on its first check."""
 

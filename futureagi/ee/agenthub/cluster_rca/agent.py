@@ -410,6 +410,9 @@ class ClusterAnalysisAgent:
         "version": "version",
     }
 
+    # Optional workspace gate, read before every tool call. None runs ungated.
+    _workspace_check: Callable[[], bool] | None = None
+
     def __init__(
         self,
         cluster_id: str,
@@ -421,6 +424,7 @@ class ClusterAnalysisAgent:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         thinking_budget: int | None = DEFAULT_THINKING_BUDGET,
         stop_event: threading.Event | None = None,
+        workspace_check: Callable[[], bool] | None = None,
     ):
         """
         Args:
@@ -448,6 +452,10 @@ class ClusterAnalysisAgent:
                 spend incurred before the Stop is still billed). The agent runs
                 in a worker thread that the event loop cannot interrupt, so this
                 Event is the only way to halt an in-flight run.
+            workspace_check: Optional synchronous check, called before every
+                tool call. When it returns False the run ends at once with
+                ``terminated_reason="workspace_unavailable"``: no further tool
+                call, no forced synthesis.
         """
         self.question = question
         self.findings: list[ClusterFinding] = []
@@ -465,6 +473,9 @@ class ClusterAnalysisAgent:
         # Cooperative-cancel signal (set by the consumer's explicit-Stop
         # handler). None when the caller doesn't wire cancellation.
         self._stop_event: threading.Event | None = stop_event
+        # Falcon chat passes its workspace gate: the workspace can be deleted,
+        # or access to it end, while the run is in progress.
+        self._workspace_check = workspace_check
 
         # --- Alias map state ------------------------------------------------
         # label -> uuid (forward), uuid -> label (reverse, dedupes mints).
@@ -777,6 +788,22 @@ class ClusterAnalysisAgent:
         """
         return selectors.resolve_cluster_context(cluster_ref, project_id)
 
+    def _workspace_allows(self) -> bool:
+        """Whether the caller's workspace can still be used; True when ungated.
+
+        A check that raises counts as a refusal.
+        """
+        check = self._workspace_check
+        if check is None:
+            return True
+        try:
+            return bool(check())
+        except Exception:
+            logger.exception(
+                "cluster_rca_agent_workspace_check_failed", cluster_id=self.cluster_id
+            )
+            return False
+
     # ------------------------------------------------------------------------
     # PUBLIC ENTRY
     # ------------------------------------------------------------------------
@@ -924,12 +951,17 @@ class ClusterAnalysisAgent:
 
                 messages.append(choice.message.model_dump())
 
+                workspace_ended = False
                 for tool_call in choice.message.tool_calls:
                     tool_name = tool_call.function.name
                     try:
                         tool_args = json.loads(tool_call.function.arguments)
                     except json.JSONDecodeError:
                         tool_args = {}
+
+                    if not self._workspace_allows():
+                        workspace_ended = True
+                        break
 
                     self.on_event(
                         "tool_call",
@@ -949,6 +981,17 @@ class ClusterAnalysisAgent:
                         },
                     )
                     messages.append(_tool_message(tool_call.id, tool_name, result))
+
+                if workspace_ended:
+                    # No further tool and no further model call. Not in the
+                    # forced-synthesis set below, so the run ends here.
+                    terminated_reason = "workspace_unavailable"
+                    logger.info(
+                        "cluster_rca_agent_workspace_unavailable",
+                        cluster_id=self.cluster_id,
+                        turn=turn + 1,
+                    )
+                    break
 
                 self._compact_old_tool_results(messages)
 
@@ -1087,6 +1130,10 @@ class ClusterAnalysisAgent:
                     tool_args = json.loads(tool_call.function.arguments)
                 except json.JSONDecodeError:
                     tool_args = {}
+                if not self._workspace_allows():
+                    # No synthesis, not even the fallback: the workspace can
+                    # no longer be used, and the bridge reports that instead.
+                    return
                 self.on_event(
                     "tool_call",
                     {"tool": TERMINAL_TOOL_NAME, "args": tool_args, "turn": turn},

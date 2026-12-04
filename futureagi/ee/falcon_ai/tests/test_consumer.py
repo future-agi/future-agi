@@ -233,6 +233,47 @@ class TestFalconAIConsumer:
         assert call_args["type"] == "error"
         assert "Message not found" in call_args["data"]["error"]
 
+    @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
+    async def test_feedback_without_workspace_closes_before_the_write(
+        self, mock_update
+    ):
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+        consumer._workspace_still_allowed = AsyncMock(return_value=False)
+
+        await consumer._handle_feedback(
+            {
+                "type": "feedback",
+                "message_id": str(uuid.uuid4()),
+                "feedback": "thumbs_down",
+            }
+        )
+
+        consumer.close.assert_awaited_once_with(code=4003)
+        mock_update.assert_not_awaited()
+        consumer.send_json.assert_not_awaited()
+
+    async def test_reconnect_without_workspace_closes_before_the_replay(
+        self, stream_buffers
+    ):
+        streams, reads = stream_buffers
+        conversation_id = str(uuid.uuid4())
+        _seed_stream(streams, conversation_id, "running")
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+        consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=False)
+
+        await consumer._handle_reconnect(
+            {"type": "reconnect", "conversation_id": conversation_id}
+        )
+
+        consumer.close.assert_awaited_once_with(code=4003)
+        consumer.send_json.assert_not_awaited()
+        assert reads == [], "the buffered stream was read"
+
     # --- Disconnect ---
 
     async def test_disconnect_leaves_agent_task_running(self):
@@ -372,8 +413,10 @@ class TestFalconAIConsumer:
         consumer.workspace_id = str(workspace.id)
         # connect() sets the user; this test drives receive_json directly.
         consumer.user = consumer.scope["user"]
-        # Conversation scoping has its own tests (test_workspace_memories.py).
+        # Conversation scoping and the workspace gate have their own tests
+        # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(
@@ -396,6 +439,13 @@ class TestFalconAIConsumer:
         assert mock_save_user_message.await_count == 1
         assert mock_save_assistant.await_count == 1
         mock_update_tokens.assert_awaited_once_with(conversation_id, 165)
+        # The run gets the socket's own workspace check for its tool calls.
+        assert (
+            mock_agent_loop.call_args.kwargs["workspace_check"]
+            is consumer._workspace_still_allowed
+        )
+        # A reply the check did not end leaves the socket open.
+        consumer.close.assert_not_called()
 
         assert event.event_type == "falcon_ai_chat"
         assert event.amount == 5

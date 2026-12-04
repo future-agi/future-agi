@@ -163,9 +163,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     async def _handle_chat(self, content):
         # Workspace access was checked at connect; it can be revoked since.
         # Check it again before any lookup, fetch, write or agent run.
-        if not await self._workspace_still_allowed():
-            await self._stop_all_agent_runs()
-            await self.close(code=4003)
+        if await self._close_if_workspace_unavailable():
             return
 
         conversation_id = content.get("conversation_id")
@@ -316,6 +314,30 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
         )
 
+    async def _close_if_workspace_unavailable(self):
+        """Close the socket with 4003 when its workspace can no longer be used.
+
+        Stops the socket's agent runs first. Returns whether it closed.
+        """
+        if await self._workspace_still_allowed():
+            return False
+        await self._stop_all_agent_runs()
+        await self.close(code=4003)
+        return True
+
+    async def _close_for_unavailable_workspace_from_run(self):
+        """Close with 4003 from inside a run that has finished its reply.
+
+        The calling run is not cancelled: its result is already saved and
+        billed, and cancelling it would run the cancel path a second time.
+        Other runs on this socket are asked to stop.
+        """
+        current = asyncio.current_task()
+        for task in list(self._agent_runs):
+            if task is not current:
+                self._request_agent_cancel(task)
+        await self.close(code=4003)
+
     def _start_agent_run(self, coroutine):
         task = asyncio.create_task(coroutine)
         self._agent_task = task
@@ -428,6 +450,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             return
 
+        # Same workspace check as a chat message, before the write.
+        if await self._close_if_workspace_unavailable():
+            return
+
         updated = await self._update_message_feedback(message_id, feedback)
         if updated:
             await self.send_json({"type": "feedback_updated", "message_id": message_id})
@@ -458,6 +484,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     },
                 }
             )
+            return
+
+        # Same workspace check as a chat message, before the buffer is read.
+        if await self._close_if_workspace_unavailable():
             return
 
         stream_buffer = StreamBuffer(conversation_id)
@@ -569,8 +599,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
 
-            # Create AgentLoop instance
-            agent = AgentLoop(tool_context=tool_context, conversation=conversation)
+            # Create AgentLoop instance. Each tool call re-checks the socket's
+            # workspace: it can be deleted, or access lost, during a turn.
+            agent = AgentLoop(
+                tool_context=tool_context,
+                conversation=conversation,
+                workspace_check=self._workspace_still_allowed,
+            )
 
             # Pre-check usage before the LLM call
             usage_check = await database_sync_to_async(check_usage)(
@@ -648,6 +683,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             # Mark stream as done in Redis (sets TTL for cleanup)
             await database_sync_to_async(stream_buffer.cleanup_after_done)()
             self._agent_task = None
+
+            # The workspace check refused a tool call, which ended the reply.
+            # Close with 4003, as for a chat message in that workspace.
+            if agent.workspace_ended is True:
+                await self._close_for_unavailable_workspace_from_run()
 
         except asyncio.CancelledError:
             # User clicked Stop — save partial response if any
@@ -840,14 +880,33 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _workspace_still_allowed(self) -> bool:
-        """Whether the user can still use this socket's workspace."""
+        """Whether the user can still use this socket's workspace.
+
+        The workspace is read again: the socket holds the row loaded at
+        connect, and deleting a workspace only marks it inactive. An
+        organization-wide role would still pass ``can_access_workspace`` on
+        that stale row, so a deleted workspace is refused here, as the REST
+        workspace resolver refuses it.
+        """
+        from accounts.models import Workspace
+
         user = self.user
         if user is None or self.organization is None:
             return False
         if self.workspace is None:
             allowed: bool = user.has_global_workspace_access(self.organization)
             return allowed
-        allowed = user.can_access_workspace(self.workspace)
+        try:
+            live = Workspace.no_workspace_objects.filter(
+                id=self.workspace.id,
+                organization_id=self.organization.id,
+                is_active=True,
+            ).first()
+        except (ValueError, ValidationError):
+            return False
+        if live is None:
+            return False
+        allowed = user.can_access_workspace(live)
         return allowed
 
     def _conversation_filters(self, conversation_id):
