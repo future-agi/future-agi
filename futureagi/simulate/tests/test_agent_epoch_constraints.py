@@ -16,7 +16,7 @@ from mcp_server.api_executor import (
     DjangoAPIExecutor,
     MCPRequestContext,
 )
-from mcp_server.generated_registry import registry
+from mcp_server.generated_registry import GeneratedToolRegistry
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
     AgentDefinition,
@@ -69,13 +69,14 @@ from simulate.tests.test_agent_fix_services import (
 from simulate.tests.test_agent_fix_services import (
     versioning_on as versioning_on,
 )
+from simulate.tests.test_evidence_run_epoch import _reviewed
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
 
 AGENTS = "/simulate/agent-definitions"
 EPOCHS = "/simulate/api/agent-fix-runs"
-ISSUES = "/simulate/api/agent-fix-issue-jobs"
+ISSUES = "/simulate/api/agent-fix-issues"
 ENVIRONMENTS = "/simulate/api/harness-environments"
 TRACED = "simulate.selectors.agent_fix.run_usage"
 
@@ -381,7 +382,7 @@ class TestHardServerSideEnforcement:
         assert response.json()["request"]["max_minutes"] == 240
 
     def test_issue_job_and_evidence_import_enforce_constraints_synchronously(
-        self, auth_client, environment, issue, user
+        self, auth_client, environment, issue, observe_project, user
     ):
         agent = _agent_of(environment)
         agent.epoch_constraints = {
@@ -446,10 +447,11 @@ class TestHardServerSideEnforcement:
         assert unapproved.json()["error"] == "epoch_wider_than_agent"
 
         # Evidence import run-epoch endpoint also enforces synchronously.
+        standalone_import, standalone_case = _reviewed(environment, observe_project)
         evidence_refused = auth_client.post(
-            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{job.evidence_import_id}/run-epoch/",
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{standalone_import.id}/run-epoch/",
             {
-                "case_ids": [str(case.id)],
+                "case_ids": [str(standalone_case.id)],
                 "surfaces": ["prompt", "code"],
                 "locked_paths": ["src/billing.py"],
                 "budget_credits": 500,
@@ -544,18 +546,18 @@ class TestHardServerSideEnforcement:
         finally:
             key_client.stop_workspace_injection()
 
-        # MCP executor calling start_epoch
-        tool = registry.get("start_epoch")
+        # MCP executor calling launch_epoch
+        tool = GeneratedToolRegistry.from_manifest().get("launch_epoch")
         assert tool is not None
         executor = DjangoAPIExecutor()
         ctx = MCPRequestContext(
             user=user,
             organization=user.organization,
             workspace=workspace,
-            auth_mode="api_key",
+            api_key=key,
         )
         with pytest.raises(APIExecutionError) as exc:
-            executor.execute(
+            executor.execute_sync(
                 tool,
                 {
                     "source_run_id": str(source_run.test_execution_id),
@@ -568,8 +570,8 @@ class TestHardServerSideEnforcement:
             )
         assert exc.value.status_code == 400
         assert "epoch_wider_than_agent" in str(exc.value) or (
-            isinstance(exc.value.details, dict)
-            and exc.value.details.get("error") == "epoch_wider_than_agent"
+            isinstance(exc.value.data, dict)
+            and exc.value.data.get("error") == "epoch_wider_than_agent"
         )
 
     def test_outside_verify_inherits_locks_and_enforces_constraints(
