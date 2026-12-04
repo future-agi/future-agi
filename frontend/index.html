@@ -361,6 +361,13 @@
         // Allow reload to proceed without beforeunload confirmation (e.g. from ReplayDrawer)
         window.__RELOADING_FOR_VITE_PRELOAD_ERROR = true;
         window.location.reload();
+        // If this document is still here later (a leave-page prompt kept it),
+        // the reload did not happen; clear the flag so later failures surface.
+        if (typeof window.setTimeout === 'function') {
+          window.setTimeout(function () {
+            window.__RELOADING_FOR_VITE_PRELOAD_ERROR = false;
+          }, 5000);
+        }
       });
     </script>
     <script type="module" src="/src/entry.js"></script>

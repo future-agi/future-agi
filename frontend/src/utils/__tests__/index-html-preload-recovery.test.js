@@ -71,6 +71,23 @@ describe("index.html chunk preload recovery", () => {
     expect(window.location.reload).toHaveBeenCalledOnce();
   });
 
+  it("clears the reload flag when the document survives the reload", () => {
+    const { window, preloadError } = runRecovery();
+    const timers = [];
+    window.setTimeout = vi.fn((callback, delay) =>
+      timers.push({ callback, delay }),
+    );
+
+    preloadError();
+    expect(window.__RELOADING_FOR_VITE_PRELOAD_ERROR).toBe(true);
+    expect(timers).toHaveLength(1);
+    expect(timers[0].delay).toBe(5000);
+
+    // A leave-page prompt kept the document: the flag must not stay set.
+    timers[0].callback();
+    expect(window.__RELOADING_FOR_VITE_PRELOAD_ERROR).toBe(false);
+  });
+
   it("does not reload again after the reloaded page fails the same way", () => {
     const before = runRecovery();
     before.preloadError();
