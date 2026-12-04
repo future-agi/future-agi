@@ -1222,3 +1222,200 @@ class TestWorkingCopyRegressionGuards:
         )
 
         assert eval_inst.kwargs["code"] == live_code
+
+
+@pytest.mark.django_db
+class TestEditorNoEditAndPromptGroupUpdate:
+    @staticmethod
+    def _update_url(template_id) -> str:
+        return f"/model-hub/eval-templates/{template_id}/update/"
+
+    @staticmethod
+    def _detail_url(template_id) -> str:
+        return f"/model-hub/eval-templates/{template_id}/detail/"
+
+    def test_legacy_template_no_edit_draft_payload_leaves_row_unchanged(
+        self, auth_client, organization, workspace, user
+    ):
+        legacy_config = {
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomPromptEvaluator",
+            "required_keys": ["input"],
+            "rule_prompt": "Check {{input}} for accuracy",
+            "custom_eval": True,
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-no-edit-case-1",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            criteria="Check {{input}} for accuracy",
+            model="turing_large",
+            visible_ui=True,
+            output_type_normalized="pass_fail",
+            pass_threshold=0.5,
+            choices=["Passed", "Failed"],
+            choice_scores=None,
+            multi_choice=False,
+            error_localizer_enabled=False,
+            config=dict(legacy_config),
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(legacy_config),
+            criteria=template.criteria,
+            model=template.model,
+            output_type_normalized="pass_fail",
+            pass_threshold=0.5,
+            choice_scores=None,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        # No-edit Test sends only the draft marker with zero graded keys.
+        update_resp = auth_client.put(
+            self._update_url(template.id),
+            {"is_draft": True},
+            format="json",
+        )
+        assert update_resp.status_code == status.HTTP_200_OK
+
+        template.refresh_from_db()
+        assert template.config == legacy_config
+        assert "template_format" not in template.config
+        assert "error_localizer_enabled" not in template.config
+        assert EvalTemplateVersion.objects.filter(eval_template=template).count() == 1
+
+        detail_resp = auth_client.get(self._detail_url(template.id))
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert detail_resp.data["result"]["has_unsaved_changes"] is False
+
+    def test_legacy_choices_template_no_edit_draft_payload_leaves_row_unchanged(
+        self, auth_client, organization, workspace, user
+    ):
+        legacy_config = {
+            "output": "choices",
+            "eval_type_id": "CustomPromptEvaluator",
+            "required_keys": ["input"],
+            "rule_prompt": "Classify {{input}} as Positive or Negative",
+            "custom_eval": True,
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-no-edit-case-2",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            criteria="Classify {{input}} as Positive or Negative",
+            model="turing_large",
+            visible_ui=True,
+            output_type_normalized="deterministic",
+            pass_threshold=0.5,
+            choices=["Positive", "Negative"],
+            choice_scores=None,
+            multi_choice=False,
+            error_localizer_enabled=False,
+            config=dict(legacy_config),
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(legacy_config),
+            criteria=template.criteria,
+            model=template.model,
+            output_type_normalized="deterministic",
+            pass_threshold=0.5,
+            choice_scores=None,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        update_resp = auth_client.put(
+            self._update_url(template.id),
+            {"is_draft": True},
+            format="json",
+        )
+        assert update_resp.status_code == status.HTTP_200_OK
+
+        template.refresh_from_db()
+        assert template.config == legacy_config
+        assert template.choices == ["Positive", "Negative"]
+        assert template.choice_scores is None
+        assert EvalTemplateVersion.objects.filter(eval_template=template).count() == 1
+
+        detail_resp = auth_client.get(self._detail_url(template.id))
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert detail_resp.data["result"]["has_unsaved_changes"] is False
+
+    def test_message_edit_group_payload_extracts_new_variable_into_required_keys(
+        self, auth_client, organization, workspace, user
+    ):
+        initial_messages = [
+            {"role": "system", "content": "Evaluate quality for {{input}}"},
+            {"role": "user", "content": "Check this response"},
+        ]
+        template = _create_llm_template(
+            organization,
+            workspace,
+            name="message-group-variable-extract",
+            criteria="Evaluate quality for {{input}}",
+            model="turing_large",
+            pass_threshold=0.5,
+            config_extra={
+                "messages": initial_messages,
+                "check_internet": False,
+            },
+        )
+        _create_default_version(
+            template,
+            user,
+            organization,
+            workspace,
+            criteria=template.criteria,
+            model=template.model,
+            config_snapshot=dict(template.config),
+        )
+
+        updated_messages = [
+            {"role": "system", "content": "Evaluate quality for {{input}}"},
+            {"role": "user", "content": "Compare against {{reference_context}}"},
+        ]
+
+        # Sending messages without instructions leaves required_keys stale.
+        messages_only_resp = auth_client.put(
+            self._update_url(template.id),
+            {"messages": updated_messages, "is_draft": True},
+            format="json",
+        )
+        assert messages_only_resp.status_code == status.HTTP_200_OK
+        template.refresh_from_db()
+        assert template.config["required_keys"] == ["input"]
+
+        # Sending the prompt group (instructions + messages + template_format)
+        # extracts variables from non-system messages even when instructions stay unchanged.
+        group_resp = auth_client.put(
+            self._update_url(template.id),
+            {
+                "instructions": "Evaluate quality for {{input}}",
+                "messages": updated_messages,
+                "template_format": "mustache",
+                "is_draft": True,
+            },
+            format="json",
+        )
+        assert group_resp.status_code == status.HTTP_200_OK
+
+        template.refresh_from_db()
+        assert set(template.config["required_keys"]) == {
+            "input",
+            "reference_context",
+        }
+        assert EvalTemplateVersion.objects.filter(eval_template=template).count() == 1
+
+        detail_resp = auth_client.get(self._detail_url(template.id))
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert detail_resp.data["result"]["has_unsaved_changes"] is True

@@ -1,0 +1,380 @@
+import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
+import { isDecisionModel } from "./decisionModels";
+import { buildJevMapping, orderChoiceScores } from "./jevMapping";
+
+const PROMPT_GROUP_KEYS = ["instructions", "messages", "template_format"];
+const ORDERED_OBJECT_KEYS = new Set(["choice_scores", "jev_mapping"]);
+
+const VERSION_OUTPUT_MAP = {
+  "Pass/Fail": "pass_fail",
+  score: "percentage",
+  numeric: "percentage",
+  reason: "percentage",
+  choices: "deterministic",
+  "": "percentage",
+};
+
+export const extractSelectedTools = (tools) => {
+  if (Array.isArray(tools)) return tools;
+  if (tools && typeof tools === "object") {
+    return Object.entries(tools)
+      .filter(([, enabled]) => !!enabled)
+      .map(([name]) => name);
+  }
+  return [];
+};
+
+export const buildToolsPayload = (selectedTools) =>
+  (selectedTools || []).reduce((acc, toolName) => {
+    if (toolName) acc[toolName] = true;
+    return acc;
+  }, {});
+
+export const resolveSummaryType = (summary) => {
+  if (summary && typeof summary === "object" && summary.type) {
+    return summary.type;
+  }
+  if (typeof summary === "string" && summary.trim()) return summary;
+  return "concise";
+};
+
+export const resolveContextOptions = (dataInjection) => {
+  if (!dataInjection || typeof dataInjection !== "object") {
+    return ["variables_only"];
+  }
+  const opts = [];
+  if (dataInjection.full_row || dataInjection.fullRow) opts.push("dataset_row");
+  if (dataInjection.span_context || dataInjection.spanContext)
+    opts.push("span_context");
+  if (dataInjection.trace_context || dataInjection.traceContext)
+    opts.push("trace_context");
+  if (dataInjection.session_context || dataInjection.sessionContext)
+    opts.push("session_context");
+  if (dataInjection.call_context || dataInjection.callContext)
+    opts.push("call_context");
+  if (opts.length > 0) return opts;
+  if (
+    dataInjection.variables_only === false ||
+    dataInjection.variablesOnly === false
+  ) {
+    return ["full_row"];
+  }
+  return ["variables_only"];
+};
+
+export const getEvalPromptText = (evalData, config = {}) =>
+  evalData?.instructions || config?.rule_prompt || "";
+
+export const deriveChoiceScores = (scored, choices, outputType, labelOrder) => {
+  if (scored && Object.keys(scored).length > 0) {
+    return orderChoiceScores(scored, labelOrder || choices);
+  }
+  if (
+    outputType === "deterministic" &&
+    Array.isArray(choices) &&
+    choices.length > 0
+  ) {
+    const derived = {};
+    for (const label of choices) {
+      derived[label] = 0.5;
+    }
+    return derived;
+  }
+  return {};
+};
+
+const deriveMessages = (config, evalType, promptText) => {
+  if (Array.isArray(config.messages) && config.messages.length > 0) {
+    return config.messages;
+  }
+  if (evalType === "llm" && promptText) {
+    return [{ role: "system", content: promptText }];
+  }
+  return [{ role: "system", content: "" }];
+};
+
+export const deriveEvalFormStateFromRow = (evalData) => {
+  const config = evalData?.config || {};
+  const evalType = evalData?.eval_type || "llm";
+  const promptText = getEvalPromptText(evalData, config);
+  const outputType =
+    evalData?.output_type || evalData?.output_type_normalized || "pass_fail";
+
+  return {
+    evalType,
+    templateFormat:
+      evalData?.template_format || config.template_format || "mustache",
+    instructions: evalType === "code" ? "" : promptText,
+    code: evalType === "code" ? config.code || evalData?.code || "" : "",
+    codeLanguage:
+      config.language ||
+      config.code_language ||
+      evalData?.code_language ||
+      "python",
+    model: config.model || evalData?.model || "turing_large",
+    jevMapping: config.jev_mapping || {},
+    outputType,
+    passThreshold: evalData?.pass_threshold ?? 0.5,
+    choiceScores: deriveChoiceScores(
+      evalData?.choice_scores,
+      evalData?.choices,
+      outputType,
+      config.jev_mapping?.choice?.labels || evalData?.choices,
+    ),
+    multiChoice: evalData?.multi_choice ?? config.multi_choice ?? false,
+    checkInternet: config.check_internet ?? false,
+    agentMode: config.agent_mode || "agent",
+    summaryType: resolveSummaryType(config.summary),
+    connectorIds: extractSelectedTools(config.tools),
+    knowledgeBaseIds: Array.isArray(config.knowledge_bases)
+      ? config.knowledge_bases
+      : [],
+    contextOptions: resolveContextOptions(config.data_injection),
+    errorLocalizerEnabled:
+      evalData?.error_localizer_enabled ??
+      config.error_localizer_enabled ??
+      false,
+    messages: deriveMessages(config, evalType, promptText),
+    fewShotExamples: config.few_shot_examples || config.fewShotExamples || [],
+  };
+};
+
+export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
+  const config =
+    versionToLoad?.config_snapshot || versionToLoad?.configSnapshot || {};
+  const evalType = evalData?.eval_type || "llm";
+  const promptText = versionToLoad?.criteria || config.rule_prompt || "";
+  const isDefault = Boolean(
+    versionToLoad?.is_default ?? versionToLoad?.isDefault,
+  );
+  // Older default snapshots predate mirrored keys (template_format,
+  // pass_threshold, choices, error_localizer_enabled). When the row has no
+  // unsaved changes, inherit those omitted fields from the row so opening the
+  // default version matches the row instead of inventing defaults.
+  const inheritLegacyRowColumns = Boolean(
+    isDefault && evalData && !evalData.has_unsaved_changes,
+  );
+  const rowConfig = evalData?.config || {};
+
+  const fallbackOutput =
+    evalData?.output_type || evalData?.output_type_normalized || "pass_fail";
+  const outputType = config.output
+    ? VERSION_OUTPUT_MAP[config.output] || "percentage"
+    : fallbackOutput;
+
+  const snapshotScored = config.choiceScores || config.choice_scores;
+  const hasSnapshotScored = Boolean(
+    snapshotScored && Object.keys(snapshotScored).length > 0,
+  );
+  const choices =
+    config.choices || (inheritLegacyRowColumns ? evalData.choices : undefined);
+
+  return {
+    evalType,
+    templateFormat:
+      config.template_format ||
+      (inheritLegacyRowColumns
+        ? evalData.template_format || rowConfig.template_format
+        : undefined) ||
+      "mustache",
+    instructions: evalType === "code" ? "" : promptText,
+    code:
+      evalType === "code"
+        ? config.code ||
+          versionToLoad?.criteria ||
+          (inheritLegacyRowColumns ? evalData.code : "") ||
+          ""
+        : "",
+    codeLanguage:
+      config.language ||
+      config.code_language ||
+      (inheritLegacyRowColumns ? evalData.code_language : undefined) ||
+      "python",
+    model:
+      config.model ||
+      versionToLoad?.model ||
+      (inheritLegacyRowColumns ? evalData.model : undefined) ||
+      "turing_large",
+    jevMapping: config.jev_mapping || {},
+    outputType,
+    passThreshold:
+      config.passThreshold ??
+      config.pass_threshold ??
+      (inheritLegacyRowColumns ? evalData.pass_threshold : undefined) ??
+      0.5,
+    choiceScores: deriveChoiceScores(
+      hasSnapshotScored
+        ? snapshotScored
+        : inheritLegacyRowColumns
+          ? evalData.choice_scores
+          : null,
+      choices,
+      outputType,
+      config.jev_mapping?.choice?.labels || choices,
+    ),
+    multiChoice:
+      config.multiChoice ??
+      config.multi_choice ??
+      (inheritLegacyRowColumns
+        ? evalData.multi_choice ?? rowConfig.multi_choice
+        : undefined) ??
+      false,
+    checkInternet: config.check_internet ?? false,
+    agentMode: config.agent_mode || "agent",
+    summaryType: resolveSummaryType(config.summary),
+    connectorIds: extractSelectedTools(config.tools),
+    knowledgeBaseIds: Array.isArray(config.knowledge_bases)
+      ? config.knowledge_bases
+      : [],
+    contextOptions: resolveContextOptions(config.data_injection),
+    errorLocalizerEnabled:
+      config.error_localizer_enabled ??
+      (inheritLegacyRowColumns
+        ? evalData.error_localizer_enabled ?? rowConfig.error_localizer_enabled
+        : undefined) ??
+      false,
+    messages: deriveMessages(config, evalType, promptText),
+    fewShotExamples: config.few_shot_examples || config.fewShotExamples || [],
+  };
+};
+
+export const buildEvalUpdatePayload = (
+  formState,
+  { errorLocalizerAvailable = false, agentEvalLocked = false } = {},
+) => {
+  const evalType = formState?.evalType || "llm";
+  const isJev = isDecisionModel(formState?.model);
+  const errorLocalizerActive = Boolean(
+    formState?.errorLocalizerEnabled &&
+      !agentEvalLocked &&
+      errorLocalizerAvailable,
+  );
+  const choiceScores =
+    formState?.choiceScores && Object.keys(formState.choiceScores).length > 0
+      ? formState.choiceScores
+      : null;
+
+  const payload = {
+    instructions:
+      evalType === "code" ? undefined : formState?.instructions || undefined,
+    code: evalType === "code" ? formState?.code : undefined,
+    code_language: evalType === "code" ? formState?.codeLanguage : undefined,
+    model: formState?.model,
+    output_type: formState?.outputType,
+    pass_threshold: formState?.passThreshold,
+    choice_scores: choiceScores,
+    multi_choice: formState?.multiChoice,
+    check_internet: formState?.checkInternet,
+    mode: evalType === "agent" ? formState?.agentMode : undefined,
+    tools:
+      evalType === "agent"
+        ? buildToolsPayload(formState?.connectorIds)
+        : undefined,
+    knowledge_bases:
+      evalType === "agent" ? formState?.knowledgeBaseIds : undefined,
+    data_injection:
+      evalType === "agent"
+        ? buildDataInjection(formState?.contextOptions)
+        : undefined,
+    summary:
+      evalType === "agent"
+        ? formState?.summaryType === "custom"
+          ? { type: "custom", custom: "" }
+          : { type: formState?.summaryType }
+        : undefined,
+    error_localizer_enabled: errorLocalizerActive,
+    template_format: formState?.templateFormat,
+    messages: evalType === "llm" ? formState?.messages : undefined,
+    few_shot_examples:
+      evalType === "llm" ? formState?.fewShotExamples : undefined,
+  };
+
+  if (isJev) {
+    payload.jev_mapping = buildJevMapping(
+      formState?.outputType,
+      formState?.choiceScores || {},
+      formState?.jevMapping || {},
+    );
+  }
+
+  return payload;
+};
+
+const arePayloadValuesEqual = (a, b, { orderedKeys = false } = {}) => {
+  if (Object.is(a, b)) return true;
+  if (a == null || b == null) return false;
+  if (typeof a !== typeof b) return false;
+
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, idx) =>
+      arePayloadValuesEqual(item, b[idx], { orderedKeys }),
+    );
+  }
+
+  if (typeof a === "object") {
+    const entriesA = Object.entries(a).filter(([, v]) => v !== undefined);
+    const entriesB = Object.entries(b).filter(([, v]) => v !== undefined);
+    if (entriesA.length !== entriesB.length) return false;
+
+    if (orderedKeys) {
+      return entriesA.every(
+        ([k, v], idx) =>
+          entriesB[idx][0] === k &&
+          arePayloadValuesEqual(v, entriesB[idx][1], { orderedKeys }),
+      );
+    }
+
+    const mapB = new Map(entriesB);
+    return entriesA.every(
+      ([k, v]) =>
+        mapB.has(k) && arePayloadValuesEqual(v, mapB.get(k), { orderedKeys }),
+    );
+  }
+
+  return false;
+};
+
+export const diffEvalUpdatePayload = (
+  baselinePayload = {},
+  currentPayload = {},
+  evalType = "llm",
+) => {
+  const diff = {};
+  const groupActive = evalType !== "code";
+
+  if (groupActive) {
+    const groupChanged = PROMPT_GROUP_KEYS.some(
+      (key) =>
+        !arePayloadValuesEqual(baselinePayload[key], currentPayload[key]),
+    );
+    if (groupChanged) {
+      // Backend rebuilds required_keys and auto-context flags only when
+      // instructions is present (non-null) on the request.
+      diff.instructions = currentPayload.instructions ?? "";
+      if (currentPayload.messages !== undefined) {
+        diff.messages = currentPayload.messages;
+      }
+      if (currentPayload.template_format !== undefined) {
+        diff.template_format = currentPayload.template_format;
+      }
+    }
+  }
+
+  for (const key of Object.keys(currentPayload)) {
+    if (groupActive && PROMPT_GROUP_KEYS.includes(key)) continue;
+    if (currentPayload[key] === undefined) continue;
+    const orderedKeys = ORDERED_OBJECT_KEYS.has(key);
+    if (
+      !arePayloadValuesEqual(baselinePayload[key], currentPayload[key], {
+        orderedKeys,
+      })
+    ) {
+      diff[key] = currentPayload[key];
+    }
+  }
+
+  return diff;
+};

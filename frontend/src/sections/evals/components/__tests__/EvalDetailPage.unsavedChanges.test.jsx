@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   data: null,
   versions: { versions: [] },
   update: vi.fn(),
+  updateHookOptions: [],
   create: vi.fn(),
   run: vi.fn(),
   notify: vi.fn(),
@@ -31,7 +32,10 @@ vi.mock("src/hooks/useErrorLocalization", () => ({
 }));
 vi.mock("../../hooks/useEvalDetail", () => ({
   useEvalDetail: () => ({ data: mocks.data }),
-  useUpdateEval: () => ({ mutateAsync: mocks.update }),
+  useUpdateEval: (_id, options) => {
+    mocks.updateHookOptions.push(options);
+    return { mutateAsync: mocks.update };
+  },
   useDuplicateEval: () => ({}),
 }));
 vi.mock("../../hooks/useEvalVersions", () => ({
@@ -65,21 +69,42 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => {
   return { default: ResizablePanelsStub };
 });
 vi.mock("../LLMPromptEditor", () => {
-  const LLMPromptEditorStub = ({ messages, onMessagesChange }) => (
-    <textarea
-      aria-label="Instructions"
-      value={messages[0]?.content || ""}
-      onChange={(e) =>
-        onMessagesChange([
-          { ...messages[0], content: e.target.value },
-          ...messages.slice(1),
-        ])
-      }
-    />
+  const LLMPromptEditorStub = ({
+    messages,
+    onMessagesChange,
+    onModelChange,
+  }) => (
+    <div>
+      <textarea
+        aria-label="Instructions"
+        value={messages[0]?.content || ""}
+        onChange={(e) =>
+          onMessagesChange([
+            { ...messages[0], content: e.target.value },
+            ...messages.slice(1),
+          ])
+        }
+      />
+      <button type="button" onClick={() => onModelChange?.("gpt-4o")}>
+        Switch model to gpt-4o
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onMessagesChange([
+            ...messages,
+            { role: "user", content: "Also verify {{extra_var}}" },
+          ])
+        }
+      >
+        Add user variable message
+      </button>
+    </div>
   );
   LLMPromptEditorStub.propTypes = {
     messages: PropTypes.array.isRequired,
     onMessagesChange: PropTypes.func.isRequired,
+    onModelChange: PropTypes.func,
   };
   return { default: LLMPromptEditorStub };
 });
@@ -170,6 +195,7 @@ const version = (id, number, isDefault = false) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.lastPlaygroundProps = null;
+  mocks.updateHookOptions = [];
   window.history.replaceState({}, "", "/");
   mocks.versions = {
     versions: [version("v2", 2, true), version("v1", 1)],
@@ -290,15 +316,117 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
     expect(mocks.run).not.toHaveBeenCalled();
   });
 
-  it("clears ?v= query param when Test Evaluation persists a working copy", async () => {
+  it("clears ?v= query param and sends only diffs from the row when testing from a default viewed version", async () => {
     window.history.replaceState({}, "", "/?v=2");
     render(<EvalDetailPage />);
 
     const testButton = screen.getByRole("button", { name: "Test Evaluation" });
     expect(testButton).not.toBeDisabled();
     await userEvent.click(testButton);
-    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocks.run).toHaveBeenCalled());
+    expect(mocks.updateHookOptions).toContainEqual({ isDraft: true });
+    expect(mocks.update).toHaveBeenCalledWith({
+      instructions: "Saved V2: check {{input}}",
+      messages: [{ role: "system", content: "Saved V2: check {{input}}" }],
+      template_format: "mustache",
+    });
     expect(new URLSearchParams(window.location.search).has("v")).toBe(false);
+  });
+
+  it("sends zero graded keys when Test Evaluation runs with no edits on an older template", async () => {
+    mocks.data = {
+      ...mocks.data,
+      instructions: "Saved V2: check {{input}}",
+      choices: ["Passed", "Failed"],
+      choice_scores: null,
+      has_unsaved_changes: false,
+      config: {
+        model: "turing_large",
+        output: "Pass/Fail",
+        rule_prompt: "Saved V2: check {{input}}",
+      },
+    };
+    render(<EvalDetailPage />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.run).toHaveBeenCalled());
+
+    expect(mocks.updateHookOptions).toContainEqual({ isDraft: true });
+    expect(mocks.update).toHaveBeenCalledWith({});
+  });
+
+  it("sends only the edited key on Test Evaluation and refreshes the baseline for a repeat Test", async () => {
+    mocks.data = {
+      ...mocks.data,
+      instructions: "Saved V2: check {{input}}",
+      has_unsaved_changes: false,
+      config: {
+        model: "turing_large",
+        output: "Pass/Fail",
+        rule_prompt: "Saved V2: check {{input}}",
+      },
+    };
+    render(<EvalDetailPage />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Switch model to gpt-4o" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenNthCalledWith(1, { model: "gpt-4o" });
+
+    // Finish the first test run so the Test Evaluation button re-enables.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Trigger working copy result" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Test Evaluation" }),
+      ).not.toBeDisabled(),
+    );
+
+    // Second Test without further edits diffs against the updated baseline.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+    expect(mocks.update).toHaveBeenNthCalledWith(2, {});
+  });
+
+  it("sends instructions, messages, and template_format together when a non-system message adds a variable", async () => {
+    mocks.data = {
+      ...mocks.data,
+      instructions: "Saved V2: check {{input}}",
+      has_unsaved_changes: false,
+      config: {
+        model: "turing_large",
+        output: "Pass/Fail",
+        rule_prompt: "Saved V2: check {{input}}",
+      },
+    };
+    render(<EvalDetailPage />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add user variable message" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+
+    expect(mocks.update).toHaveBeenCalledWith({
+      instructions: "Saved V2: check {{input}}",
+      messages: [
+        { role: "system", content: "Saved V2: check {{input}}" },
+        { role: "user", content: "Also verify {{extra_var}}" },
+      ],
+      template_format: "mustache",
+    });
   });
 });
