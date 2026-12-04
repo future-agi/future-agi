@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import PropTypes from "prop-types";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tab, Tabs } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -27,15 +28,7 @@ const TAB_PANELS = {
   [ENTRY_TAB.PERSONAS]: PersonasTab,
 };
 
-// "My Environments 37": how many there are in all, from the unfiltered first
-// page. It shares the list's query while the list shows that page; on a
-// filtered or later page, or on Personas, it is its own request and polls
-// like the list while anything is building.
-function MyEnvironmentsLabel() {
-  const { data, isSuccess } = useMyEnvironments({
-    page: 0,
-    pageSize: DEFAULT_PAGE_SIZE,
-  });
+function MyEnvironmentsLabel({ total, isSuccess }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.75} component="span">
       <span>My environments</span>
@@ -47,12 +40,16 @@ function MyEnvironmentsLabel() {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {data?.total ?? 0}
+          {total}
         </Box>
       )}
     </Stack>
   );
 }
+MyEnvironmentsLabel.propTypes = {
+  total: PropTypes.number,
+  isSuccess: PropTypes.bool,
+};
 
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
@@ -60,6 +57,23 @@ export default function EnvironmentsHome() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
+  // "My Environments 37": how many there are in all, from the unfiltered first
+  // page. It shares the list's query while the list shows that page; on a
+  // filtered or later page, or on Personas, it is its own request and polls
+  // like the list while anything is building.
+  const myEnvironments = useMyEnvironments({
+    page: 0,
+    pageSize: DEFAULT_PAGE_SIZE,
+  });
+  const totalEnvironments = myEnvironments.data?.total ?? 0;
+  // When My environments is empty, the build catalog renders directly inside the
+  // tab so the top-right Build environment CTA is hidden until the first
+  // environment exists.
+  const hideHeaderBuildButton =
+    tab === ENTRY_TAB.MY &&
+    (myEnvironments.data !== undefined
+      ? totalEnvironments === 0
+      : !myEnvironments.isError);
   const [initialContainerImage, setInitialContainerImage] = useState(
     () => location.state?.initialContainerImage || null,
   );
@@ -134,15 +148,17 @@ export default function EnvironmentsHome() {
             : ENVIRONMENTS_HEADER.subtitle
         }
         actions={
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-            onClick={() => setBuildWay("")}
-          >
-            Build environment
-          </Button>
+          hideHeaderBuildButton ? null : (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+              onClick={() => setBuildWay("")}
+            >
+              Build environment
+            </Button>
+          )
         }
       />
 
@@ -162,7 +178,12 @@ export default function EnvironmentsHome() {
           <Tab
             value={ENTRY_TAB.MY}
             disableRipple
-            label={<MyEnvironmentsLabel />}
+            label={
+              <MyEnvironmentsLabel
+                total={totalEnvironments}
+                isSuccess={myEnvironments.isSuccess}
+              />
+            }
             sx={TAB_SX}
           />
           <Tab
@@ -174,7 +195,11 @@ export default function EnvironmentsHome() {
         </Tabs>
       </Box>
 
-      <TabPanel onBuild={() => setBuildWay("")} />
+      <TabPanel
+        onBuild={() => setBuildWay("")}
+        onPickWay={setBuildWay}
+        drawerOpen={buildWay !== null}
+      />
       <BuildEnvironmentDrawer
         open={buildWay !== null}
         way={buildWay}

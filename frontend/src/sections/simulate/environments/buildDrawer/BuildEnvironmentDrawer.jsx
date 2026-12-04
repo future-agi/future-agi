@@ -26,7 +26,10 @@ import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
-import { useConnectAvailability } from "src/api/agents/agentConnect";
+import {
+  requiresReading,
+  useCatalogAvailability,
+} from "./useCatalogAvailability";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
   ConnectModeContext,
@@ -55,9 +58,6 @@ const activeStartItems = () =>
     ? [SCRATCH_ITEM, FROM_CODE_ITEM, CONTAINER_IMAGE_ITEM]
     : [SCRATCH_ITEM, FROM_CODE_ITEM];
 
-const requiresReading = (item) =>
-  item?.id === "github" || item?.id === "upload";
-const WITHOUT_READING = CATALOG_ITEMS.filter((it) => !requiresReading(it));
 const DRAWER_WIDTH = 960;
 
 const CloseButton = forwardRef(function CloseButton(
@@ -124,21 +124,8 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
-  const {
-    data: connectAvailability,
-    isPending: availabilityPending,
-    isError: availabilityError,
-  } = useConnectAvailability();
-  const readingEnabled = connectAvailability?.readingEnabled === true;
-  const availableItems =
-    readingEnabled && !availabilityError ? CATALOG_ITEMS : WITHOUT_READING;
-  const availabilityNote = availabilityPending
-    ? "Checking whether agent reading is available for code connections…"
-    : availabilityError
-      ? "Code connections are unavailable because agent reading could not be verified."
-      : !readingEnabled
-        ? "Code connections are unavailable because agent reading is turned off."
-        : null;
+  const { availableItems, availabilityNote, availabilityPending } =
+    useCatalogAvailability();
   const {
     worlds,
     isLoading: worldsLoading,

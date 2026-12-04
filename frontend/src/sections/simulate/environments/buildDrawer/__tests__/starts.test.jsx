@@ -198,7 +198,12 @@ describe("Build from code", () => {
     render();
     const row = screen.getByRole("listitem", { name: "Build from code" });
     expect(within(row).queryByText("UI only")).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Open setup" }));
+    const openSetupBtn = within(row).getByRole("button", {
+      name: "Open setup",
+    });
+    expect(openSetupBtn).toHaveClass("MuiButton-outlined");
+    expect(openSetupBtn).not.toHaveClass("MuiButton-contained");
+    fireEvent.click(openSetupBtn);
 
     expect(within(header()).getByText("From code")).toBeInTheDocument();
     expect(within(header()).queryByText("UI only")).toBeNull();

@@ -42,17 +42,17 @@ const DISABLED_ENVELOPE = {
 };
 
 test(
-  'SIM-E2E-057: Build from code drawer shows verified CLI, Python SDK, and Coding agent setup while container image worlds stay gated off by default',
+  'SIM-E2E-057: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/Coding agent setup, and container image worlds stay gated off by default',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-057',
       area: 'simulate',
       userGoal:
-        'A developer opens the Build environment drawer to set up an environment from code across CLI, Python SDK, and Coding agent with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',
+        'A developer opening an empty Environments tab sees the Build environment options directly inline with no redundant Build buttons, opens Build from code across CLI, Python SDK, and Coding agent with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',
       steps: [
-        'open /dashboard/simulate/environments and click Build environment',
-        'verify Build from code is available and From your container image is hidden while default-off',
+        'open /dashboard/simulate/environments on a fresh empty workspace',
+        'verify Build options render inline with outlined Open setup, no Build environment / Build an environment buttons, and From your container image hidden while default-off',
         'click Open setup and inspect the CLI tab',
         'switch to Python SDK and verify the futureagi>=0.9.0 snippet',
         'switch to Coding agent and verify MCP command, Settings link, and personal-key prompt',
@@ -60,7 +60,7 @@ test(
         'call GET /simulate/api/harness-image-worlds/ and POST /simulate/api/harness-image-worlds/inspect/ through the API',
       ],
       browserChecks: [
-        'Build environment drawer opens with ?build= and shows Build from code (Open setup) while hiding From your container image',
+        'empty My environments tab renders Build from code (outlined Open setup) inline, hides From your container image while default-off, and omits both Build environment and Build an environment buttons',
         'clicking Open setup updates the URL to ?build=from-code and renders the exact mode toggle [CLI, Python SDK, Coding agent]',
         'CLI tab shows verified @future-agi/cli 0.3.1+ commands and no legacy brew/Planned placeholders',
         'Python SDK tab shows verified futureagi 0.9.0+ client.simulation.* calls and no legacy client.sim.environments placeholder',
@@ -88,20 +88,45 @@ test(
       }),
     });
 
+    const envListRes = await actor.api.request<{ count?: number }>(
+      'get',
+      '/simulate/api/harness-environments/',
+      { params: { page: 1, page_size: 1 } },
+    );
+    expect(envListRes.status).toBe(200);
+    const hasExistingEnvironments = (envListRes.body?.count ?? 0) > 0;
+
     await test.step(
-      'ui: open Build environment drawer and verify catalog entries',
+      'ui: verify Build catalog (inline when empty, drawer when environments exist) and outlined Open setup',
       async () => {
         await page.goto(ENVIRONMENTS);
         await expect(page).toHaveURL(exactPath(ENVIRONMENTS), { timeout: UI_READY });
-        await page.getByRole('button', { name: 'Build environment' }).click();
-        await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?build=`), {
+        const fromCodeRow = page.getByRole('listitem', { name: 'Build from code' });
+        if (hasExistingEnvironments) {
+          await page
+            .getByRole('button', { name: 'Build environment', exact: true })
+            .click();
+          await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?build=`), {
+            timeout: UI_READY,
+          });
+          await expect(fromCodeRow).toBeVisible({ timeout: UI_READY });
+        } else {
+          await expect(fromCodeRow).toBeVisible({ timeout: UI_READY });
+          await expect(
+            page.getByRole('button', { name: 'Build environment', exact: true }),
+          ).toHaveCount(0);
+          await expect(
+            page.getByRole('button', {
+              name: 'Build an environment',
+              exact: true,
+            }),
+          ).toHaveCount(0);
+        }
+        const openSetupBtn = fromCodeRow.getByRole('button', { name: 'Open setup' });
+        await expect(openSetupBtn).toBeVisible({ timeout: UI_READY });
+        await expect(openSetupBtn).toHaveClass(/MuiButton-outlined/, {
           timeout: UI_READY,
         });
-        const fromCodeRow = page.getByRole('listitem', { name: 'Build from code' });
-        await expect(fromCodeRow).toBeVisible({ timeout: UI_READY });
-        await expect(
-          fromCodeRow.getByRole('button', { name: 'Open setup' }),
-        ).toBeVisible({ timeout: UI_READY });
         // Default-off VITE_CONTAINER_IMAGE_WORLDS_ENABLED keeps the container-image card hidden.
         await expect(
           page.getByRole('listitem', { name: 'From your container image' }),

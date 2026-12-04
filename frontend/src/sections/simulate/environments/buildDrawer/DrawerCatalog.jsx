@@ -59,10 +59,9 @@ function BuildFromCode({ onOpen }) {
       </Box>
       <Button
         size="small"
-        variant="contained"
-        color="primary"
+        variant="outlined"
         onClick={onOpen}
-        sx={{ ...BTN_SX, flexShrink: 0 }}
+        sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
       >
         Open setup
       </Button>
