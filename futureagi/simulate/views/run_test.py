@@ -7339,8 +7339,11 @@ class CallExecutionRerunView(APIView):
                         # Save eval-only snapshot before clearing
                         self._save_eval_snapshot(call_execution)
 
-                        # Rerun evaluations only - clear eval data and reset status
-                        call_execution.eval_outputs = {}
+                        # Rerun evaluations only - clear the platform evals' data (never the
+                        # harness's own sub-goal results) and reset status
+                        call_execution.eval_outputs = kept_on_eval_rerun(
+                            call_execution.eval_outputs
+                        )
 
                         call_execution.call_metadata = (
                             call_execution.call_metadata or {}
@@ -7659,7 +7662,9 @@ class TestExecutionRerunView(APIView):
                                 call_execution.test_execution.run_test_id
                             )
                         )
-                    call_execution.eval_outputs = {}
+                    call_execution.eval_outputs = kept_on_eval_rerun(
+                        call_execution.eval_outputs
+                    )
                     call_execution.call_metadata = call_execution.call_metadata or {}
                     call_execution.call_metadata["eval_started"] = False
                     call_execution.call_metadata["eval_completed"] = False

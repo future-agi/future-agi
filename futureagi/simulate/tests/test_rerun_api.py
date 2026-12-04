@@ -359,6 +359,28 @@ class TestCallExecutionRerunView:
         for key, value in _attempt_keys().items():
             assert call_execution.call_metadata[key] == value
 
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_keeps_the_harness_sub_goal_results(
+        self, mock_rerun, auth_client, test_execution, call_execution
+    ):
+        # The harness's own sub-goal verdicts share `eval_outputs` with the platform evals; only the
+        # platform evals are re-run, so only theirs may be cleared.
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {"name": "refund_outcome_communicated", "output": "Passed", "status": "completed", "source": "harness"}
+        call_execution.eval_outputs = {"h1": harness, "p1": {"name": "coherence", "output": 1.0, "status": "completed"}}
+        call_execution.save(update_fields=["eval_outputs"])
+
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "eval_only", "select_all": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs["h1"] == harness
+        assert "p1" not in call_execution.eval_outputs
+
     @patch(
         "simulate.temporal.client.rerun_call_executions",
         side_effect=TimeoutError("temporal dispatch timed out"),
@@ -837,6 +859,9 @@ class TestTestExecutionRerunView:
     ):
         """Test eval_only rerun with select_all=True across multiple test executions."""
         mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {"name": "order_inspected", "output": "Passed", "status": "completed", "source": "harness"}
+        call_execution.eval_outputs = {"h1": harness, "p1": {"name": "coherence", "output": 1.0, "status": "completed"}}
+        call_execution.save(update_fields=["eval_outputs"])
         url = self.URL_TEMPLATE.format(run_test.id)
         response = auth_client.post(
             url,
@@ -851,6 +876,9 @@ class TestTestExecutionRerunView:
         assert data["overall_success_count"] == 3  # 2 from te1 + 1 from te2
         assert data["overall_failure_count"] == 0
         assert len(data["results"]) == 2
+        # Only the platform evals are re-run: the harness's own sub-goal result stays.
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs == {"h1": harness}
 
         # Verify rerun_call_executions was called for each test execution
         assert mock_rerun.call_count == 2
