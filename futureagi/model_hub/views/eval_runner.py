@@ -18,10 +18,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
-from agentic_eval.core.embeddings.embedding_manager import (
-    EmbeddingManager,
-    FewShotExamples,
-)
+from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -883,6 +880,20 @@ def process_mapping(
     return required_field, mapping
 
 
+class FewShotExamples(list):
+    """Few-shot content blocks, with how many feedback examples they hold.
+
+    An example's label block cannot be told apart, by its text, from an input
+    that starts the same way, so the code that asks for the examples says how
+    many it got. A copy that loses this attribute (serialised, or built
+    elsewhere) leaves the reader to count the blocks itself.
+    """
+
+    def __init__(self, blocks=(), example_count: int = 0):
+        super().__init__(blocks)
+        self.example_count = example_count
+
+
 class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
@@ -1043,7 +1054,11 @@ class EvaluationRunner:
                 f"process_examples query took {elapsed_time:.2f} seconds to execute"
             )
             all_examples.extend(dataset_few_shots)
-            all_examples.example_count += getattr(dataset_few_shots, "example_count", 0)
+            # process_examples writes one labelled example per one it is given,
+            # so the retrieved examples are the count (it can be high only when
+            # formatting fails part-way, which process_examples logs).
+            if dataset_few_shots:
+                all_examples.example_count += len(examples or [])
 
         except Exception as e:
             logger.info(f"Error processing dataset {str(e)}")

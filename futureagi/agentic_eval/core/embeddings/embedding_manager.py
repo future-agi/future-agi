@@ -44,21 +44,6 @@ _TENANT_SCOPED_TABLES = (FEEDBACK_TABLE_NAME, GROUND_TRUTH_TABLE_NAME)
 # Default DB-layer cosine-distance cap for tenant tables when caller passes none.
 _TENANT_DEFAULT_COLUMN_THRESHOLD = 0.35
 
-
-class FewShotExamples(list):
-    """Few-shot content blocks, with how many examples they hold.
-
-    An example's label block cannot be told apart, by its text, from an input
-    that starts the same way, so the producer says how many examples it made.
-    A copy that loses this attribute (serialised, or built elsewhere) leaves
-    the reader to count the blocks itself.
-    """
-
-    def __init__(self, blocks=(), example_count: int = 0):
-        super().__init__(blocks)
-        self.example_count = example_count
-
-
 def log_performance(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
@@ -1338,8 +1323,9 @@ class EmbeddingManager:
 
         if len(dpp_examples) == 0:
             return ""
-        content = FewShotExamples()
         try:
+            content = []
+
             try:
                 from ee.prompts.eval_prompts import FEEDBACK_FEWSHOT_PROMPT
             except ImportError:
@@ -1401,7 +1387,6 @@ class EmbeddingManager:
                 label_text = f"{feedback_text}{corrected_label}"
 
                 content.append({"type": "text", "text": label_text})
-                content.example_count += 1
 
         except Exception as e:
             logger.exception(f"Error in process_examples: {e}")

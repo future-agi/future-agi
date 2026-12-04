@@ -55,16 +55,35 @@ def test_text_values_keep_str_representation(manager, value):
         pytest.param("a plain question", "", "", id="examples-with-no-label"),
     ],
 )
-def test_the_producer_counts_the_examples_it_made(
-    manager, prompt, feedback_comment, feedback_value
+def test_the_runner_counts_the_examples_it_retrieved(
+    manager, monkeypatch, prompt, feedback_comment, feedback_value
 ):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from model_hub.views.eval_runner import EvaluationRunner
+
     metadata = {
         **valid_metadata(),
         "prompt": prompt,
         "feedback_comment": feedback_comment,
         "feedback_value": feedback_value,
     }
+    manager.retrieve_avg_rag_based_examples = Mock(
+        return_value=[[dict(metadata)] for _ in range(3)]
+    )
+    manager.close = Mock()
+    monkeypatch.setattr("model_hub.views.eval_runner.EmbeddingManager", lambda: manager)
+    runner = EvaluationRunner(
+        user_eval_metric_id=None,
+        format_output=True,
+        organization_id="owning-organization",
+        workspace_id="owning-workspace",
+    )
+    runner.eval_template = SimpleNamespace(id="eval-template")
 
-    content = format_examples(manager, [[dict(metadata)] for _ in range(3)])
+    few_shots = runner.get_few_shot_examples(
+        ["a question", "an answer"], ["prompt", "response"]
+    )
 
-    assert content.example_count == 3
+    assert few_shots.example_count == 3
