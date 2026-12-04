@@ -642,6 +642,8 @@ export function buildLiveSequenceModel({
   const rounds = [];
   let currentRound = null;
   const openWorkerBlocks = new Map();
+  const blocksByKey = new Map();
+  const lastBlockByWorkerKey = new Map();
   let handoffCounter = 0;
 
   const ensureRound = (startSeconds) => {
@@ -661,17 +663,24 @@ export function buildLiveSequenceModel({
     return currentRound;
   };
 
-  const openOrCreateWorkerBlock = (
+  const isAncestorBlock = (candidateAncestorKey, block) => {
+    if (!candidateAncestorKey || !block) return false;
+    const visited = new Set();
+    let cursorKey = block.parentKey;
+    while (cursorKey && !visited.has(cursorKey)) {
+      if (cursorKey === candidateAncestorKey) return true;
+      visited.add(cursorKey);
+      cursorKey = blocksByKey.get(cursorKey)?.parentKey ?? null;
+    }
+    return false;
+  };
+
+  const createWorkerBlock = (
     round,
     workerName,
     { parentId = null, parentKey = null, delegatedAt = null, task = null } = {},
   ) => {
     const key = normalizeParticipantKey(workerName);
-    const existing = openWorkerBlocks.get(key);
-    if (existing && existing._roundN === round.n) {
-      if (task && !existing.task) existing.task = task;
-      return existing;
-    }
     handoffCounter += 1;
     const blockKey = `live-handoff-${round.n}-${handoffCounter}`;
     const block = {
@@ -696,10 +705,181 @@ export function buildLiveSequenceModel({
       spanId: null,
       traceId: null,
       calls: [],
-      _roundN: round.n,
+      _hasWorkerActivity: false,
+      _delegatedToChild: false,
     };
     round.workers.push(block);
     openWorkerBlocks.set(key, block);
+    blocksByKey.set(blockKey, block);
+    lastBlockByWorkerKey.set(key, block);
+    return block;
+  };
+
+  const openWorkerBlockForDelegation = (
+    round,
+    workerName,
+    { parentId = null, parentKey = null, delegatedAt = null, task = null } = {},
+  ) => {
+    const key = normalizeParticipantKey(workerName);
+    const existing = openWorkerBlocks.get(key);
+    if (existing && !existing._hasWorkerActivity) {
+      if (task && !existing.task) existing.task = task;
+      if (parentId && !existing.parentId) {
+        existing.parentId = parentId;
+        existing.parentKey = parentKey;
+      }
+      return existing;
+    }
+    if (existing) {
+      const hasFailedCall = existing.calls.some((call) => call.failed);
+      if (existing.state === "unknown") {
+        existing.state = hasFailedCall ? "failed" : "done";
+      }
+    }
+    return createWorkerBlock(round, workerName, {
+      parentId,
+      parentKey,
+      delegatedAt,
+      task,
+    });
+  };
+
+  const getOrCreateBlockForSpeakingWorker = (
+    round,
+    workerName,
+    { delegatedAt = null, task = null } = {},
+  ) => {
+    const key = normalizeParticipantKey(workerName);
+    const existing = openWorkerBlocks.get(key);
+    if (existing) {
+      if (task && !existing.task) existing.task = task;
+      return existing;
+    }
+    return createWorkerBlock(round, workerName, {
+      delegatedAt,
+      task,
+    });
+  };
+
+  const closeWorkerBlock = (
+    workerKey,
+    { endedAt = null, fallbackResult = null } = {},
+  ) => {
+    const openBlock = openWorkerBlocks.get(workerKey);
+    if (!openBlock) return null;
+    if (endedAt != null) {
+      openBlock.endedAt = Math.max(openBlock.endedAt ?? endedAt, endedAt);
+    }
+    const hasFailedCall = openBlock.calls.some((call) => call.failed);
+    openBlock.state = hasFailedCall ? "failed" : "done";
+    if (!openBlock.result && fallbackResult) {
+      openBlock.result = fallbackResult;
+    }
+    openWorkerBlocks.delete(workerKey);
+    return openBlock;
+  };
+
+  const applyHandoff = (
+    round,
+    handoff,
+    { delegationAt = null, returnAt = null, fallbackTask = null } = {},
+  ) => {
+    if (!handoff) return;
+    const fromKey = normalizeParticipantKey(handoff.from);
+    const toKey = normalizeParticipantKey(handoff.to);
+    if (!fromKey || !toKey || fromKey === toKey) return;
+
+    const fromIsWorker = workerKeySet.has(fromKey);
+    const toIsWorker = workerKeySet.has(toKey);
+    const resolvedTask =
+      handoff.reason ||
+      fallbackTask ||
+      LIVE_PARTICIPANTS_COPY.handoffArrowLabel(handoff.from, handoff.to);
+
+    if (!fromIsWorker && toIsWorker) {
+      openWorkerBlockForDelegation(round, handoff.to, {
+        parentId: null,
+        parentKey: null,
+        delegatedAt: delegationAt ?? round.at,
+        task: resolvedTask,
+      });
+      return;
+    }
+
+    if (fromIsWorker && !toIsWorker) {
+      closeWorkerBlock(fromKey, {
+        endedAt: returnAt ?? delegationAt,
+        fallbackResult: handoff.reason || null,
+      });
+      return;
+    }
+
+    if (fromIsWorker && toIsWorker) {
+      const fromBlock = openWorkerBlocks.get(fromKey);
+      const toBlock = openWorkerBlocks.get(toKey);
+      const isReturnToAncestor =
+        fromBlock != null &&
+        (fromBlock.parentId === workerNodeIdFor(handoff.to) ||
+          (toBlock != null && isAncestorBlock(toBlock.key, fromBlock)));
+
+      if (isReturnToAncestor) {
+        closeWorkerBlock(fromKey, {
+          endedAt: returnAt ?? delegationAt,
+          fallbackResult: handoff.reason || null,
+        });
+        return;
+      }
+
+      const parentBlock =
+        fromBlock || lastBlockByWorkerKey.get(fromKey) || null;
+      if (parentBlock) {
+        parentBlock._delegatedToChild = true;
+      }
+      openWorkerBlockForDelegation(round, handoff.to, {
+        parentId: workerNodeIdFor(handoff.from),
+        parentKey: parentBlock?.key ?? null,
+        delegatedAt: delegationAt ?? round.at,
+        task: resolvedTask,
+      });
+    }
+  };
+
+  const recordWorkerTurnActivity = (
+    round,
+    turn,
+    workerName,
+    { startSeconds, endSeconds, text, turnKey },
+  ) => {
+    const block = getOrCreateBlockForSpeakingWorker(round, workerName, {
+      delegatedAt: startSeconds ?? round.at,
+      task: round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+    });
+
+    const workerCalls = mapToolCallsForSequence(
+      turn?.tool_calls,
+      block.key,
+      startSeconds ?? block.delegatedAt ?? round.at,
+      turnKey,
+    );
+    block.calls.push(...workerCalls);
+    block._hasWorkerActivity = true;
+
+    if (text) {
+      block.result = block.result ? `${block.result}\n${text}` : text;
+    }
+
+    const hasFailedCall = block.calls.some((call) => call.failed);
+    if (endSeconds != null) {
+      block.endedAt = Math.max(block.endedAt ?? endSeconds, endSeconds);
+    } else if (text && block.endedAt == null) {
+      block.endedAt = startSeconds;
+    }
+
+    if (hasFailedCall) {
+      block.state = "failed";
+    } else if (block.result || !model.isLive) {
+      block.state = "done";
+    }
     return block;
   };
 
@@ -711,7 +891,6 @@ export function buildLiveSequenceModel({
     const turnKey = `live-turn-${turn?.turn ?? arrayIndex}-${arrayIndex}`;
 
     if (turn?.role === LIVE_TURN_ROLE.CALLER) {
-      openWorkerBlocks.clear();
       currentRound = {
         n: rounds.length + 1,
         at: startSeconds ?? 0,
@@ -738,36 +917,11 @@ export function buildLiveSequenceModel({
       round.own.push(...ownCalls);
 
       if (handoff) {
-        const fromKey = normalizeParticipantKey(handoff.from);
-        const toKey = normalizeParticipantKey(handoff.to);
-        const fromIsWorker = workerKeySet.has(fromKey);
-        const toIsWorker = workerKeySet.has(toKey);
-
-        if (!fromIsWorker && toIsWorker) {
-          openOrCreateWorkerBlock(round, handoff.to, {
-            delegatedAt: startSeconds ?? round.at,
-            task:
-              handoff.reason ||
-              text ||
-              LIVE_PARTICIPANTS_COPY.handoffArrowLabel(
-                handoff.from,
-                handoff.to,
-              ),
-          });
-        } else if (fromIsWorker && !toIsWorker) {
-          const openBlock = openWorkerBlocks.get(fromKey);
-          if (openBlock) {
-            if (openBlock.endedAt == null) {
-              openBlock.endedAt = startSeconds ?? endSeconds;
-            }
-            const hasFailedCall = openBlock.calls.some((call) => call.failed);
-            openBlock.state = hasFailedCall ? "failed" : "done";
-            if (!openBlock.result && handoff.reason) {
-              openBlock.result = handoff.reason;
-            }
-            openWorkerBlocks.delete(fromKey);
-          }
-        }
+        applyHandoff(round, handoff, {
+          delegationAt: startSeconds ?? round.at,
+          returnAt: startSeconds ?? endSeconds,
+          fallbackTask: text,
+        });
       }
 
       if (text) {
@@ -782,68 +936,78 @@ export function buildLiveSequenceModel({
         normalizeLabel(turn?.participant) ||
         LIVE_PARTICIPANTS_COPY.defaultWorkerName;
       const workerKey = normalizeParticipantKey(workerName);
+      const isIncomingToSpeaker = Boolean(
+        handoff && normalizeParticipantKey(handoff.to) === workerKey,
+      );
 
-      let parentId = null;
-      let parentKey = null;
-      let taskText = null;
-      if (handoff) {
-        const fromKey = normalizeParticipantKey(handoff.from);
-        if (workerKeySet.has(fromKey) && fromKey !== workerKey) {
-          const parentBlock = openWorkerBlocks.get(fromKey);
-          parentId = workerNodeIdFor(handoff.from);
-          parentKey = parentBlock?.key ?? null;
-        }
-        taskText =
-          handoff.reason ||
-          LIVE_PARTICIPANTS_COPY.handoffArrowLabel(handoff.from, handoff.to);
+      if (isIncomingToSpeaker) {
+        applyHandoff(round, handoff, {
+          delegationAt: startSeconds ?? round.at,
+          returnAt: startSeconds ?? endSeconds,
+        });
+        recordWorkerTurnActivity(round, turn, workerName, {
+          startSeconds,
+          endSeconds,
+          text,
+          turnKey,
+        });
+        return;
       }
 
-      const block = openOrCreateWorkerBlock(round, workerName, {
-        parentId,
-        parentKey,
-        delegatedAt: startSeconds ?? round.at,
-        task:
-          taskText || round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+      recordWorkerTurnActivity(round, turn, workerName, {
+        startSeconds,
+        endSeconds,
+        text,
+        turnKey,
       });
 
-      const workerCalls = mapToolCallsForSequence(
-        turn?.tool_calls,
-        block.key,
-        startSeconds ?? block.delegatedAt ?? round.at,
-        turnKey,
-      );
-      block.calls.push(...workerCalls);
-
-      if (text) {
-        block.result = block.result ? `${block.result}\n${text}` : text;
+      if (handoff) {
+        applyHandoff(round, handoff, {
+          delegationAt: endSeconds ?? startSeconds ?? round.at,
+          returnAt: endSeconds ?? startSeconds,
+          fallbackTask: text,
+        });
       }
+      return;
+    }
 
-      const hasFailedCall = block.calls.some((call) => call.failed);
-      if (endSeconds != null) {
-        block.endedAt = Math.max(block.endedAt ?? endSeconds, endSeconds);
-      } else if (text && block.endedAt == null) {
-        block.endedAt = startSeconds;
-      }
-
-      if (hasFailedCall) {
-        block.state = "failed";
-      } else if (block.result || !model.isLive) {
-        block.state = "done";
-      }
+    if (handoff) {
+      applyHandoff(round, handoff, {
+        delegationAt: startSeconds ?? round.at,
+        returnAt: startSeconds ?? endSeconds,
+        fallbackTask: text,
+      });
     }
   });
 
+  const allBlocks = rounds.flatMap((round) => round.workers);
   rounds.forEach((round) => {
     round.workers.forEach((block) => {
-      delete block._roundN;
       if (!model.isLive && block.state === "unknown") {
         const hasFailedCall = block.calls.some((call) => call.failed);
-        block.state = hasFailedCall
-          ? "failed"
-          : block.result
-            ? "done"
-            : "timeout";
+        if (hasFailedCall) {
+          block.state = "failed";
+        } else if (block.result) {
+          block.state = "done";
+        } else if (block._delegatedToChild) {
+          const childBlocks = allBlocks.filter(
+            (candidate) => candidate.parentKey === block.key,
+          );
+          const childEnd = childBlocks.reduce(
+            (latest, child) =>
+              Math.max(latest, child.endedAt ?? child.delegatedAt ?? 0),
+            block.delegatedAt ?? 0,
+          );
+          if (block.endedAt == null && childEnd > 0) {
+            block.endedAt = childEnd;
+          }
+          block.state = "done";
+        } else {
+          block.state = "timeout";
+        }
       }
+      delete block._hasWorkerActivity;
+      delete block._delegatedToChild;
     });
   });
 

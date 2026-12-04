@@ -539,6 +539,7 @@ export default function CallPlayer({
   const transcriptEndRef = useRef(null);
   const isNearBottomRef = useRef(true);
   const turnElementRefs = useRef(new Map());
+  const focusSeekAnchorRef = useRef(null);
 
   const stopLiveListen = useCallback(() => {
     if (listenSocketRef.current) {
@@ -571,6 +572,7 @@ export default function CallPlayer({
     setPlayheadSeconds(0);
     setActiveMarkerId(null);
     setFocusedTurnId(null);
+    focusSeekAnchorRef.current = null;
     isNearBottomRef.current = true;
     multitrackRef.current = null;
     if (wavesurferCleanupRef.current) {
@@ -866,10 +868,16 @@ export default function CallPlayer({
 
     const handleTimeUpdate = (currentTime) => {
       if (typeof currentTime === "number" && Number.isFinite(currentTime)) {
+        const anchor = focusSeekAnchorRef.current;
+        if (anchor === null || Math.abs(currentTime - anchor) > 0.05) {
+          focusSeekAnchorRef.current = null;
+          setFocusedTurnId(null);
+        }
         setPlayheadSeconds(currentTime);
       }
     };
     const handleAudioInteraction = (currentTime) => {
+      focusSeekAnchorRef.current = null;
       setFocusedTurnId(null);
       handleTimeUpdate(currentTime);
     };
@@ -893,7 +901,7 @@ export default function CallPlayer({
 
   const seekToSeconds = useCallback(
     (targetSeconds) => {
-      if (isCallLive) return;
+      if (isCallLive) return null;
       const clamped = Math.max(0, Math.min(timeline.total, targetSeconds));
       setPlayheadSeconds(clamped);
       if (typeof multitrackRef.current?.setTime === "function") {
@@ -903,6 +911,7 @@ export default function CallPlayer({
           // Ignore seek errors while WaveSurfer tracks initialize.
         }
       }
+      return clamped;
     },
     [isCallLive, timeline.total],
   );
@@ -913,6 +922,7 @@ export default function CallPlayer({
       const bounds = event.currentTarget.getBoundingClientRect();
       if (!bounds.width) return;
       const ratio = (event.clientX - bounds.left) / bounds.width;
+      focusSeekAnchorRef.current = null;
       seekToSeconds(ratio * timeline.total);
       setActiveMarkerId(null);
       setFocusedTurnId(null);
@@ -934,7 +944,7 @@ export default function CallPlayer({
               0,
               marker.at - CALL_TIMELINE_LAYOUT.FLAG_SEEK_LEAD_SECONDS,
             );
-        seekToSeconds(seekTarget);
+        focusSeekAnchorRef.current = seekToSeconds(seekTarget);
       }
       if (marker.turnId) {
         const targetNode = turnElementRefs.current.get(marker.turnId);
@@ -956,7 +966,7 @@ export default function CallPlayer({
       setFocusedTurnId(targetTurn.id);
       setActiveMarkerId(null);
       if (!isCallLive) {
-        seekToSeconds(targetTurn.start);
+        focusSeekAnchorRef.current = seekToSeconds(targetTurn.start);
       }
       if (!embedded) {
         setShowTranscript(true);

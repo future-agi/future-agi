@@ -107,6 +107,9 @@ export const buildCallTimeline = (
   const turns = [];
   const markers = [];
   const workerMap = new Map();
+  const workerLatestSpokenEnd = new Map();
+  const workerLatestDelegationAt = new Map();
+  const workerLatestReturnAt = new Map();
   let maxEndSeconds = 0;
 
   let inferredCallerName = "";
@@ -358,6 +361,13 @@ export const buildCallTimeline = (
         workerEntry.end == null
           ? displayEndSeconds
           : Math.max(workerEntry.end, displayEndSeconds);
+      workerLatestSpokenEnd.set(
+        workerEntry.id,
+        Math.max(
+          workerLatestSpokenEnd.get(workerEntry.id) ?? displayEndSeconds,
+          displayEndSeconds,
+        ),
+      );
       workerEntry.hasError = workerEntry.hasError || hasErrorToolCall;
       workerEntry.turnCount += 1;
       workerEntry.ticks.push(...workerTicks);
@@ -454,16 +464,13 @@ export const buildCallTimeline = (
         toWorker.start == null
           ? turn.start
           : Math.min(toWorker.start, turn.start);
-      toWorker.end =
-        toWorker.end == null
-          ? Math.max(
-              turn.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
-              maxEndSeconds,
-            )
-          : Math.max(
-              toWorker.end,
-              turn.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
-            );
+      workerLatestDelegationAt.set(
+        toWorker.id,
+        Math.max(
+          workerLatestDelegationAt.get(toWorker.id) ?? turn.start,
+          turn.start,
+        ),
+      );
     }
 
     if (fromWorker) {
@@ -478,10 +485,21 @@ export const buildCallTimeline = (
               turn.start - CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
             )
           : Math.min(fromWorker.start, turn.start);
+      const observedEnd = Math.max(
+        fromWorker.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
+        turn.start,
+      );
       fromWorker.end =
         fromWorker.end == null
-          ? turn.start
-          : Math.max(fromWorker.end, turn.start);
+          ? observedEnd
+          : Math.max(fromWorker.end, observedEnd);
+      workerLatestReturnAt.set(
+        fromWorker.id,
+        Math.max(
+          workerLatestReturnAt.get(fromWorker.id) ?? turn.start,
+          turn.start,
+        ),
+      );
     }
 
     markers.push({
@@ -502,6 +520,22 @@ export const buildCallTimeline = (
         turn.handoff.to,
       ),
     });
+  });
+
+  workers.forEach((worker) => {
+    if (worker.start == null) return;
+    const latestDelegationAt = workerLatestDelegationAt.get(worker.id);
+    const latestSpokenEnd = workerLatestSpokenEnd.get(worker.id);
+    const latestReturnAt = workerLatestReturnAt.get(worker.id);
+    const hasUnclosedDelegation =
+      latestDelegationAt != null &&
+      (latestSpokenEnd == null || latestSpokenEnd < latestDelegationAt) &&
+      (latestReturnAt == null || latestReturnAt < latestDelegationAt);
+    if (hasUnclosedDelegation || worker.end == null) {
+      const minEnd =
+        worker.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS;
+      worker.end = Math.max(worker.end ?? 0, minEnd, maxEndSeconds);
+    }
   });
 
   const lanes = [

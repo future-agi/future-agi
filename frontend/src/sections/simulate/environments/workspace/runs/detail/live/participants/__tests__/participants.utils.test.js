@@ -390,4 +390,229 @@ describe("participants.utils", () => {
       findTurnIndexForSequenceStep(MULTI_AGENT_TURNS, { turn: 1, at: null }),
     ).toBe(0);
   });
+
+  it("preserves outstanding worker delegations across caller acknowledgement turns without false missing-answer problems", () => {
+    const turns = [
+      {
+        scenario_key: "ack-during-handoff__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 0,
+        end_ms: 2000,
+        text: "Can you check why I was charged twice?",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "ack-during-handoff__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 2200,
+        end_ms: 4200,
+        text: "Let me check with Billing right now.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "ack-during-handoff__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 4500,
+        end_ms: 5200,
+        text: "okay",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "ack-during-handoff__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 5500,
+        end_ms: 8200,
+        text: "Duplicate charge reversed and $25 credit issued.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "ack-during-handoff__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 8500,
+        end_ms: 10500,
+        text: "Billing reversed the duplicate charge and issued a $25 credit.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Front desk" },
+      },
+    ];
+
+    const seq = buildLiveSequenceModel({
+      run: { agent: { type_stage: "call", multi_agent: true } },
+      trial: {
+        persona_label: "Margaret Whitaker",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns, final: true },
+      isLive: false,
+    });
+
+    expect(seq).not.toBeNull();
+    const handoffSteps = seq.steps.filter((step) => step.kind === "handoff");
+    expect(handoffSteps).toHaveLength(1);
+    expect(handoffSteps[0].from).toBe("coordinator");
+    expect(handoffSteps[0].to).toBe("worker:billing");
+    expect(handoffSteps[0].bad).toBe(false);
+    expect(handoffSteps[0].answer?.kind).toBe("answer");
+    expect(handoffSteps[0].answer?.full).toBe(
+      "Duplicate charge reversed and $25 credit issued.",
+    );
+    expect(seq.problems).toEqual([]);
+  });
+
+  it("associates sender-side and receiver-side worker-to-worker hand-offs and returns with the true parent worker", () => {
+    const senderSideTurns = [
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 0,
+        end_ms: 2000,
+        text: "Refund my damaged order and rush a replacement.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 2200,
+        end_ms: 4000,
+        text: "Bringing in Billing first.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 4200,
+        end_ms: 7000,
+        text: "Refund approved; handing off to Shipping for replacement.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 7200,
+        end_ms: 10000,
+        text: "Overnight replacement booked.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 10200,
+        end_ms: 11000,
+        text: "Returning tracking details to Billing.",
+        tool_calls: [],
+        handoff: { from: "Shipping", to: "Billing" },
+      },
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 5,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 11200,
+        end_ms: 13200,
+        text: "Your refund and overnight replacement are both confirmed.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Front desk" },
+      },
+    ];
+
+    const senderSeq = buildLiveSequenceModel({
+      run: { agent: { type_stage: "chat", multi_agent: true } },
+      trial: {
+        persona_label: "Margaret Whitaker",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns: senderSideTurns, final: true },
+      isLive: false,
+    });
+
+    expect(senderSeq).not.toBeNull();
+    const senderHandoffs = senderSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(senderHandoffs).toHaveLength(2);
+    expect(senderHandoffs[0].from).toBe("coordinator");
+    expect(senderHandoffs[0].to).toBe("worker:billing");
+    expect(senderHandoffs[1].from).toBe("worker:billing");
+    expect(senderHandoffs[1].to).toBe("worker:shipping");
+    expect(senderHandoffs[1].parent).toBe(senderHandoffs[0].n);
+    expect(senderSeq.problems).toEqual([]);
+
+    const receiverSideTurns = [
+      senderSideTurns[0],
+      senderSideTurns[1],
+      {
+        ...senderSideTurns[2],
+        handoff: null,
+      },
+      {
+        ...senderSideTurns[3],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "w2w-sender__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 10200,
+        end_ms: 11000,
+        text: "Logged tracking confirmation from Shipping.",
+        tool_calls: [],
+        handoff: { from: "Shipping", to: "Billing" },
+      },
+      senderSideTurns[5],
+    ];
+
+    const receiverSeq = buildLiveSequenceModel({
+      run: { agent: { type_stage: "chat", multi_agent: true } },
+      trial: {
+        persona_label: "Margaret Whitaker",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns: receiverSideTurns, final: true },
+      isLive: false,
+    });
+
+    expect(receiverSeq).not.toBeNull();
+    const receiverHandoffs = receiverSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(receiverHandoffs).toHaveLength(2);
+    expect(receiverHandoffs[0].from).toBe("coordinator");
+    expect(receiverHandoffs[0].to).toBe("worker:billing");
+    expect(receiverHandoffs[1].from).toBe("worker:billing");
+    expect(receiverHandoffs[1].to).toBe("worker:shipping");
+    expect(receiverHandoffs[1].parent).toBe(receiverHandoffs[0].n);
+    expect(receiverSeq.problems).toEqual([]);
+  });
 });

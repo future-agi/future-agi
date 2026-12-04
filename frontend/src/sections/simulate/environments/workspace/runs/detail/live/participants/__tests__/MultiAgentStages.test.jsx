@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
 
 import {
   LIVE_TRIAL_STATE,
@@ -18,6 +18,7 @@ import {
 } from "../participants.constants";
 
 const mockSetTime = vi.fn();
+const mockWaveHandlers = {};
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -39,7 +40,16 @@ vi.mock(
           onClick={() =>
             props.onInstance?.({
               multitrack: { setTime: mockSetTime },
-              wavesurfers: [{ on: vi.fn(() => vi.fn()) }],
+              wavesurfers: [
+                {
+                  on: vi.fn((eventName, handler) => {
+                    mockWaveHandlers[eventName] = handler;
+                    return () => {
+                      delete mockWaveHandlers[eventName];
+                    };
+                  }),
+                },
+              ],
             })
           }
         >
@@ -186,6 +196,9 @@ const MULTI_WORKER_VOICE_TURNS = [
 
 beforeEach(() => {
   mockSetTime.mockClear();
+  Object.keys(mockWaveHandlers).forEach((key) => {
+    delete mockWaveHandlers[key];
+  });
   Element.prototype.scrollIntoView = vi.fn();
   Element.prototype.scrollTo = vi.fn();
 });
@@ -326,6 +339,165 @@ describe("Multi-agent CallPlayer worker lanes and hand-off Moments", () => {
       screen.queryByTestId("live-participants-strip"),
     ).not.toBeInTheDocument();
     expect(container.querySelector('[data-lane-role="worker"]')).toBeNull();
+  });
+
+  it("releases Moment focus when finished recording audio playback advances into the next utterance", () => {
+    render(
+      <CallPlayer
+        run={{
+          agent: {
+            type_stage: LIVE_STAGE_TYPE.CALL,
+            connector: LIVE_AGENT_CONNECTOR.VAPI,
+            provider: LIVE_AGENT_CONNECTOR.VAPI,
+            multi_agent: true,
+          },
+        }}
+        trial={{
+          call_execution_id: "call-multi-progress",
+          persona_label: "Margaret Whitaker",
+          state: LIVE_TRIAL_STATE.DONE,
+          verdict: LIVE_TRIAL_VERDICT.PASSED,
+        }}
+        evidence={{
+          turns: MULTI_WORKER_VOICE_TURNS,
+          recording: {
+            combined_url: "https://cdn.example.com/multi-progress.mp3",
+            customer_url: null,
+            assistant_url: null,
+            duration_ms: 38000,
+          },
+          listen: { available: false, url: null, reason: "call_ended" },
+          final: true,
+        }}
+        isLive={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("mock-init-multitrack"));
+
+    const momentsPanel = screen.getByTestId("call-moments-panel");
+    const shippingMoment = within(momentsPanel)
+      .getByText("Front desk → Shipping specialist")
+      .closest('[data-testid="call-moment-handoff"]');
+    fireEvent.click(shippingMoment);
+
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Shipment upgraded to overnight air.",
+    );
+
+    // An immediate seek echo at the jump timestamp preserves the highlight.
+    act(() => {
+      mockWaveHandlers.audioprocess?.(16.5);
+    });
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Shipment upgraded to overnight air.",
+    );
+
+    // Advancing recording playback into the next utterance releases the focus override.
+    act(() => {
+      mockWaveHandlers.audioprocess?.(24.0);
+    });
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Escalations approved your waiver and Shipping upgraded you to overnight.",
+    );
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:24 / 0:38",
+    );
+  });
+
+  it("closes a silent worker lane interval at its observed return timestamp instead of spanning to later turns", () => {
+    const silentReturnTimeline = buildCallTimeline(
+      [
+        {
+          scenario_key: "silent-return__t1",
+          turn: 0,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 0,
+          end_ms: 3500,
+          text: "Can you check my billing adjustment?",
+          tool_calls: [],
+          handoff: null,
+        },
+        {
+          scenario_key: "silent-return__t1",
+          turn: 1,
+          role: LIVE_TURN_ROLE.AGENT,
+          participant: "Front desk",
+          start_ms: 4000,
+          end_ms: 6000,
+          text: "Checking with Billing now.",
+          tool_calls: [],
+          handoff: { from: "Front desk", to: "Billing" },
+        },
+        {
+          scenario_key: "silent-return__t1",
+          turn: 2,
+          role: LIVE_TURN_ROLE.AGENT,
+          participant: "Front desk",
+          start_ms: 10000,
+          end_ms: 12000,
+          text: "Billing confirmed the adjustment.",
+          tool_calls: [],
+          handoff: { from: "Billing", to: "Front desk" },
+        },
+        {
+          scenario_key: "silent-return__t1",
+          turn: 3,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 25000,
+          end_ms: 31000,
+          text: "Thank you, that clears up everything else too.",
+          tool_calls: [],
+          handoff: null,
+        },
+      ],
+      { callerName: "Margaret Whitaker", agentName: "Front desk" },
+    );
+
+    const billingWorker = silentReturnTimeline.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(billingWorker).toBeDefined();
+    expect(billingWorker.turnCount).toBe(0);
+    expect(billingWorker.returned).toBe(true);
+    expect(billingWorker.start).toBe(4);
+    expect(billingWorker.end).toBe(10);
+
+    const openSilentTimeline = buildCallTimeline(
+      [
+        {
+          scenario_key: "silent-open__t1",
+          turn: 0,
+          role: LIVE_TURN_ROLE.AGENT,
+          participant: "Front desk",
+          start_ms: 4000,
+          end_ms: 6000,
+          text: "Checking with Billing now.",
+          tool_calls: [],
+          handoff: { from: "Front desk", to: "Billing" },
+        },
+        {
+          scenario_key: "silent-open__t1",
+          turn: 1,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 25000,
+          end_ms: 31000,
+          text: "Still waiting.",
+          tool_calls: [],
+          handoff: null,
+        },
+      ],
+      { callerName: "Margaret Whitaker", agentName: "Front desk" },
+    );
+
+    const openBilling = openSilentTimeline.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(openBilling.start).toBe(4);
+    expect(openBilling.end).toBe(31);
   });
 });
 
