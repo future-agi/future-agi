@@ -58,7 +58,7 @@ export default function MustPassBanner({ runs }) {
           >
             {COMPARE_COPY.mustPassRegressed(regressed.size)}
           </Box>
-          {COMPARE_COPY.mustPassRegressedTail}
+          {COMPARE_COPY.mustPassRegressedTail(regressed.size)}
         </Typography>
         <Button
           size="small"

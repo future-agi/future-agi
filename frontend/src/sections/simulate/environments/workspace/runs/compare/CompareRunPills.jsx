@@ -54,7 +54,7 @@ const runName = (run) =>
 
 // One pill per compared run, bordered in its colour: its number, its agent and
 // environment versions (the environment muted) and its whole-run pooled pass rate, as on
-// the runs list. The first is the baseline. A run can be removed while more than two remain, and finished
+// the runs list. The first is the baseline; any other can be made the baseline. A run can be removed while more than two remain, and finished
 // runs not yet compared can be added until the comparison is full.
 export default function CompareRunPills({
   runs,
@@ -65,6 +65,7 @@ export default function CompareRunPills({
   disabled = false,
   onRemove,
   onAdd,
+  onMakeBaseline,
 }) {
   const [anchor, setAnchor] = useState(null);
   return (
@@ -80,7 +81,7 @@ export default function CompareRunPills({
             data-testid="compare-run-pill"
             sx={{
               pl: 1,
-              pr: canRemove ? 0.25 : 1,
+              pr: canRemove || !run.isBaseline ? 0.25 : 1,
               py: 0.5,
               borderRadius: "6px",
               border: "1px solid",
@@ -125,6 +126,25 @@ export default function CompareRunPills({
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
                 {COMPARE_COPY.baseline}
               </Typography>
+            )}
+            {!run.isBaseline && (
+              <Tooltip arrow title={COMPARE_COPY.makeBaseline}>
+                {/* A disabled button still shows its tooltip. */}
+                <span>
+                  <IconButton
+                    size="small"
+                    disabled={disabled}
+                    aria-label={COMPARE_COPY.makeRunBaseline(run.ordinal)}
+                    onClick={() => onMakeBaseline(run.id)}
+                  >
+                    <Iconify
+                      icon="solar:flag-linear"
+                      width={12}
+                      sx={{ color: "text.tertiary" }}
+                    />
+                  </IconButton>
+                </span>
+              </Tooltip>
             )}
             {canRemove && (
               <Tooltip arrow title={COMPARE_COPY.removeFromComparison}>
@@ -225,4 +245,5 @@ CompareRunPills.propTypes = {
   disabled: PropTypes.bool,
   onRemove: PropTypes.func.isRequired,
   onAdd: PropTypes.func.isRequired,
+  onMakeBaseline: PropTypes.func.isRequired,
 };

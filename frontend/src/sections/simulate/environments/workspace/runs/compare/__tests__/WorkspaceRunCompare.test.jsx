@@ -235,6 +235,17 @@ describe("RunCompare", () => {
     await waitFor(() => expect(lastParams().runs).toBe(`${RUN.a},${RUN.c}`));
   });
 
+  it("makes a run the baseline by moving it first", async () => {
+    renderCompare();
+    await loaded();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Make run 3 the baseline" }),
+    );
+    await waitFor(() =>
+      expect(lastParams().runs).toBe(`${RUN.c},${RUN.a},${RUN.b}`),
+    );
+  });
+
   it("offers no remove with two runs", async () => {
     const response = compareRunsResponse();
     response.runs = response.runs.slice(0, 2);
@@ -880,16 +891,21 @@ describe("RunCompare", () => {
     expect(plotted()[8]).toMatchObject({ [RUN.a]: 0, [RUN.b]: 1, [RUN.c]: 0 });
   });
 
-  it("colours each compared run by its place, so no two share a colour", async () => {
+  it("colours runs by their rank by run number, so no two share a colour", async () => {
     const response = compareRunsResponse();
-    // Runs 1 and 9 wrap to the same colour by number.
+    // Runs 1 and 9 would wrap to the same colour by number alone.
     response.runs[1].execution.ordinal = 9;
     renderCompare({ response });
     await loaded();
 
     const { series } = bars.mock.calls.at(-1)[0];
-    expect(series.map((one) => one.colorIndex)).toEqual([0, 1, 2]);
-    expect(series[1].label).toMatch(/^9 · /);
+    const ordinals = series.map((one) => Number(one.label.split(" · ")[0]));
+    const ranked = [...ordinals].sort((a, b) => a - b);
+    // A new baseline moves a run, not its colour.
+    expect(series.map((one) => one.colorIndex)).toEqual(
+      ordinals.map((n) => ranked.indexOf(n)),
+    );
+    expect(new Set(series.map((one) => one.colorIndex)).size).toBe(3);
   });
 
   it("moves to the last page when a refetch leaves fewer pages", async () => {
