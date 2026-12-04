@@ -1,4 +1,6 @@
-"""Version-owned voice credentials. Import, execution, recording and verification reads are not switched."""
+"""Version-owned voice credentials. Vapi call import and worker call-log fetches
+read through this resolver; recording, verification and other execution reads are
+not switched."""
 
 from __future__ import annotations
 

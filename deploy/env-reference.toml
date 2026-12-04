@@ -526,6 +526,16 @@ E2B SDKs and git. Standalone's app image is built on the slim backend, which
 has neither: there, hosted runs answer `501 sandbox_sdk_missing`, and runs
 from a GitHub source `501 git_unavailable`, until you build the app image on
 the default backend ([Backend variants](/docs/self-hosting/images#backend-variants)).
+
+With Compose, set the parallel scenario keys (`HARNESS_PARALLELISM_ENABLED`,
+`HARNESS_MAX_WORLD_SLOTS`, `HARNESS_PARALLEL_SNAPSHOT_DIGESTS` and
+`HARNESS_RESOURCE_PROFILES`) in the `.env` file next to the Compose file.
+Compose loads that file into Standalone's `app` and into Distributed's
+`backend` and `worker-simulation-runner`, so the API and the runner read the
+same values. A shell `export`, or a file passed to `docker compose --env-file`,
+does not reach them. After a change, run `docker compose up -d` to recreate
+the containers; `docker compose restart` keeps the old values. A key left out
+keeps its default below, so parallelism stays off until you turn it on.
 '''
 
     [[part.section.row]]
@@ -670,7 +680,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["HARNESS_OBSERVABILITY", "FI_HARNESS_PROJECT"]
     default = "empty (off)"
     setups = ["S", "D", "H"]
-    text = "`on` (also `1`, `true`, `yes`) lets the harness in hosted sandboxes trace itself into Observe with the backend's `FI_API_KEY` and `FI_SECRET_KEY`, into the project `FI_HARNESS_PROJECT` (default `hosted-harness`); anything else turns that tracing off. The keys reach the sandboxes either way, for the platform evals. Whatever the flag, those keys must belong to the collector the sandboxes reach (`ALK_HOSTED_FI_BASE_URL`, else `HARNESS_PUBLIC_BASE_URL`, else `FI_BASE_URL`): the platform evals call it with them, so keys of another deployment fail every hosted voice run's grading, and with the flag on its traces are refused too."
+    text = "Not applied to hosted sandboxes. Whatever `HARNESS_OBSERVABILITY` is set to, the harness in a hosted sandbox never traces itself into Observe: it always runs with that tracing off, and the backend's `FI_API_KEY` and `FI_SECRET_KEY` are never sent to a sandbox. `FI_HARNESS_PROJECT` (the project that tracing would write to) therefore has no effect there either."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_WEBRTC_EGRESS_CIDRS"]
@@ -1189,6 +1199,12 @@ matters in an image built with a PostHog key.
     default = "`0.5`"
     setups = ["S", "D", "H"]
     text = "Lowest reCAPTCHA v3 score (0.0 likely automated to 1.0 likely human) a sign-up, login or token refresh accepts. The token must also have been issued for that action."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_SIGNUP_MIN_SCORE"]
+    default = "`RECAPTCHA_MIN_SCORE`"
+    setups = ["S", "D", "H"]
+    text = "Lowest reCAPTCHA v3 score a sign-up accepts, when sign-up should ask for more than login and token refresh. Unset, sign-up uses `RECAPTCHA_MIN_SCORE`."
 
     [[part.section.row]]
     keys = ["RECAPTCHA_HOSTNAMES"]
@@ -1982,6 +1998,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
+    keys = ["INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets integration connections (a self-hosted Langfuse or PostHog) use host URLs on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose Langfuse or PostHog runs beside it. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add an integration can then reach every service on that network, so turn it on only when they are all trusted."
+
+    [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]
     default = "`true`; Helm: `agentccGateway.tls.httpEnabled`"
     setups = ["D", "H"]
@@ -2184,6 +2206,42 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = { S = "`http://127.0.0.1:8000`", D = "`http://backend`" }
     setups = ["S", "D", "H"]
     text = "Platform URL the simulation runner reports results to."
+
+    [[part.section.row]]
+    keys = ["SKILLS_MAX_FILES"]
+    default = "`200` (1 to 1000)"
+    setups = ["S", "D"]
+    text = "Files per skill, and loose files per Skills import. Checked when the app starts; a value outside the range stops it. Writes, imports, publishing and test runs of drafts use this bound. Downloads, file paging, test runs of published versions, checkpoints and context compiles of stored skills and drafts use the larger of it and the default, so lowering it keeps content stored under the default readable and lets authors shrink a draft stored under the default. A skill stored under a raised bound stops downloading, and a draft stored under one can no longer be edited and must be discarded, if the bound is lowered below it again."
+
+    [[part.section.row]]
+    keys = ["SKILLS_MAX_FILE_BYTES"]
+    default = "`524288` (1024 to 8388608)"
+    setups = ["S", "D"]
+    text = "Bytes per skill file. At most `SKILLS_MAX_VERSION_BYTES`, or the app does not start. Applied as `SKILLS_MAX_FILES` is: test runs of drafts use it, while reads of stored skills and drafts and test runs of published versions use the larger of it and the default."
+
+    [[part.section.row]]
+    keys = ["SKILLS_MAX_VERSION_BYTES"]
+    default = "`2097152` (65536 to 8388608)"
+    setups = ["S", "D"]
+    text = "Bytes per skill version, all files together. At most `SKILLS_MAX_ZIP_BYTES`, so a full version can be uploaded as one ZIP, or the app does not start. Applied as `SKILLS_MAX_FILES` is: test runs of drafts use it, while reads of stored skills and drafts and test runs of published versions use the larger of it and the default."
+
+    [[part.section.row]]
+    keys = ["SKILLS_MAX_ZIP_BYTES"]
+    default = "`10485760` (1048576 to 26214400)"
+    setups = ["S", "D"]
+    text = "Bytes per uploaded Skills ZIP. The uncompressed content of one import may be twice this size. The archives a Langfuse export import packs on the server are not held to it."
+
+    [[part.section.row]]
+    keys = ["SKILLS_MAX_IMPORT_SKILLS"]
+    default = "`50` (1 to 100)"
+    setups = ["S", "D"]
+    text = "Skills per import. A download stays fixed at 50 skills and 100 MiB."
+
+    [[part.section.row]]
+    keys = ["SKILLS_MAX_TAGS"]
+    default = "`20` (1 to 100)"
+    setups = ["S", "D"]
+    text = "Tags per skill."
 
   [[part.section]]
   heading = "Jev evals, Instant eval and Insights"
@@ -2450,7 +2508,7 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     keys = ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"]
     default = "the image's trust store"
     setups = ["S", "D", "H"]
-    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`."
+    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Set `SSL_CERT_FILE` (or `SSL_CERT_DIR`) whenever you set the others: connections that check the address they connect to (integration host URLs, file and model URL fetches, the pinned HTTP clients) read only those two. Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`, sets all of them."
 
     [[part.section.row]]
     keys = ["LITELLM_LOCAL_MODEL_COST_MAP"]

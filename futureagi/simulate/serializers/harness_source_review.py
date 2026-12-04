@@ -152,6 +152,8 @@ class HarnessSourceScenarioGenerationSerializer(serializers.Serializer):
     generated_scenarios = HarnessSourceGeneratedScenarioSerializer(many=True)
     suite_draft = serializers.JSONField(allow_null=True)
     error = serializers.CharField(allow_null=True)
+    # Failed before any paid call on unsaved scenario edits; it does not hold Save.
+    failed_before_generation = serializers.BooleanField(required=False)
 
 
 class HarnessSourceReviewReadSerializer(serializers.Serializer):

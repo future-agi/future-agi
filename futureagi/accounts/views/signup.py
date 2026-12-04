@@ -133,7 +133,15 @@ def oss_reset_link_in_response() -> bool:
 
 class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
     def _make_hash_value(self, user, timestamp):
-        return str(user.pk) + str(timestamp) + str(user.is_active)
+        # ``ever_activated`` turns true on the first activation and stays true,
+        # so a link stops working for good once the account has been active,
+        # even after it is deactivated again.
+        return (
+            str(user.pk)
+            + str(timestamp)
+            + str(user.is_active)
+            + str(user.ever_activated)
+        )
 
 
 account_activation_token = AccountActivationTokenGenerator()
@@ -226,6 +234,8 @@ def verify_recaptcha(token, action=None):
         )
     score = result.get("score")
     minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
+    if action == "signup":
+        minimum = float(getattr(settings, "RECAPTCHA_SIGNUP_MIN_SCORE", minimum))
     if not isinstance(score, int | float) or score < minimum:
         return _recaptcha_refused("score", score=score, minimum=minimum)
     hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
@@ -676,6 +686,14 @@ def activate_account(request, uidb64, token):
         if account_activation_token.check_token(user, token):
             # Use transaction to ensure atomicity of account activation
             with transaction.atomic():
+                # Only an account that has never been active is activated here.
+                # Re-read it under a lock so a concurrent activation is seen; a
+                # deactivated account stays inactive and gets the same answer
+                # as an invalid link. Nothing has been written yet.
+                user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+                if user.is_active or user.ever_activated:
+                    return _gm.bad_request("Activation link is invalid or has expired.")
+
                 # Activate the user and save the new status
                 user.is_active = True
 
@@ -1060,6 +1078,11 @@ def accept_invitation_mail(request, uidb64, token):
         if not default_token_generator.check_token(user, token):
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
+        # A deactivated account stays inactive. Its link gets the same answer
+        # as an invalid one, so the response does not tell the two apart.
+        if user.is_deactivated:
+            return _gm.bad_request("Invitation link is invalid or has expired.")
+
         # ------------------------------------------------------------------
         # Check if invite was cancelled - OrganizationInvite must be pending
         # ------------------------------------------------------------------
@@ -1132,28 +1155,35 @@ def accept_invitation_mail(request, uidb64, token):
         except ValidationError as e:
             return _gm.bad_request("\n".join(e.messages))
 
-        user.password = make_password(new_password)
-        user.is_active = True
-        user.save()  # this consumes the token
+        with transaction.atomic():
+            # Re-read the account under a lock so a deactivation, or another
+            # accept of this link, since the checks above is seen here. Every
+            # refusal comes before anything is written.
+            user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+            link_still_valid = default_token_generator.check_token(user, token)
+            if user.is_deactivated or not link_still_valid:
+                return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        # Accept the invite — activates OrganizationMembership and
-        # WorkspaceMembership records created during dual-write.
-        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+            user.password = make_password(new_password)
+            user.is_active = True
+            user.save()  # this consumes the token
 
-        invite = OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            organization=org,
-            status=InviteStatus.PENDING,
-        ).first()
-        if invite:
-            try:
-                invite.accept(user)
-            except ValueError:
-                invite.status = InviteStatus.EXPIRED
-                invite.save(update_fields=["status"])
+            # Accept the invite — activates OrganizationMembership and
+            # WorkspaceMembership records created during dual-write.
+            invite = OrganizationInvite.objects.filter(
+                target_email__iexact=user.email,
+                organization=org,
+                status=InviteStatus.PENDING,
+            ).first()
+            if invite:
+                try:
+                    invite.accept(user)
+                except ValueError:
+                    invite.status = InviteStatus.EXPIRED
+                    invite.save(update_fields=["status"])
+                    _activate_memberships(user)
+            else:
                 _activate_memberships(user)
-        else:
-            _activate_memberships(user)
 
         # Set selected org so the auth layer picks it up on first request.
         user.update_config(
@@ -1258,7 +1288,14 @@ def resend_invitation_emails(request):
                 pk=user_id, organization=organization
             )
 
-            if user:
+            if user and user.is_deactivated:
+                # A deactivated account gets no new link: it comes back only
+                # through Reactivate. The answer is the usual one.
+                logger.info("invite_email_skipped_deactivated_account", user_id=user_id)
+                responses.append(
+                    {"user_id": user_id, "message": "Invitation email has been resent."}
+                )
+            elif user:
                 logger.info(f"Resending invitation email to {user.email}")
 
                 # Refresh the matching OrganizationInvite's expiry too, so

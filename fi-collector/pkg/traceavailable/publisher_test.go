@@ -75,3 +75,75 @@ func TestNotifierDisabledWithoutBrokerConfiguration(t *testing.T) {
 		t.Fatal("invalid broker configuration must fail")
 	}
 }
+
+func TestExtractRootsSkipsSimulatedSpans(t *testing.T) {
+	org, project := uuid.NewString(), uuid.NewString()
+	prodTrace := uuid.NewString()
+	baseRow := func(traceID string) map[string]any {
+		return map[string]any{
+			"parent_span_id": "",
+			"project_id":     project,
+			"trace_id":       traceID,
+			"id":             "abcdef0123456789",
+			"end_time":       "2026-09-12 12:00:00.123456",
+		}
+	}
+
+	resourceMarked := baseRow(uuid.NewString())
+	resourceMarked["resource_attrs"] = map[string]any{"fi.simulation.origin": "simulation"}
+
+	spanOriginMarked := baseRow(uuid.NewString())
+	spanOriginMarked["attrs_string"] = map[string]string{"fi.simulation.origin": "simulation"}
+
+	spanCallMarked := baseRow(uuid.NewString())
+	spanCallMarked["attrs_string"] = map[string]string{"fi.simulator.call_execution_id": "exec-1"}
+
+	anyMapMarked := baseRow(uuid.NewString())
+	anyMapMarked["attrs_string"] = map[string]any{"fi.simulation.origin": "simulation"}
+
+	prodRow := baseRow(prodTrace)
+	prodRow["attrs_string"] = map[string]string{"service": "checkout"}
+	prodRow["resource_attrs"] = map[string]any{"service.name": "checkout"}
+
+	rows := []map[string]any{resourceMarked, spanOriginMarked, spanCallMarked, anyMapMarked, prodRow}
+	roots := ExtractRoots(rows, org, "", map[string]struct{}{project: {}})
+	if len(roots) != 1 || roots[0].TraceID != prodTrace {
+		t.Fatalf("expected only unmarked production root %s, got %+v", prodTrace, roots)
+	}
+}
+
+func TestExtractRootsSkipsUnmarkedRootWhenChildSpanIsSimulated(t *testing.T) {
+	org, project := uuid.NewString(), uuid.NewString()
+	simTrace := uuid.NewString()
+	prodTrace := uuid.NewString()
+
+	unmarkedSimRoot := map[string]any{
+		"parent_span_id": "",
+		"project_id":     project,
+		"trace_id":       simTrace,
+		"id":             "root000000000001",
+		"end_time":       "2026-09-12 12:00:00.123456",
+		"attrs_string":   map[string]string{"gateway": "edge"},
+	}
+	markedSimChild := map[string]any{
+		"parent_span_id": "root000000000001",
+		"project_id":     project,
+		"trace_id":       simTrace,
+		"id":             "chld000000000002",
+		"end_time":       "2026-09-12 12:00:00.123456",
+		"attrs_string":   map[string]string{"fi.simulation.origin": "simulation"},
+	}
+	prodRoot := map[string]any{
+		"parent_span_id": "",
+		"project_id":     project,
+		"trace_id":       prodTrace,
+		"id":             "prod000000000001",
+		"end_time":       "2026-09-12 12:00:00.123456",
+		"attrs_string":   map[string]string{"gateway": "edge"},
+	}
+
+	roots := ExtractRoots([]map[string]any{unmarkedSimRoot, markedSimChild, prodRoot}, org, "", map[string]struct{}{project: {}})
+	if len(roots) != 1 || roots[0].TraceID != prodTrace {
+		t.Fatalf("expected child-marked trace %s suppressed and only prod %s kept, got %+v", simTrace, prodTrace, roots)
+	}
+}
