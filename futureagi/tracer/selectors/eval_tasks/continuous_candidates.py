@@ -951,17 +951,15 @@ def _read_changed_end_user_ids(
 ) -> tuple[str, ...]:
     rows = _read_candidate_rows(
         analytics,
-        """
+        f"""
         SELECT DISTINCT toString(end_user_id) AS end_user_id
         FROM end_users
         PREWHERE project_id = toUUID(%(project_id)s)
-        WHERE version >= %(arrival_floor)s
-          AND version < %(arrival_ceiling)s
+        WHERE {_arrival_window_sql("version")}
         """,
         {
             "project_id": project_id,
-            "arrival_floor": floor,
-            "arrival_ceiling": ceiling,
+            **_arrival_window_bounds(floor, ceiling),
             "candidate_limit": _MAX_PUBLIC_CANDIDATES + 1,
         },
         budget,
@@ -987,10 +985,12 @@ def _read_changed_remap_ids(
     after_version: Any | None = None
     after_old = ""
     after_new = ""
+    # version is DateTime64(6), and one remap build writes thousands of rows
+    # with the same value: page it by integer microseconds, not a datetime.
+    order_sql = _arrival_order_sql("version")
     while True:
         params: dict[str, Any] = {
-            "arrival_floor": floor,
-            "arrival_ceiling": ceiling,
+            **_arrival_window_bounds(floor, ceiling),
             "remap_page_size": _RELATION_PAGE_SIZE,
         }
         keyset = ""
@@ -1002,11 +1002,11 @@ def _read_changed_remap_ids(
                     "remap_after_new": after_new,
                 }
             )
-            keyset = """
+            keyset = f"""
               AND (
-                  version > %(remap_after_version)s
+                  {order_sql} > %(remap_after_version)s
                   OR (
-                      version = %(remap_after_version)s
+                      {order_sql} = %(remap_after_version)s
                       AND (
                           toString(old_id) > %(remap_after_old)s
                           OR (
@@ -1021,12 +1021,11 @@ def _read_changed_remap_ids(
             analytics,
             f"""
             SELECT
-                version AS arrival_order,
+                {order_sql} AS arrival_order,
                 toString(old_id) AS old_id,
                 toString(new_id) AS new_id
             FROM {table} FINAL
-            WHERE version >= %(arrival_floor)s
-              AND version < %(arrival_ceiling)s
+            WHERE {_arrival_window_sql("version")}
               {keyset}
             ORDER BY arrival_order, old_id, new_id
             LIMIT %(remap_page_size)s
@@ -1036,13 +1035,14 @@ def _read_changed_remap_ids(
         )
         if not page:
             break
+        last = page[-1]
+        key = (last["arrival_order"], str(last["old_id"]), str(last["new_id"]))
+        if after_version is not None and key <= (after_version, after_old, after_new):
+            raise ContinuousCandidateReadError("continuous remap page did not advance")
         for row in page:
             values.extend((str(row["old_id"]), str(row["new_id"])))
         _bounded_unique(values, budget=budget)
-        last = page[-1]
-        after_version = last["arrival_order"]
-        after_old = str(last["old_id"])
-        after_new = str(last["new_id"])
+        after_version, after_old, after_new = key
         if len(page) < _RELATION_PAGE_SIZE:
             break
     return _bounded_unique(values, budget=budget)

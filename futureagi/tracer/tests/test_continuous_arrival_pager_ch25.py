@@ -107,6 +107,84 @@ def test_a_page_that_does_not_advance_fails_closed(monkeypatch):
 
 
 @pytest.mark.unit
+def test_annotation_window_is_bound_in_integer_microseconds():
+    observed = {}
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            observed.update(query=query, params=dict(params))
+            return _Result([])
+
+    floor = datetime(2026, 12, 4, 1, 0, 0, 250_000, tzinfo=UTC)
+    pager._read_changed_annotation_refs(
+        Analytics(),
+        project_id=str(uuid.uuid4()),
+        floor=floor,
+        ceiling=floor + timedelta(seconds=1),
+        budget=_budget(),
+    )
+
+    assert "FROM model_hub_score" in observed["query"]
+    assert f"{ARRIVAL} < %(arrival_ceiling_us)s" in observed["query"]
+    assert observed["params"]["arrival_floor_us"] == 1_796_346_000_250_000
+    assert observed["params"]["arrival_ceiling_us"] == 1_796_346_001_250_000
+
+
+def _remap_row(version_us, old_id, new_id):
+    return {"arrival_order": version_us, "old_id": old_id, "new_id": new_id}
+
+
+@pytest.mark.unit
+def test_remap_keyset_binds_integer_microseconds():
+    version_us = 1_796_400_000_654_321
+    olds = sorted(str(uuid.uuid4()) for _ in range(PAGE + 1))
+    calls = []
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            calls.append((query, dict(params)))
+            if len(calls) == 1:
+                return _Result([_remap_row(version_us, o, "n") for o in olds[:PAGE]])
+            return _Result([_remap_row(version_us, olds[PAGE], "n")])
+
+    floor = datetime(2026, 12, 4, tzinfo=UTC)
+    ids = pager._read_changed_remap_ids(
+        Analytics(),
+        table="trace_session_id_remap",
+        floor=floor,
+        ceiling=floor + timedelta(hours=1),
+        budget=_budget(),
+    )
+
+    assert set(ids) == {*olds, "n"}
+    first, second = calls
+    assert "toUnixTimestamp64Micro(version) AS arrival_order" in first[0]
+    assert "toUnixTimestamp64Micro(version) >= %(arrival_floor_us)s" in first[0]
+    assert "toUnixTimestamp64Micro(version) > %(remap_after_version)s" in second[0]
+    assert second[1]["remap_after_version"] == version_us
+    assert second[1]["remap_after_old"] == olds[PAGE - 1]
+
+
+@pytest.mark.unit
+def test_a_remap_page_that_does_not_advance_fails_closed():
+    page = [_remap_row(7, f"old-{n:03d}", "new") for n in range(PAGE)]
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            return _Result(page)
+
+    floor = datetime(2026, 12, 4, tzinfo=UTC)
+    with pytest.raises(pager.ContinuousCandidateReadError, match="did not advance"):
+        pager._read_changed_remap_ids(
+            Analytics(),
+            table="end_user_id_remap",
+            floor=floor,
+            ceiling=floor + timedelta(hours=1),
+            budget=_budget(),
+        )
+
+
+@pytest.mark.unit
 def test_version_arrival_stays_integer_nanoseconds():
     assert pager._arrival_order_sql("_version") == "_version"
     assert pager._arrival_order_sql("_peerdb_synced_at") == ARRIVAL
@@ -165,10 +243,50 @@ def test_live_bursts_in_one_second_are_read_once(ch, monkeypatch, precision):
         "VALUES",
         rows,
     )
+    expected = sorted(str(r[1]) for r in rows)
+    if precision == 9:
+        # Below one microsecond: truncation keeps [floor, ceiling) exact.
+        inside, outside = uuid.uuid4(), uuid.uuid4()
+        for trace, literal in (
+            (inside, "2026-12-04 05:00:00.999999500"),
+            (outside, "2026-12-04 05:00:01.000000500"),
+        ):
+            ch.execute(
+                "INSERT INTO tracer_eval_logger (id, trace_id, _peerdb_synced_at) "
+                f"SELECT generateUUIDv4(), toUUID('{trace}'), "
+                f"toDateTime64('{literal}', 9, 'UTC')"
+            )
+        expected = sorted([*expected, str(inside)])
     analytics = _LiveAnalytics(ch)
 
     refs = _read(analytics, floor=second, ceiling=second + timedelta(seconds=1))
 
-    assert sorted(trace for trace, _, _ in refs) == sorted(str(r[1]) for r in rows)
-    # 450 rows in pages of 200: three pages, each one query.
+    assert sorted(trace for trace, _, _ in refs) == expected
+    # 450 or 451 rows in pages of 200: three pages, each one query.
+    assert analytics.queries == 3
+
+
+@pytest.mark.integration
+def test_live_remap_burst_in_one_microsecond_is_read_once(ch):
+    ch.execute(
+        "CREATE TABLE trace_session_id_remap (old_id UUID, new_id UUID, "
+        "version DateTime64(6, 'UTC')) "
+        "ENGINE = ReplacingMergeTree(version) ORDER BY old_id"
+    )
+    built = datetime(2026, 12, 4, 5, 0, 0, 654_321, tzinfo=UTC)
+    rows = [(uuid.uuid4(), uuid.uuid4(), built) for _ in range(450)]
+    ch.execute(
+        "INSERT INTO trace_session_id_remap (old_id, new_id, version) VALUES", rows
+    )
+    analytics = _LiveAnalytics(ch)
+
+    ids = pager._read_changed_remap_ids(
+        analytics,
+        table="trace_session_id_remap",
+        floor=built - timedelta(seconds=1),
+        ceiling=built + timedelta(seconds=1),
+        budget=_budget(),
+    )
+
+    assert set(ids) == {str(value) for row in rows for value in row[:2]}
     assert analytics.queries == 3
