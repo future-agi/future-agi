@@ -1,9 +1,28 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import AgentGraph, { buildFlowData } from "../AgentGraph";
+import { render, screen, within } from "@testing-library/react";
+import { createTheme } from "@mui/material/styles";
+import { MarkerType } from "@xyflow/react";
+import { describe, expect, it, vi } from "vitest";
+import AgentGraph, {
+  AgentNode,
+  AggregateMemberCount,
+  buildFlowData,
+  collapsedGraphNotice,
+} from "../AgentGraph";
 import { AGGREGATION_POLLING_PAUSED_MESSAGE } from "src/utils/queryReadState";
-import { buildTraceGraph } from "src/components/traceDetail/buildTraceGraph";
+import { action } from "src/theme/palette";
+import {
+  buildObservedOrderEdges,
+  buildTraceGraph,
+} from "src/components/traceDetail/buildTraceGraph";
+
+// Handle needs a React Flow store and node id, so it is stubbed to let
+// AgentNode render on its own. Everything else stays real; no test here
+// queries handles or edges in the DOM.
+vi.mock("@xyflow/react", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Handle: () => null,
+}));
 
 const canonicalNode = (id, type = "agent", metrics = {}) => ({
   id,
@@ -604,5 +623,614 @@ describe("AgentGraph request states", () => {
 
     expect(screen.getByText(AGGREGATION_POLLING_PAUSED_MESSAGE)).toBeVisible();
     expect(container.querySelector(".react-flow")).toBeInTheDocument();
+  });
+});
+
+
+it("preserves numeric Agent Graph metrics and labels incomplete node/edge coverage", () => {
+  const cost_coverage = { status: "partial", known_subtotal: 1.25, known_fact_count: 1, unknown_fact_count: 1 };
+  const graph = buildFlowData({
+    nodes: [canonicalNode("agent:parent"), canonicalNode("llm:chat", "llm", { total_cost: 1.25, cost_coverage })],
+    edges: [canonicalEdge("agent:parent", "llm:chat", { total_cost: 1.25, cost_coverage })],
+  });
+  expect(dataById(graph, "llm:chat").total_cost).toBe(1.25);
+  expect(dataById(graph, "llm:chat").cost_coverage).toEqual(cost_coverage);
+  expect(graph.edges[0].label).toContain("Partial · Known subtotal $1.25");
+});
+
+it("does not turn all-unknown edge amounts into free prices", () => {
+  const graph = buildFlowData({
+    nodes: [canonicalNode("agent:parent"), canonicalNode("llm:chat", "llm")],
+    edges: [canonicalEdge("agent:parent", "llm:chat", { total_cost: 0, cost_coverage: {
+      status: "unknown", known_subtotal: 0, known_fact_count: 0, unknown_fact_count: 1,
+    } })],
+  });
+  expect(graph.edges[0].label).toContain("Unknown");
+  expect(graph.edges[0].label).not.toContain("$0");
+});
+
+// ---------------------------------------------------------------------------
+// TH-11549: "As it ran" observed-order layer. buildFlowData's 4th argument
+// adds observed sibling-order edges on top of a dimmed topology. React Flow
+// does not draw edges in jsdom (setupTests stubs ResizeObserver), so these
+// tests assert on buildFlowData output and only check that the render mounts.
+// They do NOT cover the DOM testids (observed-order-edge and its data-*
+// attributes, observed-order-edge-label), the "×N" label or the self-loop arc
+// geometry: those belong to ObservedOrderEdge / observedOrderEdgePath and need
+// their own component test. Here we pin only the edge type and the data that
+// drive them.
+// ---------------------------------------------------------------------------
+
+const observedEdge = (source, target, transition_count = 1) => ({
+  source,
+  target,
+  transition_count,
+  trace_count: 1,
+  is_self_loop: source === target,
+  ordering_basis: "observed_start_order",
+});
+
+const isObserved = (edge) => edge.id.startsWith("oe-");
+
+const expectNoOpacityKeys = (edge) => {
+  expect(edge).not.toHaveProperty("style.opacity");
+  expect(edge).not.toHaveProperty("labelStyle.opacity");
+  expect(edge).not.toHaveProperty("labelBgStyle.opacity");
+};
+
+// One labelled edge (×2), one unlabelled edge and one synthetic skipped edge.
+const dimmingGraph = () => ({
+  nodes: [
+    canonicalNode("agent:a"),
+    canonicalNode("tool:b", "tool"),
+    canonicalNode("llm:c", "llm"),
+  ],
+  edges: [
+    canonicalEdge("agent:a", "tool:b", { transition_count: 2 }),
+    canonicalEdge("agent:a", "llm:c"),
+    canonicalEdge("tool:b", "llm:c", { _skipped: true }),
+  ],
+});
+
+const twoNodeGraph = () => ({
+  nodes: [canonicalNode("agent:a"), canonicalNode("tool:b", "tool")],
+  edges: [canonicalEdge("agent:a", "tool:b")],
+});
+
+// Sequential siblings under one root: plan, search, plan, search.
+const sequentialTrace = () => [
+  traceSpan("root", "Root", "agent", 0, 10, [
+    traceSpan("p1", "plan", "chain", 1, 2),
+    traceSpan("s1", "search", "tool", 2, 3),
+    traceSpan("p2", "plan", "chain", 3, 4),
+    traceSpan("s2", "search", "tool", 4, 5),
+  ]),
+];
+
+describe("buildFlowData observed-order layer (TH-11549)", () => {
+  describe("default (Structure) output is unchanged", () => {
+    it("pins an unlabelled topology edge exactly, with no opacity keys", () => {
+      const theme = createTheme();
+      const expectedEdge = {
+        id: "e-0",
+        source: "agent:a",
+        target: "tool:b",
+        type: "default",
+        animated: false,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: theme.palette.text.disabled,
+          width: 8,
+          height: 8,
+        },
+        style: { stroke: theme.palette.divider, strokeWidth: 2 },
+      };
+
+      expect(buildFlowData(twoNodeGraph(), "TB", theme).edges).toStrictEqual([
+        expectedEdge,
+      ]);
+      expect(
+        buildFlowData(twoNodeGraph(), "TB", theme, undefined).edges,
+      ).toStrictEqual([expectedEdge]);
+    });
+
+    it.each(["TB", "LR"])(
+      "treats an omitted 4th argument as Structure for a trace graph (%s)",
+      (direction) => {
+        const graph = buildTraceGraph(screenshotTrace());
+        const flow = buildFlowData(graph, direction);
+
+        expect(flow).toStrictEqual(
+          buildFlowData(graph, direction, null, undefined),
+        );
+        expect(flow.edges.length).toBeGreaterThan(0);
+        flow.edges.forEach((edge) => {
+          expect(edge.type).toBe("default");
+          expect(isObserved(edge)).toBe(false);
+          expectNoOpacityKeys(edge);
+        });
+      },
+    );
+
+    it("leaves labelled and skipped edges without opacity keys", () => {
+      const flow = buildFlowData(dimmingGraph(), "TB");
+
+      expect(flow.edges.map((edge) => edge.id)).toEqual([
+        "e-0",
+        "e-1",
+        "e-skipped-2",
+      ]);
+      expect(flow.edges[0].label).toBe("×2");
+      flow.edges.forEach(expectNoOpacityKeys);
+    });
+  });
+
+  describe("observed edges appear only when passed", () => {
+    it("appends oe-* edges after every topology edge, in input order", () => {
+      const graph = buildTraceGraph(screenshotTrace());
+      const base = buildFlowData(graph, "TB");
+      const obs = [
+        observedEdge("chain:input_processing", "llm:intent_classification", 2),
+        observedEdge("unknown:quality_check", "unknown:quality_check"),
+      ];
+      const flow = buildFlowData(graph, "TB", null, obs);
+
+      expect(flow.edges.map((edge) => edge.id)).toEqual([
+        ...base.edges.map((edge) => edge.id),
+        "oe-0",
+        "oe-1",
+      ]);
+      expect(flow.edges.filter(isObserved)).toEqual([
+        {
+          id: "oe-0",
+          source: "chain:input_processing",
+          target: "llm:intent_classification",
+          type: "observedOrder",
+          animated: false,
+          zIndex: 4,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: undefined,
+            width: 10,
+            height: 10,
+          },
+          style: { stroke: undefined, strokeWidth: 1.5 },
+          data: { transition_count: 2, is_self_loop: false },
+        },
+        {
+          id: "oe-1",
+          source: "unknown:quality_check",
+          target: "unknown:quality_check",
+          type: "observedOrder",
+          animated: false,
+          zIndex: 4,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: undefined,
+            width: 10,
+            height: 10,
+          },
+          style: { stroke: undefined, strokeWidth: 1.5 },
+          data: { transition_count: 1, is_self_loop: true },
+        },
+      ]);
+      flow.edges.filter(isObserved).forEach((edge) => {
+        expect(edge).not.toHaveProperty("label");
+        expect(edge).not.toHaveProperty("style.opacity");
+      });
+    });
+
+    it("keeps every topology edge identical apart from the dim opacity", () => {
+      const graph = buildTraceGraph(screenshotTrace());
+      const base = buildFlowData(graph, "TB");
+      const flow = buildFlowData(graph, "TB", null, [
+        observedEdge("chain:input_processing", "chain:response_generation"),
+      ]);
+      const dim = action.disabledOpacity;
+
+      flow.edges
+        .filter((edge) => !isObserved(edge))
+        .forEach((edge, index) => {
+          const before = base.edges[index];
+          expect(edge).toStrictEqual({
+            ...before,
+            style: { ...before.style, opacity: dim },
+            ...(before.labelStyle && {
+              labelStyle: { ...before.labelStyle, opacity: dim },
+              labelBgStyle: { ...before.labelBgStyle, opacity: dim },
+            }),
+          });
+        });
+    });
+
+    it("colours observed edges from theme.palette.text.primary", () => {
+      const theme = createTheme();
+      const flow = buildFlowData(dimmingGraph(), "LR", theme, [
+        observedEdge("agent:a", "llm:c", 2),
+      ]);
+
+      expect(flow.edges.filter(isObserved)).toStrictEqual([
+        {
+          id: "oe-0",
+          source: "agent:a",
+          target: "llm:c",
+          type: "observedOrder",
+          animated: false,
+          zIndex: 4,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: theme.palette.text.primary,
+            width: 10,
+            height: 10,
+          },
+          style: { stroke: theme.palette.text.primary, strokeWidth: 1.5 },
+          data: { transition_count: 2, is_self_loop: false },
+        },
+      ]);
+    });
+
+    it.each(["TB", "LR"])(
+      "does not move any node: dagre never sees observed edges (%s)",
+      (direction) => {
+        const graph = buildTraceGraph(screenshotTrace());
+        // Back edges and cross-level edges would shift ranks if dagre saw them.
+        const obs = [
+          observedEdge("chain:response_generation", "chain:input_processing"),
+          observedEdge("agent:Agent", "llm:generate", 4),
+          observedEdge("llm:generate", "agent:Agent"),
+          observedEdge("chain:prompt_building", "chain:prompt_building", 2),
+        ];
+
+        expect(buildFlowData(graph, direction, null, obs).nodes).toStrictEqual(
+          buildFlowData(graph, direction).nodes,
+        );
+      },
+    );
+
+    it("does not let observed counts rescale topology stroke widths", () => {
+      const widths = (flow) =>
+        flow.edges
+          .filter((edge) => !isObserved(edge))
+          .map((edge) => edge.style.strokeWidth);
+
+      expect(
+        widths(
+          buildFlowData(dimmingGraph(), "TB", null, [
+            observedEdge("agent:a", "tool:b", 50),
+          ]),
+        ),
+      ).toEqual(widths(buildFlowData(dimmingGraph(), "TB")));
+    });
+
+    it("accepts buildObservedOrderEdges output for the same trace", () => {
+      const trace = sequentialTrace();
+      const obs = buildObservedOrderEdges(trace);
+      const flow = buildFlowData(buildTraceGraph(trace), "TB", null, obs);
+      const nodeIds = new Set(flow.nodes.map((node) => node.id));
+      const observed = flow.edges.filter(isObserved);
+
+      expect(obs.length).toBeGreaterThan(0);
+      expect(observed).toHaveLength(obs.length);
+      observed.forEach((edge) => {
+        expect(nodeIds.has(edge.source)).toBe(true);
+        expect(nodeIds.has(edge.target)).toBe(true);
+      });
+    });
+  });
+
+  describe("topology is dimmed in As it ran mode", () => {
+    it.each([
+      ["no observed edges", []],
+      ["observed edges", [observedEdge("tool:b", "llm:c", 2)]],
+    ])("dims regular edges and their labels with %s (no theme)", (_, obs) => {
+      const flow = buildFlowData(dimmingGraph(), "TB", null, obs);
+      const byId = Object.fromEntries(
+        flow.edges.map((edge) => [edge.id, edge]),
+      );
+      const dim = action.disabledOpacity;
+
+      expect(byId["e-0"].style.opacity).toBe(dim);
+      expect(byId["e-0"].labelStyle.opacity).toBe(dim);
+      expect(byId["e-0"].labelBgStyle.opacity).toBe(dim);
+      expect(byId["e-1"].style.opacity).toBe(dim);
+      expect(byId["e-1"]).not.toHaveProperty("label");
+      expect(byId["e-1"]).not.toHaveProperty("labelStyle");
+      // Skipped-path edges keep their own emphasis.
+      expectNoOpacityKeys(byId["e-skipped-2"]);
+      expect(flow.edges.filter(isObserved)).toHaveLength(obs.length);
+      flow.edges.filter(isObserved).forEach(expectNoOpacityKeys);
+    });
+
+    it("reads the dim opacity from the theme when one is given", () => {
+      const theme = createTheme({
+        palette: { action: { disabledOpacity: 0.25 } },
+      });
+      const dim = theme.palette.action.disabledOpacity;
+      expect(dim).not.toBe(action.disabledOpacity);
+
+      const flow = buildFlowData(dimmingGraph(), "TB", theme, []);
+      const byId = Object.fromEntries(
+        flow.edges.map((edge) => [edge.id, edge]),
+      );
+
+      expect(byId["e-0"].style.opacity).toBe(dim);
+      expect(byId["e-0"].labelStyle.opacity).toBe(dim);
+      expect(byId["e-0"].labelBgStyle.opacity).toBe(dim);
+      expect(byId["e-1"].style.opacity).toBe(dim);
+      expectNoOpacityKeys(byId["e-skipped-2"]);
+    });
+  });
+
+  describe("self-loops", () => {
+    it("draws an observed self-loop with the observedOrder loop edge type", () => {
+      const graph = {
+        nodes: [canonicalNode("agent:a"), canonicalNode("tool:b", "tool")],
+        edges: [
+          canonicalEdge("agent:a", "tool:b"),
+          canonicalEdge("agent:a", "agent:a"),
+        ],
+      };
+      const flow = buildFlowData(graph, "TB", null, [
+        observedEdge("agent:a", "agent:a", 3),
+      ]);
+      const loop = flow.edges.find(isObserved);
+
+      expect(loop).toEqual(
+        expect.objectContaining({
+          id: "oe-0",
+          source: "agent:a",
+          target: "agent:a",
+          type: "observedOrder",
+          animated: false,
+          data: { transition_count: 3, is_self_loop: true },
+        }),
+      );
+      expect(loop.type).not.toBe("default");
+      // The topology self-loop keeps today's animated default bezier.
+      expect(flow.edges.find((edge) => edge.id === "e-1")).toEqual(
+        expect.objectContaining({
+          source: "agent:a",
+          target: "agent:a",
+          type: "default",
+          animated: true,
+        }),
+      );
+    });
+  });
+
+  describe("validation", () => {
+    it.each([
+      ["an object", {}],
+      ["a string", "agent:a->tool:b"],
+      ["null", null],
+    ])("rejects %s instead of an array", (_, obs) => {
+      expect(() => buildFlowData(twoNodeGraph(), "TB", null, obs)).toThrow(
+        "Agent Graph observed-order edges must be an array",
+      );
+    });
+
+    it.each([
+      ["a zero transition count", { transition_count: 0 }],
+      ["a fractional transition count", { transition_count: 1.5 }],
+      ["a string transition count", { transition_count: "2" }],
+      ["a missing transition count", { transition_count: undefined }],
+      ["is_self_loop true on distinct endpoints", { is_self_loop: true }],
+      ["is_self_loop false on a self-loop", { target: "tool:b" }],
+      ["a non-boolean is_self_loop", { is_self_loop: "false" }],
+      ["an empty source", { source: "" }],
+      ["a non-string target", { target: 7 }],
+    ])("rejects an edge with %s", (_, override) => {
+      const obs = [
+        observedEdge("agent:a", "tool:b"),
+        { ...observedEdge("tool:b", "agent:a"), ...override },
+      ];
+
+      expect(() => buildFlowData(twoNodeGraph(), "TB", null, obs)).toThrow(
+        "Agent Graph observed-order edge #1 is malformed",
+      );
+    });
+
+    it.each([
+      ["source", observedEdge("tool:missing", "agent:a")],
+      ["target", observedEdge("agent:a", "tool:missing")],
+    ])("rejects an unknown %s endpoint", (_, edge) => {
+      expect(() => buildFlowData(twoNodeGraph(), "TB", null, [edge])).toThrow(
+        `Agent Graph observed-order edge references an unknown node: ${edge.source}->${edge.target}`,
+      );
+    });
+  });
+});
+
+describe("AgentGraph As it ran rendering (TH-11549)", () => {
+  it.each([
+    [
+      "observed edges and a self-loop",
+      { ...twoNodeGraph(), path_edges: [] },
+      [
+        observedEdge("agent:a", "tool:b", 2),
+        observedEdge("tool:b", "tool:b", 3),
+      ],
+    ],
+    ["an empty observed list", { ...twoNodeGraph(), path_edges: [] }, []],
+    [
+      "a trace graph",
+      buildTraceGraph(sequentialTrace()),
+      [
+        observedEdge("chain:plan", "tool:search", 2),
+        observedEdge("tool:search", "chain:plan"),
+      ],
+    ],
+  ])("mounts React Flow with %s", (_, data, obs) => {
+    const { container } = render(
+      <AgentGraph
+        data={data}
+        observedOrderEdges={obs}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(container.querySelector(".react-flow")).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Collapsed graphs: the producer caps visible nodes and folds the rest into
+// one "Other nodes" node carrying member_count.
+// ---------------------------------------------------------------------------
+
+const foldedNode = (memberCount = 37) =>
+  canonicalNode("aggregate:other", "aggregate", {
+    name: "Other nodes",
+    trace_count: null,
+    trace_count_exact: false,
+    is_aggregate: true,
+    member_count: memberCount,
+  });
+
+const collapsedGraph = (overrides = {}) => ({
+  nodes: [canonicalNode("agent:a"), foldedNode()],
+  edges: [
+    canonicalEdge("agent:a", "aggregate:other", {
+      trace_count: null,
+      trace_count_exact: false,
+      is_aggregate: true,
+    }),
+  ],
+  path_edges: [],
+  graph_collapsed: true,
+  graph_node_limit: 64,
+  omitted_node_count: 37,
+  ...overrides,
+});
+
+const COLLAPSED_NOTICE =
+  'This graph is incomplete. It is limited to 64 nodes, including "Other nodes", which groups 37 more nodes.';
+
+describe("AgentGraph collapsed graph notice", () => {
+  it("shows the node limit and the folded node count when collapsed", () => {
+    render(
+      <AgentGraph data={collapsedGraph()} isLoading={false} isError={false} />,
+    );
+
+    expect(screen.getByRole("note")).toHaveTextContent(COLLAPSED_NOTICE);
+  });
+
+  it.each([
+    ["the graph is not collapsed", { graph_collapsed: false }],
+    [
+      "the collapse keys are missing",
+      {
+        graph_collapsed: undefined,
+        graph_node_limit: undefined,
+        omitted_node_count: undefined,
+      },
+    ],
+  ])("shows no notice when %s", (_, overrides) => {
+    const { container } = render(
+      <AgentGraph
+        data={collapsedGraph(overrides)}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(container.querySelector(".react-flow")).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("shows no notice for a graph without any collapse keys", () => {
+    render(
+      <AgentGraph
+        data={{ ...twoNodeGraph(), path_edges: [] }}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("builds the notice text from the limit and the folded count", () => {
+    const singular = collapsedGraph({ omitted_node_count: 1 });
+
+    expect(collapsedGraphNotice(collapsedGraph())).toBe(COLLAPSED_NOTICE);
+    expect(collapsedGraphNotice(singular)).toBe(
+      'This graph is incomplete. It is limited to 64 nodes, including "Other nodes", which groups 1 more node.',
+    );
+  });
+
+  it.each([
+    ["graph_collapsed is false", { graph_collapsed: false }],
+    ["graph_collapsed is missing", { graph_collapsed: undefined }],
+  ])("returns no notice text when %s", (_, overrides) => {
+    expect(collapsedGraphNotice(collapsedGraph(overrides))).toBeNull();
+  });
+
+  it.each([
+    ["the limit is missing", { graph_node_limit: undefined }],
+    ["the folded count is missing", { omitted_node_count: undefined }],
+    ["the folded count is zero", { omitted_node_count: 0 }],
+  ])("reports a collapsed graph as incomplete when %s", (_, overrides) => {
+    expect(collapsedGraphNotice(collapsedGraph(overrides))).toBe(
+      'This graph is incomplete. Some nodes are grouped into "Other nodes".',
+    );
+  });
+});
+
+describe("AgentGraph folded node member count", () => {
+  it("shows the member count next to the folded node name", () => {
+    render(<AgentNode data={foldedNode(37)} />);
+
+    const nameRow = screen.getByText("Other nodes").parentElement;
+    expect(
+      within(nameRow).getByText("37 nodes grouped here"),
+    ).toBeInTheDocument();
+    expect(within(nameRow).getByText("37")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  });
+
+  it("shows no member count on an ordinary node", () => {
+    render(<AgentNode data={canonicalNode("agent:a")} />);
+
+    expect(screen.getByText("a")).toBeInTheDocument();
+    expect(screen.queryByText(/grouped here/)).not.toBeInTheDocument();
+  });
+
+  it("keeps member_count and is_aggregate on the folded node data", () => {
+    const graph = buildFlowData(collapsedGraph());
+
+    expect(dataById(graph, "aggregate:other")).toEqual(
+      expect.objectContaining({ is_aggregate: true, member_count: 37 }),
+    );
+    expect(dataById(graph, "agent:a")).not.toHaveProperty("member_count");
+    expect(dataById(graph, "agent:a")).not.toHaveProperty("is_aggregate");
+  });
+
+  it("describes the count for screen readers", () => {
+    render(<AggregateMemberCount data={foldedNode(37)} />);
+
+    expect(screen.getByText("37 nodes grouped here")).toBeInTheDocument();
+    expect(screen.getByText("37")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("uses the singular for a folded node with one member", () => {
+    render(<AggregateMemberCount data={foldedNode(1)} />);
+
+    expect(screen.getByText("1 node grouped here")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an ordinary node", canonicalNode("agent:a")],
+    [
+      "a folded node without member_count",
+      { ...foldedNode(), member_count: undefined },
+    ],
+  ])("renders no member count for %s", (_, data) => {
+    const { container } = render(<AggregateMemberCount data={data} />);
+
+    expect(container).toBeEmptyDOMElement();
   });
 });

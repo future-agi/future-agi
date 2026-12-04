@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { harnessEnvironmentKey } from "./environment";
 import { runEvaluationsAgain } from "./harnessEnvironments";
 
 // Prefixes of the run page's own reads: the header summary and every table
@@ -11,6 +12,9 @@ export const runAnalyticsKey = (executionId) => [
   "simulation-run-analytics-v3",
   executionId,
 ];
+// Every run comparison: a change to either run's evals changes it, so the
+// whole prefix is refreshed (after a re-grade, once grading finishes).
+export const compareRunsKeyPrefix = ["harness-run-compare"];
 // Every call drawer's detail. Each is keyed by its call alone, and a
 // re-grade touches every call of the run, so the whole prefix is refreshed.
 export const callDetailKeyPrefix = ["simulation-call-detail-v3"];
@@ -27,13 +31,25 @@ export function useRunNewEvals() {
   return useMutation({
     // The drawer shows refusals itself.
     meta: { errorHandled: true },
-    mutationFn: ({ id, executionId, evalConfigIds }) =>
-      runEvaluationsAgain(id, executionId, evalConfigIds),
-    onSuccess: (_data, { executionId }) => {
+    mutationFn: ({ id, executionId, evalConfigIds, enableToolEvaluation }) =>
+      enableToolEvaluation !== undefined
+        ? runEvaluationsAgain(id, executionId, evalConfigIds, {
+            enableToolEvaluation,
+          })
+        : runEvaluationsAgain(id, executionId, evalConfigIds),
+    onSuccess: (_data, { id, executionId, enableToolEvaluation }) => {
       queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       // A call drawer opened from here on must not serve the old verdict.
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+      // Enabling tool-call checks resolves the debug-analysis scoring warning
+      // and updates the environment's tool-call toggle.
+      queryClient.invalidateQueries({
+        queryKey: ["debug-analysis", executionId],
+      });
+      if (enableToolEvaluation !== undefined && id) {
+        queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
+      }
     },
     // After a timeout or a server error grading may have started anyway, and
     // the header does not poll a run it reads as completed. A 409 means the

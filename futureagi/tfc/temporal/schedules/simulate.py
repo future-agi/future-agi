@@ -35,7 +35,14 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         activity_name="monitor_chat_timeout_call_executions",
         interval_seconds=2700,  # Every 45 minutes
         queue="tasks_s",
-        description="Monitor all active chat call executions that have been in ONGOING status for >30 minutes and update their status",
+        description="Fail native chats idle for 30 minutes and close never-started native chats whose run has been idle for 2 hours",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-stuck-scoring",
+        activity_name="sweep_stuck_scoring",
+        interval_seconds=60,  # Every minute
+        queue="tasks_s",
+        description="Time out stuck eval/CSAT scoring in evaluating/cancelling simulate runs",
     ),
     ScheduleConfig(
         schedule_id="process-prompt-based-chat-simulations",
@@ -52,10 +59,53 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Restart hosted environment chat runtimes that died with messages waiting",
     ),
     ScheduleConfig(
+        schedule_id="sweep-stale-evidence-drafts",
+        activity_name="sweep_stale_evidence_drafts",
+        interval_seconds=600,
+        queue="default",
+        description="Settle and delete evidence drafting chats that never finished",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-lost-agent-fixes",
+        activity_name="sweep_lost_agent_fixes",
+        interval_seconds=300,
+        queue="default",
+        description="End Fix my agent runs whose workflow is gone or that outlived their deadline",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-stale-design-readings",
+        activity_name="sweep_stale_design_readings",
+        interval_seconds=300,
+        queue="default",
+        description="Fail builds whose agent reading outlived its deadline",
+    ),
+    ScheduleConfig(
         schedule_id="seal-unsealed-hosted-harness-usage",
         activity_name="seal_unsealed_hosted_harness_usage",
         interval_seconds=600,
         queue="default",
         description="Re-enqueue usage sealing for hosted sandbox cleanups whose seal never ran",
+    ),
+    ScheduleConfig(
+        schedule_id="harness-github-poll",
+        activity_name="poll_harness_github_heads",
+        interval_seconds=600,
+        jitter_seconds=60,
+        queue="default",
+        description="Read the head commit of GitHub repositories that hosted environments watch and record new agent versions",
+    ),
+    ScheduleConfig(
+        schedule_id="tick-harness-nudges",
+        activity_name="tick_harness_nudges",
+        interval_seconds=30,
+        queue="default",
+        description="Move open environment rebuilds along and retry agent activations that waited for a busy environment",
+    ),
+    ScheduleConfig(
+        schedule_id="discard-expired-harness-candidates",
+        activity_name="discard_expired_harness_candidates",
+        interval_seconds=86400,
+        queue="default",
+        description="Discard environment versions built by Validate that nobody saved within a week",
     ),
 ]

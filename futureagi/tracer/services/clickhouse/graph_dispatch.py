@@ -54,16 +54,18 @@ from tracer.services.clickhouse.graph_read_cost import (
     user_graph_scan_fits_wall,
     user_graph_scan_window,
 )
-from tracer.services.clickhouse.query_builders import (
-    TimeSeriesQueryBuilder,
-)
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.time_series import (
+    TimeSeriesQueryBuilder,
+    graph_cost_flags_sql,
+)
 from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     ReadDeadlineExceeded,
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
 from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
@@ -78,8 +80,9 @@ GRAPH_EVENT_LIMIT = settings.GRAPH_EVENT_LIMIT
 GRAPH_RESULT_BYTES = settings.DASHBOARD_ROLLUP_MAX_RESULT_BYTES
 # Part of the cache identity, not a database schema version. Incrementing this
 # prevents a rolling deploy from serving a 30-day cached payload produced by
-# the retired hierarchy-as-path projection.
-AGENT_GRAPH_PAYLOAD_VERSION = 5
+# the retired hierarchy-as-path projection. 7: retires snapshots whose window
+# bounds were read truncated to the whole second.
+AGENT_GRAPH_PAYLOAD_VERSION = 7
 # The same, for the exact system-metric snapshots (observe-system-graph,
 # observe-session-system-graph, observe-user-system-graph). The version
 # rotates the identity, and with it the cache, alias, refresh-lock and
@@ -87,8 +90,10 @@ AGENT_GRAPH_PAYLOAD_VERSION = 5
 # latency is a mean of per-user means) is ever read. Within a version, a
 # latency snapshot is served only when marked "mean"
 # (graph_metric_statistic.snapshot_names_its_statistic), which covers an
-# older worker taking a current-version job mid-deploy.
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 2
+# older worker taking a current-version job mid-deploy. 4: retires snapshots
+# whose fractional-second window bounds were read truncated to the second (a
+# default "now" window counted the wrong second at each edge).
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 4
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -233,6 +238,45 @@ def _active_filters(filters: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+# The Traffic chart in the trace view counts roots, not their child spans.
+# Reuse the private root leaf so filtered graphs keep any-sibling membership,
+# root-only contributions, and the existing one-per-trace/bucket reduction.
+# NOT IN [] compiles to 1 = 1: only the private parent/root constraint narrows
+# this population. Text is_not_null would incorrectly reject empty kinds.
+_TRACE_TRAFFIC_ROOT_FILTER = {
+    "column_id": "observation_type",
+    "filter_config": {
+        "col_type": "INTERNAL_ROOT_METRIC",
+        "filter_type": "text",
+        "filter_op": "not_in",
+        "filter_value": [],
+    },
+    "_eval_task_trace_root": True,
+}
+
+
+def _trace_traffic_filters(
+    filters: list[dict[str, Any]],
+    *,
+    metric_id: str,
+    observe_type: str,
+) -> list[dict[str, Any]]:
+    if (
+        str(observe_type or "").strip().lower() != "trace"
+        or str(metric_id or "").strip().lower() != "traffic"
+    ):
+        return filters
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        is_internal_trace_root_filter,
+    )
+
+    # Voice already supplies its narrower conversation-root population. The
+    # saved identity also already carries this leaf when a worker replays it.
+    if any(is_internal_trace_root_filter(item) for item in filters):
+        return filters
+    return [*filters, _TRACE_TRAFFIC_ROOT_FILTER]
+
+
 def _raw_trace_seed_candidates(
     filters: list[dict[str, Any]],
 ) -> list[_GraphRawTraceCandidate]:
@@ -312,10 +356,11 @@ def _graph_parses_raw_log(filters: list[dict[str, Any]]) -> bool:
     from tracer.services.clickhouse.query_builders.voice_call_list import (
         VAPI_PHONE_NUMBERS,
     )
+    from tracer.services.simulator_phones import all_simulator_phone_numbers
 
-    # With no simulator numbers configured the leaf compiles to "0" and reads
-    # nothing (``simulator_call_root_predicate``).
-    if not VAPI_PHONE_NUMBERS:
+    # With no simulator numbers configured the leaf compiles without raw_log
+    # extraction (``simulator_call_root_predicate``).
+    if not all_simulator_phone_numbers(VAPI_PHONE_NUMBERS):
         return False
     return any(is_internal_simulator_call_filter(item) for item in filters or [])
 
@@ -488,6 +533,10 @@ def degraded_graph_response(
         error_code = "read_budget_exceeded"
     elif explicit_code == "sample_limit":
         error_code = "sample_limit"
+    elif explicit_code == "runtime_read_too_large" or is_skill_replay_overflow(exc):
+        # The contract's code for "this read is too large; narrow it". The
+        # Skills key budget is a fixed size, so retrying cannot help either.
+        error_code = "read_budget_exceeded"
     elif is_read_budget_error(exc):
         error_code = "read_budget_exceeded"
     else:
@@ -661,6 +710,11 @@ def format_system_metric_graph(
                 "timestamp": point.get("timestamp"),
                 "value": _result_metric_value(point, value_fields),
                 "primary_traffic": traffic_by_timestamp.get(point.get("timestamp"), 0),
+                **(
+                    {"cost_coverage": point["cost_coverage"]}
+                    if "cost_coverage" in point
+                    else {}
+                ),
             }
             for point in metric_points
         ],
@@ -910,6 +964,32 @@ def graph_payload_is_publishable(
 _EXACT_REFRESH_TRANSPORT_ERRORS = (ConnectionInterrupted, RedisError, OSError)
 
 
+def _snapshot_has_monetary_coverage(
+    namespace: str, metric_id: str | None, payload: Any
+) -> bool:
+    """An old worker must not publish a price-only payload under a new cache key."""
+    if not isinstance(payload, dict):
+        return False
+    if namespace == "observe-agent-graph":
+        points = [
+            point
+            for key in ("nodes", "edges", "path_edges")
+            for point in payload.get(key, [])
+        ]
+    elif namespace == "observe-all-system-graphs":
+        points = payload.get("cost", [])
+    elif namespace in {"observe-system-graph", "observe-user-system-graph"} and str(
+        metric_id or ""
+    ).strip().lower() in {"cost", "total_cost", "avg_cost_per_user"}:
+        points = payload.get("data", [])
+    else:
+        return True
+    return all(
+        isinstance(point, dict) and isinstance(point.get("cost_coverage"), dict)
+        for point in points
+    )
+
+
 def _read_or_refresh_exact_graph(
     *,
     namespace: str,
@@ -942,9 +1022,10 @@ def _read_or_refresh_exact_graph(
         pending_payload=pending_payload,
         schedule_on_miss=schedule_on_miss,
         revalidate_open_window=revalidate_open_window,
-        # A latency snapshot not marked as the mean is a miss.
-        accept_snapshot=lambda payload: snapshot_names_its_statistic(
-            namespace, metric_id, payload
+        # A stale worker's missing companion is a miss, never a free price.
+        accept_snapshot=lambda payload: (
+            snapshot_names_its_statistic(namespace, metric_id, payload)
+            and _snapshot_has_monetary_coverage(namespace, metric_id, payload)
         ),
     )
 
@@ -1121,6 +1202,9 @@ def _trace_system_metric_query(
         count(latest_latency_ms) AS graph_latency_count,
         sum(latest_total_tokens) AS total_tokens,
         sum(latest_cost) AS graph_cost_sum,
+        sumIf(latest_cost, latest_cost_flags.1) AS cost_known_subtotal,
+        countIf(latest_cost_flags.1) AS known_cost_fact_count,
+        countIf(latest_cost_flags.2) AS unknown_cost_fact_count,
         count(latest_cost) AS graph_cost_count,
         count() AS traffic_count,
         sum(latest_prompt_tokens) AS prompt_tokens,
@@ -1133,7 +1217,9 @@ def _trace_system_metric_query(
             trace_id AS grouped_trace_id,
             start_time AS latest_start_time,
             argMax(latency_ms, _version) AS latest_latency_ms,
-            argMax(cost, _version) AS latest_cost,
+            argMax(tuple(if(attrs_string['fi.usage.contribution'] = 'none', 0, cost), {graph_cost_flags_sql()}), _version) AS latest_cost_state,
+            latest_cost_state.1 AS latest_cost,
+            latest_cost_state.2 AS latest_cost_flags,
             argMax(total_tokens, _version) AS latest_total_tokens,
             argMax(prompt_tokens, _version) AS latest_prompt_tokens,
             argMax(completion_tokens, _version) AS latest_completion_tokens,
@@ -1259,6 +1345,9 @@ def _fetch_trace_system_metrics(
                     "total_tokens": 0.0,
                     "cost_sum": 0.0,
                     "cost_count": 0.0,
+                    "cost_known_subtotal": 0.0,
+                    "known_cost_fact_count": 0,
+                    "unknown_cost_fact_count": 0,
                     "traffic": 0.0,
                     "prompt_tokens": 0.0,
                     "completion_tokens": 0.0,
@@ -1288,6 +1377,12 @@ def _fetch_trace_system_metrics(
                 )
                 or 0
             )
+            for field in (
+                "cost_known_subtotal",
+                "known_cost_fact_count",
+                "unknown_cost_fact_count",
+            ):
+                totals[field] += value(row, field, 0) or 0
             totals["cost_count"] += float(value(row, "graph_cost_count", traffic) or 0)
             totals["traffic"] += traffic
             totals["prompt_tokens"] += float(value(row, "prompt_tokens", 0) or 0)
@@ -1320,6 +1415,9 @@ def _fetch_trace_system_metrics(
                     if totals["cost_count"]
                     else 0.0
                 ),
+                "cost_known_subtotal": float(totals["cost_known_subtotal"]),
+                "known_cost_fact_count": int(totals["known_cost_fact_count"]),
+                "unknown_cost_fact_count": int(totals["unknown_cost_fact_count"]),
                 "traffic_count": int(traffic),
                 "prompt_tokens": totals["prompt_tokens"],
                 "completion_tokens": totals["completion_tokens"],
@@ -1337,6 +1435,9 @@ def _fetch_trace_system_metrics(
         "prompt_tokens",
         "completion_tokens",
         "error_rate",
+        "cost_known_subtotal",
+        "known_cost_fact_count",
+        "unknown_cost_fact_count",
     ]
     if len(rows) > GRAPH_MAX_POINTS:
         raise BoundedGraphReadError("sample_limit")
@@ -1492,7 +1593,7 @@ def _fetch_direct_raw_system_metric_graph(
     timeout_ms: int,
     seed: tuple[_GraphRawTraceCandidate | None, int] | None = None,
 ) -> dict[str, Any]:
-    """Run one complete append-only filtered graph statement.
+    """Run one complete bounded graph statement (latest-state for cost).
 
     ``seed`` hands over a candidate the caller has already probed, with the
     number of probes it spent. The interactive route probes before it decides
@@ -1502,6 +1603,16 @@ def _fetch_direct_raw_system_metric_graph(
     """
 
     started = monotonic()
+    filters = _trace_traffic_filters(
+        filters,
+        metric_id=metric_id,
+        observe_type=observe_type,
+    )
+    root_traffic_only = str(
+        metric_id or ""
+    ).strip().lower() == "traffic" and _active_filters(filters) == [
+        _TRACE_TRAFFIC_ROOT_FILTER
+    ]
     start_date, end_date = BaseQueryBuilder.parse_time_range(filters, strict=True)
     if start_date is None or end_date is None:
         raise ValueError("filtered graph requires a bounded time range")
@@ -1541,7 +1652,7 @@ def _fetch_direct_raw_system_metric_graph(
         filters=filters,
         interval=interval,
         exact_snapshot=True,
-        resolve_span_versions=False,
+        resolve_span_versions=str(metric_id or "").strip().lower() == "cost",
         raw_replica_shard_cluster=shard_cluster,
         raw_replica_shard_count=settings.DASHBOARD_TRACE_REPLICA_SHARD_COUNT,
         observe_type=observe_type,
@@ -1561,7 +1672,37 @@ def _fetch_direct_raw_system_metric_graph(
         columns: list[str] = []
         query_count = 0
     else:
-        query, params = builder.build()
+        if root_traffic_only:
+            # Hourly states have no parent dimension. With no membership
+            # filters, read just the root projection's scalar columns in the
+            # output window; do not scan children or materialize money/Maps.
+            # Other metric columns are unused by this Traffic-only response.
+            query = f"""
+            SELECT
+                {BaseQueryBuilder.time_bucket_expr(interval)}(start_time) AS time_bucket,
+                0 AS avg_latency,
+                0 AS total_tokens,
+                0 AS avg_cost,
+                uniqExact(trace_id) AS traffic_count,
+                0 AS prompt_tokens,
+                0 AS completion_tokens,
+                0 AS error_rate
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(start_date)s
+              AND start_time < %(end_date)s
+            WHERE is_deleted = 0
+              AND (parent_span_id IS NULL OR parent_span_id = '')
+            GROUP BY time_bucket
+            ORDER BY time_bucket
+            """
+            params = {
+                "project_id": project_id,
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+        else:
+            query, params = builder.build()
         elapsed_ms = int((monotonic() - started) * 1000)
         # On the single-node path, where this surface issued no probe at all
         # before, probe spend never shrinks the main statement below the wall
@@ -1580,12 +1721,18 @@ def _fetch_direct_raw_system_metric_graph(
             if seed_probe_count and not shard_cluster
             else 1
         )
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=max(1, seed_probe_floor_ms, int(timeout_ms) - elapsed_ms),
-            settings=GRAPH_READ_SETTINGS,
-        )
+        try:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                timeout_ms=max(1, seed_probe_floor_ms, int(timeout_ms) - elapsed_ms),
+                settings=GRAPH_READ_SETTINGS,
+            )
+        except Exception as exc:
+            if not is_skill_replay_overflow(exc):
+                raise
+            # A larger wall (or the background lane) cannot change a key cap.
+            raise BoundedGraphReadError("runtime_read_too_large") from exc
         rows = list(result.data or [])
         columns = list(result.columns or [])
         _require_rollup_result_shape(
@@ -1609,7 +1756,8 @@ def _fetch_direct_raw_system_metric_graph(
         {
             # The full bounded window is read without sampling, but physical
             # ReplacingMergeTree versions are intentionally not collapsed on
-            # this latency-critical path.
+            # this latency-critical path, except for monetary series. Monetary
+            # coverage is separate from the existing scan-provenance contract.
             "query_provenance": (
                 "exact_snapshot" if empty_window else "bounded_candidates"
             ),
@@ -1676,6 +1824,10 @@ def _affordable_raw_graph_seed(
     scan_window = raw_graph_scan_window(start_date, end_date)
     if scan_window is None:
         return None
+    root_traffic_only = _active_filters(filters) == [_TRACE_TRAFFIC_ROOT_FILTER]
+    # raw_graph_scan_window returned a window, so both dates are set.
+    if root_traffic_only and start_date is not None and end_date is not None:
+        scan_window = (start_date, end_date)
     # Refuse a series the graph contract cannot carry before routing it: a
     # scheduled request would otherwise wait for a worker that raises the
     # identical refusal.
@@ -1705,6 +1857,7 @@ def _affordable_raw_graph_seed(
                 scan_start=scan_window[0],
                 scan_end=scan_window[1],
                 timeout_ms=analytics.remaining_read_ms(interactive_deadline_ms),
+                **({"root_only": True} if root_traffic_only else {}),
             )
         if raw_graph_scan_fits_wall(
             estimated_rows,
@@ -1881,6 +2034,11 @@ def fetch_background_raw_system_metric_graph(
     metadata reads, stated rather than hidden.
     """
 
+    filters = _trace_traffic_filters(
+        filters,
+        metric_id=metric_id,
+        observe_type=observe_type,
+    )
     bounded_analytics = _BackgroundWallGraphAnalytics(
         analytics,
         ReadDeadline.start(GRAPH_WALL_DEADLINE_MS),
@@ -1941,8 +2099,10 @@ def fetch_system_metric_graph_ch(
     they cannot publish the mean the filtered path publishes. On the exact
     path a chart with no filter equals the same chart with a filter that
     matches every span, and its Traffic bars come from the same statement.
-    Every other metric keeps the rollup (its Traffic series still counts
-    every physical version, a known over-count of re-versioned rows).
+    Cost also takes the bounded path: hourly states do not carry monetary
+    coverage or latest winners. Trace Traffic also uses the bounded path:
+    hourly states count spans, not roots. Span Traffic and other metrics keep
+    the rollup, with its known over-count of re-versioned rows.
     """
 
     project_id = _validated_project_id(project_id)
@@ -1950,7 +2110,21 @@ def fetch_system_metric_graph_ch(
     normalized_observe_type = str(observe_type or "trace").strip().lower()
     if normalized_observe_type not in {"trace", "span"}:
         raise ValueError("observe_type must be trace or span")
-    if not _active_filters(filters) and not publishes_latency("trace", metric_id):
+    # Scope before route selection and cache identity construction. Old
+    # span-grained snapshots must not satisfy a root-grained Traffic request;
+    # existing workers understand this private leaf during rolling deploys.
+    filters = _trace_traffic_filters(
+        filters,
+        metric_id=metric_id,
+        observe_type=normalized_observe_type,
+    )
+    # Hourly states contain neither current-row cost flags nor a latest winner.
+    # Monetary series use the existing bounded/cached path, just like latency.
+    if (
+        not _active_filters(filters)
+        and not publishes_latency("trace", metric_id)
+        and str(metric_id or "").strip().lower() != "cost"
+    ):
         if not bool(getattr(analytics, "supports_per_query_read_settings", True)):
             return degraded_graph_response(
                 str(metric_id or ""),
@@ -2192,7 +2366,13 @@ def fetch_all_system_metrics_ch(
             provenance="exact_snapshot",
         )
     except Exception as exc:
-        if not (is_read_budget_error(exc) or is_clickhouse_query_error(exc)):
+        if not (
+            is_read_budget_error(exc)
+            or is_clickhouse_query_error(exc)
+            # A Skills filter over more load keys than one exact replay admits
+            # is a size refusal, not a server error: degrade like a budget.
+            or is_skill_replay_overflow(exc)
+        ):
             raise
         degraded = degraded_graph_response(
             "",

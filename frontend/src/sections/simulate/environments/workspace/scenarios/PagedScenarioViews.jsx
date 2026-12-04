@@ -1,11 +1,57 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { Box, Stack, Typography, Pagination, CircularProgress, Collapse, Button } from "@mui/material";
+import {
+  Box,
+  Stack,
+  Typography,
+  Pagination,
+  CircularProgress,
+  Collapse,
+  Button,
+} from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import ScenarioTable from "./ScenarioTable";
 import GroupedScenarioList from "./GroupedScenarioList";
-import { SCENARIOS_COPY } from "./scenarios.constants";
+import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import ScenarioBatchContainer from "./ScenarioBatchContainer";
+import { useScenarioColumnWidths } from "./scenarioColumnWidths";
+import {
+  SCENARIO_BATCH_SOURCE,
+  groupScenariosByBatch,
+} from "./scenarioBatchUtils";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
+import {
+  SCENARIOS_COPY,
+  isArchived,
+  scenarioBatch,
+} from "./scenarios.constants";
+
+import { LIFECYCLE_STATE, isRunnable } from "./lifecycleView";
+
+const VERSION_ORIGIN_TO_BATCH_SOURCE = Object.freeze({
+  authoring: SCENARIO_BATCH_SOURCE.DERIVED,
+  extend: SCENARIO_BATCH_SOURCE.EXTEND,
+  chat: SCENARIO_BATCH_SOURCE.CHAT,
+  manual: SCENARIO_BATCH_SOURCE.MANUAL,
+  nudge: SCENARIO_BATCH_SOURCE.REBUILD,
+});
+
+function buildYieldSummary(targetRows, onFilterNotProved) {
+  const lifecycleRows = targetRows.filter(
+    (row) => row.lifecycle && !isArchived(row),
+  );
+  if (lifecycleRows.length === 0) return null;
+  return {
+    runnableCount: lifecycleRows.filter((row) => isRunnable(row.lifecycle))
+      .length,
+    totalCount: lifecycleRows.length,
+    notProvedCount: lifecycleRows.filter(
+      (row) => row.lifecycle?.state === LIFECYCLE_STATE.DRAFT,
+    ).length,
+    onNotProvedClick: onFilterNotProved,
+  };
+}
 
 /**
  * The Scenarios list body — table or list, one page at a time.
@@ -18,15 +64,76 @@ import { SCENARIOS_COPY } from "./scenarios.constants";
  * and the exact bulk payload, so the server-side contract is visible.
  */
 export default function PagedScenarioViews({
-  pageData, selection, env, view, hiddenGroupIds, onHideGroup, onEdit, onRemove,
-  page, onPageChange, query, filters, groupBy, showInspector, locked, rowHeight,
+  pageData,
+  selection,
+  env,
+  view,
+  hiddenGroupIds,
+  onHideGroup,
+  onEdit,
+  onRemove,
+  onToggleMustPass,
+  onValidateRow,
+  onArchiveRow,
+  onFilterNotProved,
+  mustPassDisabled,
+  page,
+  onPageChange,
+  query,
+  filters,
+  groupBy,
+  showInspector,
+  locked,
+  editLocked,
+  lockTooltip,
+  rowHeight,
+  isValidating,
+  readout,
+  onOpen,
 }) {
   const [inspect, setInspect] = useState(false);
-  const { rows, total, pageCount, limit, pageGroups, pageIds, loading } = pageData;
+  const columnWidths = useScenarioColumnWidths();
+  const [collapsedBatchIds, setCollapsedBatchIds] = useState(() => new Set());
+  const toggleBatchOpen = (batchId) => {
+    setCollapsedBatchIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(batchId)) next.delete(batchId);
+      else next.add(batchId);
+      return next;
+    });
+  };
+  const versions = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(env?.versioning?.enabled),
+  });
+  const batch = scenarioBatch(versions.data?.suite);
+  const { rows, total, pageCount, limit, pageGroups, pageIds, loading } =
+    pageData;
 
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
-  const allHidden = shownGroups.length === 0 && hiddenGroupIds.length > 0 && !query.trim();
+  const allHidden = shownGroups.length === 0 && pageGroups.length > 0;
   const isEmpty = shownGroups.length === 0;
+  const hasPerScenarioBatches = rows.some((row) => Boolean(row.batch));
+  const batchedGroups = hasPerScenarioBatches
+    ? groupScenariosByBatch(
+        shownGroups.flatMap((section) => section.rows || []),
+      )
+    : [];
+
+  const versionLevelBatch =
+    !hasPerScenarioBatches && batch?.version
+      ? {
+          id: String(batch.version.id),
+          label: batch.version.summary ?? "",
+          source:
+            VERSION_ORIGIN_TO_BATCH_SOURCE[batch.version.origin] ??
+            SCENARIO_BATCH_SOURCE.DERIVED,
+          version_label: batch.version.label,
+          added_by: batch.version.createdBy
+            ? { id: null, name: batch.version.createdBy, email: null }
+            : null,
+          added_at: batch.version.createdAt,
+        }
+      : null;
 
   // The rows live in a scroll box that fills the card, with the pager BELOW it.
   // Its size comes from the card, not the rows, so it — and the pager under
@@ -53,43 +160,234 @@ export default function PagedScenarioViews({
   const rangeStart = total === 0 ? 0 : page * limit + 1;
   const rangeEnd = Math.min(total, rangeStart + rows.length - 1);
 
-  const listPayload = { search: query || undefined, filters, groupBy, page, limit };
-  const bulkPayload = selection.payload({ search: query || undefined, filters });
+  const listPayload = {
+    search: query || undefined,
+    filters,
+    groupBy,
+    page,
+    limit,
+  };
+  const bulkPayload = selection.payload({
+    search: query || undefined,
+    filters,
+  });
 
   return (
-    <Box sx={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+    <Box
+      sx={{
+        position: "relative",
+        flex: 1,
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
       {/* The bulk-action bar isn't here — it takes over the toolbar row above
           (in ScenariosStep) while a selection is active, so acting on rows
           never shifts this table down. */}
 
       {/* Loading veil — a page fetch is a real round trip in the seam. */}
       {loading && (
-        <Box sx={{ position: "absolute", inset: 0, zIndex: 3, display: "grid", placeItems: "center", bgcolor: (t) => `${t.palette.background.paper}99` }}>
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 3,
+            display: "grid",
+            placeItems: "center",
+            bgcolor: (t) => `${t.palette.background.paper}99`,
+          }}
+        >
           <CircularProgress size={22} />
         </Box>
       )}
 
       <Box ref={scrollRef} sx={scrollSx}>
         {isEmpty ? (
-          <Box sx={{ px: 2.5, py: 6, textAlign: "center" }}>
-            <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+          <Box sx={{ px: 3, py: 6, textAlign: "center" }}>
+            <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
               {allHidden ? SCENARIOS_COPY.allHidden : SCENARIOS_COPY.noMatch}
             </Typography>
           </Box>
+        ) : view === "table" && hasPerScenarioBatches ? (
+          <Stack spacing={0} sx={{ p: 0 }}>
+            <Box
+              sx={{
+                position: "sticky",
+                top: 0,
+                zIndex: 4,
+                bgcolor: "background.paper",
+              }}
+            >
+              <ScenarioTable
+                headerOnly
+                rows={rows}
+                selection={selection}
+                pageIds={pageIds}
+                onTogglePage={onTogglePage}
+                locked={locked}
+                columnWidths={columnWidths}
+              />
+            </Box>
+            {batchedGroups.map((batchGroup, index) => {
+              const batchRowIds = new Set(batchGroup.rows.map((row) => row.id));
+              const innerGroups = shownGroups
+                .map((section) => ({
+                  ...section,
+                  totalInGroup: undefined,
+                  rows: (section.rows || []).filter((row) =>
+                    batchRowIds.has(row.id),
+                  ),
+                }))
+                .filter((section) => section.rows.length > 0);
+              const isServerBatchGrouped = groupBy === "batch";
+              const serverBatchCount = isServerBatchGrouped
+                ? pageData.groupCountsByKey?.[batchGroup.batch.id]
+                : undefined;
+              const hasFullBatchSlice =
+                pageCount === 1 ||
+                (typeof serverBatchCount === "number" &&
+                  batchGroup.rows.length === serverBatchCount);
+              const batchScenarioCount =
+                typeof serverBatchCount === "number"
+                  ? serverBatchCount
+                  : batchGroup.rows.length;
+              const showLatest =
+                (isServerBatchGrouped || pageCount === 1) &&
+                page === 0 &&
+                index === 0;
+              const yieldSummary = hasFullBatchSlice
+                ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
+                : null;
+              const batchOpen = !collapsedBatchIds.has(batchGroup.batch.id);
+              return (
+                <ScenarioBatchContainer
+                  key={batchGroup.batch.id}
+                  batch={batchGroup.batch}
+                  scenarioCount={batchScenarioCount}
+                  countIsPartial={
+                    !hasFullBatchSlice && typeof serverBatchCount !== "number"
+                  }
+                  latest={showLatest}
+                  yieldSummary={yieldSummary}
+                  open={batchOpen}
+                  onToggle={() => toggleBatchOpen(batchGroup.batch.id)}
+                >
+                  <ScenarioTable
+                    rows={batchGroup.rows}
+                    groups={innerGroups}
+                    onEdit={onEdit}
+                    onRemove={onRemove}
+                    onOpen={onOpen}
+                    onHideGroup={onHideGroup}
+                    onToggleMustPass={onToggleMustPass}
+                    onValidateRow={onValidateRow}
+                    onArchiveRow={onArchiveRow}
+                    mustPassDisabled={mustPassDisabled}
+                    selection={selection}
+                    pageIds={pageIds}
+                    onTogglePage={onTogglePage}
+                    locked={locked}
+                    editLocked={editLocked}
+                    lockTooltip={lockTooltip}
+                    rowHeight={rowHeight}
+                    envId={env?.id}
+                    batch={null}
+                    total={batchScenarioCount}
+                    isValidating={isValidating}
+                    showHeader={false}
+                    stickyTop={TABLE_HEADER_HEIGHT.default}
+                    columnWidths={columnWidths}
+                  />
+                </ScenarioBatchContainer>
+              );
+            })}
+          </Stack>
         ) : view === "table" ? (
-          <ScenarioTable
-            rows={rows}
-            groups={shownGroups}
-            env={env}
-            onEdit={onEdit}
-            onRemove={onRemove}
-            onHideGroup={onHideGroup}
-            selection={selection}
-            pageIds={pageIds}
-            onTogglePage={onTogglePage}
-            locked={locked}
-            rowHeight={rowHeight}
-          />
+          versionLevelBatch ? (
+            <Stack spacing={0} sx={{ p: 0 }}>
+              <Box
+                sx={{
+                  position: "sticky",
+                  top: 0,
+                  zIndex: 4,
+                  bgcolor: "background.paper",
+                }}
+              >
+                <ScenarioTable
+                  headerOnly
+                  rows={rows}
+                  selection={selection}
+                  pageIds={pageIds}
+                  onTogglePage={onTogglePage}
+                  locked={locked}
+                  columnWidths={columnWidths}
+                />
+              </Box>
+              <ScenarioBatchContainer
+              batch={versionLevelBatch}
+              scenarioCount={total}
+              latest={Boolean(batch?.latest)}
+              yieldSummary={
+                pageCount === 1
+                  ? buildYieldSummary(rows, onFilterNotProved)
+                  : null
+              }
+            >
+              <ScenarioTable
+                rows={rows}
+                groups={shownGroups}
+                onEdit={onEdit}
+                onRemove={onRemove}
+                onOpen={onOpen}
+                onHideGroup={onHideGroup}
+                onToggleMustPass={onToggleMustPass}
+                onValidateRow={onValidateRow}
+                onArchiveRow={onArchiveRow}
+                mustPassDisabled={mustPassDisabled}
+                selection={selection}
+                pageIds={pageIds}
+                onTogglePage={onTogglePage}
+                locked={locked}
+                editLocked={editLocked}
+                lockTooltip={lockTooltip}
+                rowHeight={rowHeight}
+                envId={env?.id}
+                batch={batch}
+                hideBatchRow
+                showHeader={false}
+                stickyTop={TABLE_HEADER_HEIGHT.default}
+                columnWidths={columnWidths}
+                total={total}
+                isValidating={isValidating}
+              />
+              </ScenarioBatchContainer>
+            </Stack>
+          ) : (
+            <ScenarioTable
+              rows={rows}
+              groups={shownGroups}
+              onEdit={onEdit}
+              onRemove={onRemove}
+              onOpen={onOpen}
+              onHideGroup={onHideGroup}
+              onToggleMustPass={onToggleMustPass}
+              onValidateRow={onValidateRow}
+              onArchiveRow={onArchiveRow}
+              mustPassDisabled={mustPassDisabled}
+              selection={selection}
+              pageIds={pageIds}
+              onTogglePage={onTogglePage}
+              locked={locked}
+              editLocked={editLocked}
+              lockTooltip={lockTooltip}
+              rowHeight={rowHeight}
+              envId={env?.id}
+              batch={batch}
+              total={total}
+              isValidating={isValidating}
+            />
+          )
         ) : (
           <GroupedScenarioList
             groups={shownGroups}
@@ -99,59 +397,132 @@ export default function PagedScenarioViews({
             onHideGroup={onHideGroup}
             selection={selection}
             locked={locked}
+            editLocked={editLocked}
+            lockTooltip={lockTooltip}
+            isValidating={isValidating}
           />
         )}
       </Box>
 
-      {/* Pager + range. Numbered buttons: one deterministic request per page.
-          A single page needs neither the pager nor the range line. */}
-      {pageCount > 1 && (
+      {/* Footer: what a search/filter/hidden group narrowed the suite to, with
+          its reset, then the page range and pager. Numbered buttons: one
+          deterministic request per page. An unfiltered single page needs none
+          of it. */}
+      {(pageCount > 1 || readout) && (
         <Stack
-          direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}
-          sx={{ px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}
+          direction="row"
+          alignItems="center"
+          flexWrap="wrap"
+          gap={1}
+          sx={{
+            px: 2,
+            py: 1,
+            minHeight: 44,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
         >
-          <Typography sx={{ typography: "s3", color: "text.subtitle", fontVariantNumeric: "tabular-nums" }}>
-            Showing {rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()} of {total.toLocaleString()}
-          </Typography>
-          <Pagination
-            size="small"
-            shape="rounded"
-            count={pageCount}
-            page={page + 1}
-            onChange={(_, p) => onPageChange(p - 1)}
-            siblingCount={1}
-            boundaryCount={1}
-          />
+          {readout && <FilterReadout {...readout} />}
+          {pageCount > 1 && (
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.subtitle",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              Showing {rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()}{" "}
+              of {total.toLocaleString()}
+            </Typography>
+          )}
+          {pageCount > 1 && (
+            <Pagination
+              sx={{ ml: "auto" }}
+              size="small"
+              shape="rounded"
+              count={pageCount}
+              page={page + 1}
+              onChange={(_, p) => onPageChange(p - 1)}
+              siblingCount={1}
+              boundaryCount={1}
+            />
+          )}
         </Stack>
       )}
 
       {/* Scale-harness inspector (?scnDemo) — the server contract made visible. */}
       {showInspector && (
-      <Box sx={{ px: 2, pb: 1.5, flexShrink: 0 }}>
-        <Button
-          size="small" variant="text" onClick={() => setInspect((v) => !v)}
-          startIcon={<Iconify icon={inspect ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"} width={14} />}
-          sx={{ typography: "s3", color: "text.subtitle", px: 0.5 }}
-        >
-          Backend calls (POC)
-        </Button>
-        <Collapse in={inspect}>
-          <Box sx={{ p: 1.5, borderRadius: 1, bgcolor: "background.neutral", border: "1px dashed", borderColor: "divider" }}>
-            <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 0.5 }}>
-              GET /scenarios - one request per page
-            </Typography>
-            <Box component="pre" sx={{ m: 0, mb: 1.5, typography: "s3", fontFamily: "ui-monospace, Menlo, monospace", whiteSpace: "pre-wrap", color: "text.secondary" }}>
-              {JSON.stringify(listPayload, null, 2)}
+        <Box sx={{ px: 2, pb: 1.5, flexShrink: 0 }}>
+          <Button
+            size="small"
+            variant="text"
+            color="inherit"
+            onClick={() => setInspect((v) => !v)}
+            startIcon={
+              <Iconify
+                icon={
+                  inspect
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
+                }
+                width={14}
+              />
+            }
+          >
+            Backend calls (POC)
+          </Button>
+          <Collapse in={inspect}>
+            <Box
+              sx={{
+                p: 1.5,
+                borderRadius: 1,
+                bgcolor: "background.neutral",
+                border: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              <Typography
+                sx={{ typography: "s3", color: "text.subtitle", mb: 0.5 }}
+              >
+                GET /scenarios - one request per page
+              </Typography>
+              <Box
+                component="pre"
+                sx={{
+                  m: 0,
+                  mb: 1.5,
+                  typography: "s3",
+                  fontFamily: "ui-monospace, Menlo, monospace",
+                  whiteSpace: "pre-wrap",
+                  color: "text.secondary",
+                }}
+              >
+                {JSON.stringify(listPayload, null, 2)}
+              </Box>
+              <Typography
+                sx={{ typography: "s3", color: "text.subtitle", mb: 0.5 }}
+              >
+                POST /scenarios/bulk-delete -{" "}
+                {selection.mode === "all"
+                  ? "by predicate + exclusions"
+                  : "by id list"}
+              </Typography>
+              <Box
+                component="pre"
+                sx={{
+                  m: 0,
+                  typography: "s3",
+                  fontFamily: "ui-monospace, Menlo, monospace",
+                  whiteSpace: "pre-wrap",
+                  color: "text.secondary",
+                }}
+              >
+                {JSON.stringify(bulkPayload, null, 2)}
+              </Box>
             </Box>
-            <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 0.5 }}>
-              POST /scenarios/bulk-delete - {selection.mode === "all" ? "by predicate + exclusions" : "by id list"}
-            </Typography>
-            <Box component="pre" sx={{ m: 0, typography: "s3", fontFamily: "ui-monospace, Menlo, monospace", whiteSpace: "pre-wrap", color: "text.secondary" }}>
-              {JSON.stringify(bulkPayload, null, 2)}
-            </Box>
-          </Box>
-        </Collapse>
-      </Box>
+          </Collapse>
+        </Box>
       )}
     </Box>
   );
@@ -166,6 +537,11 @@ PagedScenarioViews.propTypes = {
   onHideGroup: PropTypes.func.isRequired,
   onEdit: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
+  onToggleMustPass: PropTypes.func,
+  onValidateRow: PropTypes.func,
+  onArchiveRow: PropTypes.func,
+  onFilterNotProved: PropTypes.func,
+  mustPassDisabled: PropTypes.bool,
   page: PropTypes.number.isRequired,
   onPageChange: PropTypes.func.isRequired,
   query: PropTypes.string,
@@ -173,5 +549,57 @@ PagedScenarioViews.propTypes = {
   groupBy: PropTypes.string,
   showInspector: PropTypes.bool,
   locked: PropTypes.bool,
+  editLocked: PropTypes.bool,
+  lockTooltip: PropTypes.string,
   rowHeight: PropTypes.string,
+  // (row) => whether a running validation is proving it.
+  isValidating: PropTypes.func,
+  onOpen: PropTypes.func,
+  // Set while a search, filter or hidden group narrows the list.
+  readout: PropTypes.shape({
+    shown: PropTypes.number,
+    total: PropTypes.number,
+    hiddenCount: PropTypes.number,
+    onShowAll: PropTypes.func.isRequired,
+    onClear: PropTypes.func,
+  }),
+};
+
+// Restore hidden groups without changing the active search or filters.
+function FilterReadout({ shown, total, hiddenCount = 0, onShowAll, onClear }) {
+  const hiddenSuffix =
+    hiddenCount > 0
+      ? ` · ${hiddenCount} group${hiddenCount === 1 ? "" : "s"} hidden`
+      : "";
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.5}>
+      <Typography
+        sx={{
+          typography: "s3",
+          color: "text.subtitle",
+          whiteSpace: "nowrap",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
+      </Typography>
+      {hiddenCount > 0 && (
+        <Button size="small" variant="outlined" color="inherit" onClick={onShowAll}>
+          {SCENARIOS_COPY.showAll}
+        </Button>
+      )}
+      {onClear && (
+        <Button size="small" variant="outlined" color="inherit" onClick={onClear}>
+          {SCENARIOS_COPY.clearLabel}
+        </Button>
+      )}
+    </Stack>
+  );
+}
+FilterReadout.propTypes = {
+  shown: PropTypes.number,
+  total: PropTypes.number,
+  hiddenCount: PropTypes.number,
+  onShowAll: PropTypes.func.isRequired,
+  onClear: PropTypes.func,
 };

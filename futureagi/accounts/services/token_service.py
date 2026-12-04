@@ -14,6 +14,34 @@ from accounts.models.auth_token import (
 logger = structlog.get_logger(__name__)
 
 
+def accept_pending_invites(user):
+    """Accept every unexpired pending invite for this user.
+
+    Signing in, finishing 2FA or a passkey, or loading orgs in an
+    already-open session is the existing user's accept. A first
+    membership in another org stays inactive until this runs.
+    """
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    pending_invites = list(
+        OrganizationInvite.objects.filter(
+            target_email__iexact=user.email,
+            status=InviteStatus.PENDING,
+        )
+    )
+    for pending in pending_invites:
+        if pending.is_expired:
+            continue
+        try:
+            pending.accept(user)
+        except ValueError:
+            logger.exception(
+                "invite_accept_failed",
+                user_id=str(user.id),
+                organization_id=str(pending.organization_id),
+            )
+
+
 def _password_reset_cache_key(user_id):
     return PASSWORD_RESET_TOKEN_CACHE_KEY.format(user_id=user_id)
 
@@ -52,10 +80,12 @@ def remember_password_reset_token(user, token_id):
 def issue_tokens(user):
     """Create access + refresh tokens for the user.
     Extracted from CustomTokenObtainPairView.post().
+    Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     A password-reset link is also an ACCESS row. Signing in again retires any
     outstanding link, so a reset mailed before this login cannot still change
     the password.
     """
+    accept_pending_invites(user)
     invalidate_password_reset_tokens(user)
 
     # Deactivate all previous refresh tokens for this user

@@ -1,5 +1,5 @@
-import { useMemo, useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHarnessJob } from "src/api/harness/harness";
 import { getHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessDetailToEnvironment } from "src/api/simulate-environments/harnessDetail";
@@ -10,14 +10,23 @@ import {
   completedStageCount,
 } from "src/pages/dashboard/harness/harnessShared";
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  AWAITING_APPROVAL_STAGE,
+  ENV_STATUS,
+  PARKED_REFETCH_MS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 import {
   VOICE_CONNECTORS,
   buildStatusFor,
   jobStatusFor,
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import { usePrebuiltEnvironments } from "./prebuilt";
+import { keepChat } from "./chatHistory";
 import { conversationInFlight } from "./conversationProjection";
+import { environmentVersionsKey, refreshDrafts } from "./versions";
+import { useDesignBuild } from "./designBuild";
+import { designEnvironmentOf, isDesignEnvId } from "./designEnvironment";
+import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
 
 // The §6 environment-detail endpoint is implemented on the backend branch but not
 // yet merged/served (see environments-api-contracts §6). Until it lands and the
@@ -27,7 +36,7 @@ import { conversationInFlight } from "./conversationProjection";
 // merge + real scenarios/evals/amendments/end_conditions/stores) turns on with it.
 export const HARNESS_DETAIL_ENABLED = true;
 
-// The harness detail poll cadence, matching HarnessDetail's own 2s tick, with a
+// The harness detail poll cadence: a 2s tick, with a
 // faster 1s tick while a conversation turn is in flight so a reply lands promptly.
 const REFETCH_MS = 2000;
 const REFETCH_ACTIVE_MS = 1000;
@@ -37,8 +46,26 @@ const REFETCH_ACTIVE_MS = 1000;
 // at a terminal stage; otherwise the steady live tick. `waiting_for_user` is not
 // "in flight" — nothing changes server-side until the user answers, and we keep
 // the composer enabled while waiting.
-const jobRefetchInterval = (data) => {
-  if (conversationInFlight(data?.conversation)) return REFETCH_ACTIVE_MS;
+// A chat turn's changes are saved after its reply, in the background. Keep the
+// steady tick for a short window after a turn ends, so the saved result or a
+// refusal (a failed message) shows without waiting for focus or the next send.
+// As long as the server holds Save for that publish (PUBLISH_GRACE in drafts.py).
+export const SAVE_GRACE_MS = 60000;
+const lastBusyAt = new Map();
+
+export const jobRefetchInterval = (data, now = Date.now()) => {
+  const conversationId = data?.conversation?.conversation_id;
+  if (conversationInFlight(data?.conversation)) {
+    if (conversationId) lastBusyAt.set(conversationId, now);
+    return REFETCH_ACTIVE_MS;
+  }
+  const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
+  if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
+  if (
+    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
+    !data?.job?.metadata?.design
+  )
+    return PARKED_REFETCH_MS;
   return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
 };
 
@@ -55,14 +82,58 @@ const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
 // workspace never settles on its "not found" state.
 const isJobNotFound = (error) => errorStatus(error) === 404;
 
-export const harnessJobQuery = (envId, { enabled = true } = {}) => ({
+// Read the job with only the chat events newer than the ones held, a page at a
+// time until caught up.
+const readNewer = async (envId, { conversation_id, events: held }) => {
+  let after = held.at(-1).sequence;
+  let events = [];
+  for (;;) {
+    const job = await getHarnessJob(envId, { eventsAfter: after });
+    // Another conversation, so the cursor was not one of its events.
+    if (job.conversation?.conversation_id !== conversation_id) {
+      return getHarnessJob(envId);
+    }
+    const page = job.conversation.events ?? [];
+    events = [...events, ...page];
+    if (!job.conversation.events_has_newer || !page.length) {
+      return { ...job, conversation: { ...job.conversation, events } };
+    }
+    after = page.at(-1).sequence;
+  }
+};
+
+const readHarnessJob = async (envId, held) => {
+  if (!held?.conversation?.events?.length) return getHarnessJob(envId);
+  try {
+    return await readNewer(envId, held.conversation);
+  } catch (error) {
+    // Only the hosted provider reads from a cursor.
+    if (errorStatus(error) === 501) return getHarnessJob(envId);
+    throw error;
+  }
+};
+
+export const harnessJobQuery = (
+  envId,
+  { enabled = true, queryClient } = {},
+) => ({
   queryKey: ["harness-job", envId],
-  queryFn: () => getHarnessJob(envId),
+  queryFn: () =>
+    readHarnessJob(envId, queryClient?.getQueryData(["harness-job", envId])),
+  structuralSharing: keepChat,
   enabled: Boolean(envId) && enabled,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
   refetchInterval: (query) =>
-    isJobNotFound(query.state.error) ? false : jobRefetchInterval(query.state.data),
+    isJobNotFound(query.state.error)
+      ? false
+      : jobRefetchInterval(query.state.data),
 });
+
+/** The job poll. Every reader goes through this, so each can ask for only what is new. */
+export const useHarnessJob = (envId, { enabled } = {}) => {
+  const queryClient = useQueryClient();
+  return useQuery(harnessJobQuery(envId, { enabled, queryClient }));
+};
 
 // §6 environment detail. Fetched once on open and refetched by the workspace
 // when the job poll crosses `validating_scenarios` (sections appear) or reaches
@@ -102,15 +173,16 @@ function seedTablesFromEnvironment(environment = {}) {
     .filter((table) => table.name);
 }
 
-// Parse the run's stage_outputs (kinds contract / environment / scenarios — see
-// HarnessDetail's StageOutput) into world fields. Returns null when nothing is
+// Parse the run's stage_outputs (kinds contract / environment / scenarios) into
+// world fields. Returns null when nothing is
 // parseable. Only non-empty fields are set, so a field the run has not produced
 // yet stays absent and its panel renders its own empty state — a real
 // environment is never filled in from a fixture.
 export function stageOutputsToWorld(stageOutputs = []) {
   const outputs = Array.isArray(stageOutputs) ? stageOutputs : [];
   const contract = outputs.find((o) => o?.kind === "contract")?.data || {};
-  const environment = outputs.find((o) => o?.kind === "environment")?.data || {};
+  const environment =
+    outputs.find((o) => o?.kind === "environment")?.data || {};
   const scenariosOut = outputs.find((o) => o?.kind === "scenarios")?.data;
 
   const tools = (contract.tools || [])
@@ -168,13 +240,13 @@ export function harnessEnvState(item, world) {
   const status = item?.status || {};
   const resolved = world || {};
   const scenarios =
-    (resolved.scenarios?.length && resolved.scenarios.map(scenarioFromOutput)) ||
+    (resolved.scenarios?.length &&
+      resolved.scenarios.map(scenarioFromOutput)) ||
     (Array.isArray(item?.scenarios) && item.scenarios.length
       ? item.scenarios.map(scenarioFromOutput)
       : []);
 
   const connector = item?.credentials?.detected_connectors?.[0] || "auto";
-  const version = { label: "v1", note: "First run of this environment.", createdAt: status.updated_at };
 
   return {
     agent: {
@@ -187,10 +259,6 @@ export function harnessEnvState(item, world) {
     scenarioSource: "harness",
     evals: [],
     runs: [],
-    agentVersions: [version],
-    envVersions: [version],
-    activeAgentVersion: "v1",
-    activeEnvVersion: "v1",
   };
 }
 
@@ -205,10 +273,16 @@ export function harnessJobToEnvironment(item) {
 
   const env = {
     id: job.job_id,
+    supportsEvidenceImports: !(
+      job.metadata?.design || job.metadata?.adaptation
+    ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status),
+    status: jobStatusFor(status, job),
     buildStatus: buildStatusFor(status.stage),
+    awaitingApproval:
+      status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
+    designApproved: job.metadata?.design_review?.status === "approved",
     // The "whose fault" line for a failed build ({domain, stage, code, message},
     // see §7). Null unless the job stage is terminal-failed.
     buildError: status.failure || null,
@@ -222,6 +296,10 @@ export function harnessJobToEnvironment(item) {
     },
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
+    // Whether this environment shows its version history ({enabled, nudges_enabled}).
+    versioning: job.metadata?.design
+      ? { ...item?.versioning, enabled: false }
+      : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,
     seed: world.seed,
@@ -252,25 +330,77 @@ const overlayDefined = (base, extra) => {
   return merged;
 };
 
-// Resolve an environment id to its record. Order: an adopted client env in the
-// store, then the harness backend, then the prebuilt template catalogue. An
-// unknown id whose harness fetch 404s (and that no template claims) is notFound.
+const EARLY_DETAIL_FIELDS = [
+  "testSubject",
+  "agentPolicy",
+  "source",
+  "agentMode",
+  "connector",
+];
+
+const withEarlyDetail = (env, detailEnv) => {
+  if (!env || !detailEnv || env === detailEnv) return env;
+  const early = {};
+  EARLY_DETAIL_FIELDS.forEach((key) => {
+    if (detailEnv[key] != null) early[key] = detailEnv[key];
+  });
+  return { ...env, ...early };
+};
+
+// A design draft's id opens the environment its approved build makes, read
+// from this browser (designEnvironment.js), never fetched. Its scenarios are
+// written into the per-env state as the build writes them.
+function useDesignEnvironment(envId) {
+  const isDesign = isDesignEnvId(envId);
+  const draft = useDesignDraftStore((s) => (isDesign ? s.drafts[envId] : null));
+  const build = useDesignBuild(isDesign ? envId : null);
+  const view = useMemo(
+    () => (isDesign ? designEnvironmentOf(draft) : null),
+    // The build's polls move the view on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isDesign, draft, build],
+  );
+  const patchEnvState = useEnvironmentsStore((s) => s.patchEnvState);
+  const scenarios = view?.envState?.scenarios || null;
+  const queryClient = useQueryClient();
+  const written = `${draft?.build?.startedAt}:${scenarios?.length ?? "none"}:${build?.status}:${draft?.connectedAgent?.id}`;
+  useEffect(() => {
+    if (!isDesign || !draft?.build) return;
+    patchEnvState(envId, view?.envState || { scenarios: [] });
+    // The stubbed reads (drafts, review, versions, scenarios) answer from the
+    // draft, so they're asked again as the build moves on.
+    queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) });
+    queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDesign, envId, written]);
+  return { isDesign, env: view?.env || null };
+}
+
+// Client records and prebuilt templates resolve locally. Other ids go to the
+// harness backend; a 404 there means the environment was not found.
 export function useEnvironment(envId) {
   const clientEnv = useEnvironmentsStore((s) => s.workspaceEnvs[envId]);
   const prebuilt = usePrebuiltEnvironments();
+  const design = useDesignEnvironment(envId);
+  const templateEnv = useMemo(
+    () => prebuilt.data?.find((tpl) => tpl.id === envId) || null,
+    [prebuilt.data, envId],
+  );
 
-  // A client record only shadows the poll when it is genuinely client-only
-  // (template/fork, or a mockMode build). A real build-adopted record
-  // (origin:"harness") already holds the completed job's real snapshot, so the
-  // client-first branch below serves it without a second fetch.
-  const jobQuery = useQuery(harnessJobQuery(envId, { enabled: !clientEnv }));
+  // Catalogue entries have no job. Resolve the local catalogue before issuing
+  // either backend lookup, including on a cold workspace load.
+  const lookupJob =
+    !design.isDesign && !clientEnv && !prebuilt.isPending && !templateEnv;
+  const jobQuery = useHarnessJob(envId, { enabled: lookupJob });
 
   // §6 detail (gated by HARNESS_DETAIL_ENABLED). The job poll stays the live
   // heartbeat (§7); the detail carries no progress, so it is fetched once and
   // refetched when the job crosses `validating_scenarios` (sections appear) or a
   // terminal stage (results appear).
   const detailQuery = useQuery(
-    harnessEnvironmentQuery(envId, { enabled: HARNESS_DETAIL_ENABLED && !clientEnv }),
+    harnessEnvironmentQuery(envId, {
+      enabled: HARNESS_DETAIL_ENABLED && lookupJob,
+    }),
   );
   const stage = jobQuery.data?.status?.stage;
   const detailRefetch = detailQuery.refetch;
@@ -279,7 +409,12 @@ export function useEnvironment(envId) {
     if (!HARNESS_DETAIL_ENABLED || !stage) return;
     const authoredIdx = stages.indexOf("validating_scenarios");
     const idx = stages.indexOf(stage);
-    if (!crossed.current.authored && idx >= 0 && authoredIdx >= 0 && idx >= authoredIdx) {
+    if (
+      !crossed.current.authored &&
+      idx >= 0 &&
+      authoredIdx >= 0 &&
+      idx >= authoredIdx
+    ) {
       crossed.current.authored = true;
       detailRefetch();
     }
@@ -289,8 +424,62 @@ export function useEnvironment(envId) {
     }
   }, [stage, detailRefetch]);
 
+  // The version history changes when a build, rebuild or extend finishes while
+  // this page is open, and when a chat turn saves. Opening an environment that
+  // is already finished fetches it once, from the readers themselves. Only the
+  // list is refreshed: a saved version's own diff and scenarios never change.
+  const queryClient = useQueryClient();
+  const refreshVersions = useCallback(
+    () =>
+      queryClient.invalidateQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      }),
+    [queryClient, envId],
+  );
+  const previousStage = useRef({ envId, stage });
+  useEffect(() => {
+    const before = previousStage.current;
+    previousStage.current = { envId, stage };
+    // Switching to another environment is not a stage change of this one.
+    if (before.envId !== envId) return;
+    if (
+      before.stage &&
+      !terminalStages.has(before.stage) &&
+      terminalStages.has(stage)
+    ) {
+      refreshVersions();
+    }
+  }, [envId, stage, refreshVersions]);
+  // A turn's save also writes the unsaved changes, under their own key.
+  const refreshAfterTurn = useCallback(() => {
+    refreshVersions();
+    refreshDrafts(queryClient, envId);
+  }, [refreshVersions, queryClient, envId]);
+  const inFlight = conversationInFlight(jobQuery.data?.conversation);
+  const wasInFlight = useRef(inFlight);
+  // A turn ended less than SAVE_GRACE_MS ago, so its save may still be landing.
+  const [chatSaving, setChatSaving] = useState(false);
+  useEffect(() => {
+    const ended = wasInFlight.current && !inFlight;
+    wasInFlight.current = inFlight;
+    if (!ended) return undefined;
+    refreshAfterTurn();
+    setChatSaving(true);
+    // The turn's save lands in the background; read the history again once it has.
+    const later = setTimeout(() => {
+      refreshAfterTurn();
+      setChatSaving(false);
+    }, SAVE_GRACE_MS);
+    return () => {
+      clearTimeout(later);
+      setChatSaving(false);
+    };
+  }, [inFlight, refreshAfterTurn]);
+
   const detail = useMemo(
-    () => (detailQuery.data ? harnessDetailToEnvironment(detailQuery.data) : null),
+    () =>
+      detailQuery.data ? harnessDetailToEnvironment(detailQuery.data) : null,
     [detailQuery.data],
   );
 
@@ -299,10 +488,15 @@ export function useEnvironment(envId) {
     [jobQuery.data],
   );
 
-  const templateEnv = useMemo(
-    () => prebuilt.data?.find((tpl) => tpl.id === envId) || null,
-    [prebuilt.data, envId],
-  );
+  if (design.isDesign) {
+    return {
+      env: design.env,
+      source: design.env ? "client" : null,
+      bootstrapState: undefined,
+      notFound: !design.env,
+      isLoading: false,
+    };
+  }
 
   if (clientEnv) {
     return {
@@ -324,7 +518,7 @@ export function useEnvironment(envId) {
     const base = harness?.env ?? {};
     const merged = detailReady
       ? overlayDefined(base, detail.env)
-      : (harness?.env ?? detail?.env);
+      : withEarlyDetail(harness?.env ?? detail?.env, detail?.env);
     const env = base.status ? { ...merged, status: base.status } : merged;
 
     // Gate the bootstrap on the detail settling so a slightly-later §6 success is
@@ -347,6 +541,7 @@ export function useEnvironment(envId) {
       source: "harness",
       bootstrapState,
       detailReady,
+      chatSaving,
       notFound: false,
       isLoading: false,
     };
@@ -363,9 +558,7 @@ export function useEnvironment(envId) {
   }
 
   const notFound =
-    isJobNotFound(jobQuery.error) &&
-    prebuilt.isSuccess &&
-    !templateEnv;
+    isJobNotFound(jobQuery.error) && prebuilt.isSuccess && !templateEnv;
 
   return {
     env: null,

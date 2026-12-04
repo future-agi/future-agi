@@ -1,12 +1,17 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import { STOPPABLE_STATUSES } from "src/sections/common/simulation/constants/statusStyles";
+import { kpisQueryOptions } from "src/hooks/useKpis";
 import {
-  STOPPABLE_STATUSES,
-  TERMINAL_STATUSES,
-} from "src/sections/common/simulation/constants/statusStyles";
-import { runStateFor } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+  ACTIVE_EXECUTION_STATUSES,
+  runStateFor,
+} from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
 
@@ -25,71 +30,95 @@ const STOPPABLE_RUN_STATUSES = STOPPABLE_STATUSES.filter(
 // endpoint is already registered — this adds no apiPath.
 export const RUNS_PAGE_SIZE = 10;
 
-export function listRunTestExecutions(runTestId, { page, limit } = {}) {
+// `summary` reads only each run's id, status and pinned versions, not its calls.
+export function listRunTestExecutions(
+  runTestId,
+  { page, limit, summary } = {},
+) {
   return axios
     .get(endpoints.runTests.detailExecutions(runTestId), {
-      params: page ? { page, limit } : undefined,
+      params: page
+        ? { page, limit, ...(summary ? { summary: true } : {}) }
+        : undefined,
     })
     .then((res) => res.data);
 }
 
 // Maps one raw execution row to the workspace run shape. The camelCase field
 // mapping mirrors the product's TestRunsGrid over the same `results[]`:
-// `success_rate` is a 0–100 percentage; `total_chats` (chat/prompt) falls back
-// to `calls_attempted` (voice). `passed`/`failed` are derived from the success
-// rate since the payload carries no per-outcome counts, and there is no run
-// name field, so `label` is assigned by `mapExecutions` from the server count
-// and order (kept out of this pure mapper). `executionId` mirrors `id` so a row
-// click routes into the
-// reused product execution detail.
+// `total_chats` (chat/prompt) falls back to `calls_attempted` (voice). The
+// per-outcome counts come from `outcome_*`; only a row without them falls back
+// to `completed_calls`/`failed_calls`, or to counts derived from the 0–100
+// `success_rate`. The displayed pass rate is `graded_pass_rate` alone, never
+// `success_rate`. There is no run name field, so `label` is assigned by
+// `mapExecutions` from the server count and order (kept out of this pure
+// mapper). `executionId` mirrors `id` so a row click routes into the reused
+// product execution detail.
 export function executionToRun(raw) {
   const total =
-    raw?.total_calls ?? raw?.total_chats ?? raw?.calls_attempted ?? raw?.calls ?? 0;
+    raw?.total_calls ??
+    raw?.total_chats ??
+    raw?.calls_attempted ??
+    raw?.calls ??
+    0;
   const hasOutcomes = raw?.outcome_passed != null;
   const rate = raw?.success_rate ?? 0;
   const passed = hasOutcomes
     ? raw.outcome_passed
     : raw?.completed_calls ?? Math.round((total * rate) / 100);
   const skipped = hasOutcomes ? raw.outcome_skipped ?? 0 : 0;
+  const errored = hasOutcomes ? raw.outcome_errored ?? 0 : 0;
   const failed = hasOutcomes
-    ? (raw.outcome_failed ?? 0) + skipped
+    ? raw.outcome_failed ?? 0
     : raw?.failed_calls ?? Math.max(total - passed, 0);
-
-  let status;
-  if (!TERMINAL_STATUSES.includes(raw?.status)) {
-    status = "running";
-  } else if (raw.status === "Cancelled") {
-    // A stopped run is terminal but not a failure.
-    status = "cancelled";
-  } else if (raw.status === "Completed" && failed === 0) {
-    status = "passed";
-  } else {
-    status = "failed";
-  }
 
   return {
     id: raw?.id,
     executionId: raw?.id,
-    status,
+    status: raw.outcome_status,
+    // The run's pass rate, 0-100, as its run page and compare read it (`graded_pass_rate`: calls passed over calls
+    // that passed or failed); null when none did, or when an older server sends no such field. The trial pass below
+    // is the run's reliability, not shown as this.
+    passRate: raw.graded_pass_rate ?? null,
+    passPassed: raw.graded_passed,
+    passMeasured: raw.graded_measured,
+    trialsPassed: raw.trials_passed,
+    trialsEvaluated: raw.trials_evaluated,
+    trialsInconclusive: raw.trials_inconclusive,
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
-    runState: runStateFor(raw?.status) ?? status,
+    runState: runStateFor(raw.status, raw.stop),
+    executionStatus: raw.status?.toLowerCase(),
+    stop: raw?.stop ?? null,
+    unfinished: raw?.unfinished ?? null,
+    voice: raw?.agent_type === "voice",
     // Only a run that hasn't finished and isn't already stopping can be stopped.
     stoppable: STOPPABLE_RUN_STATUSES.includes(raw?.status),
+    // Its evals are being graded. `runState` reads this as running, like a run
+    // whose calls are still going.
+    grading: raw?.status === "Evaluating",
     startedAt: raw?.start_time ?? null,
     finishedAt: raw?.completed_at ?? null,
     total,
     passed,
     failed,
-    pending: hasOutcomes
-      ? Math.max(total - passed - failed, 0)
-      : raw?.pending_calls ?? Math.max(total - passed - failed, 0),
+    scored: raw.scored,
+    errored,
     skipped,
     hasOutcomes,
     scenarioCount: raw?.selected_scenarios ?? null,
     scenarioIds: raw?.scenario_keys ?? [],
     trials: raw?.trials ?? 1,
     agentVersion: raw?.agent_version ?? null,
+    // The versions the run was pinned to ({id, label}), null before versioning.
+    pinnedAgentVersion: raw?.pinned_agent_version ?? null,
+    environmentVersion: raw?.environment_version ?? null,
+    suiteVersion: raw?.suite_version ?? null,
+    // The split the run took ("train" or "test") and the locked version
+    // ({id, label, locked}) it ran under; null for neither.
+    split: raw?.split ?? null,
+    lockedVersion: raw?.locked_version ?? null,
+    agentDiffers: Boolean(raw?.agent_differs),
     durationS: raw?.duration ?? null,
   };
 }
@@ -129,24 +158,47 @@ export function useEnvironmentRuns(
   { page = 0, pageSize = RUNS_PAGE_SIZE } = {},
 ) {
   const [params] = useSearchParams();
+  const client = useQueryClient();
   // Dev-only QA switch — never let it populate fixture runs in a prod build.
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize],
-    queryFn: () =>
-      listRunTestExecutions(runTestId, { page: page + 1, limit: pageSize }).then(
-        (payload) => ({
-          runs: mapExecutions(payload, page * pageSize),
-          count: payload?.count ?? 0,
-          coveredScenarioCount: payload?.covered_scenario_count ?? null,
-        }),
-      ),
+    queryFn: async ({ queryKey }) => {
+      const payload = await listRunTestExecutions(runTestId, {
+        page: page + 1,
+        limit: pageSize,
+      });
+      const runs = mapExecutions(payload, page * pageSize);
+      const liveIds = new Set(
+        (client.getQueryData(queryKey)?.runs ?? [])
+          .filter((run) => ACTIVE_EXECUTION_STATUSES.has(run.executionStatus))
+          .map((run) => run.executionId),
+      );
+      for (const run of runs) {
+        if (
+          liveIds.has(run.executionId) &&
+          run.executionStatus &&
+          !ACTIVE_EXECUTION_STATUSES.has(run.executionStatus)
+        ) {
+          client.invalidateQueries({
+            queryKey: kpisQueryOptions(run.executionId).queryKey,
+          });
+        }
+      }
+      return {
+        runs,
+        count: payload?.count ?? 0,
+        coveredScenarioCount: payload?.covered_scenario_count ?? null,
+      };
+    },
     enabled: !!runTestId && !mockRuns,
     placeholderData: keepPreviousData,
     refetchInterval: (query) =>
-      (query.state.data?.runs || []).some((run) => run.status === "running")
+      (query.state.data?.runs || []).some((run) =>
+        ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+      )
         ? 2000
         : false,
   });
@@ -163,9 +215,11 @@ export function useEnvironmentRuns(
   if (runTestId) {
     return {
       runs: query.data?.runs ?? [],
-      count: query.data?.count ?? 0,
+      count: query.data?.count ?? null,
       coveredScenarioCount: query.data?.coveredScenarioCount ?? null,
       isLoading: query.isLoading,
+      error: query.error,
+      refetch: query.refetch,
     };
   }
   const localRuns = envState?.runs ?? [];
@@ -188,4 +242,3 @@ export function runSimulationTarget(env) {
   }
   return paths.dashboard.simulate.test;
 }
-

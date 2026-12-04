@@ -5,13 +5,45 @@ from __future__ import annotations
 import logging
 import math
 import reprlib
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
+
+from django.conf import settings
 
 from evaluations.engine.instance import resolve_pass_threshold
 from simulate.models import SimulateEvalConfig
 
 logger = logging.getLogger(__name__)
+
+# Words the read models and call rows judge by, in the order the SQL lists them.
+UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed")
+ERRORED_EVAL_STATUSES = ("error", "failed")
+NATIVE_PASSED = ("pass", "passed", "true", "success", "successful")
+NATIVE_FAILED = ("fail", "failed", "false", "failure", "unsuccessful")
+HARNESS_ERROR = ("error", "errored", "cancelled", "canceled")
+HARNESS_FAILED = ("failed", "fail", "failure")
+HARNESS_INCONCLUSIVE = ("inconclusive", "unknown", "skipped")
+HARNESS_PASSED = ("passed", "pass", "success", "successful")
+# No pass or fail: sub-goals not applicable or inconclusive, and no eval decided.
+HARNESS_NO_SCORE = ("no_score",)
+QUEUED_CALL_STATUSES = ("pending", "queued")
+IN_PROGRESS_CALL_STATUSES = ("ongoing", "analyzing")
+ERRORED_CALL_STATUSES = ("failed", "cancelled")
+# A call the user stopped: its own outcome, neither an error nor a failure. A skipped scenario
+# is also stored cancelled, but nobody stopped it, so it stays an error.
+CANCELLED_CALL_STATUSES = ("cancelled",)
+SKIPPED_HARNESS_STATUSES = ("skipped",)
+
+
+def required_eval_rule_on() -> bool:
+    return bool(getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False))
+
+
+def judged_by_required_evals(required_ids: Collection[str]) -> bool:
+    """Only a run with an eval marked required is graded by the required-eval rule,
+    so turning the rule on leaves the runs made before it graded as they were."""
+    return required_eval_rule_on() and bool(required_ids)
 
 
 @dataclass(frozen=True)
@@ -77,6 +109,18 @@ def resolve_eval_scoring_spec(config: SimulateEvalConfig) -> EvalScoringSpec:
     )
 
 
+def score_tokens(spec: EvalScoringSpec | None) -> tuple[list[str], list[str]]:
+    """The texts a stored score reads as 1.0 and as 0.0 under ``spec``."""
+    positive, negative = ["true"], ["false"]
+    if spec is None or spec.output_type == "pass_fail":
+        positive += ["pass", "yes", "success", "successful"]
+        negative += ["fail", "no", "failure", "unsuccessful"]
+    if spec is None:
+        positive.append("passed")
+        negative.append("failed")
+    return positive, negative
+
+
 def warn_invalid_eval_threshold(
     config: SimulateEvalConfig, spec: EvalScoringSpec
 ) -> None:
@@ -92,6 +136,52 @@ def warn_invalid_eval_threshold(
             reprlib.repr(configured_threshold)[:200],
             getattr(config, "id", None),
         )
+
+
+@dataclass(frozen=True)
+class LiveEval:
+    config: SimulateEvalConfig
+    spec: EvalScoringSpec
+
+
+class LiveEvals(dict[str, LiveEval]):
+    """A run test's live eval configs by id, each with its scoring spec."""
+
+    warned = False
+
+    def required_ids(self) -> frozenset[str]:
+        from simulate.services.harness_eval_suggestions import is_required
+
+        return frozenset(
+            eval_id for eval_id, live in self.items() if is_required(live.config)
+        )
+
+    def warn_invalid_thresholds(self) -> None:
+        """Log each invalid threshold once per load, by the first read that scores."""
+        if not self.warned:
+            self.warned = True
+            for live in self.values():
+                warn_invalid_eval_threshold(live.config, live.spec)
+
+
+def _live_evals(run_test_ids: list[Any]) -> Iterator[LiveEval]:
+    for config in SimulateEvalConfig.objects.filter(
+        run_test_id__in=run_test_ids, deleted=False
+    ).select_related("eval_template"):
+        yield LiveEval(config, resolve_eval_scoring_spec(config))
+
+
+def live_eval_specs(run_test_id: Any) -> LiveEvals:
+    return LiveEvals((str(live.config.id), live) for live in _live_evals([run_test_id]))
+
+
+def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[Any, LiveEvals]:
+    """Each run test's live eval configs, read in one query, keyed by the ids as given."""
+    specs = {run_test_id: LiveEvals() for run_test_id in run_test_ids}
+    by_text = {str(run_test_id): evals for run_test_id, evals in specs.items()}
+    for live in _live_evals(list(specs)):
+        by_text[str(live.config.run_test_id)][str(live.config.id)] = live
+    return specs
 
 
 def _number(value: Any) -> float | None:
@@ -153,7 +243,7 @@ def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:
     if not isinstance(eval_data, dict):
         return EvalJudgement(None, None)
     status = str(eval_data.get("status") or "").strip().lower()
-    if status in {"error", "failed"}:
+    if status in ERRORED_EVAL_STATUSES:
         return EvalJudgement("error", None)
     if status in {"pending", "skipped"}:
         return EvalJudgement(None, None)

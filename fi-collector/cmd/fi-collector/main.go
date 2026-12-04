@@ -11,10 +11,13 @@
 //  1. Defaults coded into chwriter.New / server.New
 //  2. YAML file path from --config (or /etc/fi-collector/config.yaml)
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
-//     FI_GRPC_MAX_RECV_MIB, FI_DEAD_LETTER_FILE, ...)
+//     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
+//     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
+//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
 //
-// Health surfaces:
+// Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
+//   - /metrics (Prometheus text: usage event counters, always HTTP 200)
 //   - Structured logs on stderr (JSON lines)
 package main
 
@@ -24,10 +27,13 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -39,21 +45,33 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
+	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer   chwriter.Config               `yaml:"writer"`
-	Server   server.Config                 `yaml:"server"`
-	Auth     auth.Config                   `yaml:"auth"`
-	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Catalog  struct {
+	Writer     chwriter.Config               `yaml:"writer"`
+	Server     server.Config                 `yaml:"server"`
+	Auth       auth.Config                   `yaml:"auth"`
+	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Trajectory trajectory.Config             `yaml:"trajectory"`
+	Catalog    struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"property_catalog"`
+	Admin struct {
+		Addr string `yaml:"addr"`
+	} `yaml:"admin"`
+}
+
+func resolveAdminAddr(cfg rootConfig) string {
+	if addr := strings.TrimSpace(cfg.Admin.Addr); addr != "" {
+		return addr
+	}
+	return ":9464"
 }
 
 func main() {
@@ -63,6 +81,7 @@ func main() {
 
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
+	applyContainerMemoryLimit(log, os.Getenv("GOMEMLIMIT"), cgroupRoot)
 	cfg := loadConfig(log, configPath)
 	if err := applyEnvOverrides(log, &cfg); err != nil {
 		log.Error("invalid environment override", "err", err)
@@ -74,6 +93,7 @@ func main() {
 		log.Error("chwriter init failed", "err", err)
 		os.Exit(1)
 	}
+	writer.SetLogger(log)
 	defer writer.Close()
 
 	if !cfg.Auth.IsEnabled() {
@@ -83,7 +103,11 @@ func main() {
 
 	var rdb *redis.Client
 	if cfg.Auth.RedisAddr != "" {
-		rdb = redis.NewClient(&redis.Options{Addr: cfg.Auth.RedisAddr, Password: cfg.Auth.RedisPass})
+		rdb, err = newRedisClient(cfg.Auth.RedisAddr, cfg.Auth.RedisPass, os.Getenv)
+		if err != nil {
+			log.Error("invalid Redis configuration", "err", err)
+			os.Exit(1)
+		}
 		defer rdb.Close()
 	} else {
 		log.Warn("FI_AUTH_REDIS_ADDR not set — quota enforcement, usage metering, key-revocation and project-delete cache invalidation are disabled; auth cache entries only expire via TTL")
@@ -96,11 +120,13 @@ func main() {
 	}
 	defer authenticator.Close()
 
+	var bufferedUsage *auth.UsageEmitter
 	var usageEmitter server.UsageEmitter = server.NoopUsageEmitter{}
 	var metering server.Metering = server.NoopMetering{}
 	if rdb != nil {
 		if cfg.Auth.UsageEventsOn() {
-			usageEmitter = auth.NewUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			bufferedUsage = auth.NewBufferedUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			usageEmitter = bufferedUsage
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
@@ -120,10 +146,21 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	// Sync a newer price table in the background; boot never waits on it.
+	if pricer != nil {
+		url, interval := catalogueSyncSettings(log, os.LookupEnv)
+		if syncer := pricing.NewSyncer(pricer, priceTable, url, interval, log); syncer != nil {
+			go syncer.Run(ctx)
+		} else {
+			log.Info("pricing catalogue sync off; pricing from the loaded table")
+		}
+	}
+
 	opts := []server.Option{server.WithLogger(log)}
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
+	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -174,13 +211,16 @@ func main() {
 	}
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
-	// Admin HTTP server — internal only, health check endpoint.
-	go runAdmin(":9464", writer, log)
+	// Admin HTTP server — internal only: /healthz and /metrics.
+	// A disabled emitter has no worker or counters to report.
+	usageStats, _ := usageEmitter.(usageReporter)
+	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, usageStats, log)
 
-	go authenticator.WatchRevocations(ctx)
+	startAuthWatchers(ctx, authenticator)
 
 	logStarting(log, cfg)
 	runErr := srv.Run(ctx)
+	bufferedUsage.Close()
 	if traceNotifications != nil {
 		drainCtx, stopDrain := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := traceNotifications.Shutdown(drainCtx); err != nil {
@@ -237,6 +277,30 @@ func loadPriceTable(log *slog.Logger, path string) *pricing.Table {
 	return table
 }
 
+// catalogueSyncSettings reads FI_PRICING_CATALOGUE_URL and
+// FI_PRICING_SYNC_INTERVAL. An unset URL syncs from pricing.DefaultCatalogueURL,
+// unless FI_PRICING_JSON pins a file, which the sync would otherwise replace.
+// A URL set to "" turns the sync off.
+func catalogueSyncSettings(log *slog.Logger, lookup func(string) (string, bool)) (string, time.Duration) {
+	url, set := lookup("FI_PRICING_CATALOGUE_URL")
+	if !set {
+		if pinned, _ := lookup("FI_PRICING_JSON"); pinned != "" {
+			url = ""
+		} else {
+			url = pricing.DefaultCatalogueURL
+		}
+	}
+	var interval time.Duration
+	if v, _ := lookup("FI_PRICING_SYNC_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			log.Warn("FI_PRICING_SYNC_INTERVAL is not a duration; using the default", "value", v, "err", err)
+		}
+		interval = d
+	}
+	return url, interval
+}
+
 func loadConfig(log *slog.Logger, path string) rootConfig {
 	cfg := rootConfig{}
 	b, err := os.ReadFile(path)
@@ -265,7 +329,10 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 	log.Info("starting",
 		"grpc_addr", cfg.Server.GRPCAddr,
 		"http_addr", cfg.Server.HTTPAddr,
+		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
+		"trajectory_mode", cfg.Trajectory.Mode,
+		"bill_deduped_bytes", cfg.Trajectory.BillsDedupedBytes(),
 	)
 }
 
@@ -283,6 +350,41 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	}
 	if v := os.Getenv("FI_CH_PASSWORD"); v != "" {
 		c.Writer.Password = v
+	}
+	for _, o := range []struct {
+		env    string
+		target *int
+	}{
+		{"FI_INGEST_BUDGET_MIB", &c.Server.IngestBudgetMiB},
+		{"FI_OTLP_MAX_BODY_MIB", &c.Server.MaxBodyMiB},
+		{"FI_OTLP_MAX_CONNECTIONS", &c.Server.MaxConnections},
+		{"FI_INSERT_CONCURRENCY", &c.Server.InsertConcurrency},
+	} {
+		if v := os.Getenv(o.env); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				*o.target = n
+			} else {
+				log.Warn("ignoring invalid "+o.env, "value", v)
+			}
+		}
+	}
+	// FI_INGEST_MAX_WAIT: a Go duration ("2s", "1500ms"), the longest a
+	// request waits for the ingest budget before it is refused as busy.
+	if v := os.Getenv("FI_INGEST_MAX_WAIT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.IngestMaxWait = d
+		} else {
+			log.Warn("ignoring invalid FI_INGEST_MAX_WAIT (want a duration such as 2s)", "value", v)
+		}
+	}
+	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
+	// every OTLP request, so it is not read: setting it to a gzip-sized value
+	// would otherwise shrink the whole budget.
+	if v := os.Getenv("FI_GZIP_INFLIGHT_MIB"); v != "" {
+		log.Warn("FI_GZIP_INFLIGHT_MIB is no longer read; the ingest budget for every OTLP request is FI_INGEST_BUDGET_MIB", "value", v)
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_ADMIN_ADDR")); v != "" {
+		c.Admin.Addr = v
 	}
 	if v := os.Getenv("FI_GRPC_ADDR"); v != "" {
 		c.Server.GRPCAddr = v
@@ -308,6 +410,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			// mode this knob exists to fix — an operator must see it.
 			log.Warn("ignoring invalid FI_GRPC_MAX_RECV_MIB", "value", v)
 		}
+	}
+	if os.Getenv("FI_MAX_PENDING_ROWS") != "" || c.Server.ObsoleteMaxPendingRows != nil {
+		return fmt.Errorf("FI_MAX_PENDING_ROWS / server.max_pending_rows is obsolete; use FI_INGEST_BUDGET_MIB (byte admission), not a row cap")
 	}
 	if v := os.Getenv("FI_DEAD_LETTER_FILE"); v != "" {
 		c.Writer.DeadLetterFile = v
@@ -365,23 +470,183 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	return nil
+	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
+	if err != nil {
+		return err
+	}
+	if c.Trajectory.Mode != trajectory.ModeOff && c.Writer.AsyncInsert {
+		// Pointer rows must be confirmed (and refused synchronously when a
+		// column is missing); async_insert without wait gives neither.
+		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
+	}
+	// The store ships dormant: every enable setting stops the collector. The
+	// gate and the rest of the enable path stay wired (trajectoryOptions) for
+	// the release that lifts this.
+	return c.Trajectory.RequireDormant()
 }
 
-// runAdmin serves /healthz for container health checks.
-func runAdmin(addr string, w *chwriter.Writer, log *slog.Logger) {
+// authWatchers is the part of the authenticator that runs in the background.
+type authWatchers interface {
+	WatchRevocations(context.Context)
+	WatchPIISettings(context.Context)
+	WatchRoutingColumns(context.Context)
+}
+
+// startAuthWatchers runs the loops that keep the authenticator current until
+// ctx is cancelled: cache eviction on revocation, the refresh of project PII
+// redaction settings, and the check for the columns sandbox-key routing
+// needs. Without the last, no sandbox key is ever routed.
+func startAuthWatchers(ctx context.Context, a authWatchers) {
+	go a.WatchRevocations(ctx)
+	go a.WatchPIISettings(ctx)
+	go a.WatchRoutingColumns(ctx)
+}
+
+// routingReporter is the part of the authenticator /healthz reads.
+type routingReporter interface {
+	RoutingSnapshot() auth.RoutingSnapshot
+}
+
+// healthBody is the /healthz body. The simulation routing counters are in the
+// body only; they never change the status code. Nor does lost span data: while
+// RowsLost or DeadLetterWriteFailures is non-zero the body adds
+// "degraded": true and "degraded_reasons", and the status code stays what
+// healthStatus decides.
+func healthBody(status string, stats chwriter.Stats, router routingReporter) map[string]any {
+	body := map[string]any{"status": status, "stats": stats}
+	if router != nil {
+		body["simulation_routing"] = router.RoutingSnapshot().Body()
+	}
+	if reasons := degradedReasons(stats); len(reasons) > 0 {
+		body["degraded"] = true
+		body["degraded_reasons"] = reasons
+	}
+	return body
+}
+
+// degradedReasons names the writer loss counters that are non-zero, or is nil
+// when none is. The counters are totals since the process started.
+func degradedReasons(stats chwriter.Stats) []string {
+	var reasons []string
+	if stats.RowsLost > 0 {
+		reasons = append(reasons, "rows_lost")
+	}
+	if stats.DeadLetterWriteFailures > 0 {
+		reasons = append(reasons, "dead_letter_write_failures")
+	}
+	return reasons
+}
+
+// healthStatus is the /healthz status code and status: 503 "unhealthy" once
+// more than 100 span batches finished and more than half of them failed, else
+// 200 "ok". Lost rows do not make it 503: that would take the pod out of
+// service during a ClickHouse outage and refuse more data, not less.
+func healthStatus(s chwriter.Stats) (int, string) {
+	denom := s.BatchesInserted + s.BatchesFailed
+	if denom > 100 && s.BatchesFailed*2 > denom {
+		return 503, "unhealthy"
+	}
+	return 200, "ok"
+}
+
+// ingestReporter is the part of the server /healthz reads.
+type ingestReporter interface {
+	IngestStats() server.IngestStats
+}
+
+// withIngest adds the ingest budget's use and the refused OTLP requests to a
+// /healthz body.
+func withIngest(body map[string]any, ingest ingestReporter) map[string]any {
+	if ingest != nil {
+		body["ingest"] = ingest.IngestStats()
+	}
+	return body
+}
+
+// buildInfo identifies the running binary so a benchmark report can name the
+// revision it measured. The VCS fields are present only when the binary was built
+// from a git checkout with VCS stamping; a container build without .git sets
+// FI_BUILD_REVISION instead. Nothing here is secret.
+func buildInfo(getenv func(string) string) map[string]any {
+	info := map[string]any{"go_version": runtime.Version()}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if bi.Main.Path != "" {
+			info["module"] = bi.Main.Path
+		}
+		for _, setting := range bi.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				info["vcs_revision"] = setting.Value
+			case "vcs.time":
+				info["vcs_time"] = setting.Value
+			case "vcs.modified":
+				info["vcs_modified"] = setting.Value
+			}
+		}
+	}
+	if v := getenv("FI_BUILD_REVISION"); v != "" {
+		info["configured_revision"] = v
+	}
+	return info
+}
+
+// runtimeInfo is the CPU and memory the collector process may use, so a
+// benchmark report records the hardware the measured collector ran with.
+// go_memory_limit_bytes is present only when a Go memory limit (GOMEMLIMIT) is
+// set.
+func runtimeInfo() map[string]any {
+	info := map[string]any{"num_cpu": runtime.NumCPU(), "gomaxprocs": runtime.GOMAXPROCS(0), "os": runtime.GOOS, "arch": runtime.GOARCH}
+	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
+		info["go_memory_limit_bytes"] = limit
+	}
+	return info
+}
+
+// admissionReporter is the part of the server /healthz reads: the admission
+// limits in force and the current backlog.
+type admissionReporter interface {
+	IngestStats() server.IngestStats
+	Limits() server.Limits
+	Admission() server.Admission
+}
+
+type usageReporter interface {
+	UsageSnapshot() auth.UsageSnapshot
+}
+
+// adminHandler serves /healthz: writer statistics and insert policy, the
+// simulation routing counters, the build the binary identifies as, its CPU and
+// memory limits, the admission limits in force and the current backlog
+// (buffered rows), which a benchmark samples over time. It also serves
+// /metrics, the span writer's dead-letter loss counters and the usage event
+// counters in Prometheus text format (metrics.go).
+func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
-		denom := s.BatchesInserted + s.BatchesFailed
-		if denom > 100 && s.BatchesFailed*2 > denom {
-			rw.WriteHeader(503)
-			_ = json.NewEncoder(rw).Encode(map[string]any{"status": "unhealthy", "stats": s})
-			return
+		code, status := healthStatus(s)
+		body := withIngest(healthBody(status, s, router), admission)
+		body["build"] = buildInfo(os.Getenv)
+		body["runtime"] = runtimeInfo()
+		body["writer"] = w.Policy()
+		if usage != nil {
+			body["usage"] = usage.UsageSnapshot()
 		}
-		rw.WriteHeader(200)
-		_ = json.NewEncoder(rw).Encode(map[string]any{"status": "ok", "stats": s})
+		if admission != nil {
+			body["limits"] = admission.Limits()
+			body["admission"] = admission.Admission()
+		}
+		rw.WriteHeader(code)
+		_ = json.NewEncoder(rw).Encode(body)
 	})
+	mux.HandleFunc("/metrics", metricsHandler(w, usage))
+	return mux
+}
+
+// runAdmin serves /healthz for container health checks and /metrics for
+// scrapes.
+func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
+	mux := adminHandler(w, router, admission, usage)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

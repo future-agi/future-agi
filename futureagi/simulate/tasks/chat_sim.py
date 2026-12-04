@@ -1,11 +1,14 @@
 import os
 import uuid
 from datetime import datetime, timedelta
+from itertools import zip_longest
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, F, Min, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -13,6 +16,8 @@ from accounts.models.workspace import Workspace
 from simulate.models import (  # SimulatorAgent
     AgentDefinition,
     CallExecution,
+    CallExecutionSnapshot,
+    HostedHarnessJob,
     RunTest,
     TestExecution,
 )
@@ -22,9 +27,29 @@ from simulate.pydantic_schemas.chat import (
     ChatMessage,
     ChatRole,
 )
+from simulate.services.scoring_status import (
+    CALL_SCORING_OPEN_Q,
+    SCORING_SWEEP_BATCH_SIZE,
+    SCORING_SWEEP_TIME_LIMIT_SECONDS,
+    SETTLE_FROM_STATUSES,
+    SWEEP_COUNT_KEYS,
+    SWEEP_RUN_STATUSES,
+    TRANSPORT_RUN_STATUSES,
+    close_due_scoring,
+    live_and_runnable_eval_names,
+    needs_write,
+    scoring_due,
+    scoring_input_from_values,
+    scoring_values,
+    settle_run,
+    settleable_run_ids,
+)
 from simulate.services.test_executor import (
     TestExecutor,
     _run_simulate_evaluations_task,
+    emit_text_call_usage,
+    text_call_emission_scope,
+    text_call_usage_totals,
 )
 from simulate.utils.chat_simulation import (
     _aggregate_chat_metrics,
@@ -34,6 +59,14 @@ from simulate.utils.websocket_notifications import notify_simulation_update
 from tfc.temporal.drop_in import temporal_activity
 
 logger = structlog.get_logger(__name__)
+
+# A started native chat with no activity for this long is failed by the sweep.
+CHAT_TIMEOUT_MINUTES = 30
+CHAT_TIMEOUT_ENDED_REASON = "Chat timed out: no activity for 30 minutes"
+# A native chat that never started is closed once its whole run has had no
+# activity for this long.
+ABANDONED_CHAT_RUN_MINUTES = 120
+ABANDONED_CHAT_ENDED_REASON = "Chat never started: its run had no activity for 2 hours"
 
 
 @temporal_activity(
@@ -199,8 +232,9 @@ def store_chat_messages(
             # Aggregate metrics from all chat messages for this call execution
             _aggregate_chat_metrics(call_execution)
 
-            # cut cost for chat sim
-            TestExecutor._deduct_call_cost(call_execution)
+            # cut cost for chat sim: this attempt's messages only, as a rerun
+            # keeps the earlier attempts' messages
+            TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
             logger.info(f"Successfully deducted cost for chat call {call_execution.id}")
 
             # Update CallExecution status to COMPLETED
@@ -313,6 +347,58 @@ def store_chat_messages(
         return None
 
 
+CHAT_MONITOR_BATCH_SIZE = 10
+CHAT_MONITOR_CURSOR_KEY = "simulate:monitor_chat_test_executions:cursor"
+
+# A position in the monitor's (created_at, id) order.
+_ChatMonitorKey = tuple[datetime, uuid.UUID]
+
+
+def _read_chat_monitor_cursor() -> tuple[_ChatMonitorKey, _ChatMonitorKey] | None:
+    """The (position, lap end) of the chat monitor's rotation: the last run it
+    dispatched and the newest open run when the current lap started. None
+    starts a new lap from the oldest open run. An unreachable cache starts a
+    new lap too, so a tick is never skipped."""
+    try:
+        cursor = cache.get(CHAT_MONITOR_CURSOR_KEY)
+    except Exception as e:  # noqa: BLE001 - any cache failure starts a new lap
+        logger.warning("chat_monitor_cursor_read_failed", error=str(e))
+        return None
+    if not cursor:
+        return None
+    try:
+        return (
+            (
+                datetime.fromisoformat(cursor["created_at"]),
+                uuid.UUID(cursor["id"]),
+            ),
+            (
+                datetime.fromisoformat(cursor["lap_end_created_at"]),
+                uuid.UUID(cursor["lap_end_id"]),
+            ),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _write_chat_monitor_cursor(
+    position: _ChatMonitorKey, lap_end: _ChatMonitorKey
+) -> None:
+    try:
+        cache.set(
+            CHAT_MONITOR_CURSOR_KEY,
+            {
+                "created_at": position[0].isoformat(),
+                "id": str(position[1]),
+                "lap_end_created_at": lap_end[0].isoformat(),
+                "lap_end_id": str(lap_end[1]),
+            },
+            timeout=None,
+        )
+    except Exception as e:  # noqa: BLE001 - a lost cursor only restarts the lap
+        logger.warning("chat_monitor_cursor_write_failed", error=str(e))
+
+
 @temporal_activity(
     time_limit=3600,
     queue="tasks_s",
@@ -343,14 +429,49 @@ def monitor_chat_test_executions():
                 # Include prompt-based simulations (source_type="prompt")
                 | Q(run_test__source_type=RunTest.SourceTypes.PROMPT)
             )
-            .order_by("created_at")
+            .order_by("created_at", "id")
         )
 
-        # take 10 at a time
-        current_batch = active_test_executions[:10]
+        # A bounded batch per tick that rotates through every open run in
+        # laps, so runs that never close cannot keep other runs from being
+        # monitored. A lap runs from the oldest open run to the newest open
+        # run when the lap started; each tick continues after the last run
+        # the previous tick dispatched. Runs opened during a lap wait for the
+        # next one, so a lap ends after at most ceil(N / batch size) ticks
+        # for N open runs whatever the arrival rate, and every open run is
+        # dispatched at least once every two laps.
+        rows = active_test_executions.values_list("created_at", "id")
+        cursor = _read_chat_monitor_cursor()
+        current_batch = []
+        lap_end = None
+        if cursor is not None:
+            (after_created_at, after_id), lap_end = cursor
+            lap_end_created_at, lap_end_id = lap_end
+            current_batch = list(
+                rows.filter(
+                    Q(created_at__gt=after_created_at)
+                    | Q(created_at=after_created_at, id__gt=after_id)
+                ).filter(
+                    Q(created_at__lt=lap_end_created_at)
+                    | Q(created_at=lap_end_created_at, id__lte=lap_end_id)
+                )[:CHAT_MONITOR_BATCH_SIZE]
+            )
+        if len(current_batch) < CHAT_MONITOR_BATCH_SIZE:
+            # The lap is over: start the next one from the oldest open run,
+            # bounded by the newest open run now.
+            lap_end = rows.order_by("-created_at", "-id").first()
+            taken = {row_id for _, row_id in current_batch}
+            for row in rows[:CHAT_MONITOR_BATCH_SIZE]:
+                if len(current_batch) >= CHAT_MONITOR_BATCH_SIZE:
+                    break
+                if row[1] not in taken:
+                    current_batch.append(row)
 
-        for test_execution in current_batch:
-            monitor_test_execution_for_chat.apply_async(args=(str(test_execution.id),))
+        for _, test_execution_id in current_batch:
+            monitor_test_execution_for_chat.apply_async(args=(str(test_execution_id),))
+
+        if current_batch and lap_end is not None:
+            _write_chat_monitor_cursor(current_batch[-1], lap_end)
 
         return
     except Exception as e:
@@ -365,6 +486,14 @@ def monitor_chat_test_executions():
 def monitor_test_execution_for_chat(test_execution_id: str):
     try:
         test_execution = TestExecution.objects.get(id=test_execution_id)
+
+        # A stopped run is finished by the settle once its scoring is closed,
+        # never moved from here.
+        if test_execution.status in (
+            TestExecution.ExecutionStatus.CANCELLED,
+            TestExecution.ExecutionStatus.CANCELLING,
+        ):
+            return None
 
         call_executions = CallExecution.objects.filter(
             test_execution=test_execution
@@ -390,9 +519,7 @@ def monitor_test_execution_for_chat(test_execution_id: str):
 
             return
 
-        is_evaluating = False
         all_terminal = True
-        runs_all_done = True
         has_any_completed = False
         has_any_failed = False
 
@@ -403,13 +530,6 @@ def monitor_test_execution_for_chat(test_execution_id: str):
                 CallExecution.CallStatus.CANCELLED,
             ]:
                 all_terminal = False
-                # A call whose run is not finished keeps the whole execution in
-                # RUNNING — matching the native rollup, which only advances to
-                # EVALUATING once every call has left the voice leg. Without this
-                # the execution flips to EVALUATING while other calls still run.
-                runs_all_done = False
-
-            call_metadata = call_execution.call_metadata or {}
 
             if call_execution.status == CallExecution.CallStatus.FAILED:
                 has_any_failed = True
@@ -417,54 +537,40 @@ def monitor_test_execution_for_chat(test_execution_id: str):
             if call_execution.status == CallExecution.CallStatus.COMPLETED:
                 has_any_completed = True
 
-                eval_started = call_metadata.get("eval_started")
-                eval_completed = call_metadata.get("eval_completed")
-
-                if eval_started and not eval_completed:
-                    is_evaluating = True
-                    all_terminal = False
-
-                if not eval_started:
-                    # Evals haven't started yet for this completed call
-                    all_terminal = False
-
-        status_changed = False
-
-        if is_evaluating and runs_all_done:
-            test_execution.status = TestExecution.ExecutionStatus.EVALUATING
-            test_execution.save(update_fields=["status"])
-            status_changed = True
+        if all_terminal and has_any_completed:
+            # Every call has left transport, but scoring may still be open: the
+            # run is evaluating until the native settle says it is done.
+            moved = TestExecution.objects.filter(
+                id=test_execution.id, status__in=TRANSPORT_RUN_STATUSES
+            ).update(status=TestExecution.ExecutionStatus.EVALUATING)
+            settle_run(test_execution.id)
+            if moved:
+                notify_simulation_update(
+                    organization_id=test_execution.run_test.organization_id,
+                    run_test_id=str(test_execution.run_test_id),
+                    test_execution_id=str(test_execution.id),
+                )
 
         # All calls reached a terminal state but none completed successfully
         elif all_terminal and not has_any_completed and has_any_failed:
-            test_execution.status = TestExecution.ExecutionStatus.FAILED
-            test_execution.save(update_fields=["status"])
-            status_changed = True
-            logger.info(
-                f"Test execution {test_execution.id} marked as FAILED (all calls failed)"
-            )
+            # Only a run still open takes this verdict: the status read above
+            # may be stale, and a run since stopped or finished must not be
+            # overwritten. A scoring run counts as open: with no completed
+            # call left the settle can never complete it, and it would take
+            # a dispatcher slot on every pass for good.
+            moved = TestExecution.objects.filter(
+                id=test_execution.id, status__in=SETTLE_FROM_STATUSES
+            ).update(status=TestExecution.ExecutionStatus.FAILED)
+            if moved:
+                logger.info(
+                    f"Test execution {test_execution.id} marked as FAILED (all calls failed)"
+                )
+                notify_simulation_update(
+                    organization_id=test_execution.run_test.organization_id,
+                    run_test_id=str(test_execution.run_test_id),
+                    test_execution_id=str(test_execution.id),
+                )
 
-        elif all_terminal and has_any_completed:
-            test_execution.status = TestExecution.ExecutionStatus.COMPLETED
-            test_execution.eval_explanation_summary_status = (
-                EvalExplanationSummaryStatus.PENDING
-            )
-            test_execution.save(
-                update_fields=["status", "eval_explanation_summary_status"]
-            )
-            status_changed = True
-
-            # Lazy import to avoid circular dependency
-            from simulate.tasks.eval_summary_tasks import run_eval_summary_task
-
-            run_eval_summary_task.apply_async(args=(str(test_execution.id),))
-
-        if status_changed:
-            notify_simulation_update(
-                organization_id=test_execution.run_test.organization_id,
-                run_test_id=str(test_execution.run_test_id),
-                test_execution_id=str(test_execution.id),
-            )
         else:
             logger.info(
                 f"Test execution {test_execution.id} set to {test_execution.status} status"
@@ -480,40 +586,323 @@ def monitor_test_execution_for_chat(test_execution_id: str):
     queue="tasks_s",
 )
 def monitor_chat_timeout_call_executions():
+    """Fail native chats that started and then went quiet for 30 minutes, and
+    close native chats left unstarted by a run that has gone quiet.
+
+    A started chat (ONGOING) is timed from its last activity: its newest chat
+    message, else its start. A native SDK row that never started (PENDING) is
+    closed only when its whole run has had no activity for two hours, so a
+    batch the SDK works through one chat at a time is left alone. Prompt rows
+    waiting for the dispatcher (REGISTERED) and calls a hosted runner drives
+    are never touched: their own runner closes them.
+    """
     try:
         now = timezone.now()
-        cutoff = now - timedelta(minutes=30)
-
-        with transaction.atomic():
-            # lock rows to avoid races if multiple workers run this
-            ids = list[Any](
-                CallExecution.objects.select_for_update(skip_locked=True)
-                .filter(
-                    simulation_call_type=CallExecution.SimulationCallType.TEXT,
-                    completed_at__isnull=True,
-                    created_at__lte=cutoff,
-                )
-                .exclude(
-                    status__in=[
-                        CallExecution.CallStatus.COMPLETED,
-                        CallExecution.CallStatus.FAILED,
-                        CallExecution.CallStatus.CANCELLED,
-                    ]
-                )
-                .order_by("created_at", "id")
-                .values_list("id", flat=True)[:50]
+        # Each path rolls up the runs of the chats it failed before the next
+        # path runs, so a run whose last open chat was failed settles or fails
+        # instead of waiting.
+        _roll_up_chat_runs(
+            _fail_native_chats(
+                _idle_started_chats(now - timedelta(minutes=CHAT_TIMEOUT_MINUTES)),
+                CHAT_TIMEOUT_ENDED_REASON,
+                now,
             )
-
-            CallExecution.objects.filter(id__in=ids).update(
-                status=CallExecution.CallStatus.FAILED,
-                completed_at=now,
-                updated_at=now,  # because .update() won't auto-update updated_at
+        )
+        _roll_up_chat_runs(
+            _fail_native_chats(
+                _abandoned_unstarted_chats(
+                    now - timedelta(minutes=ABANDONED_CHAT_RUN_MINUTES)
+                ),
+                ABANDONED_CHAT_ENDED_REASON,
+                now,
             )
-
+        )
         return
     except Exception as e:
         logger.exception(f"Error monitoring chat call executions: {str(e)}")
         return
+
+
+def _native_text_calls():
+    """TEXT calls the platform itself drives. A call marked for an external
+    runner, or on a run that has a hosted harness job, is closed by that
+    runner. The job link also covers a repository run's calls after a rerun
+    cleared their metadata."""
+    # Any job row, soft-deleted or not, makes the run a hosted one.
+    hosted_run = HostedHarnessJob._base_manager.filter(
+        test_execution_id=OuterRef("test_execution_id")
+    )
+    return (
+        CallExecution.objects.filter(
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            completed_at__isnull=True,
+        )
+        .exclude(call_metadata__contains={"external_runner": "alk"})
+        .exclude(Exists(hosted_run))
+    )
+
+
+def _idle_started_chats(cutoff):
+    latest_message_at = Subquery(
+        ChatMessageModel.objects.filter(call_execution_id=OuterRef("pk"))
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    # A chat claimed by the prompt dispatcher is ONGOING a moment before its
+    # worker stamps started_at; the claim stamps updated_at, so that is its
+    # start until then.
+    started = Coalesce(F("started_at"), F("updated_at"))
+    return (
+        _native_text_calls()
+        .annotate(
+            last_activity_at=Greatest(started, Coalesce(latest_message_at, started))
+        )
+        .filter(
+            status=CallExecution.CallStatus.ONGOING,
+            last_activity_at__lte=cutoff,
+        )
+    )
+
+
+def _abandoned_unstarted_chats(cutoff):
+    run_calls = CallExecution.objects.filter(
+        test_execution_id=OuterRef("test_execution_id")
+    )
+    # The run's last activity: its newest chat message, call start, new call
+    # or rerun reset. updated_at is left out, so the sweep's own writes do
+    # not count.
+    newest_created = Subquery(
+        run_calls.order_by("-created_at").values("created_at")[:1]
+    )
+    newest_start = Subquery(
+        run_calls.filter(started_at__isnull=False)
+        .order_by("-started_at")
+        .values("started_at")[:1]
+    )
+    newest_message = Subquery(
+        ChatMessageModel.objects.filter(
+            call_execution__test_execution_id=OuterRef("test_execution_id")
+        )
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    newest_reset = Subquery(
+        CallExecutionSnapshot.objects.filter(
+            call_execution__test_execution_id=OuterRef("test_execution_id")
+        )
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    return (
+        _native_text_calls()
+        .filter(status=CallExecution.CallStatus.PENDING)
+        .exclude(
+            test_execution__status__in=[
+                TestExecution.ExecutionStatus.CANCELLING,
+                TestExecution.ExecutionStatus.CANCELLED,
+                TestExecution.ExecutionStatus.COMPLETED,
+                TestExecution.ExecutionStatus.FAILED,
+            ]
+        )
+        .annotate(
+            run_last_activity_at=Greatest(
+                newest_created,
+                Coalesce(newest_start, newest_created),
+                Coalesce(newest_message, newest_created),
+                Coalesce(newest_reset, newest_created),
+            )
+        )
+        .filter(run_last_activity_at__lte=cutoff)
+    )
+
+
+def _fail_native_chats(stale, ended_reason: str, now) -> list[Any]:
+    """Fail up to 50 of ``stale`` and return their (id, test_execution_id)."""
+    # Picked unlocked, with the run join, then locked and decided again, so a
+    # chat that moved on since is left alone.
+    candidate_ids = list(
+        stale.order_by("created_at", "id").values_list("id", flat=True)[:50]
+    )
+    if not candidate_ids:
+        return []
+
+    with transaction.atomic():
+        # Lock only the call rows, not the runs they are filtered by.
+        failed = list[Any](
+            stale.select_for_update(skip_locked=True, of=("self",))
+            .filter(id__in=candidate_ids)
+            .order_by("created_at", "id")
+            .values_list("id", "test_execution_id")
+        )
+        CallExecution.objects.filter(id__in=[row[0] for row in failed]).update(
+            status=CallExecution.CallStatus.FAILED,
+            completed_at=now,
+            ended_reason=ended_reason,
+            updated_at=now,  # because .update() won't auto-update updated_at
+        )
+    return failed
+
+
+def _roll_up_chat_runs(rows: list[Any]) -> None:
+    """Roll up each run among failed (id, test_execution_id) rows once."""
+    for test_execution_id in dict.fromkeys(row[1] for row in rows):
+        _roll_up_chat_run(str(test_execution_id))
+
+
+def _roll_up_chat_run(test_execution_id: str) -> None:
+    """Queue the chat run monitor, or run it inline if it cannot be queued."""
+    try:
+        monitor_test_execution_for_chat.apply_async(args=(test_execution_id,))
+    except Exception:
+        logger.exception(
+            "chat_timeout_monitor_dispatch_failed",
+            test_execution_id=test_execution_id,
+        )
+        monitor_original = getattr(
+            monitor_test_execution_for_chat, "_original_func", None
+        )
+        if callable(monitor_original):
+            monitor_original(test_execution_id)
+
+
+_SWEEP_CALL_FIELDS = (
+    "id",
+    "status",
+    "call_metadata",
+    "eval_outputs",
+    "conversation_metrics_data",
+    "overall_score",
+    "completed_at",
+    "ended_at",
+    "created_at",
+    "test_execution",
+    "test_execution__status",
+    "test_execution__run_test",
+)
+
+
+def _sweep_stuck_scoring_pass(now: datetime) -> dict[str, int]:
+    """One pass of the scoring sweeper at ``now``; returns the sweep counts."""
+    counts = dict.fromkeys(SWEEP_COUNT_KEYS, 0)
+    # Runs are chosen by status alone, with no age limit, so a run stuck
+    # since any date is still reached.
+    open_calls = CallExecution.objects.filter(
+        CALL_SCORING_OPEN_Q,
+        test_execution__status__in=SWEEP_RUN_STATUSES,
+        status=CallExecution.CallStatus.COMPLETED,
+        deleted=False,
+    )
+    rows = list(
+        scoring_values(
+            open_calls.order_by("created_at", "id"),
+            "test_execution__status",
+            "test_execution__run_test_id",
+        )
+    )
+    counts["scanned"] = len(rows)
+    live_names, names = live_and_runnable_eval_names(
+        {row["test_execution__run_test_id"] for row in rows}
+    )
+    # Due calls are picked unlocked, before the batch cut, so open calls that
+    # are not due never take a slot from calls that are.
+    due_ids = []
+    for row in rows:
+        inp = scoring_input_from_values(row)
+        due = scoring_due(
+            inp,
+            runnable_ids=names.get(row["test_execution__run_test_id"], {}).keys(),
+            live_ids=live_names.get(row["test_execution__run_test_id"], {}).keys(),
+            cancelled=row["test_execution__status"] == "cancelling",
+            now=now,
+        )
+        if needs_write(inp, due):
+            due_ids.append(row["id"])
+    counts["due"] = len(due_ids)
+    if due_ids:
+        with transaction.atomic():
+            locked = (
+                open_calls.select_for_update(skip_locked=True, of=("self",))
+                .select_related("test_execution")
+                .filter(id__in=due_ids[:SCORING_SWEEP_BATCH_SIZE])
+                .only(*_SWEEP_CALL_FIELDS)
+                .order_by("created_at", "id")
+            )
+            for call in locked:
+                try:
+                    # A savepoint per row, so one bad row cannot sink the
+                    # batch; the locked copy is decided again, not trusted.
+                    with transaction.atomic():
+                        run_test_id = call.test_execution.run_test_id
+                        key = close_due_scoring(
+                            call,
+                            names.get(run_test_id, {}),
+                            now,
+                            live_names.get(run_test_id, {}),
+                        )
+                except Exception:
+                    counts["errors"] += 1
+                    logger.exception(
+                        "simulate_scoring_sweep_call_failed",
+                        call_execution_id=str(call.id),
+                    )
+                    continue
+                if key:
+                    counts[key] += 1
+    # Retries every settle that was missed: two calls closing in parallel,
+    # a settle that swallowed an error, or this pass dying after its commit.
+    # One run that raises must not starve the runs after it.
+    for test_execution_id in list(settleable_run_ids()[:SCORING_SWEEP_BATCH_SIZE]):
+        try:
+            # Strict, so a settle that fails is counted and logged here
+            # instead of being swallowed, and only a run it moved is counted.
+            moved = settle_run(test_execution_id, strict=True)
+        except Exception:
+            counts["errors"] += 1
+            logger.exception(
+                "simulate_scoring_sweep_settle_failed",
+                test_execution_id=str(test_execution_id),
+            )
+            continue
+        if moved:
+            counts["settled"] += 1
+    logger.info("simulate_scoring_sweep_finished", **counts)
+    return counts
+
+
+# No retry: the body catches its own errors, so only a pass that outlives its
+# time limit would be retried, and that retry would start beside the thread of
+# the pass it replaces. The next minute's pass picks the work up instead.
+@temporal_activity(
+    time_limit=SCORING_SWEEP_TIME_LIMIT_SECONDS,
+    max_retries=0,
+    queue="tasks_s",
+)
+def sweep_stuck_scoring() -> dict[str, int]:
+    """Time out stuck eval and CSAT scoring in evaluating and cancelling runs."""
+    try:
+        return _sweep_stuck_scoring_pass(timezone.now())
+    except Exception:
+        logger.exception("simulate_scoring_sweep_failed")
+        return dict.fromkeys(SWEEP_COUNT_KEYS, 0)
+
+
+# Most prompt-based chat calls one dispatcher pass claims, across all organisations.
+PROMPT_SIM_DISPATCH_BATCH_SIZE = 50
+_PROMPT_SIM_ORG_FIELD = "test_execution__run_test__organization_id"
+
+
+def _one_org_at_a_time(rows: list[tuple[Any, Any]], limit: int) -> list[Any]:
+    """Up to ``limit`` ids from ``(organization, id)`` rows, taking one id from each
+    organization in turn and keeping the given order within each organization."""
+    by_organization: dict[Any, list[Any]] = {}
+    for organization_id, one in rows:
+        by_organization.setdefault(organization_id, []).append(one)
+    return [
+        one
+        for turn in zip_longest(*by_organization.values())
+        for one in turn
+        if one is not None
+    ][:limit]
 
 
 @temporal_activity(
@@ -540,22 +929,26 @@ def process_prompt_based_chat_simulations():
 
         # Atomically claim REGISTERED CallExecutions to prevent duplicates on retry
         with transaction.atomic():
-            registered = list(
-                CallExecution.objects.select_for_update(skip_locked=True)
-                .filter(
-                    status=CallExecution.CallStatus.REGISTERED,
-                    simulation_call_type=CallExecution.SimulationCallType.TEXT,
-                    test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT,
-                )
-                .select_related("test_execution__run_test")
-                .order_by("created_at")[:50]
+            waiting = CallExecution.objects.filter(
+                status=CallExecution.CallStatus.REGISTERED,
+                simulation_call_type=CallExecution.SimulationCallType.TEXT,
+                test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT,
             )
+            # Organisations with queued calls, longest waiting first.  Calls are
+            # chosen per organisation, so one organisation's backlog can never
+            # keep another organisation's calls out of the batch.
+            oldest_first = (
+                waiting.values(_PROMPT_SIM_ORG_FIELD)
+                .annotate(oldest=Min("created_at"))
+                .order_by("oldest", _PROMPT_SIM_ORG_FIELD)
+                .values_list(_PROMPT_SIM_ORG_FIELD, "oldest")
+            )
+            org_ids = [org_id for org_id, _oldest in oldest_first]
 
-            if not registered:
+            if not org_ids:
                 return 0
 
             # Per-org ongoing counts (single query)
-            org_ids = {ce.test_execution.run_test.organization_id for ce in registered}
             org_ongoing = dict(
                 CallExecution.objects.filter(
                     status=CallExecution.CallStatus.ONGOING,
@@ -568,18 +961,35 @@ def process_prompt_based_chat_simulations():
                 .values_list("test_execution__run_test__organization_id", "cnt")
             )
 
-            # Pick calls respecting per-org limit
-            call_ids = []
-            for ce in registered:
-                org_id = ce.test_execution.run_test.organization_id
-                current = org_ongoing.get(org_id, 0)
-                if current < MAX_PER_ORG:
-                    call_ids.append(ce.id)
-                    org_ongoing[org_id] = current + 1
+            # Pick calls respecting per-org limit.  Organisations already at the
+            # cap are left out before the batch limit; each other organisation
+            # locks only as many of its own oldest calls as it has room for.
+            with_room = [
+                org_id for org_id in org_ids if org_ongoing.get(org_id, 0) < MAX_PER_ORG
+            ][:PROMPT_SIM_DISPATCH_BATCH_SIZE]
+            candidates: list[tuple[Any, Any]] = []
+            for org_id in with_room:
+                room = min(
+                    MAX_PER_ORG - org_ongoing.get(org_id, 0),
+                    PROMPT_SIM_DISPATCH_BATCH_SIZE,
+                )
+                locked = (
+                    waiting.filter(**{_PROMPT_SIM_ORG_FIELD: org_id})
+                    .select_for_update(skip_locked=True, of=("self",))
+                    .order_by("created_at", "id")
+                    .values_list("id", flat=True)[:room]
+                )
+                candidates.extend((org_id, call_id) for call_id in locked)
+            # One organisation at a time, so the batch limit is shared fairly.
+            call_ids = _one_org_at_a_time(candidates, PROMPT_SIM_DISPATCH_BATCH_SIZE)
 
             if call_ids:
+                # The claim stamps updated_at, so the chat timeout sweep times
+                # a claimed chat from its claim until its worker sets
+                # started_at, not from when it was queued.
                 CallExecution.objects.filter(id__in=call_ids).update(
-                    status=CallExecution.CallStatus.ONGOING
+                    status=CallExecution.CallStatus.ONGOING,
+                    updated_at=timezone.now(),
                 )
 
         logger.info(
@@ -595,6 +1005,137 @@ def process_prompt_based_chat_simulations():
         return 0
 
 
+def _prompt_chat_outcome(status: str) -> str:
+    """The ``outcome`` of an attempt whose conversation returned without its
+    completed charge, read from the call's status.
+
+    ANALYZING or COMPLETED means the chat ended (chat-ended store or
+    finalize step) but that step's charge was not emitted here: the store,
+    or the finalize step's metrics step, raised first ("store_error" covers
+    both). FAILED is a failed conversation; anything else (cancelled, reset
+    by a rerun, or still ongoing) is a chat stopped from elsewhere."""
+    if status == CallExecution.CallStatus.FAILED:
+        return "failed"
+    if status in (
+        CallExecution.CallStatus.ANALYZING,
+        CallExecution.CallStatus.COMPLETED,
+    ):
+        return "store_error"
+    return "stopped"
+
+
+def _charge_unbilled_prompt_chat(
+    call_execution_id: str,
+    emitted: set[str],
+    *,
+    started_at: Any,
+    outcome: str | None = None,
+    until: Any = None,
+) -> None:
+    """Charge the tokens a prompt-chat attempt used so far, unless its TEXT_CALL
+    event was already emitted in this attempt.
+
+    ``started_at`` is the attempt's own start, as its run wrote it: the
+    charge counts the messages stored since then, and its event id is keyed
+    on it, as the completed charge's is. The row is not read for it, since a
+    rerun may reset or rewrite it while the attempt runs. Without a start
+    datetime nothing is charged. With an ``until`` datetime, messages stored
+    after it are not counted.
+
+    ``emitted`` is the attempt's ``text_call_emission_scope``: the chat-ended
+    store and the finalize step both run synchronously in this thread, so a
+    completed charge of this attempt is always recorded there, whatever
+    status the call shows afterwards (a finalize error after its charge
+    turns ANALYZING into FAILED). The event uses the attempt's event id, so
+    a charge this attempt could not see (made in another process) is still
+    one charge to the consumer. ``outcome`` defaults to the one read from
+    the call's status. No tokens, no event: an amount of 0 is not usage.
+    Never raises."""
+    if not isinstance(started_at, datetime):
+        return
+    try:
+        call_execution = CallExecution.objects.select_related(
+            "test_execution__run_test"
+        ).get(id=call_execution_id)
+        if str(call_execution.id) in emitted:
+            return
+        # Not saved: keys the totals and the event id to this attempt.
+        call_execution.started_at = started_at
+        turns, total_tokens = text_call_usage_totals(
+            call_execution, since_start=True, until=until
+        )
+        emit_text_call_usage(
+            call_execution,
+            org_id=str(call_execution.test_execution.run_test.organization_id),
+            total_tokens=total_tokens,
+            turns=turns,
+            outcome=outcome or _prompt_chat_outcome(call_execution.status),
+        )
+    except Exception:
+        logger.exception(
+            "prompt_chat_partial_usage_event_failed",
+            call_execution_id=call_execution_id,
+        )
+
+
+def _charge_interrupted_prompt_chat(
+    call_execution: CallExecution, read_at: datetime
+) -> None:
+    """Charge an earlier run of this activity for the call that stopped
+    without charging: its worker died, or it outran the time limit, and
+    Temporal runs the activity again.
+
+    Runs whatever the call's status: while the earlier run was dead, a stop
+    (CANCELLED), the chat timeout monitor (FAILED) or its own chat-ended
+    store (ANALYZING) may have moved the call out of ONGOING, and this run
+    returns at the ONGOING check without starting. The messages stored since
+    the row's ``started_at`` are that earlier attempt's. They are charged
+    under its event id (keyed on that ``started_at``, as its completed
+    charge was) before this attempt moves ``started_at``: if the earlier
+    attempt did charge, this is the same event id, which the consumer
+    de-duplicates. On a first run ``started_at`` is the registration time
+    (or unset) and no message is stored after it, so nothing is sent. Its
+    own emission scope: this charge is not the new attempt's.
+
+    ``read_at`` is a time taken before ``call_execution`` was read: only
+    messages stored by then are counted. A run still live (the retry
+    replaced it after a time-out) may write a new ``started_at`` after this
+    read and store messages under it; those are its own attempt's, charged
+    under its id, not under the start read here."""
+    with text_call_emission_scope() as earlier:
+        _charge_unbilled_prompt_chat(
+            str(call_execution.id),
+            earlier,
+            started_at=call_execution.started_at,
+            outcome="failed",
+            until=read_at,
+        )
+
+
+def _claim_prompt_chat_attempt(call_execution: CallExecution) -> bool:
+    """Start this attempt: write a new ``started_at`` if the call is still
+    ONGOING with the start this run read. False when another run moved
+    either first.
+
+    The check and the write are one UPDATE, so two runs that read the same
+    row (a Temporal retry and the run it replaced) cannot both start, and a
+    run whose earlier attempt charged after the read (it leaves ONGOING
+    first) does not start a second conversation."""
+    seen = call_execution.started_at
+    started_at = timezone.now()
+    claim = CallExecution.objects.filter(
+        id=call_execution.id, status=CallExecution.CallStatus.ONGOING
+    )
+    if seen is None:
+        claim = claim.filter(started_at__isnull=True)
+    else:
+        claim = claim.filter(started_at=seen)
+    if not claim.update(started_at=started_at):
+        return False
+    call_execution.started_at = started_at
+    return True
+
+
 @temporal_activity(
     time_limit=1800,
     queue="tasks_l",
@@ -606,17 +1147,37 @@ def run_single_prompt_chat(call_execution_id: str):
     This activity:
     1. Initiates the chat session
     2. Runs the full conversation loop
+    3. Charges the attempt exactly once: a completed chat by its chat-ended
+       store or finalize step, a failed, stopped or store-errored one here,
+       for the tokens it used so far
     """
+    with text_call_emission_scope() as emitted:
+        return _run_single_prompt_chat(call_execution_id, emitted)
+
+
+def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
     # Lazy import: simulate.services.chat_sim imports from this module (circular)
     from simulate.services.chat_sim import initiate_chat, run_prompt_based_conversation
 
+    # Set once this attempt has claimed the call: only then can it have used
+    # tokens. attempt_start is the start its messages and event id are keyed on.
+    attempt_started = False
+    attempt_start = None
     try:
+        # Before the read: bounds the catch-up charge below to the messages
+        # stored by the time this run saw the row.
+        read_at = timezone.now()
         call_execution = CallExecution.objects.select_related(
             "test_execution",
             "test_execution__run_test",
             "test_execution__run_test__organization",
             "scenario",
         ).get(id=call_execution_id)
+
+        # A run of this activity that stopped before charging (a retry is
+        # running now): charge its tokens before the status check or a
+        # blocked usage check returns, or this attempt moves started_at.
+        _charge_interrupted_prompt_chat(call_execution, read_at)
 
         # Only process calls claimed by the dispatcher (ONGOING)
         if call_execution.status != CallExecution.CallStatus.ONGOING:
@@ -652,12 +1213,23 @@ def run_single_prompt_chat(call_execution_id: str):
             call_execution_id=call_execution_id,
         )
 
-        # Record start time for duration calculation
-        call_execution.started_at = timezone.now()
-        call_execution.save(update_fields=["started_at"])
+        # Record start time for duration calculation, claiming the attempt
+        if not _claim_prompt_chat_attempt(call_execution):
+            logger.info(
+                "prompt_chat_attempt_not_claimed",
+                call_execution_id=call_execution_id,
+            )
+            return False
+        attempt_started = True
+        attempt_start = call_execution.started_at
 
         # Step 1: Initiate the chat
-        initiate_chat(call_execution, organization, workspace)
+        try:
+            initiate_chat(call_execution, organization, workspace)
+        finally:
+            # initiate_chat writes its own start before its first message;
+            # the conversation may reload the row, so keep it here.
+            attempt_start = call_execution.started_at
 
         # Step 2: Run the full conversation
         success = run_prompt_based_conversation(
@@ -667,42 +1239,13 @@ def run_single_prompt_chat(call_execution_id: str):
             max_turns=10,
         )
 
-        try:
-            call_execution.refresh_from_db()
-            from django.db.models import Sum
-
-            from simulate.models import ChatMessageModel
-
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-
-            total_tokens = (
-                ChatMessageModel.objects.filter(
-                    call_execution=call_execution
-                ).aggregate(total=Sum("tokens"))["total"]
-                or 0
-            )
-
-            emit(
-                UsageEvent(
-                    org_id=str(organization.id),
-                    event_type=BillingEventType.TEXT_CALL,
-                    amount=total_tokens,
-                    properties={
-                        "source": "simulate_prompt_chat",
-                        "source_id": str(call_execution.id),
-                        "total_tokens": total_tokens,
-                    },
-                )
-            )
-        except Exception:
-            pass  # Metering failure must not break the action
+        # A completed conversation was charged, with its TEXT_CALL event, by
+        # TestExecutor._deduct_call_cost (from the chat-ended store or the
+        # finalize step). A failed, stopped or store-errored one is charged
+        # here for the tokens used so far, only if that did not happen.
+        _charge_unbilled_prompt_chat(
+            call_execution_id, emitted, started_at=attempt_start
+        )
 
         logger.info(
             "prompt_chat_simulation_completed",
@@ -718,15 +1261,23 @@ def run_single_prompt_chat(call_execution_id: str):
         )
         # Mark as failed if not already
         try:
-            call_execution = CallExecution.objects.get(id=call_execution_id)
-            if call_execution.status not in [
+            current = CallExecution.objects.get(id=call_execution_id)
+            if current.status not in [
                 CallExecution.CallStatus.COMPLETED,
                 CallExecution.CallStatus.FAILED,
                 CallExecution.CallStatus.CANCELLED,
             ]:
-                call_execution.status = CallExecution.CallStatus.FAILED
-                call_execution.ended_reason = str(e)
-                call_execution.save(update_fields=["status", "ended_reason"])
+                current.status = CallExecution.CallStatus.FAILED
+                current.ended_reason = str(e)
+                current.save(update_fields=["status", "ended_reason"])
         except Exception:
             pass
+        if attempt_started:
+            # The attempt failed, whichever status the save above left.
+            _charge_unbilled_prompt_chat(
+                call_execution_id,
+                emitted,
+                started_at=attempt_start,
+                outcome="failed",
+            )
         return False

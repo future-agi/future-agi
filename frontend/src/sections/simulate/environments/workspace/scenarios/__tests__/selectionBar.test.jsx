@@ -1,6 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => ({ data: {} }),
+}));
+
 import SelectionBar from "../SelectionBar";
 
 // Base handlers — each test overrides the ones it asserts on.
@@ -18,8 +23,7 @@ describe("SelectionBar", () => {
     const props = base();
     render(<SelectionBar {...props} />);
 
-    expect(screen.getByText("3")).toBeInTheDocument();
-    expect(screen.getByText("scenarios selected")).toBeInTheDocument();
+    expect(screen.getByText("3 scenarios selected")).toBeInTheDocument();
 
     // MUI applies the ✕'s aria-label as its accessible name.
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
@@ -34,7 +38,7 @@ describe("SelectionBar", () => {
     // carries no Edit button.
     expect(screen.queryByText("Edit")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Delete"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete selected scenarios" }));
     expect(props.onDelete).toHaveBeenCalledTimes(1);
   });
 
@@ -42,7 +46,7 @@ describe("SelectionBar", () => {
     const props = { ...base(), trials: 1 };
     render(<SelectionBar {...props} />);
 
-    fireEvent.click(screen.getByText(/Run simulation \(3\)/));
+    fireEvent.click(screen.getByText("Run selected"));
     expect(props.onRun).toHaveBeenCalledWith(1);
   });
 
@@ -56,15 +60,18 @@ describe("SelectionBar", () => {
     expect(props.onTrialsChange).toHaveBeenCalledWith(5);
   });
 
-  it("accepts a custom repeats value (clamped to 1–20)", () => {
+  it("accepts a custom repeats value and refuses one above 20 instead of clamping it", () => {
     const props = base();
     render(<SelectionBar {...props} />);
 
     fireEvent.click(screen.getByText(/Repeats:/));
     fireEvent.click(screen.getByText("Custom…"));
     fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "99" } });
+    expect(screen.getByText("Up to 20 repeats")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
     fireEvent.click(screen.getByText("Set"));
-    expect(props.onTrialsChange).toHaveBeenCalledWith(20);
+    expect(props.onTrialsChange).toHaveBeenCalledWith(12);
   });
 
   it("offers the select-all-matching escalation and calls onSelectAll", () => {
@@ -99,9 +106,25 @@ describe("SelectionBar", () => {
       <SelectionBar count={2} onClear={vi.fn()} onDelete={vi.fn()} />,
     );
     expect(screen.queryByText(/Repeats:/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Run simulation/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Run selected/)).not.toBeInTheDocument();
     // Delete + Clear are always available.
-    expect(screen.getByText("Delete")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete selected scenarios" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear selection" })).toBeInTheDocument();
+  });
+});
+
+describe("SelectionBar — Run while the environment can't run", () => {
+  it("keeps Run on the bar, disabled, with the reason on hover", async () => {
+    const props = { ...base(), onRun: undefined, runBlockedReason: "Add scenarios on the Scenarios tab" };
+    render(<SelectionBar {...props} />);
+    const run = screen.getByRole("button", { name: /Run selected/ });
+    expect(run).toBeDisabled();
+    fireEvent.mouseOver(run.parentElement);
+    expect(await screen.findByText("Add scenarios on the Scenarios tab")).toBeInTheDocument();
+  });
+
+  it("shows no Run at all when nothing says why", () => {
+    render(<SelectionBar {...base()} onRun={undefined} />);
+    expect(screen.queryByRole("button", { name: /Run selected/ })).toBeNull();
   });
 });

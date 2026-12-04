@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import datetime
+from typing import cast
 
 import requests
 import structlog
@@ -9,40 +10,94 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
-from simulate.models import AgentDefinition, AgentVersion
+from accounts.authentication import viewer_denied
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
+from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.serializers.requests.agent_definition import (
     AgentDefinitionBulkDeleteRequestSerializer,
     AgentDefinitionCreateRequestSerializer,
     AgentDefinitionEditRequestSerializer,
     AgentDefinitionFilterSerializer,
+    AgentRunsQuerySerializer,
     FetchAssistantRequestSerializer,
 )
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionBulkDeleteResponseSerializer,
     AgentDefinitionCreateResponseSerializer,
     AgentDefinitionDeleteResponseSerializer,
+    AgentDefinitionDetailResponseSerializer,
     AgentDefinitionEditResponseSerializer,
+    AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
     AgentDefinitionResponseSerializer,
+    AgentRunsResponseSerializer,
     FetchAssistantResponseSerializer,
+    ProductionProjectConflictResponseSerializer,
 )
 from simulate.serializers.response.agent_version import (
     AgentVersionListResponseSerializer,
 )
+from simulate.services.agent_connect import found_check_required
 from simulate.services.agent_definition import (
+    CredentialsNeedReentry,
+    WebsocketFields,
+    delete_agent,
+    delete_agents,
     is_masked,
-    resolve_api_key_for_version,
+    merge_websocket_secrets,
     resolve_stored_api_key,
     sync_provider_credentials,
 )
+from simulate.services.agent_overview import (
+    annotate_agent_rows,
+    environment_refs,
+    filter_agent_rows,
+    observability_on,
+    observe_project_detail,
+    recent_agent_runs,
+    version_list_context,
+)
+from simulate.services.agent_versions import (
+    connected_payload,
+    document_prompt,
+    store_provider_document,
+)
+from simulate.services.configured_agent import ensure_configured_document
+from simulate.services.harness_agent_changes import poll_interval_seconds
+from simulate.services.harness_agent_versions import (
+    connected_agent,
+    create_agent_version,
+    environment_owned,
+    provider_agent,
+    provider_agent_key,
+    resnapshot_version,
+)
+from simulate.services.harness_provider import request_workspace
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectConflict,
+    ProductionProjectError,
+    apply_production_project_selection,
+    conflict_body,
+    extract_project_selection,
+    lock_project_row,
+)
+from simulate.services.provider_profile import (
+    CONNECTOR_PROVIDERS,
+    connect_document,
+    profile_digest,
+    reads_at_connect,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_binding import CURRENT
+from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -50,7 +105,9 @@ try:
 except ImportError:
     VapiService = _ee_stub("VapiService")
 from tfc.ee_gating import FeatureUnavailable
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
@@ -62,11 +119,154 @@ from tracer.models.replay_session import ReplaySession
 from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
-from tracer.utils.observability_provider import create_observability_provider
+from tracer.services.observability_switch import (
+    ObservabilityRefused,
+    lock_org_project_links,
+    observability_is_on,
+    refusal_body,
+    set_agent_observability,
+)
 from tracer.utils.otel import ResourceLimitError
 from tracer.utils.replay_session import link_agent_to_replay_session
 
 logger = structlog.get_logger(__name__)
+
+
+_CONFIGURED_CONNECTORS = ("livekit", "phone")
+
+
+class _ChecksOnly(Exception):
+    pass
+
+
+class AgentInUse(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "agent_in_use"
+
+
+def _conflict(exc: HostedHarnessError) -> Response:
+    return Response(
+        build_error_envelope(exc.message, status_code=exc.status_code, code=exc.code),
+        status=exc.status_code,
+    )
+
+
+def _text(value) -> str:
+    return str(value or "").strip()
+
+
+def _connected_kind(validated) -> str | None:
+    provider = _text(validated.get("provider"))
+    if reads_at_connect(
+        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
+    ):
+        return provider
+    if validated.get("agent_type") != AgentDefinition.AgentTypeChoices.VOICE:
+        return None
+    if provider in ("livekit", "livekit_bridge"):
+        return "livekit"
+    if (
+        provider in ("phone", ProviderChoices.OTHERS)
+        and _text(validated.get("contact_number"))
+        and not _text(validated.get("assistant_id"))
+        and not _text(validated.get("websocket_url"))
+    ):
+        return "phone"
+    return None
+
+
+def _provider_key(validated):
+    if _connected_kind(validated) == "livekit":
+        return provider_agent_key(
+            "livekit",
+            _text(validated.get("livekit_agent_name")),
+            _text(validated.get("agent_type")),
+            _text(validated.get("contact_number")),
+            _text(validated.get("livekit_url")),
+        )
+    return provider_agent_key(
+        _text(validated.get("provider")),
+        _text(validated.get("assistant_id")),
+        _text(validated.get("agent_type")),
+        _text(validated.get("contact_number")),
+    )
+
+
+def _already_connected(agent) -> Response:
+    return Response(
+        {
+            "message": "This agent is already connected",
+            "agent": AgentDefinitionResponseSerializer(agent).data,
+            "exists": True,
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+def _connect_secrets(connector: str, validated) -> dict[str, str]:
+    if connector == "livekit":
+        values = {
+            "LIVEKIT_URL": validated.get("livekit_url"),
+            "LIVEKIT_API_KEY": validated.get("livekit_api_key"),
+            "LIVEKIT_API_SECRET": validated.get("livekit_api_secret"),
+        }
+    elif connector in CONNECTOR_PROVIDERS:
+        values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
+    else:
+        values = {}
+    return {name: _text(value) for name, value in values.items() if _text(value)}
+
+
+def _connect_target(connector: str, validated) -> str:
+    if connector == "livekit":
+        return _text(validated.get("livekit_agent_name"))
+    if connector == "phone":
+        return _text(validated.get("contact_number"))
+    return _text(validated.get("assistant_id"))
+
+
+def _connect_version(request, agent, validated, connector, creds_input, document):
+    description = validated.get("description") or ""
+    source: dict = {}
+    if connector in CONNECTOR_PROVIDERS:
+        source = {"kind": "provider"}
+        if document is not None:
+            source["profile_digest"] = profile_digest(document["extension"]["profile"])
+    prompt = (document_prompt(document) if document is not None else "") or description
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source=source,
+        prompt=prompt or None,
+        agent_payload=connected_payload(
+            connector,
+            target=_connect_target(connector, validated),
+            inbound=validated.get("inbound", True),
+            speaks_first=validated.get("target_speaks_first"),
+            prompt=description,
+            livekit_url=_text(validated.get("livekit_url")),
+        ),
+        secret_values=_connect_secrets(connector, validated) or None,
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        user=request.user,
+    )
+    if connector != "phone":
+        # A LiveKit connect keeps the submitted label (livekit or livekit_bridge):
+        # call preparation reads it from the version's snapshot.
+        label = (
+            creds_input.provider
+            if connector == "livekit"
+            else CONNECTOR_PROVIDERS.get(connector, connector)
+        )
+        sync_provider_credentials(
+            version, creds_input.model_copy(update={"provider": label})
+        )
+    AgentVersion.objects.filter(id=version.id).update(
+        commit_message=validated["commit_message"]
+    )
+    version.refresh_from_db()
+    return version
 
 
 def soft_delete_agent_definition_and_versions(agent):
@@ -92,7 +292,7 @@ class AgentDefinitionView(APIView):
     @validated_request(
         query_serializer=AgentDefinitionFilterSerializer,
         responses={
-            200: AgentDefinitionListResponseSerializer(many=True),
+            200: AgentDefinitionListPaginatedResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
@@ -114,7 +314,6 @@ class AgentDefinitionView(APIView):
 
             validated = request.validated_query_data
             search_query = validated.get("search", "").strip()
-            agent_type = validated.get("agent_type", None)
             required_agent_id = validated.get("agent_definition_id", None)
 
             # Use Subquery to get latest version info in a single query (avoid N+1)
@@ -131,15 +330,22 @@ class AgentDefinitionView(APIView):
                 .values("id")[:1]
             )
 
-            agents = AgentDefinition.objects.filter(
-                organization=user_organization,
-            ).annotate(
-                _latest_version=Subquery(latest_version_subquery),
-                _latest_version_id=Subquery(latest_version_id_subquery),
+            agents = (
+                filter_agent_rows(
+                    annotate_agent_rows(
+                        AgentDefinition.objects.filter(
+                            organization=user_organization,
+                        ),
+                        workspace=request_workspace(request),
+                    ),
+                    validated,
+                )
+                .annotate(
+                    _latest_version=Subquery(latest_version_subquery),
+                    _latest_version_id=Subquery(latest_version_id_subquery),
+                )
+                .select_related("observability_provider__project", "production_project")
             )
-
-            if agent_type is not None:
-                agents = agents.filter(agent_type=agent_type)
 
             # Apply search filter
             if search_query:
@@ -176,7 +382,15 @@ class AgentDefinitionView(APIView):
                 paginator = ExtendedPageNumberPagination()
                 result_page = paginator.paginate_queryset(agents, request)
 
-            serializer = AgentDefinitionListResponseSerializer(result_page, many=True)
+            serializer = AgentDefinitionListResponseSerializer(
+                result_page,
+                many=True,
+                context={
+                    "environments": environment_refs(
+                        result_page, workspace=request_workspace(request)
+                    )
+                },
+            )
             return paginator.get_paginated_response(serializer.data)
 
         except NotFound:
@@ -186,6 +400,7 @@ class AgentDefinitionView(APIView):
                 f"Failed to retrieve agent definitions: {str(e)}"
             )
 
+    @viewer_denied("delete agents")
     @validated_request(
         request_serializer=AgentDefinitionBulkDeleteRequestSerializer,
         responses={
@@ -202,23 +417,16 @@ class AgentDefinitionView(APIView):
         try:
             agent_ids = request.validated_data["agent_ids"]
 
-            with transaction.atomic():
-                updated_agents = AgentDefinition.objects.filter(
-                    id__in=agent_ids,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                ).update(deleted=True, deleted_at=timezone.now())
-
-                updated_versions = AgentVersion.objects.filter(
-                    agent_definition_id__in=agent_ids,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                ).update(deleted=True, deleted_at=timezone.now())
+            updated_agents, updated_versions, skipped = delete_agents(
+                getattr(request, "organization", None) or request.user.organization,
+                agent_ids,
+            )
 
             response_data = {
                 "message": "Agents deleted successfully",
                 "agents_updated": updated_agents,
                 "versions_updated": updated_versions,
+                "skipped_agent_ids": skipped,
             }
             return Response(
                 AgentDefinitionBulkDeleteResponseSerializer(response_data).data,
@@ -238,38 +446,44 @@ class CreateAgentDefinitionView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    @viewer_denied("create an agent")
     @validated_request(
         request_serializer=AgentDefinitionCreateRequestSerializer,
         responses={
+            200: AgentDefinitionCreateResponseSerializer,
             201: AgentDefinitionCreateResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
+            422: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
+            503: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
     )
+    @primary_required
     def post(self, request, *args, **kwargs):
         """
-        Create a new agent definition with its first version.
+        Create a new agent definition with its first version. A Vapi or Retell
+        assistant, or a LiveKit agent name and URL, already connected in the
+        workspace answers its agent instead.
         """
         try:
             validated = request.validated_data
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            workspace = getattr(request.user, "workspace", None)
+            workspace = getattr(request, "workspace", None) or getattr(
+                request.user, "workspace", None
+            )
             user_id = str(request.user.id)
-            commit_message = validated["commit_message"]
-            description = validated.get("description", "")
+            project_selection = extract_project_selection(validated, request.data)
             enable_observability = validated.get("observability_enabled", False)
-            project_name = validated.get("agent_name")
             assistant_id = validated.get("assistant_id")
             api_key = validated.get("api_key")
             provider = validated.get("provider")
             replay_session_id = validated.get("replay_session_id")
-            observability_provider = None
-
-            if (
+            turn_on_observability = (
                 enable_observability
                 and assistant_id != ""
                 and api_key != ""
@@ -280,69 +494,99 @@ class CreateAgentDefinitionView(APIView):
                     ProviderChoices.BLAND,
                     ProviderChoices.OTHERS,
                 ]
-            ):
-                observability_provider = create_observability_provider(
-                    enabled=True,
-                    user_id=user_id,
+            )
+
+            def create(document=None):
+                return self._create_agent(
+                    request,
+                    validated,
                     organization=organization,
                     workspace=workspace,
-                    project_name=project_name,
-                    provider=provider,
+                    user_id=user_id,
+                    turn_on_observability=turn_on_observability,
+                    project_selection=project_selection,
+                    document=document,
                 )
 
-            # Create agent definition — livekit_* fields are NOT model
-            # columns, they're routed to ProviderCredentials below.
-            agent = AgentDefinition.objects.create(
-                agent_name=validated["agent_name"],
-                agent_type=validated["agent_type"],
-                description=description,
-                provider=provider,
-                api_key=api_key,
-                assistant_id=assistant_id,
-                authentication_method=validated.get("authentication_method") or "",
-                language=validated.get("language"),
-                languages=validated.get("languages") or ["en"],
-                contact_number=validated.get("contact_number"),
-                inbound=validated.get("inbound", True),
-                target_speaks_first=validated.get("target_speaks_first"),
-                knowledge_base_id=validated.get("knowledge_base"),
-                model=validated.get("model"),
-                model_details=validated.get("model_details") or {},
-                websocket_url=validated.get("websocket_url"),
-                websocket_headers=validated.get("websocket_headers") or {},
-                organization=organization,
-                workspace=workspace,
-                observability_provider=observability_provider,
+            key = _provider_key(validated)
+            workspace_id = getattr(workspace, "id", None)
+            found = (
+                provider_agent(organization.id, workspace_id, key, lock=False)
+                if key is not None
+                else None
             )
+            if found is not None:
+                if project_selection.has_any:
+                    with transaction.atomic():
+                        apply_production_project_selection(
+                            agent_definition=found,
+                            selection=project_selection,
+                            workspace=workspace,
+                            user_id=user_id,
+                            existing_agent=True,
+                        )
+                if replay_session_id:
+                    link_agent_to_replay_session(
+                        replay_session_id=replay_session_id,
+                        agent=found,
+                        organization=organization,
+                    )
+                return _already_connected(found)
 
-            # Create the first version first so ProviderCredentials can link to it.
-            version = agent.create_version(
-                description=description,
-                commit_message=commit_message,
-                status=AgentVersion.StatusChoices.ACTIVE,
-            )
+            document = None
+            if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
+                try:
+                    with transaction.atomic():
+                        create()
+                        raise _ChecksOnly()
+                except _ChecksOnly:
+                    pass
+                document = connect_document(
+                    provider or "",
+                    assistant_id=assistant_id or "",
+                    api_key=api_key or "",
+                    agent_type=validated["agent_type"],
+                )
 
-            # Route livekit/provider credentials to ProviderCredentials table,
-            # now linked to the version instead of the agent definition.
-            creds_input = ProviderCredentialsInput(
-                provider=provider or "",
-                api_key=api_key,
-                assistant_id=assistant_id,
-                livekit_url=validated.get("livekit_url"),
-                livekit_api_key=validated.get("livekit_api_key"),
-                livekit_api_secret=validated.get("livekit_api_secret"),
-                livekit_agent_name=validated.get("livekit_agent_name"),
-                livekit_config_json=validated.get("livekit_config_json"),
-                livekit_max_concurrency=validated.get("livekit_max_concurrency"),
-                provider_was_provided="provider" in request.data,
-            )
-            sync_provider_credentials(version, creds_input)
+            with transaction.atomic():
+                found = (
+                    provider_agent(organization.id, workspace_id, key)
+                    if key is not None
+                    else None
+                )
+                if found is None:
+                    agent, version = create(document)
+                elif project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=found,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=user_id,
+                        existing_agent=True,
+                    )
+            if found is not None:
+                if replay_session_id:
+                    link_agent_to_replay_session(
+                        replay_session_id=replay_session_id,
+                        agent=found,
+                        organization=organization,
+                    )
+                return _already_connected(found)
 
-            # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
-            version.configuration_snapshot = version.create_snapshot(
-                commit_message=version.commit_message or ""
-            )
-            version.save(update_fields=["configuration_snapshot"])
+            if document is not None:
+                try:
+                    store_provider_document(version, document, at_connect=True)
+                except Exception:
+                    logger.exception(
+                        "connect_document_not_stored", agent_version_id=str(version.id)
+                    )
+            elif _connected_kind(validated) in _CONFIGURED_CONNECTORS:
+                try:
+                    ensure_configured_document(version.id)
+                except Exception:
+                    logger.exception(
+                        "connect_document_not_stored", agent_version_id=str(version.id)
+                    )
 
             if replay_session_id:
                 link_agent_to_replay_session(
@@ -354,17 +598,117 @@ class CreateAgentDefinitionView(APIView):
             response_data = {
                 "message": "Agent definition created successfully",
                 "agent": AgentDefinitionResponseSerializer(agent).data,
+                "exists": False,
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except CredentialsNeedReentry as error:
+            return self._gm.bad_request(error)
+        except HostedHarnessError as exc:
+            return _conflict(exc)
         except ReplaySession.DoesNotExist:
             return self._gm.not_found(get_error_message("REPLAY_SESSION_NOT_FOUND"))
         except ResourceLimitError:
             return self._gm.bad_request("PROJECT CREATION LIMIT REACHED")
+        except ObservabilityRefused as error:
+            return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
+        except ProductionProjectConflict as error:
+            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
+        except ProductionProjectError as error:
+            return self._gm.bad_request(str(error))
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Failed to create agent definition: {str(e)}"
             )
+
+    def _create_agent(
+        self,
+        request,
+        validated,
+        *,
+        organization,
+        workspace,
+        user_id,
+        turn_on_observability,
+        project_selection=None,
+        document=None,
+    ):
+        description = validated.get("description", "")
+        provider = validated.get("provider")
+        api_key = validated.get("api_key")
+        assistant_id = validated.get("assistant_id")
+        commit_message = validated["commit_message"]
+        connector = _connected_kind(validated)
+        # Create agent definition: livekit_* fields are NOT model
+        # columns, they're routed to ProviderCredentials below.
+        agent = AgentDefinition.objects.create(
+            agent_name=validated["agent_name"],
+            agent_type=validated["agent_type"],
+            description=description,
+            provider=provider,
+            api_key=api_key,
+            assistant_id=assistant_id,
+            authentication_method=validated.get("authentication_method") or "",
+            language=validated.get("language"),
+            languages=validated.get("languages") or ["en"],
+            contact_number=validated.get("contact_number"),
+            inbound=validated.get("inbound", True),
+            target_speaks_first=validated.get("target_speaks_first"),
+            knowledge_base_id=validated.get("knowledge_base"),
+            model=validated.get("model"),
+            model_details=validated.get("model_details") or {},
+            websocket_url=validated.get("websocket_url"),
+            websocket_headers=validated.get("websocket_headers") or {},
+            organization=organization,
+            workspace=workspace,
+            observability_provider=None,
+        )
+
+        creds_input = ProviderCredentialsInput.from_request(
+            validated, request.data, provider or ""
+        )
+        if connector is not None:
+            version = _connect_version(
+                request, agent, validated, connector, creds_input, document
+            )
+        else:
+            # Create the first version first so ProviderCredentials can link to it.
+            version = agent.create_version(
+                description=description,
+                commit_message=commit_message,
+                status=AgentVersion.StatusChoices.ACTIVE,
+            )
+            # Route livekit/provider credentials to ProviderCredentials table,
+            # now linked to the version instead of the agent definition.
+            sync_provider_credentials(version, creds_input)
+
+        if project_selection is not None and project_selection.has_any:
+            apply_production_project_selection(
+                agent_definition=agent,
+                selection=project_selection,
+                workspace=workspace,
+                user_id=user_id,
+                existing_agent=False,
+            )
+
+        if turn_on_observability:
+            set_agent_observability(
+                agent_definition=agent,
+                enabled=True,
+                user_id=user_id,
+                organization=organization,
+                workspace=agent.workspace,
+            )
+
+        if connector is not None:
+            resnapshot_version(version.id, agent.id)
+            return agent, version
+        # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
+        version.configuration_snapshot = version.create_snapshot(
+            commit_message=version.commit_message or ""
+        )
+        version.save(update_fields=["configuration_snapshot"])
+        return agent, version
 
 
 class AgentDefinitionDetailView(APIView):
@@ -377,7 +721,7 @@ class AgentDefinitionDetailView(APIView):
 
     @swagger_auto_schema(
         responses={
-            200: AgentDefinitionResponseSerializer,
+            200: AgentDefinitionDetailResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
@@ -387,33 +731,84 @@ class AgentDefinitionDetailView(APIView):
         Get details of a specific agent definition with version information.
         """
         try:
-            agent = AgentDefinition.objects.get(
-                id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
+            agent = (
+                annotate_agent_rows(
+                    AgentDefinition.objects.all(),
+                    workspace=request_workspace(request),
+                )
+                .select_related("observability_provider__project", "production_project")
+                .get(
+                    id=agent_id,
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    deleted=False,
+                )
             )
 
             agent_data = AgentDefinitionResponseSerializer(agent).data
 
             # Get version information
-            versions = agent.get_version_history()
-            versions_data = AgentVersionListResponseSerializer(versions, many=True).data
-
-            # Get active version
+            versions = list(agent.get_version_history())
             active_version = agent.active_version
+            context = version_list_context(
+                versions
+                + (
+                    [active_version]
+                    if active_version is not None and active_version not in versions
+                    else []
+                )
+            )
+            versions_data = AgentVersionListResponseSerializer(
+                versions, many=True, context=context
+            ).data
             active_version_data = None
             if active_version:
                 active_version_data = AgentVersionListResponseSerializer(
-                    active_version
+                    active_version, context=context
                 ).data
 
+            agent_kind = getattr(agent, "_agent_kind", None)
+            source = getattr(agent, "_source", None)
+            managed = environment_owned(agent.id)
             return Response(
                 {
                     **agent_data,
                     "versions": versions_data,
                     "active_version": active_version_data,
                     "version_count": agent.version_count,
+                    "agent_kind": agent_kind,
+                    "source": source,
+                    "environment_count": agent._environment_count,
+                    "tested_by_environment": getattr(
+                        agent, "_tested_by_environment", False
+                    ),
+                    "observability_enabled": observability_on(agent),
+                    "observe_project": observe_project_detail(agent),
+                    "connected": connected_agent(agent.id),
+                    "managed_by": (
+                        next(
+                            iter(
+                                environment_refs(
+                                    [agent], workspace=request_workspace(request)
+                                ).get(agent.id)
+                                or []
+                            ),
+                            None,
+                        )
+                        if managed
+                        else None
+                    ),
+                    # Whether an environment manages it, even where the page can't name
+                    # that environment: the page then offers no production change.
+                    "managed_by_environment": managed,
+                    "found_check": {
+                        "required": found_check_required(agent),
+                        "done_at": agent.found_checked_at,
+                    },
+                    "source_checked_at": agent.source_checked_at,
+                    "source_check_interval_seconds": (
+                        poll_interval_seconds() if source == "github" else None
+                    ),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -424,6 +819,31 @@ class AgentDefinitionDetailView(APIView):
             return self._gm.internal_server_error_response(
                 f"Failed to retrieve agent definition: {str(e)}"
             )
+
+
+class AgentRunsView(APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        query_serializer=AgentRunsQuerySerializer,
+        responses={
+            200: AgentRunsResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def get(self, request, agent_id, *args, **kwargs):
+        agent = AgentDefinition.objects.filter(
+            id=agent_id,
+            organization=getattr(request, "organization", None)
+            or request.user.organization,
+            deleted=False,
+        ).first()
+        if agent is None:
+            return self._gm.not_found("Agent definition not found")
+        runs = recent_agent_runs(agent, request.validated_query_data["limit"])
+        return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
 class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
@@ -496,6 +916,8 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     @swagger_auto_schema(
         responses={
+            400: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         }
@@ -504,7 +926,10 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
         return super().destroy(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
-        soft_delete_agent_definition_and_versions(instance)
+        try:
+            delete_agent(instance.organization, instance.id)
+        except HostedHarnessError as exc:
+            raise AgentInUse(exc.message, code=exc.code) from exc
 
     @validated_request(
         request_serializer=FetchAssistantRequestSerializer,
@@ -538,7 +963,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                     or request.user.organization,
                     workspace=getattr(request, "workspace", None),
                     agent_id=validated.get("agent_id"),
-                    assistant_id=assistant_id,
+                    provider=provider,
                     masked_value=api_key,
                 )
                 if not api_key:
@@ -638,8 +1063,10 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         except FeatureUnavailable:
             raise
-        except Exception:
-            logger.exception("fetch_assistant_from_provider failed")
+        except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
+            logger.error(
+                "fetch_assistant_from_provider_failed", error_type=type(e).__name__
+            )
             return self._gm.bad_request("Please recheck your API key and assistant ID")
 
 
@@ -651,92 +1078,121 @@ class EditAgentDefinitionView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    @viewer_denied("edit an agent")
     @validated_request(
         request_serializer=AgentDefinitionEditRequestSerializer,
         responses={
             200: AgentDefinitionEditResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
     )
+    @primary_required
     def put(self, request, agent_id, *args, **kwargs):
         """
         Update an existing agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
-                id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
+            validated = dict(request.validated_data)
+            project_selection = extract_project_selection(validated, request.data)
+            request_org = (
+                getattr(request, "organization", None) or request.user.organization
             )
-
-            # Update agent fields directly from validated data. NOTE:
-            # ``livekit_*`` fields are NOT model columns on AgentDefinition;
-            # they live on the related ProviderCredentials row and are
-            # routed below via ``_sync_provider_credentials``.
-            validated = request.validated_data
-            incoming_api_key = validated.get("api_key")
-            preserve_existing_api_key = incoming_api_key is not None and is_masked(
-                incoming_api_key
-            )
-            update_fields = [
-                "agent_name",
-                "agent_type",
-                "description",
-                "provider",
-                "api_key",
-                "assistant_id",
-                "authentication_method",
-                "language",
-                "languages",
-                "contact_number",
-                "inbound",
-                "target_speaks_first",
-                "model",
-                "model_details",
-                "websocket_url",
-                "websocket_headers",
-            ]
-            for field in update_fields:
-                if field == "api_key" and preserve_existing_api_key:
-                    continue
-                if field in validated:
-                    setattr(agent, field, validated[field])
-            if "knowledge_base" in validated:
-                agent.knowledge_base_id = validated["knowledge_base"]
-            agent.save()
-
-            # Route livekit_* fields to ProviderCredentials so they
-            # actually persist (setattr on the model is a no-op for these
-            # since they aren't real columns).
-            if preserve_existing_api_key:
-                version = agent.active_version or agent.latest_version
-                existing_api_key = (
-                    resolve_api_key_for_version(version) if version else None
+            with transaction.atomic():
+                if (
+                    project_selection.has_any
+                    or validated.get("observability_enabled") is True
+                ):
+                    lock_org_project_links(request_org.pk)
+                    if project_selection.project_id is not None:
+                        lock_project_row(request_org.pk, project_selection.project_id)
+                agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                validated.update(
+                    merge_websocket_secrets(
+                        cast(WebsocketFields, validated),
+                        agent.websocket_url,
+                        agent.websocket_headers,
+                    )
                 )
-            else:
-                existing_api_key = None
-            version = agent.active_version or agent.latest_version
-
-            creds_input = ProviderCredentialsInput(
-                provider=validated.get("provider") or agent.provider or "",
-                api_key=existing_api_key
-                if preserve_existing_api_key
-                else validated.get("api_key"),
-                assistant_id=validated.get("assistant_id"),
-                livekit_url=validated.get("livekit_url"),
-                livekit_api_key=validated.get("livekit_api_key"),
-                livekit_api_secret=validated.get("livekit_api_secret"),
-                livekit_agent_name=validated.get("livekit_agent_name"),
-                livekit_config_json=validated.get("livekit_config_json"),
-                livekit_max_concurrency=validated.get("livekit_max_concurrency"),
-                provider_was_provided="provider" in request.data,
-            )
-            if version:
-                sync_provider_credentials(version, creds_input)
+                with edit_binding(
+                    agent,
+                    validated,
+                    request.data,
+                    workspace=workspace,
+                    selection=validated.get("source_version_id", CURRENT),
+                ):
+                    columns = {
+                        "agent_name",
+                        "agent_type",
+                        "description",
+                        "provider",
+                        "api_key",
+                        "assistant_id",
+                        "authentication_method",
+                        "language",
+                        "languages",
+                        "contact_number",
+                        "inbound",
+                        "target_speaks_first",
+                        "model",
+                        "model_details",
+                        "websocket_url",
+                        "websocket_headers",
+                    }
+                    changed_fields = columns.intersection(validated)
+                    for name in changed_fields:
+                        setattr(agent, name, validated[name])
+                    if "knowledge_base" in validated:
+                        agent.knowledge_base_id = validated["knowledge_base"]
+                        changed_fields.add("knowledge_base")
+                    if changed_fields:
+                        agent.save(update_fields=[*changed_fields, "updated_at"])
+                if validated.get("observability_enabled") is False:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=False,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=agent,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=str(request.user.id),
+                        existing_agent=False,
+                    )
+                if validated.get("observability_enabled") is True:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=True,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if "observability_enabled" in validated:
+                    # The form saves from the latest copy; the active one may be older.
+                    state = observability_is_on(agent)
+                    pks = {
+                        v.pk
+                        for v in (agent.active_version, agent.latest_version)
+                        if v is not None
+                    }
+                    locked = (
+                        AgentVersion.no_workspace_objects.select_for_update()
+                        .filter(pk__in=pks)
+                        .order_by("pk")
+                    )
+                    for pk, raw in locked.values_list("pk", "configuration_snapshot"):
+                        snapshot = dict(raw) if isinstance(raw, dict) else {}
+                        snapshot["observability_enabled"] = state
+                        AgentVersion.no_workspace_objects.filter(pk=pk).update(
+                            configuration_snapshot=snapshot
+                        )
             updated_agent = agent
 
             response_data = {
@@ -747,6 +1203,14 @@ class EditAgentDefinitionView(APIView):
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
+        except ObservabilityRefused as error:
+            return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
+        except CredentialsNeedReentry as error:
+            return self._gm.bad_request(error)
+        except ProductionProjectConflict as error:
+            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
+        except ProductionProjectError as error:
+            return self._gm.bad_request(str(error))
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Failed to update agent definition: {str(e)}"
@@ -761,9 +1225,12 @@ class DeleteAgentDefinitionView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    @viewer_denied("delete an agent")
     @swagger_auto_schema(
         responses={
             200: AgentDefinitionDeleteResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
@@ -780,7 +1247,7 @@ class DeleteAgentDefinitionView(APIView):
                 deleted=False,
             )
 
-            soft_delete_agent_definition_and_versions(agent)
+            delete_agent(agent.organization, agent.id)
 
             response_data = {"message": "Agent definition deleted successfully"}
             return Response(
@@ -788,6 +1255,8 @@ class DeleteAgentDefinitionView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        except HostedHarnessError as exc:
+            return _conflict(exc)
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except Exception as e:

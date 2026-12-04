@@ -15,6 +15,7 @@ from accounts.models.gcp_marketplace import (
     GCPUsageReportStatus,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
 
@@ -120,6 +121,14 @@ class CustomUserAdmin(UserAdmin):
             super().get_queryset(request).select_related("organization", "invited_by")
         )
 
+    def save_model(self, request, obj, form, change):
+        if change and not obj.is_active:
+            # Unticking "active" on an account that is on records staff as
+            # the ones who turned it off, so no organization turns it back on
+            # through Reactivate. An account already off keeps its source.
+            obj.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        super().save_model(request, obj, form, change)
+
 
 @admin.register(Workspace)
 class WorkspaceAdmin(admin.ModelAdmin):
@@ -217,6 +226,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
         "organization",
         "type",
         "enabled",
+        "expires_at",
         "user",
         "workspace",
         "created_at",
@@ -229,7 +239,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
-        ("Status", {"fields": ("enabled",)}),
+        ("Status", {"fields": ("enabled", "expires_at")}),
         ("Keys", {"fields": ("api_key", "secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
@@ -276,7 +286,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
     KEY_PREFIXES = [
         # IP blocking (authentication.py - login/signup/token endpoints)
         ("blocked_ip_", "Blocked IP (Login/Signup)"),
-        ("ip_requests_", "IP Request Log (Login/Signup)"),
+        ("ip_requests_", "IP Request Log (legacy)"),
+        ("sign_in_failures_", "Failed Sign-ins (per IP)"),
+        ("signup_requests_", "Sign-up Request Log (per IP)"),
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
@@ -287,6 +299,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         ("failed_auth_", "Failed Auth Attempts (Middleware)"),
         # 2FA challenge rate limiting (services/two_factor_challenge.py)
         ("2fa_challenge:", "2FA Challenge"),
+        ("2fa_challenge_attempts:", "2FA Challenge Attempts"),
         ("2fa_rate:", "2FA Rate Limit"),
         # Signup rate limiting (views/signup.py)
         ("activate_account_rate:", "Account Activation Rate Limit"),
@@ -498,9 +511,8 @@ class SOSLoginAdmin(admin.ModelAdmin):
     """Custom admin view to start an SOS (support impersonation) session.
 
     Search for an active user and mint them a token pair, then hand off to the
-    frontend's /sos route which stores the tokens and flips on SOS Mode. Same
-    effect as the Appsmith-facing SOSLoginView, but gated on the operator's own
-    admin session instead of the shared API_KEY, so the operator is identifiable
+    frontend's /sos route which stores the tokens and flips on SOS Mode. It is
+    gated on the operator's own admin session, so the operator is identifiable
     and the handoff is audit-logged.
 
     Access requires an active staff account (`is_staff`) — see `has_sos_access`.

@@ -1,9 +1,11 @@
 """Editing or dropping scenarios keeps every file a later run, rerun or 'Add scenarios' needs."""
 
+import gzip
 import hashlib
 import io
 import json
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -398,7 +400,10 @@ def _run_environment(user, workspace, key):
     payload = dict(environment.payload)
     payload["metadata"] = {
         **(payload.get("metadata") or {}),
-        "authoring_object_key": f"harness/environments/{key}.tar.gz",
+        "authoring_object_key": (
+            f"harness-authoring/{environment.organization_id}/{environment.id}/"
+            f"{key}.tar.gz"
+        ),
     }
     environment.payload = payload
     environment.state = HostedHarnessJob.State.COMPLETED
@@ -449,3 +454,252 @@ def test_dropping_a_scenario_that_has_run_keeps_its_row_for_the_history(
         )
     ) == sorted(_key(name) for name in NAMES[:2])
     assert HostedHarnessScenario.all_objects.filter(job=environment).count() == 2
+
+
+@pytest.fixture
+def storage(monkeypatch):
+    from simulate.tests.test_hosted_harness_conversation import _Storage
+    from tfc.utils import storage_client
+
+    fake = _Storage()
+    monkeypatch.setattr(storage_client, "_client", fake)
+    return fake
+
+
+@pytest.mark.django_db
+def test_an_unversioned_amend_writes_a_new_object_and_keeps_a_pending_extend(
+    user, workspace, storage, settings
+):
+    from simulate.services.harness_versioning import archives
+    from simulate.services.hosted_harness_gateway import (
+        authoring_content_digest,
+        rewrite_authoring_scenarios,
+    )
+
+    settings.HARNESS_VERSIONING_ENABLED = False
+    environment = _run_environment(user, workspace, "amend-unversioned")
+    old_key = environment.payload["metadata"]["authoring_object_key"]
+    original = _archive()
+    storage.objects[old_key] = original
+    payload = dict(environment.payload)
+    payload["metadata"] = {
+        **payload["metadata"],
+        "authoring_mode": "extend",
+        "scenario_extend": {"count": 1},
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload=payload
+    )
+
+    returned = rewrite_authoring_scenarios(
+        environment, _suite(explain_pin={"background_noise": "street"})
+    )
+
+    environment.refresh_from_db()
+    metadata = environment.payload["metadata"]
+    new_key = metadata["authoring_object_key"]
+    assert storage.objects[old_key] == original
+    assert returned == new_key != old_key
+    rewritten = storage.objects[new_key]
+    assert new_key == archives.pair_key(
+        environment.organization_id, environment.id, rewritten
+    )
+    assert metadata["authoring_revision"] == authoring_content_digest(rewritten)
+    assert metadata["authoring_mode"] == "extend"
+    assert metadata["scenario_extend"] == {"count": 1}
+    assert environment.environment_version_id is None
+
+    run, _ = create_selected_harness_run(
+        environment,
+        scenario_keys=[_key(NAMES[0])],
+        trials=1,
+        idempotency_key="after-amend",
+    )
+
+    assert run.payload["metadata"]["authoring_object_key"] == new_key
+
+
+def test_the_index_only_keys_are_the_ones_alk_adds_to_an_index_entry():
+    """Pinned to what ALK's write_index emits beyond a case's own fields, so a new index key cannot slip into a case's
+    file or the change review unnoticed."""
+    from pathlib import Path
+
+    from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
+
+    fixture = Path(__file__).parent / "fixtures" / "alk_suite_index_only_keys.json"
+    emitted = json.loads(fixture.read_text(encoding="utf-8"))["index_only"]
+
+    assert INDEX_ONLY_FIELDS == frozenset(emitted)
+
+
+def test_an_amend_writes_only_the_cases_own_fields_into_its_file():
+    """The edit is the case's suite index entry: its bookkeeping stays in the index, and a file that took it from an
+    earlier rewrite is written back without it."""
+    entry = {"tests": "new", "steps": 2, "folder": "scenarios/explain_pin"}
+    polluted = {
+        "instruction": "call",
+        "steps": 3,
+        "folder": "scenarios/book_ride_airport",
+    }
+    archive = _read(_archive())
+    archive["scenarios/book_ride_airport/scenario.json"] = json.dumps(
+        {**json.loads(archive["scenarios/book_ride_airport/scenario.json"]), **polluted}
+    ).encode()
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for path, data in archive.items():
+            member = tarfile.TarInfo(path)
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+
+    after = _read(
+        _rewritten_authoring_archive(
+            out.getvalue(),
+            _suite(explain_pin=entry, book_ride_airport={"tests": "also new"}),
+        )
+    )
+
+    for name in ("explain_pin", "book_ride_airport"):
+        written = json.loads(after[f"scenarios/{name}/scenario.json"])
+        assert not {"folder", "steps"} & set(written), (name, written)
+    assert json.loads(after["scenarios/explain_pin/scenario.json"])["tests"] == "new"
+    index = {one["name"]: one for one in json.loads(after["scenarios.json"])}
+    assert (index["explain_pin"]["steps"], index["explain_pin"]["folder"]) == (
+        2,
+        "scenarios/explain_pin",
+    )
+
+
+def _clock_at(monkeypatch, seconds):
+    """Freeze the clock gzip stamps a header with when it is given no mtime."""
+    monkeypatch.setattr(gzip, "time", SimpleNamespace(time=lambda: seconds))
+
+
+def test_a_rewrite_gives_the_same_bytes_and_key_whenever_it_is_written(monkeypatch):
+    from simulate.services.harness_versioning import archives
+
+    body = _archive()
+    suite = _suite(explain_pin={"background_noise": "street"})
+
+    _clock_at(monkeypatch, 1_700_000_000.0)
+    first = _rewritten_authoring_archive(body, suite)
+    _clock_at(monkeypatch, 1_700_000_002.0)
+    second = _rewritten_authoring_archive(body, suite)
+
+    first_key = archives.pair_key("org", "job", first)
+    assert first == second
+    assert first_key == archives.pair_key("org", "job", second)
+
+
+def test_a_rewrite_writes_the_same_index_whatever_order_the_suite_keys_are_in():
+    entry = {"name": NAMES[0], "scenario_key": _key(NAMES[0]), "tests": "t"}
+    reordered = dict(reversed(list(entry.items())))
+    rest = _suite(NAMES[1:])
+
+    once = _rewritten_authoring_archive(_archive(), [entry, *rest])
+    again = _rewritten_authoring_archive(_archive(), [reordered, *rest])
+
+    assert once == again
+
+
+def _unpinned(environment):
+    """The pre-versioning shape: no version pair, so a new Run is not pinned and its
+    replay is decided by the stored request digest, not by _replayed_run."""
+    from simulate.services.hosted_harness import resolve_run_pins
+
+    environment.environment_version_id = None
+    environment.suite_version_id = None
+    environment.save(update_fields=["environment_version_id", "suite_version_id"])
+    environment.refresh_from_db()
+    assert resolve_run_pins(environment) is None
+
+
+@pytest.mark.django_db
+def test_an_unversioned_run_replays_its_key_after_the_archive_is_rewritten(
+    user, workspace, storage, settings
+):
+    from simulate.services.hosted_harness_gateway import rewrite_authoring_scenarios
+
+    settings.HARNESS_VERSIONING_ENABLED = False
+    environment = _run_environment(user, workspace, "replay-after-amend")
+    _unpinned(environment)
+    old_key = environment.payload["metadata"]["authoring_object_key"]
+    storage.objects[old_key] = _archive()
+
+    run, created = create_selected_harness_run(
+        environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
+    )
+    again, replayed = create_selected_harness_run(
+        environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
+    )
+    assert (created, again.id, replayed) == (True, run.id, False)
+
+    rewrite_authoring_scenarios(
+        environment, _suite(explain_pin={"background_noise": "street"})
+    )
+    environment.refresh_from_db()
+    assert environment.payload["metadata"]["authoring_object_key"] != old_key
+    assert run.payload["metadata"]["authoring_object_key"] == old_key
+
+    after, created_after = create_selected_harness_run(
+        environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
+    )
+
+    runs = HostedHarnessJob.no_workspace_objects.filter(environment=environment)
+    assert (after.id, created_after) == (run.id, False)
+    assert runs.count() == 1
+
+
+@pytest.mark.django_db
+def test_an_unversioned_run_key_reused_for_other_trials_is_still_refused(
+    user, workspace, storage, settings
+):
+    settings.HARNESS_VERSIONING_ENABLED = False
+    environment = _run_environment(user, workspace, "reused-key")
+    _unpinned(environment)
+    create_selected_harness_run(
+        environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
+    )
+
+    with pytest.raises(HostedHarnessError) as caught:
+        create_selected_harness_run(
+            environment, scenario_keys=[_key(NAMES[0])], trials=2, idempotency_key="K"
+        )
+
+    assert (caught.value.code, caught.value.status_code) == (
+        "idempotency_conflict",
+        409,
+    )
+
+
+@pytest.mark.django_db
+def test_a_run_stored_with_its_payload_digest_still_replays(
+    user, workspace, storage, settings, monkeypatch
+):
+    """A Run created before its digest was of the client request keeps replaying."""
+    from simulate.services import hosted_harness
+
+    settings.HARNESS_VERSIONING_ENABLED = False
+    environment = _run_environment(user, workspace, "payload-digest")
+    _unpinned(environment)
+    original = hosted_harness.create_hosted_job
+
+    def keyed_by_payload(organization, payload, **kwargs):
+        # As a Run stored before caller-intent replay: no run_request in its metadata,
+        # and its digest is the payload's.
+        kwargs.pop("request_digest", None)
+        legacy = json.loads(json.dumps(payload))
+        (legacy.get("metadata") or {}).pop("run_request", None)
+        return original(organization, legacy, **kwargs)
+
+    monkeypatch.setattr(hosted_harness, "create_hosted_job", keyed_by_payload)
+    run, _ = create_selected_harness_run(
+        environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
+    )
+    monkeypatch.setattr(hosted_harness, "create_hosted_job", original)
+
+    again, created = create_selected_harness_run(
+        environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
+    )
+
+    assert (again.id, created) == (run.id, False)

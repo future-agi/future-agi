@@ -5,9 +5,11 @@ import React, {
   useMemo,
   useRef,
 } from "react";
+import ButtonBase from "@mui/material/ButtonBase";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
+import Alert from "@mui/material/Alert";
 import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
 import InputAdornment from "@mui/material/InputAdornment";
@@ -21,6 +23,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
 import {
   listSkills,
   fetchConnectors,
@@ -67,14 +70,14 @@ function getConnectorIcon(connector) {
   if (name.includes("jira")) return "mdi:jira";
   if (name.includes("slack")) return "mdi:slack";
   if (name.includes("notion")) return "simple-icons:notion";
-  if (name.includes("postgres")) return "mdi:database";
-  if (name.includes("mysql")) return "mdi:database-outline";
-  if (name.includes("redis")) return "mdi:database-arrow-right";
+  if (name.includes("postgres")) return "solar:database-linear";
+  if (name.includes("mysql")) return "solar:database-linear";
+  if (name.includes("redis")) return "solar:database-linear";
   if (name.includes("aws")) return "mdi:aws";
   if (name.includes("gcp")) return "mdi:google-cloud";
   if (name.includes("azure")) return "mdi:microsoft-azure";
   if (name.includes("vscode")) return "mdi:microsoft-visual-studio-code";
-  return "mdi:puzzle-outline";
+  return "solar:widget-linear";
 }
 
 // ---------------------------------------------------------------------------
@@ -88,10 +91,11 @@ function Panel1NavItem({ icon, label, active, onClick }) {
       selected={active}
       onClick={onClick}
       sx={{
-        borderRadius: "8px",
+        borderRadius: "6px",
         mb: "2px",
         px: 1.5,
-        py: "7px",
+        py: 0,
+        height: 28,
         minHeight: 0,
         color: active ? "text.primary" : "text.secondary",
         bgcolor: active ? theme.palette.action.selected : "transparent",
@@ -103,14 +107,14 @@ function Panel1NavItem({ icon, label, active, onClick }) {
         },
       }}
     >
-      <ListItemIcon sx={{ minWidth: 28, color: "inherit" }}>
-        <Iconify icon={icon} width={18} />
+      <ListItemIcon sx={{ minWidth: 24, color: "inherit" }}>
+        <Iconify icon={icon} width={16} />
       </ListItemIcon>
       <ListItemText
         primary={label}
         primaryTypographyProps={{
-          fontSize: 13,
-          fontWeight: active ? 600 : 500,
+          fontSize: 12,
+          fontWeight: active ? 500 : 400,
         }}
       />
     </ListItemButton>
@@ -128,21 +132,16 @@ Panel1NavItem.propTypes = {
 // Panel 1: Navigation sidebar
 // ---------------------------------------------------------------------------
 function NavigationPanel({ selectedTab, onTabChange }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
   return (
     <Box
       sx={{
-        width: 200,
-        minWidth: 200,
+        width: 224,
+        minWidth: 224,
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
-        borderRight: (t) => `solid 1px ${t.palette.divider}`,
-        bgcolor: isDark
-          ? alpha(theme.palette.primary.main, 0.04)
-          : alpha(theme.palette.primary.main, 0.02),
+        borderRight: "1px solid",
+        borderColor: "border.default",
         height: "100%",
       }}
     >
@@ -160,14 +159,14 @@ function NavigationPanel({ selectedTab, onTabChange }) {
         <IconButton
           size="small"
           onClick={() => useFalconStore.getState().setShowCustomize(false)}
-          sx={{ width: 24, height: 24, color: "text.secondary" }}
+          sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="mdi:arrow-left" width={18} />
+          <Iconify icon="solar:arrow-left-linear" width={20} />
         </IconButton>
         <Typography
           sx={{
-            fontSize: 14,
-            fontWeight: 700,
+            fontSize: 12,
+            fontWeight: 600,
             color: "text.primary",
           }}
         >
@@ -178,13 +177,13 @@ function NavigationPanel({ selectedTab, onTabChange }) {
       {/* Nav items */}
       <Box sx={{ px: 0.75, flex: 1 }}>
         <Panel1NavItem
-          icon="mdi:lightning-bolt"
+          icon="solar:bolt-linear"
           label="Skills"
           active={selectedTab === "skills"}
           onClick={() => onTabChange("skills")}
         />
         <Panel1NavItem
-          icon="mdi:puzzle-outline"
+          icon="solar:widget-linear"
           label="Connectors"
           active={selectedTab === "connectors"}
           onClick={() => onTabChange("connectors")}
@@ -201,12 +200,12 @@ function NavigationPanel({ selectedTab, onTabChange }) {
       >
         <Typography
           sx={{
-            fontSize: 11,
+            fontSize: 12,
             color: "text.disabled",
             lineHeight: 1.4,
           }}
         >
-          Give Falcon role-level expertise
+          Give Chat role-level expertise
         </Typography>
       </Box>
     </Box>
@@ -228,8 +227,6 @@ function SkillsListPanel({
   onCreateClick,
   loading,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const [search, setSearch] = useState("");
 
   const filtered = useMemo(() => {
@@ -245,12 +242,13 @@ function SkillsListPanel({
   return (
     <Box
       sx={{
-        width: 250,
-        minWidth: 250,
+        width: 224,
+        minWidth: 224,
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
-        borderRight: (t) => `solid 1px ${t.palette.divider}`,
+        borderRight: "1px solid",
+        borderColor: "border.default",
         height: "100%",
       }}
     >
@@ -266,7 +264,7 @@ function SkillsListPanel({
         }}
       >
         <Typography
-          sx={{ fontSize: 13, fontWeight: 700, color: "text.primary" }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
         >
           Skills
         </Typography>
@@ -275,9 +273,9 @@ function SkillsListPanel({
             size="small"
             onClick={onCreateClick}
             title="Create skill"
-            sx={{ width: 24, height: 24, color: "text.secondary" }}
+            sx={{ color: "text.secondary" }}
           >
-            <Iconify icon="mdi:plus" width={18} />
+            <Iconify icon="solar:add-linear" width={20} />
           </IconButton>
         </Box>
       </Box>
@@ -294,7 +292,7 @@ function SkillsListPanel({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifier-linear"
                   width={14}
                   sx={{ color: "text.disabled" }}
                 />
@@ -309,9 +307,7 @@ function SkillsListPanel({
               bgcolor: "transparent",
             },
             "& .MuiOutlinedInput-notchedOutline": {
-              borderColor: isDark
-                ? alpha(theme.palette.common.white, 0.06)
-                : alpha(theme.palette.common.black, 0.06),
+              borderColor: "divider",
             },
           }}
         />
@@ -328,7 +324,7 @@ function SkillsListPanel({
         {!loading && filtered.length === 0 && (
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 12,
               color: "text.disabled",
               textAlign: "center",
               py: 3,
@@ -349,48 +345,37 @@ function SkillsListPanel({
                 borderRadius: "6px",
                 mb: "1px",
                 px: 1,
-                py: "6px",
+                py: 0,
+                height: 28,
                 minHeight: 0,
-                color: isActive ? "primary.main" : "text.primary",
-                bgcolor: isActive
-                  ? alpha(theme.palette.primary.main, 0.08)
-                  : "transparent",
+                color: "text.primary",
+                bgcolor: isActive ? "action.selected" : "transparent",
                 "&:hover": {
-                  bgcolor: isActive
-                    ? alpha(theme.palette.primary.main, 0.12)
-                    : theme.palette.action.hover,
+                  bgcolor: isActive ? "action.selected" : "action.hover",
                 },
                 "&.Mui-selected": {
-                  bgcolor: alpha(theme.palette.primary.main, 0.08),
+                  bgcolor: "action.selected",
+                  "&:hover": { bgcolor: "action.selected" },
                 },
               }}
             >
               <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}>
-                <Iconify icon={skill.icon || "mdi:star-outline"} width={16} />
+                <Iconify icon={skill.icon || "solar:star-linear"} width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={
                   <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                    <Typography
-                      noWrap
-                      sx={{ fontSize: 12, fontWeight: isActive ? 600 : 500 }}
-                    >
+                    <Typography variant="body2" noWrap>
                       {skill.name}
                     </Typography>
                     {(skill.is_builtin || skill.is_system) && (
-                      <Chip
-                        label="SYS"
-                        size="small"
-                        variant="outlined"
-                        sx={{
-                          height: 14,
-                          fontSize: 8,
-                          fontWeight: 700,
-                          borderColor: alpha(theme.palette.info.main, 0.4),
-                          color: "info.main",
-                          "& .MuiChip-label": { px: 0.4 },
-                        }}
-                      />
+                      <Typography
+                        component="span"
+                        variant="caption"
+                        color="text.tertiary"
+                      >
+                        SYS
+                      </Typography>
                     )}
                   </Box>
                 }
@@ -413,7 +398,7 @@ function SkillsListPanel({
           }}
         >
           <ListItemIcon sx={{ minWidth: 26, color: "primary.main" }}>
-            <Iconify icon="mdi:plus" width={16} />
+            <Iconify icon="solar:add-linear" width={16} />
           </ListItemIcon>
           <ListItemText
             primary="Create Skill"
@@ -458,8 +443,6 @@ function ConnectorsListPanel({
   onCreateClick,
   loading,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const [search, setSearch] = useState("");
 
   const grouped = useMemo(() => {
@@ -486,12 +469,13 @@ function ConnectorsListPanel({
   return (
     <Box
       sx={{
-        width: 250,
-        minWidth: 250,
+        width: 224,
+        minWidth: 224,
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
-        borderRight: (t) => `solid 1px ${t.palette.divider}`,
+        borderRight: "1px solid",
+        borderColor: "border.default",
         height: "100%",
       }}
     >
@@ -507,7 +491,7 @@ function ConnectorsListPanel({
         }}
       >
         <Typography
-          sx={{ fontSize: 13, fontWeight: 700, color: "text.primary" }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
         >
           Connectors
         </Typography>
@@ -515,9 +499,9 @@ function ConnectorsListPanel({
           size="small"
           onClick={onCreateClick}
           title="Add connector"
-          sx={{ width: 24, height: 24, color: "text.secondary" }}
+          sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="mdi:plus" width={18} />
+          <Iconify icon="solar:add-linear" width={20} />
         </IconButton>
       </Box>
 
@@ -533,7 +517,7 @@ function ConnectorsListPanel({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifier-linear"
                   width={14}
                   sx={{ color: "text.disabled" }}
                 />
@@ -548,9 +532,7 @@ function ConnectorsListPanel({
               bgcolor: "transparent",
             },
             "& .MuiOutlinedInput-notchedOutline": {
-              borderColor: isDark
-                ? alpha(theme.palette.common.white, 0.06)
-                : alpha(theme.palette.common.black, 0.06),
+              borderColor: "divider",
             },
           }}
         />
@@ -572,10 +554,10 @@ function ConnectorsListPanel({
               <React.Fragment key={cat}>
                 <Typography
                   sx={{
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: 600,
-                    color: "text.disabled",
-                    textTransform: "uppercase",
+                    color: "text.tertiary",
+                    textTransform: "none",
                     letterSpacing: 0.5,
                     px: 0.5,
                     pt: 1.5,
@@ -596,19 +578,19 @@ function ConnectorsListPanel({
                         borderRadius: "6px",
                         mb: "1px",
                         px: 1,
-                        py: "6px",
+                        py: 0,
+                        height: 28,
                         minHeight: 0,
-                        color: isActive ? "primary.main" : "text.primary",
-                        bgcolor: isActive
-                          ? alpha(theme.palette.primary.main, 0.08)
-                          : "transparent",
+                        color: "text.primary",
+                        bgcolor: isActive ? "action.selected" : "transparent",
                         "&:hover": {
                           bgcolor: isActive
-                            ? alpha(theme.palette.primary.main, 0.12)
-                            : theme.palette.action.hover,
+                            ? "action.selected"
+                            : "action.hover",
                         },
                         "&.Mui-selected": {
-                          bgcolor: alpha(theme.palette.primary.main, 0.08),
+                          bgcolor: "action.selected",
+                          "&:hover": { bgcolor: "action.selected" },
                         },
                       }}
                     >
@@ -625,10 +607,8 @@ function ConnectorsListPanel({
                             }}
                           >
                             <Typography
+                              variant="body2"
                               sx={{
-                                fontSize: 12,
-                                fontWeight: isActive ? 600 : 500,
-                                noWrap: true,
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                               }}
@@ -636,23 +616,13 @@ function ConnectorsListPanel({
                               {conn.name}
                             </Typography>
                             {isCustom && (
-                              <Chip
-                                label="CUSTOM"
-                                size="small"
-                                variant="outlined"
-                                sx={{
-                                  height: 16,
-                                  fontSize: 9,
-                                  fontWeight: 700,
-                                  letterSpacing: 0.3,
-                                  borderColor: alpha(
-                                    theme.palette.warning.main,
-                                    0.5,
-                                  ),
-                                  color: "warning.main",
-                                  "& .MuiChip-label": { px: 0.5 },
-                                }}
-                              />
+                              <Typography
+                                component="span"
+                                variant="caption"
+                                color="text.tertiary"
+                              >
+                                CUSTOM
+                              </Typography>
                             )}
                           </Box>
                         }
@@ -667,7 +637,7 @@ function ConnectorsListPanel({
         {!loading && Object.keys(grouped).length === 0 && (
           <Box sx={{ textAlign: "center", py: 4, px: 2 }}>
             <Iconify
-              icon="mdi:puzzle-outline"
+              icon="solar:widget-linear"
               width={32}
               sx={{ color: "text.disabled", mb: 1 }}
             />
@@ -675,16 +645,7 @@ function ConnectorsListPanel({
               {search ? "No matching connectors" : "No connectors added yet"}
             </Typography>
             {!search && (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={onCreateClick}
-                sx={{
-                  fontSize: 11,
-                  textTransform: "none",
-                  borderRadius: "8px",
-                }}
-              >
+              <Button size="small" variant="outlined" onClick={onCreateClick}>
                 Add connector
               </Button>
             )}
@@ -723,14 +684,13 @@ function SkillDetailPanel({
   onCancelEdit,
 }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const isSystem = skill?.is_builtin || skill?.is_system;
 
   // ── Inline editor state ──
   const [form, setForm] = useState({
     name: "",
     description: "",
-    icon: "mdi:star-outline",
+    icon: "solar:star-linear",
     instructions: "",
     trigger_phrases: [],
   });
@@ -743,7 +703,7 @@ function SkillDetailPanel({
       setForm({
         name: skill.name || "",
         description: skill.description || "",
-        icon: skill.icon || "mdi:star-outline",
+        icon: skill.icon || "solar:star-linear",
         instructions: skill.instructions || "",
         trigger_phrases: skill.trigger_phrases || [],
       });
@@ -751,7 +711,7 @@ function SkillDetailPanel({
       setForm({
         name: "",
         description: "",
-        icon: "mdi:star-outline",
+        icon: "solar:star-linear",
         instructions: "",
         trigger_phrases: [],
       });
@@ -842,23 +802,23 @@ function SkillDetailPanel({
         }}
       >
         <Iconify
-          icon="mdi:lightning-bolt"
+          icon="solar:bolt-linear"
           width={48}
           sx={{ color: "text.disabled", mb: 2 }}
         />
-        <Typography sx={{ fontSize: 15, fontWeight: 600, mb: 0.5 }}>
+        <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.5 }}>
           Create new skills
         </Typography>
         <Typography
           sx={{
-            fontSize: 13,
+            fontSize: 12,
             color: "text.secondary",
             textAlign: "center",
             maxWidth: 320,
           }}
         >
-          Teach Falcon your processes, team norms, and expertise. Skills guide
-          how the agent responds.
+          Teach Chat your processes, team norms, and expertise. Skills guide how
+          the agent responds.
         </Typography>
       </Box>
     );
@@ -876,7 +836,7 @@ function SkillDetailPanel({
           p: 3,
         }}
       >
-        <Typography sx={{ fontSize: 16, fontWeight: 700, mb: 2.5 }}>
+        <Typography sx={{ fontSize: 16, fontWeight: 600, mb: 2.5 }}>
           {skill?.id ? "Edit Skill" : "Create Skill"}
         </Typography>
 
@@ -909,7 +869,7 @@ function SkillDetailPanel({
           error={!!error && !form.name.trim()}
           sx={{
             mb: 2,
-            "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+            "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
           }}
         />
 
@@ -931,7 +891,7 @@ function SkillDetailPanel({
           onChange={handleChange("description")}
           sx={{
             mb: 2,
-            "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+            "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
           }}
         />
 
@@ -955,14 +915,14 @@ function SkillDetailPanel({
           minRows={6}
           maxRows={16}
           required
-          placeholder="Write detailed instructions for how Falcon should behave when this skill is active..."
+          placeholder="Write detailed instructions for how Chat should behave when this skill is active..."
           value={form.instructions}
           onChange={handleChange("instructions")}
           error={!!error && !form.instructions.trim()}
           sx={{
             mb: 2,
             "& .MuiInputBase-root": {
-              fontSize: 13,
+              fontSize: 12,
               borderRadius: "8px",
               fontFamily: "monospace",
             },
@@ -983,7 +943,7 @@ function SkillDetailPanel({
           </Typography>{" "}
           <Typography
             component="span"
-            sx={{ fontSize: 11, color: "text.disabled" }}
+            sx={{ fontSize: 12, color: "text.disabled" }}
           >
             (press Enter to add)
           </Typography>
@@ -998,7 +958,7 @@ function SkillDetailPanel({
           onKeyDown={handleAddPhrase}
           sx={{
             mb: 1,
-            "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+            "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
           }}
         />
         {form.trigger_phrases.length > 0 && (
@@ -1016,7 +976,6 @@ function SkillDetailPanel({
                     ),
                   }))
                 }
-                sx={{ fontSize: 11, height: 24 }}
               />
             ))}
           </Box>
@@ -1028,21 +987,10 @@ function SkillDetailPanel({
             size="small"
             onClick={handleSave}
             disabled={saving}
-            sx={{
-              textTransform: "none",
-              borderRadius: "8px",
-              fontSize: 13,
-              px: 3,
-            }}
           >
             {saving ? "Saving..." : "Save"}
           </Button>
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={onCancelEdit}
-            sx={{ textTransform: "none", borderRadius: "8px", fontSize: 13 }}
-          >
+          <Button variant="outlined" size="small" onClick={onCancelEdit}>
             Cancel
           </Button>
           {skill?.id && !isSystem && (
@@ -1053,9 +1001,6 @@ function SkillDetailPanel({
               onClick={handleDelete}
               disabled={saving}
               sx={{
-                textTransform: "none",
-                borderRadius: "8px",
-                fontSize: 13,
                 ml: "auto",
               }}
             >
@@ -1092,7 +1037,7 @@ function SkillDetailPanel({
             sx={{
               width: 40,
               height: 40,
-              borderRadius: "10px",
+              borderRadius: "8px",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -1100,11 +1045,11 @@ function SkillDetailPanel({
               color: "primary.main",
             }}
           >
-            <Iconify icon={skill.icon || "mdi:star-outline"} width={22} />
+            <Iconify icon={skill.icon || "solar:star-linear"} width={20} />
           </Box>
           <Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography sx={{ fontSize: 16, fontWeight: 700 }}>
+              <Typography sx={{ fontSize: 16, fontWeight: 600 }}>
                 {skill.name}
               </Typography>
               {isSystem && (
@@ -1113,9 +1058,6 @@ function SkillDetailPanel({
                   size="small"
                   variant="outlined"
                   sx={{
-                    height: 18,
-                    fontSize: 9,
-                    fontWeight: 700,
                     letterSpacing: 0.5,
                     borderColor: alpha(theme.palette.info.main, 0.4),
                     color: "info.main",
@@ -1125,7 +1067,7 @@ function SkillDetailPanel({
             </Box>
             {skill.description && (
               <Typography
-                sx={{ fontSize: 13, color: "text.secondary", mt: 0.25 }}
+                sx={{ fontSize: 12, color: "text.secondary", mt: 0.25 }}
               >
                 {skill.description}
               </Typography>
@@ -1138,9 +1080,8 @@ function SkillDetailPanel({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="mdi:content-copy" width={14} />}
+              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
               onClick={() => onDuplicate(skill)}
-              sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
             >
               Duplicate
             </Button>
@@ -1151,7 +1092,7 @@ function SkillDetailPanel({
               title="Edit"
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="mdi:pencil-outline" width={18} />
+              <Iconify icon="solar:pen-linear" width={20} />
             </IconButton>
           )}
         </Box>
@@ -1162,7 +1103,7 @@ function SkillDetailPanel({
         <Box>
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               color: "text.disabled",
               mb: 0.25,
@@ -1170,7 +1111,7 @@ function SkillDetailPanel({
           >
             Added by
           </Typography>
-          <Typography sx={{ fontSize: 13 }}>
+          <Typography sx={{ fontSize: 12 }}>
             {skill.created_by_display || (isSystem ? "System" : "You")}
           </Typography>
         </Box>
@@ -1181,7 +1122,7 @@ function SkillDetailPanel({
         <Box sx={{ mb: 2 }}>
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               color: "text.disabled",
               mb: 0.5,
@@ -1196,10 +1137,6 @@ function SkillDetailPanel({
                 label={phrase}
                 size="small"
                 variant="outlined"
-                sx={{
-                  fontSize: 11,
-                  height: 24,
-                }}
               />
             ))}
           </Box>
@@ -1211,7 +1148,7 @@ function SkillDetailPanel({
         <Box sx={{ mb: 2 }}>
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 600,
               color: "text.disabled",
               mb: 0.5,
@@ -1220,7 +1157,7 @@ function SkillDetailPanel({
             Description
           </Typography>
           <Typography
-            sx={{ fontSize: 13, color: "text.secondary", lineHeight: 1.6 }}
+            sx={{ fontSize: 12, color: "text.secondary", lineHeight: 1.6 }}
           >
             {skill.description}
           </Typography>
@@ -1231,7 +1168,7 @@ function SkillDetailPanel({
       <Box sx={{ mb: 2 }}>
         <Typography
           sx={{
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 600,
             color: "text.disabled",
             mb: 0.5,
@@ -1244,16 +1181,14 @@ function SkillDetailPanel({
             sx={{
               p: 2,
               borderRadius: "8px",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.03)
-                : alpha(theme.palette.common.black, 0.02),
+              bgcolor: "background.neutral",
               border: (t) => `1px solid ${t.palette.divider}`,
             }}
           >
             <Typography
               component="pre"
               sx={{
-                fontSize: 13,
+                fontSize: 12,
                 lineHeight: 1.7,
                 color: "text.secondary",
                 fontFamily: "monospace",
@@ -1267,7 +1202,7 @@ function SkillDetailPanel({
           </Box>
         ) : (
           <Typography
-            sx={{ fontSize: 13, color: "text.disabled", fontStyle: "italic" }}
+            sx={{ fontSize: 12, color: "text.disabled", fontStyle: "italic" }}
           >
             No instructions defined yet.{" "}
             {!isSystem && "Click Edit to add instructions."}
@@ -1284,9 +1219,8 @@ function SkillDetailPanel({
           <Button
             fullWidth
             variant="outlined"
-            startIcon={<Iconify icon="mdi:pencil-outline" width={16} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={16} />}
             onClick={() => onEdit(skill)}
-            sx={{ textTransform: "none", borderRadius: "8px", fontSize: 13 }}
           >
             Edit skill
           </Button>
@@ -1335,7 +1269,6 @@ function ConnectorDetailPanel({
   onEdit,
 }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
 
   // ── Inline editor state ──
   const [form, setForm] = useState({
@@ -1414,12 +1347,16 @@ function ConnectorDetailPanel({
             authResult?.authorization_url ||
             authResult?.auth_url ||
             authResult?.oauth_url;
-          if (authUrl) {
+          // Only an https authorization page is opened.
+          const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
+          if (safeAuthUrl) {
             window.open(
-              authUrl,
+              safeAuthUrl.href,
               "falcon_oauth",
               "width=600,height=700,popup=yes",
             );
+          } else if (authUrl) {
+            setError("The connector's sign-in address is not allowed.");
           }
         } catch {
           // Auth will be retried via Re-authenticate button
@@ -1451,22 +1388,22 @@ function ConnectorDetailPanel({
         }}
       >
         <Iconify
-          icon="mdi:puzzle-outline"
+          icon="solar:widget-linear"
           width={48}
           sx={{ color: "text.disabled", mb: 2 }}
         />
-        <Typography sx={{ fontSize: 15, fontWeight: 600, mb: 0.5 }}>
+        <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 0.5 }}>
           Connect your tools
         </Typography>
         <Typography
           sx={{
-            fontSize: 13,
+            fontSize: 12,
             color: "text.secondary",
             textAlign: "center",
             maxWidth: 320,
           }}
         >
-          Add MCP connectors to give Falcon access to external services like
+          Add MCP connectors to give Chat access to external services like
           GitHub, Slack, databases, and more.
         </Typography>
       </Box>
@@ -1479,17 +1416,13 @@ function ConnectorDetailPanel({
     const inputSx = {
       mb: 2,
       "& .MuiInputBase-root": {
-        fontSize: 14,
-        borderRadius: "10px",
+        fontSize: 12,
+        borderRadius: "8px",
         height: 48,
-        bgcolor: isDark
-          ? alpha(theme.palette.common.white, 0.04)
-          : alpha(theme.palette.common.black, 0.02),
+        bgcolor: "background.neutral",
       },
       "& .MuiOutlinedInput-notchedOutline": {
-        borderColor: isDark
-          ? alpha(theme.palette.common.white, 0.12)
-          : alpha(theme.palette.common.black, 0.15),
+        borderColor: "border.default",
       },
     };
 
@@ -1505,7 +1438,7 @@ function ConnectorDetailPanel({
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
-          <Typography sx={{ fontSize: 20, fontWeight: 700 }}>
+          <Typography sx={{ fontSize: 20, fontWeight: 600 }}>
             {isNew ? "Add custom connector" : "Edit connector"}
           </Typography>
           {isNew && (
@@ -1514,17 +1447,14 @@ function ConnectorDetailPanel({
               size="small"
               variant="outlined"
               sx={{
-                height: 20,
-                fontSize: 10,
-                fontWeight: 700,
                 borderColor: alpha(theme.palette.info.main, 0.4),
                 color: "info.main",
               }}
             />
           )}
         </Box>
-        <Typography sx={{ fontSize: 13, color: "text.secondary", mb: 3 }}>
-          Connect Falcon to your data and tools.
+        <Typography sx={{ fontSize: 12, color: "text.secondary", mb: 3 }}>
+          Connect Chat to your data and tools.
         </Typography>
 
         {error && (
@@ -1559,9 +1489,12 @@ function ConnectorDetailPanel({
         />
 
         {/* Advanced settings — collapsible */}
-        <Box
+        <ButtonBase
+          component="div"
           onClick={() => setShowAdvanced(!showAdvanced)}
           sx={{
+            justifyContent: "flex-start",
+            textAlign: "left",
             display: "flex",
             alignItems: "center",
             gap: 0.75,
@@ -1571,14 +1504,18 @@ function ConnectorDetailPanel({
           }}
         >
           <Iconify
-            icon={showAdvanced ? "mdi:chevron-up" : "mdi:chevron-down"}
+            icon={
+              showAdvanced
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
             width={20}
             sx={{ color: "text.secondary" }}
           />
-          <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
             Advanced settings
           </Typography>
-        </Box>
+        </ButtonBase>
 
         {showAdvanced && (
           <>
@@ -1623,11 +1560,6 @@ function ConnectorDetailPanel({
             variant="outlined"
             onClick={onCancelEdit}
             sx={{
-              textTransform: "none",
-              borderRadius: "10px",
-              fontSize: 14,
-              px: 3,
-              py: 1,
               minWidth: 100,
             }}
           >
@@ -1638,11 +1570,6 @@ function ConnectorDetailPanel({
             onClick={handleSave}
             disabled={saving}
             sx={{
-              textTransform: "none",
-              borderRadius: "10px",
-              fontSize: 14,
-              px: 3,
-              py: 1,
               minWidth: 100,
             }}
           >
@@ -1706,7 +1633,7 @@ function ConnectorDetailPanel({
             sx={{
               width: 40,
               height: 40,
-              borderRadius: "10px",
+              borderRadius: "8px",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -1714,11 +1641,11 @@ function ConnectorDetailPanel({
               color: "primary.main",
             }}
           >
-            <Iconify icon={getConnectorIcon(connector)} width={22} />
+            <Iconify icon={getConnectorIcon(connector)} width={20} />
           </Box>
           <Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography sx={{ fontSize: 16, fontWeight: 700 }}>
+              <Typography sx={{ fontSize: 16, fontWeight: 600 }}>
                 {connector.name}
               </Typography>
               <Chip
@@ -1734,12 +1661,11 @@ function ConnectorDetailPanel({
                       ? "warning"
                       : "default"
                 }
-                sx={{ height: 20, fontSize: 10, fontWeight: 600 }}
               />
             </Box>
             {connector.description && (
               <Typography
-                sx={{ fontSize: 13, color: "text.secondary", mt: 0.25 }}
+                sx={{ fontSize: 12, color: "text.secondary", mt: 0.25 }}
               >
                 {connector.description}
               </Typography>
@@ -1754,12 +1680,10 @@ function ConnectorDetailPanel({
           mb: 2,
           p: 1.5,
           borderRadius: "8px",
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.03)
-            : alpha(theme.palette.common.black, 0.02),
+          bgcolor: "background.neutral",
         }}
       >
-        <Typography sx={{ fontSize: 11, color: "text.disabled", mb: 0.25 }}>
+        <Typography sx={{ fontSize: 12, color: "text.disabled", mb: 0.25 }}>
           Server URL
         </Typography>
         <Typography
@@ -1773,7 +1697,7 @@ function ConnectorDetailPanel({
         </Typography>
         {authType !== "none" && (
           <Box sx={{ mt: 0.75 }}>
-            <Typography sx={{ fontSize: 11, color: "text.disabled", mb: 0.25 }}>
+            <Typography sx={{ fontSize: 12, color: "text.disabled", mb: 0.25 }}>
               Authentication
             </Typography>
             <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
@@ -1789,19 +1713,9 @@ function ConnectorDetailPanel({
 
       {/* Error banner */}
       {lastError && (
-        <Box
-          sx={{
-            mb: 2,
-            p: 1.5,
-            borderRadius: "8px",
-            bgcolor: alpha(theme.palette.error.main, 0.08),
-            border: `1px solid ${alpha(theme.palette.error.main, 0.2)}`,
-          }}
-        >
-          <Typography sx={{ fontSize: 12, color: "error.main" }}>
-            {lastError}
-          </Typography>
-        </Box>
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {lastError}
+        </Alert>
       )}
 
       {/* Action buttons */}
@@ -1809,18 +1723,16 @@ function ConnectorDetailPanel({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="mdi:pencil-outline" width={14} />}
+          startIcon={<Iconify icon="solar:pen-linear" width={14} />}
           onClick={() => onEdit(connector)}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
         >
           Edit
         </Button>
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="mdi:refresh" width={14} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           onClick={() => onReauth?.(connector.id)}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
         >
           Re-authenticate
         </Button>
@@ -1828,9 +1740,8 @@ function ConnectorDetailPanel({
           size="small"
           variant="outlined"
           color="error"
-          startIcon={<Iconify icon="mdi:link-variant-off" width={14} />}
+          startIcon={<Iconify icon="solar:link-broken-linear" width={14} />}
           onClick={() => onDisconnect(connector.id)}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
         >
           Disconnect
         </Button>
@@ -1839,11 +1750,11 @@ function ConnectorDetailPanel({
       {/* Tool permissions */}
       {tools.length > 0 && (
         <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 1.5 }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1.5 }}>
             Tool permissions
           </Typography>
           <Typography sx={{ fontSize: 12, color: "text.secondary", mb: 2 }}>
-            Choose when Falcon is allowed to use these tools.
+            Choose when Chat is allowed to use these tools.
           </Typography>
 
           {toolError && (
@@ -1869,7 +1780,7 @@ function ConnectorDetailPanel({
               >
                 <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
                   <Iconify
-                    icon="mdi:cursor-default-click"
+                    icon="solar:cursor-linear"
                     width={14}
                     sx={{ color: "text.disabled" }}
                   />
@@ -1886,7 +1797,6 @@ function ConnectorDetailPanel({
                     label={interactiveTools.length}
                     size="small"
                     variant="outlined"
-                    sx={{ height: 18, fontSize: 10 }}
                   />
                 </Box>
                 <Chip
@@ -1894,9 +1804,6 @@ function ConnectorDetailPanel({
                   size="small"
                   variant="outlined"
                   sx={{
-                    height: 22,
-                    fontSize: 10,
-                    borderRadius: "6px",
                     cursor: "pointer",
                   }}
                   onClick={() =>
@@ -1923,8 +1830,6 @@ function ConnectorDetailPanel({
                     pending={pendingNames.includes(tool.name)}
                     onToggle={() => onToolToggle(connector.id, tool.name)}
                     isLast={idx === interactiveTools.length - 1}
-                    isDark={isDark}
-                    theme={theme}
                   />
                 ))}
               </Box>
@@ -1944,7 +1849,7 @@ function ConnectorDetailPanel({
               >
                 <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
                   <Iconify
-                    icon="mdi:eye-outline"
+                    icon="solar:eye-linear"
                     width={14}
                     sx={{ color: "text.disabled" }}
                   />
@@ -1961,7 +1866,6 @@ function ConnectorDetailPanel({
                     label={readOnlyTools.length}
                     size="small"
                     variant="outlined"
-                    sx={{ height: 18, fontSize: 10 }}
                   />
                 </Box>
                 <Chip
@@ -1969,9 +1873,6 @@ function ConnectorDetailPanel({
                   size="small"
                   variant="outlined"
                   sx={{
-                    height: 22,
-                    fontSize: 10,
-                    borderRadius: "6px",
                     cursor: "pointer",
                   }}
                   onClick={() =>
@@ -1998,8 +1899,6 @@ function ConnectorDetailPanel({
                     pending={pendingNames.includes(tool.name)}
                     onToggle={() => onToolToggle(connector.id, tool.name)}
                     isLast={idx === readOnlyTools.length - 1}
-                    isDark={isDark}
-                    theme={theme}
                   />
                 ))}
               </Box>
@@ -2019,11 +1918,11 @@ function ConnectorDetailPanel({
       {!loading && !detailError && tools.length === 0 && (
         <Box sx={{ textAlign: "center", py: 3 }}>
           <Iconify
-            icon="mdi:tools"
+            icon="solar:toolbox-linear"
             width={28}
             sx={{ color: "text.disabled", mb: 1 }}
           />
-          <Typography sx={{ fontSize: 13, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
             No tools discovered yet. Tools will appear after the connector
             successfully connects.
           </Typography>
@@ -2076,16 +1975,7 @@ ConnectorDetailPanel.propTypes = {
 };
 
 // Tool row component for clean per-item rendering
-function ToolRow({
-  tool,
-  enabled,
-  onlyEnabled,
-  pending,
-  onToggle,
-  isLast,
-  isDark,
-  theme,
-}) {
+function ToolRow({ tool, enabled, onlyEnabled, pending, onToggle, isLast }) {
   return (
     <Box
       sx={{
@@ -2094,23 +1984,22 @@ function ToolRow({
         justifyContent: "space-between",
         px: 2,
         py: 1,
-        borderBottom: isLast ? "none" : (t) => `1px solid ${t.palette.divider}`,
+        borderBottom: isLast ? "none" : "1px solid",
+        borderColor: "border.subtle",
         "&:hover": {
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.02)
-            : alpha(theme.palette.common.black, 0.01),
+          bgcolor: "action.hover",
         },
       }}
     >
       <Box sx={{ flex: 1, mr: 1 }}>
-        <Typography sx={{ fontSize: 13, fontWeight: 500 }}>
+        <Typography sx={{ fontSize: 12, fontWeight: 500 }}>
           {tool.name || tool.id}
         </Typography>
         {tool.description && (
           <Typography
             noWrap
             sx={{
-              fontSize: 11,
+              fontSize: 12,
               color: "text.secondary",
               mt: 0.15,
               maxWidth: 400,
@@ -2138,7 +2027,6 @@ function ToolRow({
             title={onlyEnabled ? undefined : enabled ? "Allowed" : "Denied"}
             sx={{
               width: 26,
-              height: 26,
               color: enabled ? "success.main" : "text.disabled",
             }}
           >
@@ -2146,8 +2034,12 @@ function ToolRow({
               <CircularProgress size={16} role="status" aria-label="Saving" />
             ) : (
               <Iconify
-                icon={enabled ? "mdi:check-circle" : "mdi:close-circle-outline"}
-                width={18}
+                icon={
+                  enabled
+                    ? "solar:check-circle-bold"
+                    : "solar:close-circle-linear"
+                }
+                width={20}
               />
             )}
           </IconButton>
@@ -2169,17 +2061,12 @@ ToolRow.propTypes = {
   pending: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
   isLast: PropTypes.bool,
-  isDark: PropTypes.bool,
-  theme: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
 export default function CustomizePanel() {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
   const [selectedTab, setSelectedTab] = useState("skills");
   const [skills, setSkills] = useState([]);
   const [connectors, setConnectors] = useState([]);
@@ -2440,8 +2327,20 @@ export default function CustomizePanel() {
           result?.result?.authorizationUrl ||
           result?.result?.authorization_url;
         if (authUrl) {
+          // Only an https authorization page is opened.
+          const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
+          if (!safeAuthUrl) {
+            const connector = connectors.find((c) => c.id === connectorId);
+            if (connector) {
+              setSelectedItem({
+                ...connector,
+                last_error: "The connector's sign-in address is not allowed.",
+              });
+            }
+            return;
+          }
           window.open(
-            authUrl,
+            safeAuthUrl.href,
             "falcon_oauth",
             "width=600,height=700,popup=yes",
           );
@@ -2491,9 +2390,7 @@ export default function CustomizePanel() {
           display: "flex",
           height: "100%",
           width: "100%",
-          bgcolor: isDark
-            ? alpha(theme.palette.background.default, 0.6)
-            : theme.palette.background.default,
+          bgcolor: "background.default",
         }}
       >
         {/* Panel 1: Navigation */}

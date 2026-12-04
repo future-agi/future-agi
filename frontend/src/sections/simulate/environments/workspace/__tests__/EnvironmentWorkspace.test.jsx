@@ -1,14 +1,24 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { flushSync } from "react-dom";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  queryScenarioFixture,
+  SAMPLE_ROWS,
+} from "src/api/simulate-environments/_fixtures/scenariosFixtures";
 import userEvent from "@testing-library/user-event";
 import { clearScenarioSelection } from "../../buildEnvironment/console/scenarioSelectionBus";
-import {
-  MemoryRouter,
-  Routes,
-  Route,
-  useLocation,
-} from "react-router-dom";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { BUILD_STOPPED_COPY } from "../workspace.constants";
 
 // getHarnessJob resolves the harness-backed environment; listHarnessJobs is
 // exported for parity with the other consumers of this module.
@@ -21,23 +31,36 @@ vi.mock("src/api/harness/harness", () => ({
 // the axios instance is stubbed.
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, default: { get: vi.fn() } };
+  return { ...actual, default: { get: vi.fn(), post: vi.fn() } };
 });
 
 const { getHarnessJob } = await import("src/api/harness/harness");
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
 const { endpoints } = axiosMod;
-const { default: EnvironmentWorkspace } = await import("../EnvironmentWorkspace");
+const { default: EnvironmentWorkspace } = await import(
+  "../EnvironmentWorkspace"
+);
 const { default: WorkspaceExecutionDetail } = await import(
   "../runs/WorkspaceExecutionDetail"
+);
+const { default: WorkspaceRunCompare } = await import(
+  "../runs/compare/WorkspaceRunCompare"
+);
+const { compareRunsResponse, RUN } = await import(
+  "src/api/simulate-environments/_fixtures/compareRuns"
 );
 const { useEnvironmentsStore, resetEnvironmentsStore } = await import(
   "../../store/useEnvironmentsStore"
 );
 const { emptyEnvState } = await import("../../store/envState");
 const { seedFromTemplate } = await import("../helpers/seedEnvState");
-const { PIPELINE_CHECKS_COPY } = await import("../../buildEnvironment/build.constants");
+const { PIPELINE_CHECKS_COPY } = await import(
+  "../../buildEnvironment/build.constants"
+);
+const { SAVE_GRACE_MS } = await import(
+  "src/api/simulate-environments/environment"
+);
 
 const NOW = "2026-09-15T09:00:00Z";
 
@@ -85,12 +108,18 @@ const BUILDING_JOB = {
     scenario_count: 3,
     agent: { connector: "livekit" },
   },
-  // A stage that is genuinely still assembling the world. "running" is stage 10
-  // of 14, past connecting_agent, so it reads as built — not what this fixture
-  // is for.
+  // A stage that is genuinely still assembling the world.
   status: { stage: "generating_environment", created_at: NOW },
   credentials: { detected_connectors: ["livekit"] },
   stage_outputs: [],
+};
+
+// The completed job's environment detail before the build authored a contract:
+// it loads, but every section is still empty, so the job poll fills the page.
+const DETAIL_NOT_AUTHORED = {
+  id: "job-done",
+  overview: { id: "job-done", name: "Done Environment" },
+  contract: null,
 };
 
 const EXECUTIONS = {
@@ -135,6 +164,9 @@ function LocationProbe() {
   return <div data-testid="location">{`${pathname}${search}`}</div>;
 }
 
+// The workspace reads theme.palette.status / .data, so render with the app theme.
+const appTheme = createTheme({ palette: palette("light") });
+
 function renderWorkspace(entry) {
   const client = new QueryClient({
     // harnessJobQuery sets its own `retry` fn (no-retry on 404), which overrides
@@ -142,26 +174,29 @@ function renderWorkspace(entry) {
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry]}>
-        <LocationProbe />
-        <Routes>
-          <Route
-            path="/dashboard/simulate/environments/:envId"
-            element={<EnvironmentWorkspace />}
-          >
+    <ThemeProvider theme={appTheme}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[entry]}>
+          <LocationProbe />
+          <Routes>
             <Route
-              path="runs/:testId/:executionId"
-              element={<WorkspaceExecutionDetail />}
+              path="/dashboard/simulate/environments/:envId"
+              element={<EnvironmentWorkspace />}
+            >
+              <Route
+                path="runs/:testId/:executionId"
+                element={<WorkspaceExecutionDetail />}
+              />
+              <Route path="compare" element={<WorkspaceRunCompare />} />
+            </Route>
+            <Route
+              path="/dashboard/simulate/environments"
+              element={<div>environments-list</div>}
             />
-          </Route>
-          <Route
-            path="/dashboard/simulate/environments"
-            element={<div>environments-list</div>}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ThemeProvider>,
   );
 }
 
@@ -184,12 +219,27 @@ describe("EnvironmentWorkspace route shell", () => {
     // The Runs-tab summary reads the executions list; the run DETAIL reads the
     // v3 run-results contract. Route each to its own shape so the full-page
     // RunDetail can resolve its identity header. The environment detail
-    // (GET /harness-environments/{id}/) 404s, so these tests exercise the
-    // job-poll path; answering it with the executions list would make every
-    // unknown id resolve to a garbage environment.
+    // (GET /harness-environments/{id}/) answers for the two known jobs with no
+    // contract authored, so these tests exercise the job-poll path; any other
+    // id 404s, since answering it would make every unknown id resolve to a
+    // garbage environment.
     axios.get.mockImplementation((url) => {
+      const known = url.match(
+        /\/harness-environments\/(job-done|job-build)\/$/,
+      );
+      if (known) {
+        return Promise.resolve({
+          data: {
+            ...DETAIL_NOT_AUTHORED,
+            id: known[1],
+            overview: { id: known[1] },
+          },
+        });
+      }
       if (/\/harness-environments\/[^/]+\/$/.test(url)) {
-        return Promise.reject(Object.assign(new Error("Not found"), { statusCode: 404 }));
+        return Promise.reject(
+          Object.assign(new Error("Not found"), { statusCode: 404 }),
+        );
       }
       return Promise.resolve({
         data:
@@ -211,11 +261,21 @@ describe("EnvironmentWorkspace route shell", () => {
 
     // The name also appears in the Overview capability graph (an SVG <text>),
     // so scope the header match to its <p>.
-    expect(await screen.findByText("Refund Copilot", { selector: "p" }))
-      .toBeInTheDocument();
+    expect(
+      await screen.findByText("Refund Copilot", { selector: "p" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Ready")).toBeInTheDocument();
-    ["Overview", "Contract", "Scenarios", "Evaluations", "Settings"].forEach((label) =>
-      expect(screen.getByRole("tab", { name: new RegExp(label) })).toBeInTheDocument(),
+    [
+      "Overview",
+      "World & tools",
+      "Contract",
+      "Scenarios",
+      "Evaluations",
+      "Settings",
+    ].forEach((label) =>
+      expect(
+        screen.getByRole("tab", { name: new RegExp(label) }),
+      ).toBeInTheDocument(),
     );
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
   });
@@ -229,12 +289,28 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/env-1?tab=runs");
 
-    expect(await screen.findByRole("tab", { name: /Overview/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      await screen.findByRole("tab", { name: /Overview/ }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
     expect(screen.queryByText("Pre-flight")).toBeNull();
+  });
+
+  it("shows the app loader, not a blank page, while the environment is being resolved", async () => {
+    getHarnessJob.mockReturnValue(new Promise(() => {}));
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      /\/harness-environments\/job-pending\/$/.test(url)
+        ? new Promise(() => {})
+        : base(url),
+    );
+
+    renderWorkspace("/dashboard/simulate/environments/job-pending");
+
+    expect(
+      await screen.findByRole("status", { name: "Loading" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Environment not found")).toBeNull();
   });
 
   it("shows the not-found state for an unknown id", async () => {
@@ -244,7 +320,9 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/nope");
 
-    expect(await screen.findByText("Environment not found")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Environment not found"),
+    ).toBeInTheDocument();
   });
 
   it("shows a recoverable error state (not a blank page) when the fetch fails non-404", async () => {
@@ -255,9 +333,154 @@ describe("EnvironmentWorkspace route shell", () => {
 
     // The error state renders with a Retry — never the silent blank placeholder,
     // and not the 404 "not found" copy.
-    expect(await screen.findByText(/Couldn.t load this environment/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Couldn.t load this environment/),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.queryByText("Environment not found")).toBeNull();
+  });
+
+  it("offers a composition's repeats on the scenarios its run of everything covers", async () => {
+    getHarnessJob.mockResolvedValue(COMPLETED_JOB);
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      /\/harness-environments\/job-done\/$/.test(url)
+        ? Promise.resolve({
+            data: {
+              ...DETAIL_NOT_AUTHORED,
+              overview: {
+                ...DETAIL_NOT_AUTHORED.overview,
+                status: "completed",
+                agent_type: "chat",
+                scenario_count: 8,
+                run: { run_test_id: "rt1", test_execution_id: "ex1" },
+              },
+              composition: {
+                alignment: {
+                  unscorable: [
+                    { scenario_key: "reply", reason: "no tool" },
+                    { scenario_key: "draft", reason: "no tool" },
+                  ],
+                },
+              },
+            },
+          })
+        : base(url),
+    );
+
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+
+    await userEvent.click(
+      await screen.findByText(/^Repeats:/, {}, { timeout: 8000 }),
+    );
+    expect(
+      screen.getByText(/6 scenarios × 1 repeat = 6 runs/),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a retry instead of half-filled tabs when the environment detail fails", async () => {
+    getHarnessJob.mockResolvedValue(COMPLETED_JOB);
+    let detailCalls = 0;
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (/\/harness-environments\/job-done\/$/.test(url)) {
+        detailCalls += 1;
+        // Fails until the user retries; the query's own retries count too.
+        return detailCalls <= 4
+          ? Promise.reject(
+              Object.assign(new Error("Server error"), { statusCode: 500 }),
+            )
+          : Promise.resolve({ data: DETAIL_NOT_AUTHORED });
+      }
+      return base(url);
+    });
+    const user = userEvent.setup();
+
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+
+    expect(
+      await screen.findByText(
+        /Couldn.t load this environment.s details/,
+        {},
+        { timeout: 8000 },
+      ),
+    ).toBeInTheDocument();
+    // None of the tabs render on the job poll alone: no guessed channel, no
+    // "No agent attached", no sample cards.
+    expect(screen.queryByRole("tab", { name: /Overview/ })).toBeNull();
+    expect(screen.queryByText("No agent attached")).toBeNull();
+    // Nor can a run start without them.
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("tab", { name: /Overview/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Couldn.t load this environment.s details/),
+    ).toBeNull();
+  }, 15000);
+
+  it("holds the tabs back, and Run with them, while the environment detail is on its way", async () => {
+    getHarnessJob.mockResolvedValue(COMPLETED_JOB);
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      /\/harness-environments\/job-done\/$/.test(url)
+        ? new Promise(() => {})
+        : base(url),
+    );
+
+    // A revisit: this environment's agent and scenarios are already in the
+    // client store, so Run would be ready on its own; only the missing detail
+    // holds it back.
+    useEnvironmentsStore.setState({
+      byEnv: {
+        "job-done": {
+          ...emptyEnvState(),
+          agent: { typeId: "livekit", via: "endpoint", values: {} },
+          scenarios: [{ id: "scenario-a", name: "scenario-a" }],
+        },
+      },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+
+    const runButton = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    expect(runButton).toBeDisabled();
+    expect(screen.queryByRole("tab", { name: /Overview/ })).toBeNull();
+    expect(screen.queryByText(/^\d+ scenarios?$/)).toBeNull();
+    // The tab area shows the loader rather than an empty pane.
+    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+  });
+
+  it("counts scenarios from the environment detail, not the seeded job list", async () => {
+    // The job poll seeds no scenarios; the detail says the suite has 3.
+    getHarnessJob.mockResolvedValue({ ...COMPLETED_JOB, scenarios: [] });
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      /\/harness-environments\/job-done\/$/.test(url)
+        ? Promise.resolve({
+            data: {
+              ...DETAIL_NOT_AUTHORED,
+              overview: { id: "job-done", scenario_count: 3 },
+            },
+          })
+        : base(url),
+    );
+
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+
+    const runButton = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runButton).toBeEnabled());
+    expect(
+      await screen.findByRole("tab", { name: /Scenarios\s*3/ }),
+    ).toBeInTheDocument();
   });
 
   it("resolves a harness job: Run enabled, runs listed, row opens the detail", async () => {
@@ -267,7 +490,9 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-done?tab=runs");
 
     // Header Run simulation is enabled for a built harness job.
-    const runButton = await screen.findByRole("button", { name: /Run simulation/ });
+    const runButton = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
     await waitFor(() => expect(runButton).toBeEnabled());
 
     // The populated Runs tab is the summary; its table row for Run 1 opens the
@@ -277,8 +502,9 @@ describe("EnvironmentWorkspace route shell", () => {
 
     // The row opens the designer-style RunDetail as its own full page: its
     // identity header names the ordinal + agent version and the run status.
-    expect(await screen.findByText(/Run 1 · agent v1/)).toBeInTheDocument();
-    expect(screen.getByText("Passed")).toBeInTheDocument();
+    expect(await screen.findByText("Run 1")).toBeInTheDocument();
+    expect(screen.getByText(/^agent v1/)).toBeInTheDocument();
+    expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/dashboard/simulate/environments/job-done/runs/rt1/ex1",
     );
@@ -288,14 +514,33 @@ describe("EnvironmentWorkspace route shell", () => {
     const question = {
       state: "waiting_for_user",
       runtime: { available: true },
-      blocking_input: { message_id: "q1", kind: "question_requested", prompt: "How strict?" },
-      messages: [{ message_id: "q1", role: "assistant", kind: "question", state: "completed", content: "How strict?", created_at: NOW, sequence: 1 }],
+      blocking_input: {
+        message_id: "q1",
+        kind: "question_requested",
+        prompt: "How strict?",
+      },
+      messages: [
+        {
+          message_id: "q1",
+          role: "assistant",
+          kind: "question",
+          state: "completed",
+          content: "How strict?",
+          created_at: NOW,
+          sequence: 1,
+        },
+      ],
       events: [],
     };
     window.localStorage.setItem("simEnv.chatPane.collapsed", "true");
     try {
-      getHarnessJob.mockResolvedValue({ ...COMPLETED_JOB, conversation: question });
-      const first = renderWorkspace("/dashboard/simulate/environments/job-done");
+      getHarnessJob.mockResolvedValue({
+        ...COMPLETED_JOB,
+        conversation: question,
+      });
+      const first = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       expect(await screen.findByTestId("chat-split-busy")).toBeInTheDocument();
       first.unmount();
 
@@ -306,11 +551,163 @@ describe("EnvironmentWorkspace route shell", () => {
       });
       renderWorkspace("/dashboard/simulate/environments/job-done");
       // The frozen chat says why it can't take messages; by then the state is in.
-      expect((await screen.findAllByText(/no saved workspace/i)).length).toBeGreaterThan(0);
+      expect(
+        (await screen.findAllByText(/no saved workspace/i)).length,
+      ).toBeGreaterThan(0);
       expect(screen.queryByTestId("chat-split-busy")).not.toBeInTheDocument();
     } finally {
       window.localStorage.removeItem("simEnv.chatPane.collapsed");
     }
+  });
+
+  it("keeps the collapsed chat's dot on while a nudge waits for an answer", async () => {
+    const conversation = {
+      state: "warm_idle",
+      runtime: { available: true },
+      messages: [
+        {
+          message_id: "m1",
+          role: "system",
+          kind: "status",
+          state: "completed",
+          content: "Agent v2 changed: prompt. Rebuild the environment?",
+          payload: { nudge_id: "n1", nudge_target: "environment" },
+          created_at: NOW,
+          sequence: 1,
+        },
+      ],
+      events: [],
+    };
+    const nudgesAre = (state) =>
+      axios.get.mockImplementation((url) => {
+        if (url.endsWith("/nudges/")) {
+          return Promise.resolve({
+            data: [
+              {
+                id: "n1",
+                target: "environment",
+                state,
+                facts: {},
+                card_message_id: "m1",
+              },
+            ],
+          });
+        }
+        return Promise.reject(
+          Object.assign(new Error("Not found"), { statusCode: 404 }),
+        );
+      });
+    const job = {
+      ...COMPLETED_JOB,
+      versioning: { enabled: true, nudges_enabled: true },
+      conversation,
+    };
+    window.localStorage.setItem("simEnv.chatPane.collapsed", "true");
+    try {
+      nudgesAre("pending");
+      getHarnessJob.mockResolvedValue(job);
+      const first = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
+      expect(await screen.findByTestId("chat-split-busy")).toBeInTheDocument();
+      first.unmount();
+
+      // Skipped: nothing waits on the user any more.
+      nudgesAre("answered_no");
+      renderWorkspace("/dashboard/simulate/environments/job-done");
+      // The card shows the skip once the list is in.
+      expect(
+        await screen.findByText("Skipped. The current version stays."),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("chat-split-busy")).not.toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem("simEnv.chatPane.collapsed");
+    }
+  });
+
+  it("offers Stop for a rebuild waiting on an answer without saying the chat is working, and holds it while it stops", async () => {
+    // The builder's question pauses the turn; its command stays delivered.
+    const conversation = {
+      state: "waiting_for_user",
+      runtime: { available: true },
+      blocking_input: { message_id: "q1", kind: "question_requested" },
+      messages: [
+        {
+          message_id: "m1",
+          role: "system",
+          kind: "status",
+          state: "completed",
+          content: "Agent v2 changed: prompt. Rebuild the environment?",
+          payload: { nudge_id: "n1", nudge_target: "environment" },
+          created_at: NOW,
+          sequence: 1,
+        },
+        {
+          message_id: "u1",
+          role: "user",
+          kind: "message",
+          state: "delivered",
+          content: "Add a rule",
+          created_at: NOW,
+          sequence: 2,
+        },
+        {
+          message_id: "q1",
+          role: "assistant",
+          kind: "question",
+          state: "completed",
+          content: "How strict?",
+          created_at: NOW,
+          sequence: 3,
+        },
+      ],
+      events: [],
+    };
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith("/nudges/")) {
+        return Promise.resolve({
+          data: [
+            {
+              id: "n1",
+              target: "environment",
+              state: "queued",
+              queued_behind_input: true,
+              facts: {},
+              card_message_id: "m1",
+            },
+          ],
+        });
+      }
+      return Promise.reject(
+        Object.assign(new Error("Not found"), { statusCode: 404 }),
+      );
+    });
+    getHarnessJob.mockResolvedValue({
+      ...COMPLETED_JOB,
+      versioning: { enabled: true, nudges_enabled: true },
+      conversation,
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    expect(
+      await screen.findByText("Waiting for your answer in chat"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Ask, correct, or steer what it builds"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("builder-console-stop-orbit"),
+    ).not.toBeInTheDocument();
+
+    axios.post.mockReturnValue(new Promise(() => {}));
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/job-done/nudges/n1/stop/",
+      {},
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled(),
+    );
   });
 
   it("renders the run detail as its own full page, without the workspace chrome", async () => {
@@ -321,11 +718,39 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-done/runs/rt1/ex1");
 
     // The run detail is shown (its identity header names the ordinal + agent).
-    expect(await screen.findByText(/Run 1 · agent v1/)).toBeInTheDocument();
+    expect(await screen.findByText("Run 1")).toBeInTheDocument();
 
     // ...and the environment-workspace chrome around it is gone: no tab rail and
     // no header "Run simulation" button. The run page owns the viewport.
-    expect(screen.queryByRole("tab", { name: /Contract/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: /Contract/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Run simulation/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders a run comparison as its own full page, with the workspace's environment", async () => {
+    getHarnessJob.mockResolvedValue(COMPLETED_JOB);
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/compare-runs/")
+        ? Promise.resolve({ data: compareRunsResponse() })
+        : base(url),
+    );
+
+    renderWorkspace(
+      `/dashboard/simulate/environments/job-done/compare?runs=${RUN.a},${RUN.b},${RUN.c}`,
+    );
+
+    expect(await screen.findAllByTestId("compare-run-pill")).toHaveLength(3);
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/job-done/compare-runs/",
+      expect.anything(),
+    );
+    expect(
+      screen.queryByRole("tab", { name: /Contract/ }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Run simulation/ }),
     ).not.toBeInTheDocument();
@@ -336,8 +761,9 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/job-done");
 
-    expect(await screen.findByText("Done Environment", { selector: "p" }))
-      .toBeInTheDocument();
+    expect(
+      await screen.findByText("Done Environment", { selector: "p" }),
+    ).toBeInTheDocument();
     // The "Customer Support Line" fixture world (MOCK_WORLD) used to fill every
     // missing field on a real environment, so its tools, rules and description
     // rendered as this environment's own. With the overlay gone the sections are
@@ -345,7 +771,9 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/verify_identity/)).toBeNull();
     expect(screen.queryByText(/Goodwill credit is capped/)).toBeNull();
     expect(
-      screen.queryByText(/A returns-and-orders phone line for a mid-size retailer/),
+      screen.queryByText(
+        /A returns-and-orders phone line for a mid-size retailer/,
+      ),
     ).toBeNull();
   });
 
@@ -358,10 +786,77 @@ describe("EnvironmentWorkspace route shell", () => {
     // pool derivation must tolerate it rather than throw.
     renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
 
-    expect(await screen.findByText("Done Environment", { selector: "p" }))
-      .toBeInTheDocument();
+    expect(
+      await screen.findByText("Done Environment", { selector: "p" }),
+    ).toBeInTheDocument();
     // No fixture scenario content leaked in either.
     expect(screen.queryByText(/verify_identity/)).toBeNull();
+  });
+
+  it("keeps checked scenarios available after cancelling the run plan", async () => {
+    const rows = SAMPLE_ROWS.slice(0, 3);
+    getHarnessJob.mockResolvedValue({
+      ...COMPLETED_JOB,
+      scenarios: rows,
+      versioning: { enabled: true },
+    });
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation(async (url, config) => {
+      if (url.endsWith("/scenarios/")) {
+        return { data: queryScenarioFixture(config.params, rows) };
+      }
+      if (url.endsWith("/versions/")) {
+        return { data: { agent: [], environment: [], suite: [] } };
+      }
+      if (url.endsWith("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
+      if (url.endsWith("/run-plan/")) {
+        return {
+          data: {
+            runnable: true,
+            warnings: [],
+            blocked_tools: [],
+            held_back: 0,
+          },
+        };
+      }
+      return base(url, config);
+    });
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
+
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("checkbox");
+    await user.click(first);
+    await user.click(second);
+    const runSelection = () =>
+      screen.getByText("Run selected", { selector: "button" });
+    await user.click(runSelection());
+
+    const plan = () =>
+      screen.queryByRole("complementary", { name: "Run plan" });
+    const dialog = within(
+      await screen.findByRole("complementary", { name: "Run plan" }),
+    );
+    expect(await dialog.findByText("Runs 2 selected scenarios.")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    // Browsers can commit Cancel's update at the portal (body) before the
+    // same click reaches the document. jsdom otherwise batches past that point.
+    document.body.addEventListener("click", () => flushSync(() => {}), {
+      once: true,
+    });
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+    // The run plan slides away before it closes.
+    await waitFor(() => expect(plan()).not.toBeInTheDocument());
+    expect(first).toBeChecked();
+    expect(second).toBeChecked();
+    expect(runSelection()).toBeEnabled();
+
+    await user.click(screen.getByText("Done Environment", { selector: "p" }));
+    expect(first).not.toBeChecked();
+    expect(second).not.toBeChecked();
   });
 
   it("hosts the build experience in place for a still-building job", async () => {
@@ -369,13 +864,404 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/job-build");
 
-    // The build pipeline + deriving hero render where the workspace tabs will be,
-    // reading the same ["harness-job", id] poll the env resolves from.
-    expect(await screen.findByText(PIPELINE_CHECKS_COPY.heading)).toBeInTheDocument();
-    // The hero shows a neutral skeleton (no derived world yet).
-    expect(screen.getByText("0 tools")).toBeInTheDocument();
+    // The workspace tabs render with the build strip above them, naming the
+    // phase and step from the same ["harness-job", id] poll the env resolves from.
+    const strip = await screen.findByTestId("build-strip");
+    expect(strip).toHaveTextContent(
+      "Building environment Building Environment · Writing the world · Generating environment · 2 of 12",
+    );
+    // A tab the build has not written yet waits for it.
+    await userEvent
+      .setup()
+      .click(screen.getByRole("tab", { name: /Scenarios/ }));
+    expect(
+      await screen.findByTestId("tab-skeleton-scenarios"),
+    ).toBeInTheDocument();
     // Run stays disabled until the job goes Live.
-    expect(screen.getByRole("button", { name: /Run simulation/ })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+  });
+
+  it("shows the active design request and four design stages in the normal building workspace", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          name: "Refund desk",
+          design: { requirements: "Handle disputed refunds." },
+        },
+      },
+      conversation: {
+        events: [{ kind: "tool_result", payload: { tool: "save_world" } }],
+        messages: [],
+      },
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(
+      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Handle disputed refunds.")).toBeInTheDocument();
+    expect(screen.getByText("2 of 4")).toBeInTheDocument();
+    expect(screen.getByText("Sealed as your environment")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Rename environment" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Design progress")).not.toBeInTheDocument();
+  });
+
+  it("shows the design being drafted, not a build, until the person approves it", async () => {
+    const proposal = {
+      message_id: "q1",
+      role: "assistant",
+      kind: "question",
+      payload: {
+        prompt: "Approve this design for refund_desk?",
+        options: [
+          "Build this: Approve the design and start building",
+          "Change something: Say what to change first",
+        ],
+        design_proposal: { one_liner: "Refund desk", records: ["orders"] },
+      },
+    };
+    const job = (conversation) => ({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          name: "Refund desk",
+          design: { requirements: "Handle disputed refunds." },
+          source_review: { id: "review-1", state: "accepted", revision: 3 },
+        },
+      },
+      status: { stage: "acquiring_source", created_at: NOW },
+      conversation,
+    });
+    getHarnessJob.mockResolvedValue(
+      job({
+        events: [{ kind: "tool_result", payload: { tool: "read_source" } }],
+        messages: [],
+      }),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Drafting the design")).toBeInTheDocument();
+    // Nothing is built yet, so the header cancels the design, not a build.
+    expect(
+      screen.getByRole("button", { name: /Cancel design/ }),
+    ).toBeInTheDocument();
+    // Without the backend's designing state the pill keeps today's "Building".
+    expect(screen.queryByText("Designing")).toBeNull();
+    expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+    cleanup();
+
+    // A build tool ran, so it is building even without the approving reply.
+    getHarnessJob.mockResolvedValue(
+      job({
+        events: [{ kind: "tool_result", payload: { tool: "create_schema" } }],
+        messages: [proposal],
+      }),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(
+      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Drafting the design")).toBeNull();
+    cleanup();
+
+    getHarnessJob.mockResolvedValue(
+      job({
+        events: [],
+        messages: [
+          proposal,
+          { role: "user", reply_to: "q1", content: "Build this" },
+        ],
+      }),
+    );
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(
+      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Drafting the design")).toBeNull();
+    cleanup();
+
+    // The backend's own designing stage decides it, whatever the conversation says.
+    getHarnessJob.mockResolvedValue({
+      ...job({
+        events: [{ kind: "tool_result", payload: { tool: "save_world" } }],
+        messages: [],
+      }),
+      status: { stage: "designing", created_at: NOW },
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Drafting the design")).toBeInTheDocument();
+    expect(screen.getByText("Designing")).toBeInTheDocument();
+    cleanup();
+  });
+
+  // A design's review now reports awaiting_approval; the old stage stays for build jobs.
+  it.each([
+    ["design", "awaiting_approval"],
+    ["design", "awaiting_source_review"],
+    ["build_job", "awaiting_source_review"],
+  ])(
+    "restores the parked %s source review (%s) before showing build progress",
+    async (kind, stage) => {
+      const reviewId = "review-1";
+      getHarnessJob.mockResolvedValue({
+        ...BUILDING_JOB,
+        job: {
+          ...BUILDING_JOB.job,
+          metadata: {
+            ...BUILDING_JOB.job.metadata,
+            source_review: { id: reviewId, state: "reading", revision: 1 },
+          },
+        },
+        status: { stage, created_at: NOW },
+      });
+      const fallback = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url) =>
+        url === "/simulate/api/harness-source-reviews/review-1/"
+          ? Promise.resolve({
+              data: {
+                id: reviewId,
+                scope: { id: "job-build", kind },
+                state: "reading",
+                revision: 1,
+                draft_digest: null,
+                preview: {},
+              },
+            })
+          : fallback(url),
+      );
+
+      renderWorkspace("/dashboard/simulate/environments/job-build");
+      expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
+      expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeDisabled();
+    },
+  );
+
+  const SOURCED_REVIEWS = {
+    reading: { state: "reading", draft_digest: null, preview: {} },
+    read: {
+      state: "ready",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
+    failed: {
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        diagnostics: [
+          {
+            code: "source_processor_unavailable",
+            severity: "blocking",
+            span: {},
+          },
+        ],
+      },
+    },
+  };
+  const SOURCED_BADGE = {
+    reading: "Reading",
+    read: "Read",
+    failed: "Couldn't read",
+  };
+
+  const mockSourcedBuild = (agentReading, sourceState, { pending } = {}) => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: {
+            status: agentReading ? "reading" : "awaiting_approval",
+          },
+          source_review: {
+            id: "review-1",
+            state: SOURCED_REVIEWS[sourceState].state,
+            revision: 2,
+          },
+          review_sources: [
+            { key: "document:d1", kind: "document", name: "policy.pdf" },
+          ],
+        },
+      },
+      status: {
+        stage: agentReading ? "understanding_agent" : "awaiting_approval",
+        created_at: NOW,
+      },
+    });
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-source-reviews/review-1/")
+        return pending
+          ? new Promise(() => {})
+          : Promise.resolve({
+              data: {
+                id: "review-1",
+                scope: { id: "job-build", kind: "build_job" },
+                revision: 2,
+                ...SOURCED_REVIEWS[sourceState],
+              },
+            });
+      if (url.endsWith("/design-review/"))
+        return pending
+          ? new Promise(() => {})
+          : Promise.resolve({
+              data: {
+                status: "awaiting_approval",
+                created_at: new Date().toISOString(),
+                tables: [],
+                tools: [],
+                rules: [{ id: "r1", text: "Greet the caller." }],
+                use_cases: [{ id: "u1", text: "Check an order." }],
+                actors: [],
+                unsupported: [],
+                edits: [],
+                brief: {},
+                revision: "a".repeat(64),
+              },
+            });
+      return fallback(url);
+    });
+  };
+
+  it.each(["reading", "read", "failed"])(
+    "shows the build view with the Sources section while the agent is read (sources %s)",
+    async (sourceState) => {
+      mockSourcedBuild(true, sourceState);
+      renderWorkspace("/dashboard/simulate/environments/job-build");
+      const strip = await screen.findByTestId("build-strip");
+      expect(strip).toHaveTextContent("Reading the agent");
+      expect(screen.getAllByText("Reading the agent").length).toBeGreaterThan(
+        0,
+      );
+      expect(
+        await screen.findByText(SOURCED_BADGE[sourceState]),
+      ).toBeInTheDocument();
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      expect(
+        strip.compareDocumentPosition(screen.getByText("policy.pdf")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByText("Review the design")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Approve and build" }),
+      ).toBeNull();
+    },
+  );
+
+  it.each(["reading", "read", "failed"])(
+    "shows the plain review page with Sources under the Brief once the agent is read (sources %s)",
+    async (sourceState) => {
+      mockSourcedBuild(false, sourceState);
+      renderWorkspace("/dashboard/simulate/environments/job-build");
+      expect(await screen.findByText("Review the design")).toBeInTheDocument();
+      expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
+      if (sourceState === "read") {
+        expect((await screen.findAllByText("Sources")).length).toBeGreaterThan(
+          0,
+        );
+        expect(screen.queryByText(SOURCED_BADGE.read)).toBeNull();
+      } else {
+        expect(
+          await screen.findByText(SOURCED_BADGE[sourceState]),
+        ).toBeInTheDocument();
+        expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      }
+      expect(screen.getAllByText("Awaiting approval").length).toBeGreaterThan(
+        0,
+      );
+      expect(screen.queryByTestId("build-strip")).toBeNull();
+      const approve = screen.getByRole("button", { name: "Approve and build" });
+      expect(approve).toBeDisabled();
+      expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
+    },
+  );
+
+  it("shows the same loading as a build without sources while the review loads", async () => {
+    mockSourcedBuild(false, "read", { pending: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    await waitFor(() =>
+      expect(screen.queryByText("Review the design")).toBeNull(),
+    );
+    expect(screen.queryByTestId("build-strip")).toBeNull();
+  });
+
+  it("keeps the build strip while an agent build without sources is read", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "reading" },
+          source_review: { id: "review-1", state: "reading", revision: 1 },
+        },
+      },
+      status: { stage: "understanding_agent", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    expect(await screen.findByTestId("build-strip")).toHaveTextContent(
+      "Reading the agent",
+    );
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(screen.queryByTestId("design-reading")).toBeNull();
+  });
+
+  it("opens the plain design review for an agent build without sources", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: { id: "review-1", state: "accepted", revision: 1 },
+        },
+      },
+      status: { stage: "awaiting_approval", created_at: NOW },
+    });
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/design-review/")
+        ? Promise.resolve({
+            data: {
+              status: "awaiting_approval",
+              created_at: new Date().toISOString(),
+              tables: [],
+              tools: [],
+              rules: [{ id: "r1", text: "Greet the caller." }],
+              use_cases: [{ id: "u1", text: "Check an order." }],
+              actors: [],
+              unsupported: [],
+              edits: [],
+              brief: {},
+              revision: "a".repeat(64),
+            },
+          })
+        : fallback(url),
+    );
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
+    expect(screen.queryByText(/Read alongside the agent/)).toBeNull();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
   });
 
   it("keeps the build layout but freezes it on a terminal-failed job", async () => {
@@ -385,20 +1271,70 @@ describe("EnvironmentWorkspace route shell", () => {
       status: {
         stage: "failed",
         created_at: NOW,
-        failure: { domain: "infrastructure", stage: "understanding_agent", code: "sandbox_launch_failed", message: "Sandbox launch failed" },
+        failure: {
+          domain: "infrastructure",
+          stage: "understanding_agent",
+          code: "sandbox_launch_failed",
+          message: "Sandbox launch failed",
+          person_message: "The build can be retried now.",
+        },
       },
     });
 
     renderWorkspace("/dashboard/simulate/environments/job-failed");
 
-    // The header pill reads Failed (not Building) — but the build layout (chat +
-    // pipeline) stays, with the pipeline showing the failure rather than a
-    // dead-end error page.
-    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    // The header pill and the stop strip both read Build stopped (not Building),
+    // and an infrastructure failure reads as ours, not the agent's.
+    const strip = await screen.findByTestId("build-stop-strip");
+    expect(strip).toHaveAttribute("data-case", "ours");
+    expect(screen.getAllByText(BUILD_STOPPED_COPY.badge)).toHaveLength(2);
     expect(screen.queryByText("Building")).toBeNull();
-    expect(screen.getByText(PIPELINE_CHECKS_COPY.heading)).toBeInTheDocument();
-    expect(screen.getByText("Sandbox launch failed")).toBeInTheDocument();
+    expect(strip).toHaveTextContent(BUILD_STOPPED_COPY.sentence.ours);
+    expect(strip).toHaveTextContent("Stopped at Understanding agent");
   });
+
+  it("keeps the build strip through the release checks", async () => {
+    let currentJob = {
+      ...BUILDING_JOB,
+      status: { stage: "connecting_agent", created_at: NOW },
+    };
+    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    expect(await screen.findByTestId("build-strip")).toHaveTextContent(
+      "Connecting agent · 8 of 12",
+    );
+
+    currentJob = {
+      ...BUILDING_JOB,
+      status: { stage: "running", created_at: NOW },
+    };
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("build-strip")).toHaveTextContent(
+          "Running · 9 of 12",
+        ),
+      { timeout: 6000 },
+    );
+
+    currentJob = {
+      ...BUILDING_JOB,
+      status: { stage: "grading", created_at: NOW },
+    };
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("build-strip")).toHaveTextContent(
+          "Grading · 10 of 12",
+        ),
+      { timeout: 6000 },
+    );
+    const runButtons = screen.getAllByRole("button", {
+      name: /Run simulation/,
+    });
+    expect(runButtons.length).toBeGreaterThan(0);
+    runButtons.forEach((button) => expect(button).toBeDisabled());
+  }, 15000);
 
   it("swaps the build experience for the workspace in place when the job completes", async () => {
     // First poll is still building; the 2s harness-job refetch then lands
@@ -417,20 +1353,23 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/job-build");
 
-    // It starts on the build pipeline...
-    expect(await screen.findByText(PIPELINE_CHECKS_COPY.heading)).toBeInTheDocument();
+    // It starts with the build strip...
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     // ...and the placeholder env state is NOT seeded while building, so the real
     // derived world (not the building-time generated pool) wins once it lands.
     expect(useEnvironmentsStore.getState().byEnv["job-build"]).toBeUndefined();
 
     // ...then the job completes: Run enables (the harness bridge is live) and the
-    // build pipeline is gone — the workspace took over in place, same url.
+    // build strip is gone and the workspace took over in place, same url.
     currentJob = COMPLETED_BUILD_JOB;
     await waitFor(
-      () => expect(screen.getByRole("button", { name: /Run simulation/ })).toBeEnabled(),
+      () =>
+        expect(
+          screen.getByRole("button", { name: /Run simulation/ }),
+        ).toBeEnabled(),
       { timeout: 6000 },
     );
-    expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
+    expect(screen.queryByTestId("build-strip")).toBeNull();
     // Env state is seeded now (from the completed job), not before.
     expect(useEnvironmentsStore.getState().byEnv["job-build"]).toBeDefined();
     expect(screen.getByTestId("location")).toHaveTextContent(
@@ -443,9 +1382,13 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/env-1");
 
-    expect(await screen.findByText("Refund Copilot", { selector: "p" })).toBeInTheDocument();
+    expect(
+      await screen.findByText("Refund Copilot", { selector: "p" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
-    expect(screen.getByRole("button", { name: /Fork to edit/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Fork to edit/ }),
+    ).toBeInTheDocument();
   });
 
   // Fork is temporarily commented out in ForkMenu — re-enable this with it.
@@ -469,5 +1412,354 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(
       `/dashboard/simulate/environments/${forkId}`,
     );
+  });
+});
+
+describe("EnvironmentWorkspace history links", () => {
+  const version = (id, label) => ({
+    id,
+    label,
+    status: "active",
+    is_default: true,
+    created_at: NOW,
+  });
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    resetEnvironmentsStore();
+    clearScenarioSelection();
+    getHarnessJob.mockReset();
+    getHarnessJob.mockResolvedValue({
+      ...COMPLETED_JOB,
+      versioning: { enabled: true },
+    });
+    axios.get.mockReset();
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith("/versions/")) {
+        return Promise.resolve({
+          data: {
+            agent: [version("a1", "v4")],
+            environment: [version("e1", "v2")],
+            suite: [version("s1", "v3")],
+          },
+        });
+      }
+      if (/\/harness-environments\/job-done\/$/.test(url)) {
+        return Promise.resolve({ data: DETAIL_NOT_AUTHORED });
+      }
+      return Promise.reject(
+        Object.assign(new Error("Not found"), { statusCode: 404 }),
+      );
+    });
+  });
+
+  it("opens History on the version the bar names", async () => {
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    await userEvent.click(
+      await screen.findByRole("button", { name: /scenarios v3/ }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Scenarios" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens History on environment versions from the header", async () => {
+    renderWorkspace(
+      "/dashboard/simulate/environments/job-done?tab=versions&kind=agent",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /env v2/i }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "See full history" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Environment" }),
+      ).toHaveAttribute("aria-pressed", "true"),
+    );
+  });
+});
+
+describe("EnvironmentWorkspace unsaved changes", () => {
+  const DRAFT = {
+    id: "ed",
+    status: "draft",
+    parent_id: "e1",
+    stale: false,
+    revision: 1,
+    last_edited_by: { id: "u1", name: "Asha" },
+    updated_at: NOW,
+    parent_label: "v1",
+    default_label: "v1",
+    changes: { tools: 1, rules: 0, sub_goals: 0, world_files: 0 },
+  };
+  const VERSIONED = { ...COMPLETED_JOB, versioning: { enabled: true } };
+  const conversationIn = (state, extra = {}) => ({
+    conversation_id: "c-drafts",
+    state,
+    runtime: { available: true },
+    messages: [],
+    events: [],
+    ...extra,
+  });
+  const asked = {
+    message_id: "q1",
+    role: "assistant",
+    kind: "question",
+    state: "completed",
+    content: "How strict?",
+    created_at: NOW,
+    sequence: 1,
+  };
+  // The command that started the turn stays "delivered" until the turn completes.
+  const command = (state) => ({
+    message_id: "m0",
+    role: "user",
+    kind: "message",
+    state,
+    content: "Tighten the rules",
+    created_at: NOW,
+    sequence: 0,
+  });
+  const reply = (state) => ({
+    message_id: "a1",
+    role: "user",
+    reply_to: "q1",
+    state,
+    content: "Strict",
+    created_at: NOW,
+    sequence: 2,
+  });
+  const pausedOn = (commandState, ...replies) =>
+    conversationIn("waiting_for_user", {
+      blocking_input: {
+        message_id: "q1",
+        kind: "question_requested",
+        prompt: "How strict?",
+      },
+      messages: [command(commandState), asked, ...replies],
+    });
+  const questionIn = (...replies) => pausedOn("delivered", ...replies);
+  const draftReads = () =>
+    axios.get.mock.calls.filter(([url]) => url.endsWith("/drafts/")).length;
+  const serve = (drafts) =>
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith("/drafts/")) return Promise.resolve({ data: drafts });
+      if (url.endsWith("/versions/")) {
+        return Promise.resolve({
+          data: { agent: [], environment: [], suite: [] },
+        });
+      }
+      if (url.endsWith("/nudges/")) return Promise.resolve({ data: [] });
+      if (/\/harness-environments\/job-done\/$/.test(url)) {
+        return Promise.resolve({ data: DETAIL_NOT_AUTHORED });
+      }
+      return Promise.reject(
+        Object.assign(new Error("Not found"), { statusCode: 404 }),
+      );
+    });
+  // Saving starts from the bar's Review and save, which the holds grey out.
+  const saveButton = () =>
+    screen.findByRole("button", { name: "Review and save" });
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    resetEnvironmentsStore();
+    clearScenarioSelection();
+    getHarnessJob.mockReset();
+    axios.get.mockReset();
+    serve({ environment: DRAFT, suite: null, set_aside: [] });
+  });
+
+  it("shows the unsaved edits in the version bar while drafts are open", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED);
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    const bar = await screen.findByTestId("draft-bar");
+    // The bar sits in the version bar, after the pairing it describes.
+    expect(bar.parentElement).toHaveTextContent(/Agent .*scenarios?/);
+    expect(await saveButton()).toBeEnabled();
+  });
+
+  it("opens the review of the changes from the bar", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED);
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Review and save" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Review changes" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no bar without drafts", async () => {
+    serve({ environment: null, suite: null, set_aside: [] });
+    getHarnessJob.mockResolvedValue(VERSIONED);
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    await screen.findByText(/^\d+ scenarios?$/);
+    await waitFor(() =>
+      expect(
+        axios.get.mock.calls.some(([url]) => url.endsWith("/drafts/")),
+      ).toBe(true),
+    );
+    expect(screen.queryByTestId("draft-bar")).toBeNull();
+  });
+
+  it.each([
+    ["the builder is working", conversationIn("responding")],
+    ["an answer is queued", questionIn(reply("queued"))],
+    ["an answer is delivered", questionIn(reply("delivered"))],
+  ])("keeps Save off while %s", async (_, conversation) => {
+    getHarnessJob.mockResolvedValue({ ...VERSIONED, conversation });
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    expect(
+      await screen.findByText("Chat is working; save when it finishes"),
+    ).toBeVisible();
+    expect(await saveButton()).toBeDisabled();
+  });
+
+  it("holds Save and Discard while a rebuild is queued, and offers Stop in the composer", async () => {
+    serve({ environment: DRAFT, suite: null, set_aside: [] });
+    const drafts = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/nudges/")
+        ? Promise.resolve({
+            data: [
+              {
+                id: "n1",
+                target: "environment",
+                state: "queued",
+                can_stop: true,
+                facts: {},
+              },
+            ],
+          })
+        : drafts(url),
+    );
+    getHarnessJob.mockResolvedValue({
+      ...VERSIONED,
+      conversation: conversationIn("warm_idle"),
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    const reason = "An update is running; try again when it finishes";
+    expect(await screen.findByText(reason)).toBeVisible();
+    expect(await saveButton()).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Discard" }),
+    ).toHaveAccessibleDescription(reason);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("offers Save as soon as the builder asks a question", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: conversationIn("responding"),
+      });
+      renderWorkspace("/dashboard/simulate/environments/job-done");
+      await waitFor(async () => expect(await saveButton()).toBeDisabled());
+
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: questionIn(),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(
+        (await screen.findAllByText("How strict?")).length,
+      ).toBeGreaterThan(0);
+      expect(await saveButton()).toBeEnabled();
+      expect(
+        screen.queryByText("Chat is working; save when it finishes"),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps Save off while a turn that ends on an open question saves", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: questionIn(),
+      });
+      renderWorkspace("/dashboard/simulate/environments/job-done");
+      await waitFor(async () => expect(await saveButton()).toBeEnabled());
+
+      // The turn completes with its question still unanswered.
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: pausedOn("completed"),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await waitFor(async () => expect(await saveButton()).toBeDisabled());
+      const reads = draftReads();
+
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_GRACE_MS));
+      await waitFor(async () => expect(await saveButton()).toBeEnabled());
+      expect(draftReads()).toBeGreaterThan(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps Save off until a finished turn's save has had time to land", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: conversationIn("responding"),
+      });
+      renderWorkspace("/dashboard/simulate/environments/job-done");
+      await waitFor(async () => expect(await saveButton()).toBeDisabled());
+
+      // The turn ends: chat is idle, but its save may still be landing.
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: conversationIn("idle"),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await waitFor(() =>
+        expect(getHarnessJob.mock.results.length).toBeGreaterThan(1),
+      );
+      expect(await saveButton()).toBeDisabled();
+
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_GRACE_MS));
+      await waitFor(async () => expect(await saveButton()).toBeEnabled());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers Save after a turn ends with its acked answer still delivered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: conversationIn("responding", {
+          messages: [command("delivered"), asked, reply("delivered")],
+        }),
+      });
+      renderWorkspace("/dashboard/simulate/environments/job-done");
+      await waitFor(async () => expect(await saveButton()).toBeDisabled());
+
+      // The turn took the answer mid-turn, so it is never marked completed.
+      getHarnessJob.mockResolvedValue({
+        ...VERSIONED,
+        conversation: conversationIn("warm_idle", {
+          messages: [command("completed"), asked, reply("delivered")],
+        }),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await waitFor(() =>
+        expect(getHarnessJob.mock.results.length).toBeGreaterThan(1),
+      );
+
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_GRACE_MS));
+      await waitFor(async () => expect(await saveButton()).toBeEnabled());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

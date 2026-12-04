@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import PropTypes from "prop-types";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useSearchParams } from "react-router-dom";
+import { MemoryRouter, useNavigate, useSearchParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import WorkspacePanels from "../WorkspacePanels";
@@ -29,12 +29,64 @@ function OverviewPanelStub({ envState, onGo }) {
     </div>
   );
 }
-OverviewPanelStub.propTypes = { envState: PropTypes.object, onGo: PropTypes.func };
+OverviewPanelStub.propTypes = {
+  envState: PropTypes.object,
+  onGo: PropTypes.func,
+};
+const rail = vi.hoisted(() => ({ props: null }));
+vi.mock("src/components/tabs/tabs", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    CustomTabs: (props) => {
+      rail.props = props;
+      return createElement(actual.CustomTabs, props);
+    },
+  };
+});
 vi.mock("../overview/OverviewPanel", () => ({ default: OverviewPanelStub }));
-vi.mock("../contract/RlContractPanel", () => ({ default: () => <div>contract-body</div> }));
-vi.mock("../scenarios/ScenariosStep", () => ({ default: () => <div>scenarios-body</div> }));
-vi.mock("../evals/EvalsStep", () => ({ default: () => <div>evals-body</div> }));
-vi.mock("../runs/summary/RunsSummary", () => ({ default: () => <div>runs-body</div> }));
+vi.mock("../contract/RlContractPanel", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ chat, scenarios, coverageReady }) => (
+    <>
+      <div>{`contract-body:chat=${typeof chat?.send === "function"}`}</div>
+      <div>{`contract-coverage:${coverageReady}:${scenarios.length}`}</div>
+    </>
+  ),
+}));
+vi.mock("../world/WorldPanel", () => ({
+  default: () => <div>world-body</div>,
+}));
+vi.mock("../actors/ActorsTab", () => ({
+  default: () => <div>actors-body</div>,
+}));
+vi.mock("../scenarios/ScenariosStep", () => ({
+  default: () => <div>scenarios-body</div>,
+}));
+vi.mock("../evals/EvalsStep", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ grading }) => <div>{`evals-body:grading=${grading}`}</div>,
+}));
+vi.mock("../runs/summary/RunsSummary", () => ({
+  default: () => <div>runs-body</div>,
+}));
+vi.mock("../versions/VersionsPanel", () => ({
+  default: () => <div>versions-body</div>,
+}));
+vi.mock("../improvements/ImprovementsPanel", () => ({
+  default: () => <div>improvements-body</div>,
+}));
+
+// No fixes unless an Improvements case says otherwise.
+const NO_FIXES = { fixes: [], count: 0, isLoading: false };
+const fixRuns = vi.hoisted(() => ({ value: null }));
+vi.mock("src/api/simulate-environments/fixRuns", () => ({
+  useEnvironmentFixRuns: () => fixRuns.value,
+}));
+beforeEach(() => {
+  fixRuns.value = NO_FIXES;
+});
 
 // The real runs hook by default; the loading cases override it.
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => {
@@ -57,7 +109,9 @@ const baseEnvState = (overrides = {}) => ({
 });
 
 function renderPanels(props = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   const merged = {
     env: ENV,
     envState: baseEnvState(),
@@ -77,27 +131,87 @@ function renderPanels(props = {}) {
 }
 
 describe("WorkspacePanels", () => {
-  afterEach(() => runsApi.useEnvironmentRuns.mockImplementation(realUseEnvironmentRuns));
+  afterEach(() =>
+    runsApi.useEnvironmentRuns.mockImplementation(realUseEnvironmentRuns),
+  );
+
+  it("offers scroll arrows when the tab rail is wider than the window", () => {
+    renderPanels();
+    expect(rail.props.variant).toBe("scrollable");
+    expect(rail.props.scrollButtons).toBe("auto");
+    expect(rail.props.allowScrollButtonsMobile).toBe(true);
+  });
+
+  it("opens the actors tab when the environment says it has one", () => {
+    renderPanels({ env: { ...ENV, actorsTab: "edit" }, tab: "actors" });
+    expect(screen.getByRole("tab", { name: "Actors" })).toBeInTheDocument();
+    expect(screen.getByText("actors-body")).toBeInTheDocument();
+  });
+
+  it("falls back to Overview for ?tab=actors when the environment has no cast to show", () => {
+    renderPanels({ tab: "actors" });
+    expect(screen.queryByRole("tab", { name: "Actors" })).toBeNull();
+    expect(screen.getByText(/^overview-body/)).toBeInTheDocument();
+  });
 
   it("renders all workspace tabs with Overview first and Settings last once a run exists", () => {
     renderPanels({ envState: baseEnvState({ runs: [{ id: "r1" }] }) });
-    ["Overview", "Contract", "Scenarios", "Evaluations", "Runs", "Settings"].forEach((label) => {
-      expect(screen.getByRole("tab", { name: new RegExp(label) })).toBeInTheDocument();
+    [
+      "Overview",
+      "World & tools",
+      "Contract",
+      "Scenarios",
+      "Evaluations",
+      "Runs",
+      "Settings",
+    ].forEach((label) => {
+      expect(
+        screen.getByRole("tab", { name: new RegExp(label) }),
+      ).toBeInTheDocument();
     });
+  });
+
+  it.each([
+    ["while a run is being graded", "Evaluating", true],
+    ["while no run is being graded", "Running", false],
+  ])("tells the Evaluations tab %s", (_label, status, grading) => {
+    runsApi.useEnvironmentRuns.mockReturnValue({
+      runs: [
+        runsApi.executionToRun({ id: "r1", status: "Completed" }),
+        runsApi.executionToRun({ id: "r2", status }),
+      ],
+      isLoading: false,
+    });
+    renderPanels({ tab: "evals" });
+    expect(
+      screen.getByText(`evals-body:grading=${grading}`),
+    ).toBeInTheDocument();
   });
 
   it("hides the Runs tab until the environment has a run", () => {
     renderPanels();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
-    ["Overview", "Contract", "Scenarios", "Evaluations", "Settings"].forEach((label) => {
-      expect(screen.getByRole("tab", { name: new RegExp(label) })).toBeInTheDocument();
-    });
+    ["Overview", "Contract", "Scenarios", "Evaluations", "Settings"].forEach(
+      (label) => {
+        expect(
+          screen.getByRole("tab", { name: new RegExp(label) }),
+        ).toBeInTheDocument();
+      },
+    );
   });
 
-  it("falls back to the Overview for ?tab=runs while there are no runs", () => {
+  it("falls back to the Overview for ?tab=runs while there are no runs, and says why", () => {
     renderPanels({ tab: "runs" });
     expect(screen.getByText(/^overview-body:/)).toBeInTheDocument();
     expect(screen.queryByText("runs-body")).toBeNull();
+    expect(screen.getByTestId("tab-unavailable")).toHaveTextContent(
+      "Runs opens once this environment has a run. Showing the Overview.",
+    );
+  });
+
+  it("shows no notice on a tab that is there", () => {
+    renderPanels({ tab: "scenarios" });
+    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
   });
 
   // A ?tab=runs deep link lands before the run list does. Keeping the tab
@@ -105,9 +219,19 @@ describe("WorkspacePanels", () => {
   it("keeps the Runs tab for ?tab=runs while the runs are loading", () => {
     runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], isLoading: true });
     renderPanels({ tab: "runs" });
-    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(screen.getByText("runs-body")).toBeInTheDocument();
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
+  });
+
+  it.each([undefined, { runs: 4 }])("keeps the requested Runs tab after a cold history failure (%j)", (overviewCounts) => {
+    runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], count: null, error: new Error("offline"), isLoading: false });
+    renderPanels({ tab: "runs", overviewCounts });
+    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("runs-body")).toBeInTheDocument();
   });
 
   it("does not show the Runs tab on other tabs while the runs are loading", () => {
@@ -118,11 +242,17 @@ describe("WorkspacePanels", () => {
 
   it("badges scenarios/evals from counts and runs from the live executions", () => {
     renderPanels({
-      envState: baseEnvState({ runs: [{ id: "r1" }, { id: "r2" }, { id: "r3" }] }),
+      envState: baseEnvState({
+        runs: [{ id: "r1" }, { id: "r2" }, { id: "r3" }],
+      }),
       counts: { scenarios: 5, evals: 2 },
     });
-    expect(screen.getByRole("tab", { name: /Scenarios 5/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Evaluations 2/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: /Scenarios 5/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: /Evaluations 2/ }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Runs 3/ })).toBeInTheDocument();
   });
 
@@ -196,22 +326,83 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByRole("tab", { name: /Runs \d/ })).toBeNull();
   });
 
-  it("shows a gap badge whose tooltip lists the missing pieces", async () => {
+  it("shows neither the hint nor the gap list when a gap tab is hovered", async () => {
     const user = userEvent.setup();
     renderPanels({
       gapsByTab: { evals: [{ id: "no-evals", title: "No evaluations added" }] },
       counts: { scenarios: 2, evals: 0 },
     });
-
     await user.hover(screen.getByText("Evaluations"));
-    expect(await screen.findByText("Needs your input before you can run:")).toBeInTheDocument();
-    expect(screen.getByText(/No evaluations added/)).toBeInTheDocument();
+    // Wait past a tooltip's open delay so one would have shown by now.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(
+      screen.queryByText(/These decide whether each task passed/),
+    ).toBeNull();
+    expect(
+      screen.queryByText("Needs your input before you can run:"),
+    ).toBeNull();
   });
 
   it("falls back to the Overview body for an unknown tab", () => {
     renderPanels({ tab: "not-a-tab" });
     expect(screen.getByText(/^overview-body:/)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("puts World & tools between Overview and Contract", () => {
+    renderPanels();
+    const names = screen
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent)
+      .slice(0, 3);
+    expect(names).toEqual(["Overview", "World & tools", "Contract"]);
+  });
+
+  it("renders the World & tools body on its tab", () => {
+    renderPanels({ tab: "world" });
+    expect(screen.getByText("world-body")).toBeInTheDocument();
+  });
+
+  it("explains the World & tools tab on hover", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.hover(screen.getByText("World & tools"));
+    expect(
+      await screen.findByText(
+        "What your agent talks to during a run: the data and the tools that answer its calls.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("hands the Contract tab the builder chat it was given, and none otherwise", () => {
+    const { unmount } = renderPanels({
+      tab: "contract",
+      contractChat: { send: vi.fn(), busy: false, live: true },
+    });
+    expect(screen.getByText("contract-body:chat=true")).toBeInTheDocument();
+    unmount();
+    renderPanels({ tab: "contract" });
+    expect(screen.getByText("contract-body:chat=false")).toBeInTheDocument();
+  });
+
+  it("hands the Contract tab the detail's scenarios, and no coverage until the scenarios are written", () => {
+    const { unmount } = renderPanels({
+      tab: "contract",
+      contractScenarios: [{ subTasks: [] }, { subTasks: [] }],
+    });
+    expect(screen.getByText("contract-coverage:true:2")).toBeInTheDocument();
+    unmount();
+    renderPanels({
+      tab: "contract",
+      tabWaits: {
+        scenarios: { phase: "Writing and checking scenarios", now: true },
+      },
+    });
+    expect(screen.getByText(/^contract-coverage:false:/)).toBeInTheDocument();
   });
 
   it("renders the body for the active tab", () => {
@@ -245,10 +436,14 @@ describe("WorkspacePanels", () => {
       serverEnvState: baseEnvState({ evals: serverEvals }),
     });
 
-    expect(screen.getByText("overview-body:no_misselling,no_pii_leak")).toBeInTheDocument();
+    expect(
+      screen.getByText("overview-body:no_misselling,no_pii_leak"),
+    ).toBeInTheDocument();
     // The step is satisfied by the server's evals: no "Add evaluations" ask,
     // and it counts towards the remaining-steps line.
-    expect(screen.queryByRole("button", { name: "Add evaluations" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Add evaluations" }),
+    ).toBeNull();
     expect(
       screen.getByText("3 of 5 complete, 2 left to run your first simulation"),
     ).toBeInTheDocument();
@@ -263,14 +458,19 @@ describe("WorkspacePanels", () => {
       serverEnvState: baseEnvState({ evals: [] }),
     });
 
-    expect(screen.getByRole("button", { name: "Add evaluations" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add evaluations" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("2 of 5 complete, 3 left to run your first simulation"),
     ).toBeInTheDocument();
   });
 
   it("falls back to envState for the Overview when no server state is passed (the build page)", () => {
-    renderPanels({ tab: "overview", envState: baseEnvState({ evals: [{ id: "e1" }] }) });
+    renderPanels({
+      tab: "overview",
+      envState: baseEnvState({ evals: [{ id: "e1" }] }),
+    });
     expect(screen.getByText("overview-body:e1")).toBeInTheDocument();
   });
 });
@@ -298,7 +498,10 @@ describe("gapsByTab", () => {
 
 describe("counts", () => {
   it("counts the scenarios and evals slices", () => {
-    expect(counts({ scenarios: [1, 2, 3], evals: [1] })).toEqual({ scenarios: 3, evals: 1 });
+    expect(counts({ scenarios: [1, 2, 3], evals: [1] })).toEqual({
+      scenarios: 3,
+      evals: 1,
+    });
   });
 
   it("is zero-safe on an empty state", () => {
@@ -338,10 +541,108 @@ describe("useWorkspaceTab", () => {
     expect(screen.getByTestId("tab")).toHaveTextContent("overview");
   });
 
+  it("adds a history entry per tab, so Back returns to the tab before", async () => {
+    const user = userEvent.setup();
+    function BackProbe() {
+      const { tab, setTab } = useWorkspaceTab();
+      const navigate = useNavigate();
+      return (
+        <>
+          <span data-testid="tab">{tab}</span>
+          <button type="button" onClick={() => setTab("contract")}>
+            go contract
+          </button>
+          <button type="button" onClick={() => setTab("scenarios")}>
+            go scenarios
+          </button>
+          <button type="button" onClick={() => navigate(-1)}>
+            back
+          </button>
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={["/env"]}>
+        <BackProbe />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "go contract" }));
+    await user.click(screen.getByRole("button", { name: "go scenarios" }));
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(screen.getByTestId("tab")).toHaveTextContent("contract");
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(screen.getByTestId("tab")).toHaveTextContent("overview");
+  });
+
   it("writes the tab into the query on setTab", async () => {
     const user = userEvent.setup();
     renderProbe("/env");
     await user.click(screen.getByRole("button", { name: "go runs" }));
     expect(screen.getByTestId("param")).toHaveTextContent("runs");
+  });
+});
+
+describe("Versions tab", () => {
+  it("is hidden while versioning is off", () => {
+    renderPanels();
+    expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
+  });
+
+  it("is shown and renders the versions body when versioning is on", () => {
+    renderPanels({
+      env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
+      tab: "versions",
+    });
+    expect(screen.getByRole("tab", { name: /History/ })).toBeInTheDocument();
+    expect(screen.getByText("versions-body")).toBeInTheDocument();
+  });
+
+  it("falls back to the Overview when versions is deep-linked with versioning off", () => {
+    renderPanels({ tab: "versions" });
+    expect(screen.queryByText("versions-body")).toBeNull();
+    expect(screen.getByText(/overview-body/)).toBeInTheDocument();
+  });
+});
+
+describe("Improvements tab", () => {
+  it("is hidden until the environment has a fix", () => {
+    renderPanels({ tab: "improvements" });
+    expect(screen.queryByRole("tab", { name: /Epochs/ })).toBeNull();
+    expect(screen.queryByText("improvements-body")).toBeNull();
+  });
+
+  it("shows with its count and renders its panel once there are fixes", () => {
+    fixRuns.value = { fixes: [{}, {}, {}], count: 3, isLoading: false };
+    renderPanels({ tab: "improvements", counts: { scenarios: 0, evals: 0 } });
+    const tab = screen.getByRole("tab", { name: /Epochs/ });
+    expect(within(tab).getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("improvements-body")).toBeInTheDocument();
+  });
+
+  it("keeps the tab when the list failed, so its panel says why", () => {
+    fixRuns.value = { ...NO_FIXES, error: { statusCode: 500 } };
+    renderPanels({ tab: "improvements", backed: true });
+    expect(screen.getByRole("tab", { name: /Epochs/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("improvements-body")).toBeInTheDocument();
+  });
+
+  it("shows no tab for a template environment, which has no epochs to read", () => {
+    fixRuns.value = { ...NO_FIXES, error: { statusCode: 400 } };
+    renderPanels({ tab: "improvements" });
+    expect(screen.queryByRole("tab", { name: /Epochs/ })).toBeNull();
+  });
+
+  it("keeps the tab for ?tab=improvements while the list loads", () => {
+    fixRuns.value = { ...NO_FIXES, isLoading: true };
+    renderPanels({ tab: "improvements" });
+    expect(screen.getByRole("tab", { name: /Epochs/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("improvements-body")).toBeInTheDocument();
   });
 });

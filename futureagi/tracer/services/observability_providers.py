@@ -14,6 +14,11 @@ import structlog
 from django.utils import timezone
 
 from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
+from simulate.services.agent_definition import (
+    VapiConfiguration,
+    VapiConfigurationError,
+    resolve_vapi_configuration_for_version,
+)
 from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import VoiceCallLogs
@@ -165,6 +170,27 @@ def _normalize_voice_call_status(value: object) -> str | None:
     return "in-progress" if token else None
 
 
+def _binding_stamped(agent: AgentDefinition, version) -> bool:
+    """Whether the version, or the owner of the row a pre-binding read would
+    take, carries a binding marker. Such a key is never read as a pre-binding one."""
+    from simulate.services.voice_binding import MARKER
+
+    def stamped(owner) -> bool:
+        snapshot = getattr(owner, "configuration_snapshot", None)
+        return isinstance(snapshot, dict) and MARKER in snapshot
+
+    if stamped(version):
+        return True
+    row = getattr(version, "credentials", None) if version is not None else None
+    if row is None:
+        row = getattr(agent, "credentials_legacy", None)
+    return (
+        row is not None
+        and row.agent_version_id is not None
+        and stamped(row.agent_version)
+    )
+
+
 class ObservabilityService:
     """
     A global service class to fetch data from different observability providers.
@@ -249,16 +275,87 @@ class ObservabilityService:
         return response.status_code
 
     @staticmethod
+    def resolve_vapi_configuration(
+        provider: ObservabilityProvider,
+    ) -> VapiConfiguration:
+        """The one pair a Vapi import run lists, fetches call logs and rehosts with.
+
+        Resolved for the connection's organization and workspace and the linked
+        agent's current version, as a Vapi destination. A connection saved
+        without a workspace reads its agent in the agent's own workspace, as Sync
+        does; the agent must still be in the connection's organization. Until
+        re-entry is enforced, a key saved before bindings is read as before; any
+        other refusal, and a keyless agent, stops the run before anything is
+        listed.
+        """
+        from simulate.services.voice_binding import (
+            CURRENT,
+            Bound,
+            Reason,
+            Refused,
+            resolve_voice_binding,
+            scope_workspace,
+        )
+        from simulate.services.voice_binding_writer import reentry_enforced
+
+        try:
+            agent = provider.agent_definition
+        except AgentDefinition.DoesNotExist:
+            raise VapiConfigurationError("Vapi import needs a linked agent") from None
+        if agent.deleted:
+            raise VapiConfigurationError("Vapi import needs a non-deleted agent")
+        # Selected once, so a refusal and a pre-binding read concern one version.
+        version = agent.active_version or agent.latest_version
+        # Older connections were saved without a workspace whatever their agent's
+        # was; such a connection names no workspace to hold the agent to.
+        workspace = provider.workspace
+        if workspace is None:
+            workspace = agent.workspace
+        binding = resolve_voice_binding(
+            organization_id=provider.organization_id,
+            workspace=scope_workspace(workspace, provider.organization_id),
+            definition_id=agent.pk,
+            expected_provider=ProviderChoices.VAPI.value,
+            purpose="import",
+            selection=version.pk if version is not None else CURRENT,
+        )
+        if isinstance(binding, Bound):
+            if not binding.api_key.strip():
+                raise VapiConfigurationError("Vapi API key is not configured")
+            return VapiConfiguration(
+                binding.api_key,
+                binding.target,
+                "version" if binding.source == "version" else "legacy",
+            )
+        if (
+            isinstance(binding, Refused)
+            and binding.reason in (Reason.AMBIGUOUS, Reason.KEY)
+            and not reentry_enforced()
+            and not _binding_stamped(agent, version)
+        ):
+            return resolve_vapi_configuration_for_version(agent, version)
+        reason = binding.reason.value if isinstance(binding, Refused) else "keyless"
+        raise VapiConfigurationError(f"Vapi import credentials refused: {reason}")
+
+    @staticmethod
     def get_call_logs(
         provider: ObservabilityProvider,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
+        *,
+        vapi_configuration: VapiConfiguration | None = None,
     ):
         """
         Fetches call logs from the specified provider.
         """
         if provider.provider == ProviderChoices.VAPI:
-            return ObservabilityService._fetch_vapi_logs(provider, start_time, end_time)
+            if vapi_configuration is None:
+                vapi_configuration = ObservabilityService.resolve_vapi_configuration(
+                    provider
+                )
+            return ObservabilityService._fetch_vapi_logs(
+                provider, vapi_configuration, start_time, end_time
+            )
         elif provider.provider == ProviderChoices.ELEVEN_LABS:
             return ObservabilityService._fetch_eleven_labs_logs(
                 provider, start_time, end_time
@@ -274,12 +371,16 @@ class ObservabilityService:
         elif provider.provider == ProviderChoices.LIVEKIT:
             # LiveKit has no hosted call history; [] avoids a crash-loop.
             return []
+        elif provider.provider == ProviderChoices.OTHERS:
+            # A code agent's row has no hosted call history either.
+            return []
         else:
             raise NotImplementedError(f"Provider {provider.provider} not implemented.")
 
     @staticmethod
     def _fetch_vapi_logs(
         provider: ObservabilityProvider,
+        configuration: VapiConfiguration,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ):
@@ -289,23 +390,14 @@ class ObservabilityService:
         Fetches in batches of VAPI_PAGE_LIMIT, using the max `updatedAt`
         from each batch as the cursor for the next request. Stops when a
         batch returns fewer results than the limit or after VAPI_MAX_PAGES.
-
-        Returns:
-            List of logs, or empty list if API key is missing.
         """
-        agent = ObservabilityService._get_agent_definition(provider)
-        api_key = ObservabilityService._validate_agent_api_key(agent, provider, "VAPI")
-        if not api_key:
-            return []
-
-        headers = {"Authorization": f"Bearer {api_key}"}
-        assistant_id = getattr(agent, "assistant_id", None)
+        headers = {"Authorization": f"Bearer {configuration.api_key}"}
         all_logs: list[dict] = []
         current_start = start_time
 
         for page in range(VAPI_MAX_PAGES):
             params: dict[str, Any] = {
-                "assistantId": assistant_id,
+                "assistantId": configuration.assistant_id,
                 "limit": VAPI_PAGE_LIMIT,
             }
             if current_start:

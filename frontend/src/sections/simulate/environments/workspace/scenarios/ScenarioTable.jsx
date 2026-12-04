@@ -1,99 +1,171 @@
 import PropTypes from "prop-types";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TagChip } from "src/components/tag-picker";
+import ScenarioBatchRow from "./ScenarioBatchRow";
+import MustPassButton from "./MustPassButton";
+import ScenarioRowMenu from "./ScenarioRowMenu";
+import RecentRunsDots from "./RecentRunsDots";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { RECENT_RUN_OUTCOME } from "src/api/simulate-environments/scenarioHistory";
 import { alpha } from "@mui/material/styles";
 import {
-  Box, Stack, Typography, Table, TableBody, TableCell, TableHead, TableRow,
-  IconButton, Tooltip, Checkbox,
+  Box,
+  Stack,
+  Typography,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  IconButton,
+  Tooltip,
+  Checkbox,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import DraggableColResizer from "src/components/draggable-col-resizer";
-import { getStorage, setStorage } from "src/hooks/use-local-storage";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
-import { ClampCell, SubTasksCell, TruncTooltip } from "./ScenarioTableCells";
-import { ROW_HEIGHTS, SCENARIOS_COPY } from "./scenarios.constants";
-import { GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import {
+  ClampCell,
+  SourceChip,
+  SubTasksCell,
+  TruncTooltip,
+  UnsavedMark,
+  LifecycleMark,
+} from "./ScenarioTableCells";
+import {
+  ROW_HEIGHTS,
+  SCENARIOS_COPY,
+  isArchived,
+  isUnsavedAddition,
+  rowSourceLabel,
+  unsavedCheckboxProps,
+} from "./scenarios.constants";
+import {
+  FIXED_WIDTHS,
+  useScenarioColumnWidths,
+} from "./scenarioColumnWidths";
+import { personaSubline } from "./personaLabels";
+import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
 
-// A seeded-from-template env is read-only until forked; every mutating control
-// on the table carries this on a tooltip so the disabled state reads as
-// intentional rather than broken.
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 
-// Height of the sticky column-header row (size="small" + s3 type ≈ 28.5px).
-// The group headers pin at this offset so they rest just under it, not on top.
-const HEAD_OFFSET = 28;
+const rightPinnedEdgeSx = {
+  boxShadow: (theme) =>
+    `-1px 0 0 ${theme.palette.divider}, -8px 0 10px -6px ${alpha(
+      theme.palette.common.black,
+      0.1,
+    )}`,
+};
 
-const WIDTHS_KEY = "simulate:scenario-table:column-widths";
-const DEFAULT_WIDTHS = { Scenario: 280, Persona: 200, Situation: 320, "Sub-goals": 260, "Ideal outcome": 320 };
-const FIXED_WIDTHS = { select: 48, "#": 44, "": 96 };
+const pinnedBodyCellSx = (side, offset = 0) => ({
+  position: "sticky",
+  [side]: offset,
+  zIndex: 1,
+  bgcolor: "background.paper",
+  transition: "background-image 120ms ease",
+  ".MuiTableRow-hover:hover &": {
+    backgroundImage: (theme) =>
+      `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})`,
+  },
+  ...(side === "right" && rightPinnedEdgeSx),
+});
+
+const HEAD_OFFSET = TABLE_HEADER_HEIGHT.default;
+
+const HEADER_TIPS = { Brief: SCENARIOS_COPY.briefTip };
 const FILLER = "filler";
-const edgeLine = (color) => ({ backgroundColor: "transparent", "&::after": { bgcolor: color } });
+
+const edgeLine = (color) => ({
+  backgroundColor: "transparent",
+  "&::after": { bgcolor: color },
+});
+
 const RESIZE_HANDLE_SX = {
-  position: "absolute", top: 0, right: 0, bottom: 0,
-  width: 6, height: "auto", mx: 0, borderRadius: 0,
+  position: "absolute",
+  top: 0,
+  right: 0,
+  bottom: 0,
+  width: 6,
+  height: "auto",
+  mx: 0,
+  borderRadius: 0,
   "&::after": {
-    content: '""', position: "absolute", top: 0, bottom: 0, right: 0, width: "1px",
-    bgcolor: "transparent", transition: "background-color 120ms",
+    content: `""`,
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    right: 0,
+    width: "2px",
+    bgcolor: "transparent",
+    transition: "background-color 120ms",
   },
   "&:hover": edgeLine("border.hover"),
   "&:active": edgeLine("border.active"),
 };
 
-function readWidths() {
-  const saved = getStorage(WIDTHS_KEY) || {};
-  return Object.fromEntries(
-    Object.entries(DEFAULT_WIDTHS).map(([key, width]) => [key, Number(saved[key]) > 0 ? Number(saved[key]) : width]),
-  );
+const selectableCheckboxSx = { p: 0 };
+const stopRowClick = (event) => event.stopPropagation();
+
+function formatSuitesTooltip(suites) {
+  return suites
+    .map((suite) =>
+      suite.version ? `${suite.name} (v${suite.version})` : suite.name,
+    )
+    .join("\n");
 }
 
-// Neutral white-on-selected checkbox — no primary colour, keeps the table's
-// monochrome treatment.
-const selectableCheckboxSx = {
-  p: 0,
-  color: "text.disabled",
-  "&.Mui-checked": { color: "text.primary" },
-  "&.MuiCheckbox-indeterminate": { color: "text.primary" },
-};
-
-// The per-row edit pencil opens the scenario editor through onEdit. Stripped
-// from the source: the twin-seed override icon (twinSeedPrompt) — twin-only, not
-// on either entry path.
-export default function ScenarioTable({ rows, groups, onEdit, onRemove, onHideGroup, selectedIds, onSelectionChange, selection, pageIds, onTogglePage, locked = false, rowHeight = "Short" }) {
+export default function ScenarioTable({
+  rows,
+  groups,
+  onEdit,
+  onRemove,
+  onOpen,
+  onHideGroup,
+  onToggleMustPass,
+  onValidateRow,
+  onArchiveRow,
+  mustPassDisabled = false,
+  selectedIds,
+  onSelectionChange,
+  selection,
+  pageIds,
+  onTogglePage,
+  locked = false,
+  editLocked = locked,
+  lockTooltip = LOCK_TOOLTIP,
+  rowHeight = "Short",
+  batch = null,
+  total,
+  isValidating,
+  showHeader = true,
+  headerOnly = false,
+  stickyTop,
+  hideBatchRow = false,
+  columnWidths,
+}) {
+  const [batchOpen, setBatchOpen] = useState(true);
   const limits = ROW_HEIGHTS[rowHeight] || ROW_HEIGHTS.Short;
-  const [widths, setWidths] = useState(readWidths);
-  const widthsRef = useRef(widths);
-  widthsRef.current = widths;
-  const resizeHandlers = useMemo(
-    () => Object.fromEntries(
-      Object.keys(DEFAULT_WIDTHS).map((key) => [key, {
-        onResize: (next) => setWidths((prev) => ({ ...prev, [key]: next })),
-        getCurrentWidth: () => widthsRef.current[key],
-      }]),
-    ),
-    [],
-  );
-  const saveWidths = useCallback(() => setStorage(WIDTHS_KEY, widthsRef.current), []);
+  const isShort = rowHeight === "Short";
+  const cellVerticalAlign = isShort ? "middle" : "top";
+  const localColumnWidths = useScenarioColumnWidths();
+  const { widths, resizeHandlers, saveWidths } =
+    columnWidths || localColumnWidths;
 
-  // Two shapes come in: pre-grouped (list-view mirror) or a flat rows array.
-  // Memoised so the flat fallback doesn't allocate a fresh array each render
-  // (which would re-run the selection-sync effect below every render).
   const sections = useMemo(
-    () => (groups?.length ? groups : [{ id: "all", label: null, rows: rows || [] }]),
+    () =>
+      groups?.length ? groups : [{ id: "all", label: null, rows: rows || [] }],
     [groups, rows],
   );
 
+  const showLegacyBatchRow = Boolean(batch) && !hideBatchRow;
+  const shownSections = showLegacyBatchRow && !batchOpen ? [] : sections;
+
   const allIds = useMemo(
-    () => sections.flatMap((s) => (s.rows || []).map((r) => r.id)).filter(Boolean),
+    () =>
+      sections.flatMap((s) => (s.rows || []).map((r) => r.id)).filter(Boolean),
     [sections],
   );
 
-  // Selection is a bulk-action affordance, not a run gate — every scenario in
-  // the table runs on the next simulation regardless of checked state. So the
-  // table opens with nothing selected; the checkboxes only light up when the
-  // user wants to Delete or bulk-edit a group of rows together.
-  //
-  // Controlled from the parent (ScenariosStep) so the SelectionBar and the
-  // builder chat stay in sync; falls back to internal state when unwired.
   const [internalSelected, setInternalSelected] = useState(() => new Set());
   const isControlled = Array.isArray(selectedIds);
   const selected = isControlled ? new Set(selectedIds) : internalSelected;
@@ -103,92 +175,147 @@ export default function ScenarioTable({ rows, groups, onEdit, onRemove, onHideGr
     onSelectionChange?.(Array.from(next));
   };
 
-  // The predicate-based selection model (useSelection) survives paging, so a
-  // page of rows is the *view*, not the selection. When it's supplied, drive
-  // the checkboxes off it and skip the legacy full-list bookkeeping below —
-  // most importantly the id-cleanup effect, which under paging would drop every
-  // selection that isn't on the current page.
   const model = selection || null;
 
-  // Legacy path only: drop selection ids for rows that no longer exist.
   useEffect(() => {
-    if (model) return;
-    const cleaned = Array.from(selected).filter((id) => allIds.includes(id));
-    if (cleaned.length !== selected.size) commit(new Set(cleaned));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allIds.join("|")]);
+    if (model || isControlled) return;
+    setInternalSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const present = new Set(allIds);
+      const kept = new Set([...prev].filter((id) => present.has(id)));
+      return kept.size === prev.size ? prev : kept;
+    });
+  }, [allIds, isControlled, model]);
 
   const toggle = (id) => {
-    if (model) { model.toggle(id); return; }
+    if (model) {
+      model.toggle(id);
+      return;
+    }
     const next = new Set(selected);
-    if (next.has(id)) next.delete(id); else next.add(id);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
     commit(next);
   };
   const rowChecked = (id) => (model ? model.isSelected(id) : selected.has(id));
 
-  // Header checkbox is scoped to the visible page. In model mode its tri-state
-  // comes from the page's ids and toggling escalates through the parent (which
-  // knows the whole-match count); in legacy mode it selects/clears the flat list.
   const headerState = model ? model.pageState(pageIds || []) : null;
-  const allChecked = model ? headerState.allChecked : allIds.length > 0 && selected.size === allIds.length;
-  const someChecked = model ? headerState.someChecked : selected.size > 0 && selected.size < allIds.length;
+  const allChecked = model
+    ? headerState.allChecked
+    : allIds.length > 0 && selected.size === allIds.length;
+  const someChecked = model
+    ? headerState.someChecked
+    : selected.size > 0 && selected.size < allIds.length;
   const toggleAll = () => {
-    if (model) { onTogglePage?.(!allChecked); return; }
+    if (model) {
+      onTogglePage?.(!allChecked);
+      return;
+    }
     const next = selected.size === allIds.length ? new Set() : new Set(allIds);
     commit(next);
   };
 
-  // A locked template hides bulk-select entirely — the checkbox column and the
-  // per-row checkboxes drop out, so there's no way to start a bulk action the
-  // fork gate would only refuse.
   const columns = [
     ...(locked ? [] : ["select"]),
-    "#", "Scenario", "Persona", "Situation", "Sub-goals", "Ideal outcome", FILLER, "",
+    "#",
+    "Scenario",
+    "Actor",
+    "Suites",
+    "Sub-goals",
+    "Must pass",
+    "Recent runs",
+    "Brief",
+    "Passes when",
+    FILLER,
+    "",
   ];
   const widthOf = (h) => widths[h] ?? FIXED_WIDTHS[h] ?? 0;
   const tableWidth = columns.reduce((sum, h) => sum + widthOf(h), 0);
+  const numberLeft = locked ? 0 : FIXED_WIDTHS.select;
+  const pinnedLeft = { "#": numberLeft };
+  const pinnedEdgeSx = {
+    boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
+  };
+  const groupTopOffset =
+    typeof stickyTop === "number" ? stickyTop : showHeader ? HEAD_OFFSET : 0;
 
   return (
-    // No own scroll wrapper: the parent (PagedScenarioViews) owns the scroll
-    // container for BOTH axes. A scroll box here would become the sticky
-    // containing block and the column/group headers would pin to it — a box
-    // that doesn't scroll vertically — instead of the parent's bounded box.
     <Table
       size="small"
-      // Separate borders (spacing 0) so the sticky <thead> cells actually pin —
-      // position:sticky on table-header cells is broken under the default
-      // border-collapse:collapse. Spacing 0 keeps the collapsed look.
-      sx={{ tableLayout: "fixed", width: "100%", minWidth: tableWidth, borderCollapse: "separate", borderSpacing: 0 }}
+      sx={{
+        tableLayout: "fixed",
+        width: "100%",
+        minWidth: tableWidth,
+        borderCollapse: "separate",
+        borderSpacing: 0,
+      }}
     >
+      <colgroup>
+        {columns.map((columnName, columnIndex) => (
+          <col
+            key={columnName || columnIndex}
+            style={
+              columnName === FILLER ? undefined : { width: widthOf(columnName) }
+            }
+          />
+        ))}
+      </colgroup>
+
+      {(showHeader || headerOnly) && (
         <TableHead>
-          <TableRow sx={{ "&:last-of-type .MuiTableCell-root": { borderColor: "divider" } }}>
+          <TableRow
+            sx={{
+              "&:last-of-type .MuiTableCell-root": { borderColor: "divider" },
+            }}
+          >
             {columns.map((h, i) => {
               const isActions = i === columns.length - 1;
               const isSelect = h === "select";
+              const isRightAligned = isActions || h === "Sub-goals";
+              const isCenterAligned = h === "Must pass";
               const resize = resizeHandlers[h];
+              const tip = HEADER_TIPS[h];
+              const pinLeft = pinnedLeft[h];
               return (
                 <TableCell
                   key={h || i}
-                  align={isActions ? "right" : "left"}
+                  align={
+                    isCenterAligned
+                      ? "center"
+                      : isRightAligned
+                        ? "right"
+                        : "left"
+                  }
                   padding={isSelect ? "checkbox" : "normal"}
                   sx={{
-                    typography: "s3", fontWeight: "fontWeightBold", color: "text.subtitle",
-                    textTransform: "uppercase", letterSpacing: 0.4,
-                    bgcolor: "background.neutral",
-                    borderBottom: "1px solid", borderColor: "divider",
+                    typography: "s3",
+                    fontWeight: "fontWeightMedium",
+                    color: "text.subtitle",
+                    bgcolor: "background.paper",
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
                     whiteSpace: "nowrap",
-                    // Sticky column header — pins to the top of the scroll box so
-                    // the columns stay labelled while the rows scroll. The group
-                    // headers (in the body) pin just below it (top = HEAD_OFFSET).
-                    position: "sticky", top: 0, zIndex: 3,
+                    height: HEAD_OFFSET,
+                    position: "sticky",
+                    top: 0,
+                    zIndex: 3,
                     ...(h !== FILLER && { width: widthOf(h) }),
-                    ...(!isActions && h !== FILLER && { borderRight: "1px solid" }),
-                    ...(isSelect && { "&.MuiTableCell-paddingCheckbox": { width: FIXED_WIDTHS.select } }),
+                    ...(pinLeft !== undefined && { left: pinLeft, zIndex: 4 }),
+                    ...(h === "#" && pinnedEdgeSx),
+                    ...(isSelect && {
+                      "&.MuiTableCell-paddingCheckbox": {
+                        width: FIXED_WIDTHS.select,
+                      },
+                      pl: 1.5,
+                      left: 0,
+                      zIndex: 4,
+                    }),
                     ...(isActions && {
-                      // The top-right corner: sticky on both axes, above all.
-                      right: 0, zIndex: 4,
-                      width: 96, minWidth: 96,
-                      boxShadow: (t) => `-8px 0 12px -6px ${alpha(t.palette.common.black, t.palette.mode === "dark" ? 0.45 : 0.08)}`,
+                      right: 0,
+                      zIndex: 4,
+                      width: FIXED_WIDTHS[""],
+                      minWidth: FIXED_WIDTHS[""],
+                      ...rightPinnedEdgeSx,
                     }),
                   }}
                 >
@@ -202,179 +329,457 @@ export default function ScenarioTable({ rows, groups, onEdit, onRemove, onHideGr
                     />
                   ) : resize ? (
                     <>
-                      <Box sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>{h}</Box>
+                      <Tooltip arrow title={tip || ""}>
+                        <Box
+                          sx={{ overflow: "hidden", textOverflow: "ellipsis" }}
+                        >
+                          {h}
+                        </Box>
+                      </Tooltip>
                       <DraggableColResizer
                         onResize={resize.onResize}
                         getCurrentWidth={resize.getCurrentWidth}
                         onResizeEnd={saveWidths}
-                        minWidth={120}
+                        minWidth={72}
                         maxWidth={800}
                         sx={RESIZE_HANDLE_SX}
                       />
                     </>
-                  ) : h === FILLER ? null : h}
+                  ) : h === FILLER ? null : (
+                    h
+                  )}
                 </TableCell>
               );
             })}
           </TableRow>
         </TableHead>
+      )}
 
+      {!headerOnly && (
         <TableBody>
-          {sections.map((section) => (
-            <Fragment key={section.id}>
-              {section.label && (
-                <TableRow>
-                  <TableCell
-                    colSpan={columns.length}
-                    sx={{
-                      // Pinned directly beneath the sticky column header (~28px).
-                      // Opaque paper base + the group tint on top, so rows scroll
-                      // cleanly under it instead of bleeding through the tint.
-                      position: "sticky", top: HEAD_OFFSET, zIndex: 1,
-                      bgcolor: "background.paper",
-                      backgroundImage: (t) => {
-                        const tint = alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.08 : 0.05);
-                        return `linear-gradient(${tint}, ${tint})`;
-                      },
-                      borderTop: "1px solid", borderBottom: "1px solid", borderColor: "divider",
-                      py: 1.125, px: 2,
-                    }}
-                  >
-                    <Stack direction="row" alignItems="center" spacing={1.25}>
-                      <Typography sx={{ typography: "s2", fontWeight: "fontWeightBold", color: "text.primary", flex: 1, minWidth: 0 }}>
-                        {section.label}
-                      </Typography>
-                      <Typography sx={{ typography: "s3", fontWeight: "fontWeightBold", color: "text.subtitle", fontVariantNumeric: "tabular-nums" }}>
-                        {/* Under paging the header shows the whole-match count
-                            (from the backend's groupCounts) even though only a
-                            slice of the group is on this page. */}
-                        {(section.totalInGroup ?? section.rows.length)}{" "}
-                        {(section.totalInGroup ?? section.rows.length) === 1 ? "scenario" : "scenarios"}
-                      </Typography>
-                      {onHideGroup && (
-                        <Tooltip arrow title={SCENARIOS_COPY.hideGroup}>
-                          <IconButton
-                            size="small"
-                            aria-label={SCENARIOS_COPY.hideGroup}
-                            onClick={() => onHideGroup(section.id)}
-                            sx={{ p: 0.25, color: "text.subtitle", "&:hover": { color: "text.primary" } }}
-                          >
-                            <Iconify icon="solar:eye-closed-linear" width={14} />
-                          </IconButton>
-                        </Tooltip>
-                      )}
-                    </Stack>
-                  </TableCell>
-                </TableRow>
-              )}
-
-              {section.rows.map((row) => {
-                // The scenario's stable place in the whole suite, minted server
-                // side — not a per-page counter (it survives filters and paging).
-                const idx = row.number;
-                const p = row.persona;
-                const subTasks = row.subTasks || [];
-                const personaSubline = [
-                  p?.gender && p.gender.charAt(0).toUpperCase() + p.gender.slice(1),
-                  p?.ageGroup,
-                  !p?.gender && !p?.ageGroup && p?.role,
-                ].filter(Boolean).join(" · ");
-                const situationText = row.situation || row.task || "";
-                const idealOutcomeText = row.outcome || row.expected || "";
-
-                return (
-                  <TableRow key={row.id} hover>
-                    {!locked && (
-                      <TableCell padding="checkbox" sx={{ pl: 1.5, verticalAlign: "top" }}>
-                        <Checkbox
-                          size="small"
-                          checked={rowChecked(row.id)}
-                          onChange={() => toggle(row.id)}
-                          sx={selectableCheckboxSx}
-                        />
-                      </TableCell>
-                    )}
-                    <TableCell sx={{ typography: "s3", color: "text.subtitle", fontVariantNumeric: "tabular-nums", verticalAlign: "top" }}>
-                      {idx}
-                    </TableCell>
-
-                    <TableCell sx={{ overflow: "hidden", verticalAlign: "top" }}>
-                      <Stack direction="row" alignItems="center" spacing={0.75}>
-                        <TruncTooltip title={row.name || row.title}>
-                          <Typography noWrap sx={{ typography: "s2", fontWeight: "fontWeightSemiBold" }}>{row.name || row.title}</Typography>
-                        </TruncTooltip>
-                        {row.critical && (
-                          <Tooltip arrow title={SCENARIOS_COPY.critical}>
-                            <Box sx={{ display: "flex" }}>
-                              <Iconify icon="solar:danger-triangle-bold" width={13} sx={{ color: BUILD_TONES.red }} />
-                            </Box>
+          {showLegacyBatchRow && (
+            <ScenarioBatchRow
+              batch={batch}
+              rows={rows || []}
+              total={total ?? allIds.length}
+              colSpan={columns.length}
+              open={batchOpen}
+              onToggle={() => setBatchOpen((was) => !was)}
+            />
+          )}
+          {shownSections.map((section) => {
+            const showBand =
+              Boolean(section.label) && section.label !== "Ungrouped";
+            const bandCount = section.totalInGroup ?? section.rows.length;
+            return (
+              <Fragment key={section.id}>
+                {showBand && (
+                  <TableRow className="group-band-row">
+                    <TableCell
+                      colSpan={columns.length}
+                      sx={{
+                        position: "sticky",
+                        top: groupTopOffset,
+                        zIndex: 2,
+                        bgcolor: "background.paper",
+                        borderBottom: "1px solid",
+                        borderColor: "divider",
+                        height: 32,
+                        py: 0,
+                        px: 1.5,
+                      }}
+                    >
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        spacing={0.75}
+                        sx={{
+                          position: "sticky",
+                          left: 12,
+                          width: "max-content",
+                        }}
+                      >
+                        <Typography
+                          sx={{
+                            typography: "s3",
+                            fontWeight: "fontWeightMedium",
+                            color: "text.primary",
+                          }}
+                        >
+                          {section.label}
+                        </Typography>
+                        <Typography
+                          sx={{
+                            typography: "s3",
+                            color: "text.tertiary",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {bandCount}
+                        </Typography>
+                        {onHideGroup && (
+                          <Tooltip arrow title={SCENARIOS_COPY.hideGroup}>
+                            <IconButton
+                              size="small"
+                              aria-label={SCENARIOS_COPY.hideGroup}
+                              onClick={() => onHideGroup(section.id)}
+                              sx={{
+                                color: "text.subtitle",
+                                opacity: 0,
+                                transition: "opacity 120ms",
+                                ".group-band-row:hover &": { opacity: 1 },
+                                "&:focus-visible": { opacity: 1 },
+                                "&:hover": { color: "text.primary" },
+                              }}
+                            >
+                              <Iconify
+                                icon="solar:eye-closed-linear"
+                                width={14}
+                              />
+                            </IconButton>
                           </Tooltip>
                         )}
                       </Stack>
-                      <TruncTooltip title={row.summary || row.title}>
-                        <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>{row.summary || row.title}</Typography>
-                      </TruncTooltip>
-                    </TableCell>
-
-                    <TableCell sx={{ overflow: "hidden", verticalAlign: "top" }}>
-                      <TruncTooltip title={p?.name || ""}>
-                        <Typography noWrap sx={{ typography: "s2" }}>{p?.name}</Typography>
-                      </TruncTooltip>
-                      {personaSubline && (
-                        <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>{personaSubline}</Typography>
-                      )}
-                    </TableCell>
-
-                    <TableCell sx={{ overflow: "hidden", verticalAlign: "top" }}>
-                      <ClampCell text={situationText} lines={limits.lines} />
-                    </TableCell>
-
-                    <TableCell sx={{ overflow: "hidden", verticalAlign: "top" }}>
-                      <SubTasksCell subTasks={subTasks} limit={limits.subTasks} />
-                    </TableCell>
-
-                    <TableCell sx={{ overflow: "hidden", verticalAlign: "top" }}>
-                      <ClampCell text={idealOutcomeText} lines={limits.lines} />
-                    </TableCell>
-
-                    <TableCell />
-
-                    <TableCell
-                      align="right"
-                      sx={{
-                        whiteSpace: "nowrap", verticalAlign: "top",
-                        position: "sticky", right: 0, zIndex: 1,
-                        width: 96, minWidth: 96,
-                        bgcolor: "background.paper",
-                        boxShadow: (t) => `-8px 0 12px -6px ${alpha(t.palette.common.black, t.palette.mode === "dark" ? 0.45 : 0.08)}`,
-                        transition: "background-image 120ms ease",
-                        ".MuiTableRow-hover:hover &": {
-                          backgroundImage: (t) => `linear-gradient(${t.palette.action.hover}, ${t.palette.action.hover})`,
-                        },
-                      }}
-                    >
-                      <Tooltip arrow title={locked ? LOCK_TOOLTIP : SCENARIOS_COPY.editLabel}>
-                        <Box component="span" sx={{ display: "inline-flex" }}>
-                          <IconButton size="small" disabled={locked} aria-label={SCENARIOS_COPY.editLabel} onClick={() => onEdit?.(row)}>
-                            <Iconify icon="solar:pen-new-square-linear" width={15} sx={{ color: "text.subtitle" }} />
-                          </IconButton>
-                        </Box>
-                      </Tooltip>
-                      <Tooltip arrow title={locked ? LOCK_TOOLTIP : SCENARIOS_COPY.removeLabel}>
-                        <Box component="span" sx={{ display: "inline-flex" }}>
-                          <IconButton size="small" disabled={locked} aria-label={SCENARIOS_COPY.removeLabel} onClick={() => onRemove(row.id)}>
-                            <Iconify icon="solar:trash-bin-trash-linear" width={15} sx={{ color: "text.subtitle" }} />
-                          </IconButton>
-                        </Box>
-                      </Tooltip>
                     </TableCell>
                   </TableRow>
-                );
-              })}
-            </Fragment>
-          ))}
+                )}
+
+                {section.rows.map((row) => {
+                  const idx = row.number;
+                  const persona = row.persona;
+                  const subTasks = row.subTasks || [];
+                  const personaDetails = personaSubline(persona);
+                  const actorFullTip = [persona?.name, personaDetails]
+                    .filter(Boolean)
+                    .join(" · ");
+                  const callActorLine = `With ${(row.callActors || []).map((one) => one.name).join(", ")}`;
+                  const briefText = row.situation || row.task || "";
+                  const passesWhenText = row.outcome || row.expected || "";
+                  const namedSuites = row.namedSuites || [];
+                  const hasTags = Array.isArray(row.tags) && row.tags.length > 0;
+
+                  return (
+                    <TableRow
+                      key={row.id}
+                      className="scenario-data-row"
+                      hover
+                      onClick={onOpen ? () => onOpen(row) : undefined}
+                      tabIndex={onOpen ? 0 : undefined}
+                      onKeyDown={
+                        onOpen
+                          ? (e) => {
+                              if (
+                                e.target !== e.currentTarget ||
+                                e.key !== "Enter"
+                              )
+                                return;
+                              e.preventDefault();
+                              onOpen(row);
+                            }
+                          : undefined
+                      }
+                      aria-label={
+                        onOpen
+                          ? SCENARIOS_COPY.openRow(row.name || row.title)
+                          : undefined
+                      }
+                      sx={{
+                        height: limits.height,
+                        "& td": {
+                          borderBottom: "1px solid",
+                          borderColor: "divider",
+                          py: isShort ? 1 : 1.25,
+                        },
+                        ...(onOpen && {
+                          cursor: "pointer",
+                          "&:focus-visible": {
+                            outline: "2px solid",
+                            outlineColor: "primary.main",
+                            outlineOffset: "-2px",
+                          },
+                        }),
+                        ...(isArchived(row) && { opacity: 0.65 }),
+                      }}
+                    >
+                      {!locked && (
+                        <TableCell
+                          padding="checkbox"
+                          sx={{
+                            ...pinnedBodyCellSx("left"),
+                            pl: 1.5,
+                            verticalAlign: cellVerticalAlign,
+                          }}
+                          onClick={stopRowClick}
+                        >
+                          <Checkbox
+                            size="small"
+                            checked={
+                              !isUnsavedAddition(row) && rowChecked(row.id)
+                            }
+                            {...unsavedCheckboxProps(row)}
+                            onChange={() => toggle(row.id)}
+                            sx={selectableCheckboxSx}
+                          />
+                        </TableCell>
+                      )}
+
+                      <TableCell
+                        sx={{
+                          ...pinnedBodyCellSx("left", pinnedLeft["#"]),
+                          ...pinnedEdgeSx,
+                          typography: "s3",
+                          color: "text.tertiary",
+                          fontVariantNumeric: "tabular-nums",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        {idx}
+                      </TableCell>
+
+                      <TableCell
+                        sx={{
+                          overflow: "hidden",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        <Stack direction="row" alignItems="center" spacing={0.75}>
+                          <TruncTooltip title={row.name || row.title}>
+                            <Typography
+                              noWrap
+                              sx={{
+                                typography: "s1",
+                                fontWeight: "fontWeightRegular",
+                                color: "text.primary",
+                              }}
+                            >
+                              {row.name || row.title}
+                            </Typography>
+                          </TruncTooltip>
+                          <SourceChip label={rowSourceLabel(row, batch)} />
+                          <UnsavedMark row={row} />
+                          <LifecycleMark
+                            lifecycle={row.lifecycle}
+                            validating={Boolean(isValidating?.(row))}
+                          />
+                        </Stack>
+                        {hasTags && (
+                          <Stack
+                            direction="row"
+                            flexWrap="wrap"
+                            gap={0.5}
+                            sx={{ mt: 0.5 }}
+                          >
+                            {row.tags.map((tag) => (
+                              <TagChip key={tag} tag={tag} />
+                            ))}
+                          </Stack>
+                        )}
+                        {!isShort && (row.summary || row.title) && (
+                          <TruncTooltip title={row.summary || row.title}>
+                            <Typography
+                              noWrap
+                              sx={{ typography: "s3", color: "text.subtitle" }}
+                            >
+                              {row.summary || row.title}
+                            </Typography>
+                          </TruncTooltip>
+                        )}
+                        {row.callActors?.length > 0 && (
+                          <TruncTooltip title={callActorLine}>
+                            <Typography
+                              noWrap
+                              sx={{ typography: "s3", color: "text.secondary" }}
+                            >
+                              {callActorLine}
+                            </Typography>
+                          </TruncTooltip>
+                        )}
+                      </TableCell>
+
+                      <TableCell
+                        sx={{
+                          overflow: "hidden",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        {persona?.name ? (
+                          <TruncTooltip title={actorFullTip}>
+                            <Typography noWrap sx={{ typography: "s3" }}>
+                              <Box
+                                component="span"
+                                sx={{ color: "text.primary" }}
+                              >
+                                {persona.name}
+                              </Box>
+                              {persona.ageGroup && (
+                                <Box
+                                  component="span"
+                                  sx={{ color: "text.subtitle" }}
+                                >
+                                  {` · ${persona.ageGroup}`}
+                                </Box>
+                              )}
+                            </Typography>
+                          </TruncTooltip>
+                        ) : (
+                          <Typography
+                            sx={{ typography: "s3", color: "text.subtitle" }}
+                          >
+                            —
+                          </Typography>
+                        )}
+                      </TableCell>
+
+                      <TableCell
+                        sx={{
+                          overflow: "hidden",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        {namedSuites.length > 0 ? (
+                          <Tooltip
+                            arrow
+                            title={
+                              <Box sx={{ whiteSpace: "pre-line" }}>
+                                {formatSuitesTooltip(namedSuites)}
+                              </Box>
+                            }
+                          >
+                            <Typography
+                              noWrap
+                              sx={{
+                                typography: "s3",
+                                color: "text.secondary",
+                                fontVariantNumeric: "tabular-nums",
+                              }}
+                            >
+                              {namedSuites.length === 1
+                                ? "1 suite"
+                                : `${namedSuites.length} suites`}
+                            </Typography>
+                          </Tooltip>
+                        ) : row.suite ? (
+                          <Typography
+                            noWrap
+                            sx={{ typography: "s3", color: "text.secondary" }}
+                          >
+                            {row.suite}
+                          </Typography>
+                        ) : (
+                          <Typography
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            —
+                          </Typography>
+                        )}
+                      </TableCell>
+
+                      <TableCell
+                        align="right"
+                        sx={{
+                          overflow: "hidden",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        <SubTasksCell subTasks={subTasks} compact />
+                      </TableCell>
+
+                      <TableCell
+                        align="center"
+                        onClick={stopRowClick}
+                        sx={{
+                          verticalAlign: cellVerticalAlign,
+                          width: FIXED_WIDTHS["Must pass"],
+                        }}
+                      >
+                        <MustPassButton
+                          variant="pill"
+                          showLabel={false}
+                          active={Boolean(row.critical)}
+                          failing={Boolean(
+                            row.critical &&
+                              row.recentRuns?.[0]?.outcome ===
+                                RECENT_RUN_OUTCOME.FAILED,
+                          )}
+                          scenarioName={row.name || row.title}
+                          disabled={
+                            editLocked ||
+                            isArchived(row) ||
+                            mustPassDisabled ||
+                            !onToggleMustPass
+                          }
+                          disabledReason={
+                            editLocked
+                              ? lockTooltip
+                              : isArchived(row)
+                                ? SCENARIOS_COPY.mustPassArchived
+                                : undefined
+                          }
+                          onToggle={() => onToggleMustPass?.(row)}
+                        />
+                      </TableCell>
+
+                      <TableCell
+                        sx={{
+                          verticalAlign: cellVerticalAlign,
+                          width: FIXED_WIDTHS["Recent runs"],
+                        }}
+                      >
+                        <RecentRunsDots recentRuns={row.recentRuns} />
+                      </TableCell>
+
+                      <TableCell
+                        sx={{
+                          overflow: "hidden",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        <ClampCell text={briefText} lines={limits.lines} />
+                      </TableCell>
+
+                      <TableCell
+                        sx={{
+                          overflow: "hidden",
+                          verticalAlign: cellVerticalAlign,
+                        }}
+                      >
+                        <ClampCell text={passesWhenText} lines={limits.lines} />
+                      </TableCell>
+
+                      <TableCell />
+
+                      <TableCell
+                        align="right"
+                        onClick={stopRowClick}
+                        sx={{
+                          ...pinnedBodyCellSx("right"),
+                          whiteSpace: "nowrap",
+                          verticalAlign: cellVerticalAlign,
+                          width: FIXED_WIDTHS[""],
+                          minWidth: FIXED_WIDTHS[""],
+                        }}
+                      >
+                        <ScenarioRowMenu
+                          row={row}
+                          editLocked={editLocked}
+                          lockTooltip={lockTooltip}
+                          mustPassDisabled={mustPassDisabled}
+                          onEdit={onEdit}
+                          onToggleMustPass={onToggleMustPass}
+                          onValidate={onValidateRow}
+                          onArchive={onArchiveRow}
+                          onRemove={onRemove}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </Fragment>
+            );
+          })}
         </TableBody>
-      </Table>
+      )}
+    </Table>
   );
 }
 
@@ -383,14 +788,36 @@ ScenarioTable.propTypes = {
   groups: PropTypes.arrayOf(GROUP_SHAPE),
   onEdit: PropTypes.func,
   onRemove: PropTypes.func,
+  onOpen: PropTypes.func,
   onHideGroup: PropTypes.func,
   selectedIds: PropTypes.arrayOf(PropTypes.string),
   onSelectionChange: PropTypes.func,
-  // Predicate selection model (useSelection). When present it drives the
-  // checkboxes and supersedes selectedIds/onSelectionChange.
-  selection: PropTypes.object,
+  selection: PropTypes.shape({
+    isSelected: PropTypes.func.isRequired,
+    toggle: PropTypes.func.isRequired,
+    pageState: PropTypes.func.isRequired,
+  }),
   pageIds: PropTypes.arrayOf(PropTypes.string),
   onTogglePage: PropTypes.func,
   locked: PropTypes.bool,
-  rowHeight: PropTypes.oneOf(Object.keys(ROW_HEIGHTS)),
+  editLocked: PropTypes.bool,
+  lockTooltip: PropTypes.string,
+  rowHeight: PropTypes.string,
+  envId: PropTypes.string,
+  batch: BATCH_SHAPE,
+  total: PropTypes.number,
+  onToggleMustPass: PropTypes.func,
+  onValidateRow: PropTypes.func,
+  onArchiveRow: PropTypes.func,
+  mustPassDisabled: PropTypes.bool,
+  isValidating: PropTypes.func,
+  showHeader: PropTypes.bool,
+  headerOnly: PropTypes.bool,
+  stickyTop: PropTypes.number,
+  hideBatchRow: PropTypes.bool,
+  columnWidths: PropTypes.shape({
+    widths: PropTypes.object.isRequired,
+    resizeHandlers: PropTypes.object.isRequired,
+    saveWidths: PropTypes.func.isRequired,
+  }),
 };

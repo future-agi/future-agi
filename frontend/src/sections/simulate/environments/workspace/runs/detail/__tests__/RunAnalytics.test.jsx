@@ -19,6 +19,17 @@ const analytics = {
   dashboard: {
     metrics: [
       {
+        key: "trial_pass",
+        // The server labels the trial pass as reliability, never as a pass rate.
+        label: "Reliability (errors excluded)",
+        value: 66.67,
+        unit: "percent",
+        measured: 3,
+        total: 4,
+        note: "Passed, out of trials that passed or failed.",
+        no_score: false,
+      },
+      {
         key: "pass_rate",
         label: "Calls passed",
         value: 66.67,
@@ -155,6 +166,11 @@ const analytics = {
     },
   },
   summary: {
+    trials_passed: 2,
+    trials_evaluated: 3,
+    trials_inconclusive: 0,
+    trials_excluded_not_comparable: 0,
+    trial_pass_rate: 66.67,
     total: 4,
     measured: 3,
     pass_rate: 66.67,
@@ -185,8 +201,8 @@ const analytics = {
       low: 12.5,
       high: 95.1,
       effective_n: 3,
+      scenarios: 2,
       evaluated: 3,
-      clusters: 2,
     },
     rows: [
       {
@@ -280,11 +296,14 @@ describe("RunAnalytics", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows the six T1 decisions and hides reliability by default", () => {
+  it("shows the pass rate first, the headline decisions, and hides reliability by default", () => {
     render(<RunAnalytics executionId="execution-1" />);
 
+    // The Evaluations table also has a "Pass rate" column, so read the tile.
+    const passTile = tile("Pass rate");
+    expect(passTile.parentElement.firstElementChild).toBe(passTile);
     for (const label of [
-      "Calls passed",
+      "Reliability (errors excluded)",
       "Drop-off",
       "Response time p95",
       "Cost / pass",
@@ -342,25 +361,27 @@ describe("RunAnalytics", () => {
     useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
     render(<RunAnalytics executionId="execution-1" />);
   };
-  const tile = (label) => screen.getByText(label).parentElement;
+  // A tile's label is a <p>; a widget of the same name is an <h3>.
+  const tile = (label) =>
+    screen.getAllByText(label).find((el) => el.tagName === "P").parentElement;
 
   it("shows call and voice metric tiles", () => {
     renderWithMetrics([...callMetrics, ...voiceMetrics]);
 
-    expect(within(tile("Total Calls")).getByText("4")).toBeInTheDocument();
+    expect(within(tile("Total calls")).getByText("4")).toBeInTheDocument();
     expect(within(tile("Connected")).getByText("3")).toBeInTheDocument();
     expect(within(tile("Connected")).getByText("of 4")).toBeInTheDocument();
     expect(
-      within(tile("Calls Connected (%)")).getByText("75%"),
+      within(tile("Calls connected (%)")).getByText("75%"),
     ).toBeInTheDocument();
     expect(
-      within(tile("Agent Latency")).getByText("462ms"),
+      within(tile("Agent latency")).getByText("462ms"),
     ).toBeInTheDocument();
     expect(within(tile("Agent WPM")).getByText("167")).toBeInTheDocument();
     expect(
-      within(tile("Agent Stop Latency")).getByText("289ms"),
+      within(tile("Agent stop latency")).getByText("289ms"),
     ).toBeInTheDocument();
-    expect(within(tile("Talk Ratio")).getByText("48/52")).toBeInTheDocument();
+    expect(within(tile("Talk ratio")).getByText("48/52")).toBeInTheDocument();
     expect(within(tile("Avg duration")).getByText("11.9s")).toBeInTheDocument();
     expect(within(tile("Avg turns")).getByText("9.1")).toBeInTheDocument();
   });
@@ -371,12 +392,12 @@ describe("RunAnalytics", () => {
       callMetric("agent_latency", null, "ms"),
     ]);
 
-    for (const label of ["Agent WPM", "Agent Stop Latency", "Talk Ratio"]) {
+    for (const label of ["Agent WPM", "Agent stop latency", "Talk ratio"]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
-    expect(within(tile("Agent Latency")).getByText("-")).toBeInTheDocument();
+    expect(within(tile("Agent latency")).getByText("-")).toBeInTheDocument();
     expect(
-      within(tile("Agent Latency")).getByText("Not reported"),
+      within(tile("Agent latency")).getByText("Not reported"),
     ).toBeInTheDocument();
   });
 
@@ -412,9 +433,110 @@ describe("RunAnalytics", () => {
     ).toBeGreaterThan(0);
     expect(
       screen.getByText(
-        /2 scenarios × 2 trials · pass rate 95% range 12.5%–95.1%/,
+        /2 scenarios × 2 trials · pass\^1 95% range 12.5%–95.1%/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("reads No score on the reliability tile only when the server marks the rate no_score", () => {
+    const passedCard = () =>
+      screen.getByText("Reliability (errors excluded)").parentElement;
+    const nothingYet = structuredClone(analytics);
+    nothingYet.dashboard.metrics[0] = {
+      ...nothingYet.dashboard.metrics[0],
+      value: null,
+      measured: 0,
+      no_score: false,
+    };
+    useRunAnalytics.mockReturnValue({
+      data: nothingYet,
+      isPending: false,
+      isError: false,
+    });
+    const { unmount } = render(<RunAnalytics executionId="execution-1" />);
+    expect(
+      within(passedCard()).queryByText("No score"),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    const unscored = structuredClone(nothingYet);
+    unscored.dashboard.metrics[0].no_score = true;
+    useRunAnalytics.mockReturnValue({
+      data: unscored,
+      isPending: false,
+      isError: false,
+    });
+    render(<RunAnalytics executionId="execution-1" />);
+    expect(within(passedCard()).getByText("No score")).toBeInTheDocument();
+  });
+
+  it("headlines the server's pass rate, apart from the trial reliability", () => {
+    // The worked example: 2 passes, 1 environment error on the linked hosted
+    // run and 1 unlinked error. The pass rate counts the unlinked error as
+    // failed (2 of 3); the reliability leaves both errors out (2 of 2).
+    const data = structuredClone(analytics);
+    const metric = (key) =>
+      data.dashboard.metrics.find((item) => item.key === key);
+    Object.assign(metric("pass_rate"), { value: 66.67, measured: 3 });
+    Object.assign(metric("trial_pass"), { value: 100, measured: 2 });
+    Object.assign(data.summary, {
+      outcomes: { passed: 2, failed: 0, error: 2, inconclusive: 0 },
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trial_pass_rate: 100,
+    });
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+
+    render(<RunAnalytics executionId="execution-1" />);
+
+    const passTile = tile("Pass rate");
+    expect(within(passTile).getByText("66.7%")).toBeInTheDocument();
+    expect(within(passTile).getByText("2 / 3 passed")).toBeInTheDocument();
+    const reliabilityTile = tile("Reliability (errors excluded)");
+    expect(within(reliabilityTile).getByText("100%")).toBeInTheDocument();
+    expect(
+      within(reliabilityTile).getByText("2 / 2 evaluated · 2 inconclusive"),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the pass rate tile when the server sends no pass rate", () => {
+    const data = structuredClone(analytics);
+    data.dashboard.metrics = data.dashboard.metrics.filter(
+      (item) => item.key !== "pass_rate",
+    );
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+
+    render(<RunAnalytics executionId="execution-1" />);
+
+    expect(
+      screen.getAllByText("Pass rate").some((el) => el.tagName === "P"),
+    ).toBe(false);
+    expect(
+      screen.getByText("Reliability (errors excluded)"),
+    ).toBeInTheDocument();
+  });
+
+  it("headlines the goal outcome donut with the server's headline", () => {
+    const data = structuredClone(analytics);
+    const chart = data.dashboard.breakdowns.find(
+      (item) => item.key === "goal_outcome",
+    );
+    chart.headline = { label: "no_score", count: 3, share: 100 };
+    chart.segments = [
+      { label: "passed", count: 0, share: 0 },
+      { label: "no_score", count: 3, share: 100 },
+    ];
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+    render(<RunAnalytics executionId="execution-1" />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show detailed analytics" }),
+    );
+    const donut = screen.getByRole("region", {
+      name: "Goal outcome breakdown",
+    });
+    expect(within(donut).getByText("No score")).toBeInTheDocument();
+    expect(within(donut).getByText("100%")).toBeInTheDocument();
   });
 
   it("renders when the response has no reliability block", () => {
@@ -434,21 +556,29 @@ describe("RunAnalytics", () => {
     const data = structuredClone(analytics);
     data.reliability.scenarios = 5;
     data.reliability.consistent_pass = 1;
-    const row = (scenario, passed, evaluated, error, verdict) => ({
+    const row = (
+      scenario,
+      passed,
+      evaluated,
+      error,
+      inconclusive,
+      verdict,
+    ) => ({
       scenario_key: scenario,
       scenario,
       runs: 2,
       passed,
       evaluated,
       error,
+      inconclusive,
       verdict,
     });
     data.reliability.rows = [
-      row("All pass", 2, 2, 0, "passed"),
-      row("Pass plus error", 1, 1, 1, "passed"),
-      row("Pass plus inconclusive", 1, 1, 0, "passed"),
-      row("Fail plus error", 0, 1, 1, "failed"),
-      row("All error", 0, 0, 2, "not_evaluated"),
+      row("All pass", 2, 2, 0, 0, "passed"),
+      row("Pass plus error", 1, 1, 1, 0, "passed"),
+      row("Pass plus inconclusive", 1, 1, 0, 1, "passed"),
+      row("Fail plus error", 0, 1, 1, 0, "failed"),
+      row("All error", 0, 0, 2, 0, "not_evaluated"),
     ];
     useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
 
@@ -470,16 +600,20 @@ describe("RunAnalytics", () => {
       expect(
         within(row).getByText("Passed all evaluated trials"),
       ).toBeInTheDocument();
-      expect(within(row).getByText("1 / 2")).toBeInTheDocument();
+      expect(within(row).getByText("1/1 trials passed")).toBeInTheDocument();
+      expect(within(row).getByText("1")).toBeInTheDocument();
     }
     const failed = within(panel).getByText("Fail plus error").closest("tr");
     expect(
       within(failed).getByText("Failed all evaluated trials"),
     ).toBeInTheDocument();
-    expect(within(failed).getByText("1 / 2")).toBeInTheDocument();
+    expect(within(failed).getByText("0/1 trials passed")).toBeInTheDocument();
     const allError = within(panel).getByText("All error").closest("tr");
     expect(within(allError).getByText("Not evaluated")).toBeInTheDocument();
-    expect(within(allError).getByText("0 / 2")).toBeInTheDocument();
+    expect(
+      within(allError).getByText("No conclusive trial"),
+    ).toBeInTheDocument();
+    expect(within(allError).getByText("2")).toBeInTheDocument();
   });
 
   it("hides provider-only charts when no provider reported them", () => {

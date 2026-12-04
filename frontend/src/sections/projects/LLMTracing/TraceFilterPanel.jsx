@@ -6,6 +6,8 @@
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
 import {
+  Checkbox,
+  Radio,
   Box,
   Button,
   Chip,
@@ -37,7 +39,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import Iconify from "src/components/iconify";
 import BoundedCursorPaginationControl from "src/components/BoundedCursorPaginationControl";
-import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import axios, { endpoints } from "src/utils/axios";
 import { SpanTypes } from "src/utils/constant";
 import {
@@ -76,6 +78,14 @@ import {
   getQueryReadMessage,
 } from "src/utils/queryReadState";
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
+import { OBSERVE_SKILL_COPY, SKILL_COL_TYPE } from "./skillFilters";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import { useRuntimeFilterValues } from "src/api/skills/runtime";
+import {
+  EVIDENCE,
+  LOAD_FAILED,
+  LOADED,
+} from "src/sections/skills/runtime/runtimeCopy";
 import {
   normalizeVoiceCallStatus,
   VOICE_CALL_FILTER_FIELDS,
@@ -270,6 +280,135 @@ export const getTraceFilterFields = (tab) => {
   return BASE_TRACE_FILTER_FIELDS;
 };
 
+// Skill-trace fields (SKILL-TRACES §6.3, §7.1, UX-12), shown under "Skills"
+// on the trace and span tabs while the skillTraces flag is on. Each is a
+// `SKILL` filter item; items from this panel form correlation group 0 (one
+// load that matches all of them). Skill and Version pick ids from the
+// runtime filter-values read; the rest take typed or fixed values. Operators
+// are narrowed to what the server accepts for each column.
+const skillChoices = (entries) =>
+  entries.map(([value, label]) => ({ value, label }));
+export const getSkillFilterFields = (tab) => {
+  if (tab !== "trace" && tab !== "spans") return [];
+  const fields = OBSERVE_SKILL_COPY.fields;
+  const skillField = (value, extra) => ({
+    value,
+    label: fields[value],
+    type: "string",
+    category: "skills",
+    apiColType: SKILL_COL_TYPE,
+    ...extra,
+  });
+  return [
+    skillField("skill.id", {
+      operators: ["in", "not_in"],
+      runtimeValues: "skill.name",
+      allowCustomValue: false,
+    }),
+    skillField("skill.version_id", {
+      operators: ["in", "not_in"],
+      runtimeValues: "skill.version_id",
+      allowCustomValue: false,
+    }),
+    skillField("skill.requested_label", {
+      operators: ["in"],
+      runtimeValues: "skill.requested_label",
+    }),
+    skillField("skill.agent", { operators: ["in"], runtimeValues: "skill.agent" }),
+    skillField("skill.service", {
+      operators: ["in"],
+      runtimeValues: "skill.service",
+    }),
+    skillField("skill.evidence", {
+      operators: ["in"],
+      choices: skillChoices(Object.entries(EVIDENCE)),
+    }),
+    skillField("skill.load_result", {
+      operators: ["in"],
+      choices: skillChoices([
+        ["loaded", LOADED],
+        ["failed", LOAD_FAILED],
+      ]),
+    }),
+    skillField("skill.digest", { operators: ["in"] }),
+    ...(tab === "spans"
+      ? [
+          skillField("skill.in_scope", {
+            operators: ["in"],
+            runtimeValues: "skill.version_id",
+            allowCustomValue: false,
+          }),
+        ]
+      : []),
+  ];
+};
+
+/** Picker options from the runtime filter-values read (§6.6 endpoint 5). */
+export const skillValueOptions = (data, field) => {
+  const list = Array.isArray(data) ? data : data?.values ?? data?.results ?? [];
+  return list
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      if (field === "skill.name") {
+        const value = entry.skillId ?? entry.id ?? null;
+        if (!value) return null;
+        return {
+          value,
+          label: OBSERVE_SKILL_COPY.skillOption(
+            entry.name ?? entry.label ?? entry.value,
+            entry.productionVersion ?? null,
+          ),
+        };
+      }
+      if (field === "skill.version_id") {
+        const value = entry.versionId ?? entry.value ?? null;
+        if (!value) return null;
+        const label = Number.isInteger(entry.version)
+          ? OBSERVE_SKILL_COPY.versionOption(entry.version, entry.labelsNow || [])
+          : entry.label ?? value;
+        return {
+          value,
+          label: entry.skillName ? `${entry.skillName} ${label}` : label,
+        };
+      }
+      const value = entry.value ?? null;
+      if (value === null || value === undefined) return null;
+      return { value, label: entry.label ?? String(value) };
+    })
+    .filter(Boolean);
+};
+
+/**
+ * Renders nothing; reads endpoint 5 for one Skills field while its picker is
+ * open, and reports picker options to `onChange`. Mounted only for `SKILL`
+ * fields, so no other picker depends on the Skills API.
+ */
+function SkillValueOptionsProbe({ projectId, field, search, onChange }) {
+  const query = useRuntimeFilterValues({
+    projectId,
+    field,
+    q: search || undefined,
+  });
+  const failed = query.isError;
+  const pending = query.isPending && query.fetchStatus !== "idle";
+  const options = useMemo(
+    () => (query.data ? skillValueOptions(query.data, field) : []),
+    [query.data, field],
+  );
+  useEffect(() => {
+    onChange({ options, loading: pending, error: failed });
+  }, [options, pending, failed, onChange]);
+  useEffect(() => () => onChange(null), [onChange]);
+  return null;
+}
+
+SkillValueOptionsProbe.propTypes = {
+  projectId: PropTypes.string,
+  field: PropTypes.string.isRequired,
+  search: PropTypes.string,
+  onChange: PropTypes.func.isRequired,
+};
+
 // Map a static trace field to a picker property. In spans view the root
 // "Trace Name" field is reused as "Span Name" — remap its id so the picker
 // fires a distinct span_name request instead of duplicating the name request.
@@ -306,7 +445,11 @@ export const toStaticFilterProperty = (
     ...(field.allowCustomValue !== undefined
       ? { allowCustomValue: field.allowCustomValue }
       : {}),
+    ...(field.operators ? { operators: field.operators } : {}),
+    ...(field.runtimeValues ? { runtimeValues: field.runtimeValues } : {}),
   };
+  // Skill fields are not in the dashboard property registry.
+  if (property.apiColType === SKILL_COL_TYPE) return property;
   return attachPropertyRegistryIdentity(property, source, propertyNamespace, {
     suppliedRegistryId: field.registryId || field.property_id,
   });
@@ -323,12 +466,18 @@ export function mergeTraceFilterProperties({
   propertyNamespace,
   dynamicProperties = [],
   filterFields = [],
+  skillTraces = false,
 }) {
   const effectivePropertyNamespace =
     propertyNamespace || defaultPropertyNamespace(tab, source);
-  const staticProps = getTraceFilterFields(
+  const staticFields = getTraceFilterFields(
     effectivePropertyNamespace === "users" ? "users" : tab,
-  ).map((field) =>
+  );
+  const skillFieldDefs =
+    skillTraces && source === "traces" && effectivePropertyNamespace !== "users"
+      ? getSkillFilterFields(tab)
+      : [];
+  const staticProps = [...staticFields, ...skillFieldDefs].map((field) =>
     toStaticFilterProperty(
       field,
       isSpansView,
@@ -466,12 +615,22 @@ function attachPropertyRegistryIdentity(
 // Category config for dashboard-style property picker
 // ---------------------------------------------------------------------------
 const CATEGORIES = [
-  { key: "all", label: "All", icon: "mdi:view-grid-outline" },
-  { key: "system", label: "System", icon: "mdi:tune-variant" },
-  { key: "eval", label: "Evals", icon: "mdi:check-circle-outline" },
-  { key: "annotation", label: "Annotations", icon: "mdi:comment-text-outline" },
-  { key: "attribute", label: "Attributes", icon: "mdi:code-braces" },
+  { key: "all", label: "All", icon: "solar:widget-4-linear" },
+  { key: "system", label: "System", icon: "solar:tuning-2-linear" },
+  { key: "eval", label: "Evals", icon: "solar:check-circle-linear" },
+  {
+    key: "annotation",
+    label: "Annotations",
+    icon: "solar:chat-round-line-linear",
+  },
+  { key: "attribute", label: "Attributes", icon: "solar:code-linear" },
 ];
+// Added while the skillTraces flag is on (SKILL-TRACES §7.1).
+const SKILLS_CATEGORY = {
+  key: "skills",
+  label: OBSERVE_SKILL_COPY.group,
+  icon: "solar:book-bookmark-linear",
+};
 
 function mapCategory(raw) {
   if (!raw) return "system";
@@ -697,7 +856,7 @@ export const isCompleteNumericValue = (v) => {
 
 const NUMERIC_HELPER_TEXT_PROPS = {
   sx: {
-    fontSize: 10,
+    fontSize: 12,
     mx: 0.5,
     mt: 0,
     position: "absolute",
@@ -1642,7 +1801,8 @@ export function useLegacyTraceAttributeProperties(
   const hasScope = Boolean(projectId || allowWorkspaceScope);
   const query = useLegacyDashboardMetricsPaginated({
     category: "custom_attribute",
-    source,
+    // The legacy reader serves span attributes under the traces source.
+    source: source === "spans" ? "traces" : source,
     search,
     projectIds: projectId ? [projectId] : [],
     perEvalConfig: true,
@@ -1702,6 +1862,38 @@ export function mergeRetainedAttributeProperties(
           property.category === "attribute" && !retainedIds.has(property.id),
       );
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
+}
+
+export function shouldUseLegacyAttributeSearchFallback({
+  unifiedCatalogActive,
+  open,
+  hasScope,
+  source,
+  search,
+  searchSettled,
+  catalog,
+}) {
+  // The current property catalog is authoritative when it returns a matching
+  // definition. During rollout, however, the observed-key projection can be
+  // healthy enough to return HTTP 200 while still missing a key that the
+  // bounded legacy reader can discover from the live trace data. Restrict the
+  // compatibility read to a settled, terminal, empty search so ordinary
+  // browsing remains on the catalog and a genuine catalog error keeps its
+  // existing retry behavior.
+  return Boolean(
+    unifiedCatalogActive &&
+      open &&
+      hasScope &&
+      (source === "traces" || source === "spans") &&
+      String(search || "").trim() &&
+      searchSettled &&
+      catalog?.isSuccess &&
+      !catalog?.isFetching &&
+      !catalog?.isError &&
+      !catalog?.cursorChainStopped &&
+      !catalog?.hasNextPage &&
+      (catalog?.metrics || []).length === 0,
+  );
 }
 
 export function shouldUseRetainedAttributePages({
@@ -1790,6 +1982,7 @@ function PropertyPicker({
   source = "traces",
   enableExactAttributeLookup = true,
   unifiedCatalogActive = false,
+  pickerSource,
   isSimulator = false,
   catalogLoading = false,
   catalogError = false,
@@ -1945,6 +2138,19 @@ function PropertyPicker({
       ? catalogProperties.filter(propertyFilter)
       : catalogProperties;
   }, [isSimulator, propertyFilter, searchedCatalog.metrics, source]);
+  // Users and Sessions also read the trace catalog, but an empty result on
+  // those pickers must not trigger a legacy trace-attribute request.
+  const legacyAttributeSearchFallbackRequested =
+    (pickerSource === "traces" || pickerSource === "spans") &&
+    shouldUseLegacyAttributeSearchFallback({
+      unifiedCatalogActive,
+      open,
+      hasScope: Boolean(projectId || allowWorkspaceScope),
+      source,
+      search: debouncedCatalogSearch,
+      searchSettled: catalogSearchSettled,
+      catalog: searchedCatalog,
+    });
   const allSearchCatalogHasExactCounts = Boolean(
     allSearchCatalog.categoryCountsExact &&
       allSearchCatalog.categoryCounts &&
@@ -2077,6 +2283,7 @@ function PropertyPicker({
       (projectId || allowWorkspaceScope) &&
       (source === "traces" || source === "spans") &&
       ((searchedCatalog.legacyFallbackRequired && catalogSearchSettled) ||
+        legacyAttributeSearchFallbackRequested ||
         (!unifiedCatalogActive &&
           (allowWorkspaceScope ||
             !enableExactAttributeLookup ||
@@ -2574,9 +2781,6 @@ function PropertyPicker({
             maxHeight: 380,
             display: "flex",
             flexDirection: "column",
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 2,
           }}
         >
           <Box sx={{ p: 1.5 }}>
@@ -2591,7 +2795,7 @@ function PropertyPicker({
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon="eva:search-fill"
+                      icon="solar:magnifier-linear"
                       width={16}
                       sx={{ color: "text.disabled" }}
                     />
@@ -2602,13 +2806,13 @@ function PropertyPicker({
                     <Typography
                       variant="caption"
                       aria-label="Property search result count"
-                      sx={{ color: "text.disabled", fontSize: 11 }}
+                      sx={{ color: "text.disabled", fontSize: 12 }}
                     >
                       {displayedPropertyCount}
                     </Typography>
                   </InputAdornment>
                 ),
-                sx: { fontSize: 13 },
+                sx: { fontSize: 12 },
               }}
             />
             {(enableExactAttributeLookup || legacyAttributeFallbackActive) &&
@@ -2617,7 +2821,7 @@ function PropertyPicker({
               effectiveAttributeReadState !== "complete" && (
                 <Typography
                   role="status"
-                  sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
+                  sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
                 >
                   {getAttributeLookupMessage(effectiveAttributeReadState)}
                 </Typography>
@@ -2627,7 +2831,7 @@ function PropertyPicker({
                 role="status"
                 sx={{ mt: 0.75, display: "flex", alignItems: "center", gap: 1 }}
               >
-                <Typography sx={{ fontSize: 11, color: "warning.main" }}>
+                <Typography sx={{ fontSize: 12, color: "warning.main" }}>
                   Exact attribute search could not be completed. Retained
                   matches remain available.
                 </Typography>
@@ -2635,7 +2839,7 @@ function PropertyPicker({
                   size="small"
                   onClick={loadNextExactAttributePage}
                   disabled={isFetchingNextExactPage}
-                  sx={{ p: 0, minWidth: 0, fontSize: 11, whiteSpace: "nowrap" }}
+                  sx={{ p: 0, minWidth: 0, whiteSpace: "nowrap" }}
                 >
                   Retry exact attribute search
                 </Button>
@@ -2648,7 +2852,7 @@ function PropertyPicker({
               !effectiveAttributeLoading && (
                 <Typography
                   role="status"
-                  sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
+                  sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
                 >
                   {getAttributeLookupMessage(effectiveAttributeReadState)}
                 </Typography>
@@ -2656,7 +2860,7 @@ function PropertyPicker({
             {effectiveCatalogError && (
               <Typography
                 role="status"
-                sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
+                sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
               >
                 {getQueryReadMessage("error")}
               </Typography>
@@ -2670,7 +2874,7 @@ function PropertyPicker({
                 <Button
                   size="small"
                   onClick={() => effectiveRefetchAttributePages?.()}
-                  sx={{ mt: 0.5, px: 0, minWidth: 0, fontSize: 11 }}
+                  sx={{ mt: 0.5, px: 0, minWidth: 0 }}
                 >
                   Retry attribute suggestions
                 </Button>
@@ -2751,7 +2955,7 @@ function PropertyPicker({
                               : "Exact count unavailable"
                             : undefined
                         }
-                        sx={{ fontSize: 10, color: "text.disabled" }}
+                        sx={{ fontSize: 12, color: "text.disabled" }}
                       >
                         {counts[cat.key] === null
                           ? isCategoryCountLoading(cat.key)
@@ -2819,7 +3023,7 @@ function PropertyPicker({
                     }}
                   >
                     <CircularProgress size={16} />
-                    <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                    <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
                       {trimmedSearch
                         ? "Searching property catalog…"
                         : "Loading properties…"}
@@ -2842,7 +3046,7 @@ function PropertyPicker({
                     }}
                   >
                     <CircularProgress size={14} />
-                    <Typography sx={{ fontSize: 11 }}>
+                    <Typography sx={{ fontSize: 12 }}>
                       Searching property catalog…
                     </Typography>
                   </Box>
@@ -2871,19 +3075,10 @@ function PropertyPicker({
                     "&:hover": { bgcolor: "action.hover" },
                   }}
                 >
-                  <Typography
-                    noWrap
-                    title={prop.name}
-                    sx={{
-                      fontSize: 13,
-                      flex: 1,
-                      maxWidth: 250,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {prop.name}
-                  </Typography>
+                  <OverflowText
+                    text={prop.name}
+                    sx={{ fontSize: 12, flex: 1, maxWidth: 250 }}
+                  />
                   {prop.outputType && (
                     <Chip
                       size="small"
@@ -2895,7 +3090,7 @@ function PropertyPicker({
                             ? "P/F"
                             : prop.outputType
                       }
-                      sx={{ height: 18, fontSize: 10, flexShrink: 0 }}
+                      sx={{ flexShrink: 0 }}
                     />
                   )}
                   {hasCategorySidebar && prop.category && (
@@ -2904,10 +3099,7 @@ function PropertyPicker({
                       variant="outlined"
                       label={prop.category}
                       sx={{
-                        height: 16,
-                        fontSize: 9,
                         flexShrink: 0,
-                        textTransform: "capitalize",
                       }}
                     />
                   )}
@@ -2936,7 +3128,7 @@ function PropertyPicker({
                   }}
                 >
                   <Iconify
-                    icon="mdi:plus-circle-outline"
+                    icon="solar:add-circle-linear"
                     width={16}
                     sx={{ color: "primary.main", flexShrink: 0 }}
                   />
@@ -2948,7 +3140,7 @@ function PropertyPicker({
                     size="small"
                     variant="outlined"
                     label="text"
-                    sx={{ height: 16, fontSize: 9, flexShrink: 0 }}
+                    sx={{ flexShrink: 0 }}
                   />
                 </Box>
               )}
@@ -2958,7 +3150,7 @@ function PropertyPicker({
                   sx={{
                     px: 1.5,
                     pt: 0.75,
-                    fontSize: 11,
+                    fontSize: 12,
                     color: "warning.main",
                   }}
                 >
@@ -3023,6 +3215,29 @@ const boundExactValueSearchInput = (value, maxUtf8Bytes) =>
 const pickerValueKey = (value, storageType) =>
   getPickerValueIdentity(value, storageType);
 
+// A one-line label (a field name, a value) that names itself in full on hover,
+// only when the line cuts it off (the shared OverflowTooltip measures on hover).
+// Long ids have no spaces, so the tooltip may break them anywhere.
+function OverflowText({ text, sx }) {
+  return (
+    <OverflowTooltip
+      title={
+        <Box component="span" sx={{ wordBreak: "break-all" }}>
+          {text}
+        </Box>
+      }
+    >
+      <Typography noWrap sx={sx}>
+        {text}
+      </Typography>
+    </OverflowTooltip>
+  );
+}
+OverflowText.propTypes = {
+  text: PropTypes.string,
+  sx: PropTypes.object,
+};
+
 function ValuePicker({
   propertyId,
   propertyCategory,
@@ -3038,6 +3253,9 @@ function ValuePicker({
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
+  const preserveValueWhitespace =
+    propertyCategory === "annotation" &&
+    ["categorical", "string"].includes(property?.type);
 
   // If the property declares its own static choices (e.g. the Project filter
   // on the cross-project user-detail page), use them directly. Skips both
@@ -3048,6 +3266,14 @@ function ValuePicker({
     propertyCategory !== "annotation" &&
     Array.isArray(property?.choices) &&
     property.choices.length > 0;
+  // Skills fields (SKILL-TRACES §7.1) read their values from the runtime
+  // filter-values read (endpoint 5), never the dashboard catalog.
+  const runtimeValuesField =
+    property?.apiColType === SKILL_COL_TYPE && !hasStaticChoices
+      ? property?.runtimeValues || null
+      : null;
+  const isSkillField = property?.apiColType === SKILL_COL_TYPE;
+  const [skillValues, setSkillValues] = useState(null);
 
   const metricType = (() => {
     if (propertyCategory === "system") return "system_metric";
@@ -3143,6 +3369,7 @@ function ValuePicker({
         : undefined,
     enabled:
       !hasStaticChoices &&
+      !isSkillField &&
       !isSessionFreeTextField &&
       Boolean(anchorEl) &&
       !customSearchValueTooLong &&
@@ -3169,9 +3396,11 @@ function ValuePicker({
   // intentionally publish no suggestions and accept an exact typed value.
   const rawOptions = hasStaticChoices
     ? property.choices
-    : isSessionFreeTextField
-      ? []
-      : dashboardOptions;
+    : isSkillField
+      ? skillValues?.options || []
+      : isSessionFreeTextField
+        ? []
+        : dashboardOptions;
   const isCanonicalVoiceStatus =
     propertyId === "call_status" && property?.apiColType === "SYSTEM_METRIC";
   // Keep the picker on the same canonical vocabulary as the rendered voice
@@ -3194,18 +3423,24 @@ function ValuePicker({
     ? false
     : hasStaticChoices
       ? false
-      : isSessionFreeTextField
-        ? false
-        : dashLoading;
+      : isSkillField
+        ? Boolean(skillValues?.loading)
+        : isSessionFreeTextField
+          ? false
+          : dashLoading;
   const readState = customSearchValueTooLong
     ? "complete"
     : hasStaticChoices
       ? "complete"
-      : isSessionFreeTextField
-        ? "complete"
-        : dashError
+      : isSkillField
+        ? skillValues?.error
           ? "error"
-          : dashboardReadState;
+          : "complete"
+        : isSessionFreeTextField
+          ? "complete"
+          : dashError
+            ? "error"
+            : dashboardReadState;
   const readMessage = getFilterValueReadMessage(readState);
   const refetchOptions = retryDashboardOptions || refetchDashboardOptions;
 
@@ -3225,11 +3460,13 @@ function ValuePicker({
   ]);
 
   const selectedValues = useMemo(() => {
-    const normalized = normalizePickerValues(value);
+    const normalized = normalizePickerValues(value, {
+      preserveWhitespace: preserveValueWhitespace,
+    });
     return isCanonicalVoiceStatus
       ? normalizeVoiceCallStatus(normalized)
       : normalized;
-  }, [isCanonicalVoiceStatus, value]);
+  }, [isCanonicalVoiceStatus, preserveValueWhitespace, value]);
   const selectedValueTypes = useMemo(
     () =>
       selectedValues.map((_, index) =>
@@ -3255,7 +3492,9 @@ function ValuePicker({
     (val) => {
       // Use the shared helper to read the picker option's stable value
       // (handles both string and {value, label} object shapes).
-      const optionValue = getPickerOptionValue(val);
+      const optionValue = getPickerOptionValue(val, {
+        preserveWhitespace: preserveValueWhitespace,
+      });
       const optionType = getPickerOptionType(val);
       const selectedIndex = selectedIndexFor(optionValue, optionType);
       if (singleSelect) {
@@ -3284,6 +3523,7 @@ function ValuePicker({
       selectedValueTypes,
       selectedValues,
       onChange,
+      preserveValueWhitespace,
       singleSelect,
     ],
   );
@@ -3303,6 +3543,14 @@ function ValuePicker({
 
   return (
     <>
+      {runtimeValuesField && anchorEl && (
+        <SkillValueOptionsProbe
+          projectId={projectId}
+          field={runtimeValuesField}
+          search={backendValueSearch}
+          onChange={setSkillValues}
+        />
+      )}
       <Box
         data-filter-value-trigger={property?.id || ""}
         onClick={(e) => setAnchorEl(e.currentTarget)}
@@ -3353,21 +3601,16 @@ function ValuePicker({
             const displayLabel =
               (typeof match === "string" ? match : match?.label) ?? String(v);
             return (
-              <Typography
+              <OverflowText
                 key={pickerValueKey(v, selectedValueTypes[0])}
-                noWrap
-                title={displayLabel}
+                text={displayLabel}
                 sx={{
                   fontSize: 12,
                   color: "text.primary",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
                   minWidth: 0,
                   flex: 1,
                 }}
-              >
-                {displayLabel}
-              </Typography>
+              />
             );
           })()
         ) : (
@@ -3392,40 +3635,49 @@ function ValuePicker({
               ? `${chipLabel} (${secondaryLabel})`
               : chipLabel;
             return (
-              <Chip
+              <OverflowTooltip
                 key={pickerValueKey(v, selectedType)}
-                label={chipLabel}
-                title={chipTitle}
-                size="small"
-                onDelete={(e) => {
-                  e.stopPropagation();
-                  onChange(
-                    selectedValues.filter(
-                      (_, index) => index !== selectedIndex,
-                    ),
-                    selectedValueTypes.filter(
-                      (_, index) => index !== selectedIndex,
-                    ),
-                  );
-                }}
-                deleteIcon={<Iconify icon="mdi:close" width={10} />}
-                sx={{
-                  height: 20,
-                  fontSize: 10,
-                  maxWidth: 70,
-                  "& .MuiChip-label": { px: 0.5 },
-                }}
-              />
+                title={
+                  <Box component="span" sx={{ wordBreak: "break-all" }}>
+                    {chipTitle}
+                  </Box>
+                }
+              >
+                <Chip
+                  label={chipLabel}
+                  size="small"
+                  onDelete={(e) => {
+                    e.stopPropagation();
+                    onChange(
+                      selectedValues.filter(
+                        (_, index) => index !== selectedIndex,
+                      ),
+                      selectedValueTypes.filter(
+                        (_, index) => index !== selectedIndex,
+                      ),
+                    );
+                  }}
+                  deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+                  sx={{
+                    maxWidth: 70,
+                    "& .MuiChip-label": { px: 0.5 },
+                  }}
+                />
+              </OverflowTooltip>
             );
           })
         )}
         {!singleSelect && selectedValues.length > 3 && (
-          <Typography sx={{ fontSize: 10, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
             +{selectedValues.length - 3}
           </Typography>
         )}
         <Iconify
-          icon={anchorEl ? "mdi:chevron-up" : "mdi:chevron-down"}
+          icon={
+            anchorEl
+              ? "solar:alt-arrow-up-linear"
+              : "solar:alt-arrow-down-linear"
+          }
           width={14}
           sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
         />
@@ -3467,7 +3719,7 @@ function ValuePicker({
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon="mdi:magnify"
+                    icon="solar:magnifier-linear"
                     width={14}
                     sx={{ color: "text.disabled" }}
                   />
@@ -3477,7 +3729,7 @@ function ValuePicker({
             }}
           />
           <Typography
-            sx={{ fontSize: 10, color: "text.disabled", mt: 0.5, px: 0.25 }}
+            sx={{ fontSize: 12, color: "text.disabled", mt: 0.5, px: 0.25 }}
           >
             {singleSelect
               ? "Select a single value"
@@ -3493,7 +3745,7 @@ function ValuePicker({
           {customSearchValueTooLong && (
             <Typography
               role="alert"
-              sx={{ px: 1.5, py: 1, fontSize: 11, color: "error.main" }}
+              sx={{ px: 1.5, py: 1, fontSize: 12, color: "error.main" }}
             >
               Exact values are limited to {exactValueMaxUtf8Bytes / 1024} KiB (
               {exactValueMaxUtf8Bytes.toLocaleString("en-US")} UTF-8 bytes).
@@ -3512,7 +3764,7 @@ function ValuePicker({
               }}
             >
               <CircularProgress size={16} />
-              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
                 Loading values…
               </Typography>
             </Box>
@@ -3531,7 +3783,7 @@ function ValuePicker({
             >
               <Typography
                 sx={{
-                  fontSize: 11,
+                  fontSize: 12,
                   color:
                     readState === "sampled" ? "text.secondary" : "warning.main",
                 }}
@@ -3545,7 +3797,7 @@ function ValuePicker({
                   onClick={() =>
                     void Promise.resolve(refetchOptions?.()).catch(() => {})
                   }
-                  sx={{ minWidth: "auto", fontSize: 11, flexShrink: 0 }}
+                  sx={{ minWidth: "auto", flexShrink: 0 }}
                 >
                   {isRetryingDashboardOptions ? "Retrying…" : "Retry"}
                 </Button>
@@ -3574,7 +3826,9 @@ function ValuePicker({
               block — keeps a single source of truth for the "Specify"
               fallback (search did not match any fetched option). */}
           {filtered.map((opt) => {
-            const optionValue = getPickerOptionValue(opt);
+            const optionValue = getPickerOptionValue(opt, {
+              preserveWhitespace: preserveValueWhitespace,
+            });
             const optionType = getPickerOptionType(opt);
             const label = getPickerOptionLabel(opt);
             const secondaryLabel = getPickerOptionSecondaryLabel(opt, {
@@ -3599,42 +3853,39 @@ function ValuePicker({
                   "&:hover": { bgcolor: "action.hover" },
                 }}
               >
-                <Iconify
-                  icon={
-                    singleSelect
-                      ? isSelected
-                        ? "mdi:radiobox-marked"
-                        : "mdi:radiobox-blank"
-                      : isSelected
-                        ? "mdi:checkbox-marked"
-                        : "mdi:checkbox-blank-outline"
-                  }
-                  width={18}
-                  sx={{
-                    color: isSelected ? "primary.main" : "text.secondary",
-                    flexShrink: 0,
-                  }}
-                />
+                {singleSelect ? (
+                  <Radio
+                    size="small"
+                    checked={isSelected}
+                    tabIndex={-1}
+                    disableRipple
+                    inputProps={{ "aria-hidden": true }}
+                    sx={{ p: 0, flexShrink: 0 }}
+                  />
+                ) : (
+                  <Checkbox
+                    size="small"
+                    checked={isSelected}
+                    tabIndex={-1}
+                    disableRipple
+                    inputProps={{ "aria-hidden": true }}
+                    sx={{ p: 0, flexShrink: 0 }}
+                  />
+                )}
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography
-                    noWrap
-                    title={label}
+                  <OverflowText
+                    text={label}
                     sx={{
                       fontSize: 12,
-                      fontWeight: isSelected ? 600 : 400,
+                      fontWeight: isSelected ? 500 : 400,
                       color: "text.primary",
                     }}
-                  >
-                    {label}
-                  </Typography>
+                  />
                   {secondaryLabel && (
-                    <Typography
-                      noWrap
-                      title={secondaryLabel}
-                      sx={{ fontSize: 10, color: "text.secondary", mt: 0.1 }}
-                    >
-                      {secondaryLabel}
-                    </Typography>
+                    <OverflowText
+                      text={secondaryLabel}
+                      sx={{ fontSize: 12, color: "text.secondary", mt: 0.1 }}
+                    />
                   )}
                 </Box>
               </Box>
@@ -3673,8 +3924,8 @@ function ValuePicker({
                 }}
               >
                 <Iconify
-                  icon="mdi:plus-circle-outline"
-                  width={18}
+                  icon="solar:add-circle-linear"
+                  width={20}
                   sx={{
                     color: "primary.main",
                     flexShrink: 0,
@@ -3695,7 +3946,7 @@ function ValuePicker({
                 sx={{
                   px: 1.5,
                   py: 0.75,
-                  fontSize: 11,
+                  fontSize: 12,
                   color: "text.secondary",
                 }}
               >
@@ -3734,15 +3985,13 @@ function ValuePicker({
                 py: 0.75,
               }}
             >
-              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
                 {selectedValues.length} selected
               </Typography>
               <Button
                 size="small"
                 onClick={() => onChange([], [])}
                 sx={{
-                  textTransform: "none",
-                  fontSize: 11,
                   p: 0,
                   minWidth: 0,
                   color: "text.secondary",
@@ -3861,14 +4110,38 @@ function FilterRow({
           : normalizeFieldType(prop.type, prop.attributeTypes);
       // Native identifiers default to exact membership; raw keys keep their type.
       // defaultOperatorForType: optional per-flow { type: op } override.
-      const defaultOp = isNativeIdField(
+      const typeDefaultOp = isNativeIdField(
         prop.id,
         prop.apiColType || prop.category,
       )
         ? "in"
         : defaultOperatorForType?.[nt] || DEFAULT_OP_FOR_TYPE[nt] || "equals";
+      // A field that lists its own operators may not allow the type default
+      // (e.g. a latency range with no "equals"); start on the first one it
+      // declares.
+      const propOps = getOperatorsForFilter(
+        {
+          field: prop.id,
+          fieldType: nt,
+          fieldCategory: prop.category,
+          apiColType: prop.apiColType,
+        },
+        prop,
+      );
+      const allowedOps = operatorFilter
+        ? propOps.filter(operatorFilter)
+        : propOps;
+      const findOp = (value) => allowedOps.find((op) => op.value === value);
+      const defaultOpDef =
+        findOp(typeDefaultOp) ||
+        (prop.operators || []).map(findOp).find(Boolean) ||
+        allowedOps[0];
+      const defaultOp = defaultOpDef?.value || typeDefaultOp;
       let defaultValue;
-      if (nt === "number" || nt === "date" || nt === "map") defaultValue = "";
+      if ((nt === "number" || nt === "date") && defaultOpDef?.range)
+        defaultValue = ["", ""];
+      else if (nt === "number" || nt === "date" || nt === "map")
+        defaultValue = "";
       else if (nt === "boolean") defaultValue = "true";
       else if (nt === "text") defaultValue = "";
       else defaultValue = [];
@@ -3886,7 +4159,7 @@ function FilterRow({
         valueTypes: [],
       });
     },
-    [index, filter, onChange, defaultOperatorForType],
+    [index, filter, onChange, defaultOperatorForType, operatorFilter],
   );
 
   const handleOperatorChange = useCallback(
@@ -3964,9 +4237,6 @@ function FilterRow({
           disabled
           sx={{
             flex: 1,
-            textTransform: "none",
-            fontSize: 12,
-            height: 28,
             borderColor: "divider",
           }}
         >
@@ -3993,12 +4263,8 @@ function FilterRow({
             height: 28,
           }}
         >
-          <MenuItem value="true" sx={{ fontSize: 12 }}>
-            true
-          </MenuItem>
-          <MenuItem value="false" sx={{ fontSize: 12 }}>
-            false
-          </MenuItem>
+          <MenuItem value="true">true</MenuItem>
+          <MenuItem value="false">false</MenuItem>
         </Select>
       );
     }
@@ -4030,10 +4296,10 @@ function FilterRow({
               }}
               sx={{ flex: "1 1 120px", minWidth: 0 }}
               inputProps={{
-                style: { fontSize: 11, height: 12, padding: "6px 6px" },
+                style: { fontSize: 12, height: 12, padding: "6px 6px" },
               }}
             />
-            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
               and
             </Typography>
             <TextField
@@ -4049,7 +4315,7 @@ function FilterRow({
               }}
               sx={{ flex: "1 1 120px", minWidth: 0 }}
               inputProps={{
-                style: { fontSize: 11, height: 12, padding: "6px 6px" },
+                style: { fontSize: 12, height: 12, padding: "6px 6px" },
               }}
             />
           </Stack>
@@ -4063,7 +4329,7 @@ function FilterRow({
           onChange={(e) => updateRow({ value: e.target.value })}
           sx={{ flex: "1 1 160px", minWidth: 0, maxWidth: "100%" }}
           inputProps={{
-            style: { fontSize: 11, height: 12, padding: "6px 6px" },
+            style: { fontSize: 12, height: 12, padding: "6px 6px" },
           }}
         />
       );
@@ -4108,7 +4374,7 @@ function FilterRow({
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
             />
-            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
               and
             </Typography>
             <TextField
@@ -4192,7 +4458,17 @@ function FilterRow({
     }
 
     // Dataset columns provide their own suggestions; do not bypass that picker.
-    if (!ValuePickerOverride && usesFreeTextValue(filter.fieldType, source)) {
+    // A field with fixed choices (a pick-several enum on the shared panel)
+    // lists them in the picker instead of asking for typed text.
+    const hasFixedChoices =
+      selectedProp?.category !== "annotation" &&
+      Array.isArray(selectedProp?.choices) &&
+      selectedProp.choices.length > 0;
+    if (
+      !ValuePickerOverride &&
+      !hasFixedChoices &&
+      usesFreeTextValue(filter.fieldType, source)
+    ) {
       return (
         <TextField
           size="small"
@@ -4229,7 +4505,12 @@ function FilterRow({
           }
         }
         freeSoloValues={rowFreeSoloValues}
-        singleSelect={SINGLE_VALUE_OPS.has(safeOperator) && !isArray}
+        // `singleValue` properties hold exactly one value even on list
+        // operators, for screens whose query takes a scalar.
+        singleSelect={
+          (SINGLE_VALUE_OPS.has(safeOperator) && !isArray) ||
+          Boolean(selectedProp?.singleValue)
+        }
         onChange={(newVal, newValueTypes = []) =>
           updateRow(
             { value: newVal, valueTypes: newValueTypes },
@@ -4256,47 +4537,28 @@ function FilterRow({
         mb: rowHasInvalidNumeric || rowHasInvalidMap ? 1.5 : 0,
       }}
     >
-      <CustomTooltip
-        show={!!(selectedProp?.name || filter.fieldName || filter.field)}
-        arrow
+      <Button
+        ref={(el) => el}
         size="small"
-        type="black"
-        title={selectedProp?.name || filter.fieldName || filter.field || ""}
+        variant="outlined"
+        onClick={(e) => setPickerAnchor(e.currentTarget)}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        sx={{
+          flex: "1 1 150px",
+          minWidth: 0,
+          maxWidth: { xs: "100%", sm: 180 },
+          borderColor: "divider",
+          color: filter.field ? "text.primary" : "text.disabled",
+          justifyContent: "space-between",
+        }}
       >
-        <Button
-          ref={(el) => el}
-          size="small"
-          variant="outlined"
-          onClick={(e) => setPickerAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
-          sx={{
-            textTransform: "none",
-            fontSize: 12,
-            height: 28,
-            flex: "1 1 150px",
-            minWidth: 0,
-            maxWidth: { xs: "100%", sm: 180 },
-            borderColor: "divider",
-            color: filter.field ? "text.primary" : "text.disabled",
-            justifyContent: "space-between",
-          }}
-        >
-          <Typography
-            noWrap
-            sx={{
-              fontSize: 12,
-              maxWidth: "100%",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {selectedProp?.name ||
-              filter.fieldName ||
-              filter.field ||
-              "Property"}
-          </Typography>
-        </Button>
-      </CustomTooltip>
+        <OverflowText
+          text={
+            selectedProp?.name || filter.fieldName || filter.field || "Property"
+          }
+          sx={{ fontSize: 12, maxWidth: "100%" }}
+        />
+      </Button>
       <PropertyPicker
         anchorEl={pickerAnchor}
         open={Boolean(pickerAnchor)}
@@ -4307,6 +4569,7 @@ function FilterRow({
         projectId={projectId}
         allowWorkspaceScope={allowWorkspaceScope}
         source={attributeSource || source}
+        pickerSource={source}
         enableExactAttributeLookup={enableExactAttributeLookup}
         unifiedCatalogActive={unifiedCatalogActive}
         isSimulator={isSimulator}
@@ -4336,7 +4599,7 @@ function FilterRow({
           }}
         >
           {FILTER_INPUT_TYPES.map((t) => (
-            <MenuItem key={t.value} value={t.value} sx={{ fontSize: 12 }}>
+            <MenuItem key={t.value} value={t.value}>
               {t.label}
             </MenuItem>
           ))}
@@ -4356,7 +4619,7 @@ function FilterRow({
         }}
       >
         {ops.map((op) => (
-          <MenuItem key={op.value} value={op.value} sx={{ fontSize: 12 }}>
+          <MenuItem key={op.value} value={op.value}>
             {op.label}
           </MenuItem>
         ))}
@@ -4369,7 +4632,7 @@ function FilterRow({
         onClick={() => onRemove(index)}
         sx={{ p: 0.25, flexShrink: 0, ml: "auto" }}
       >
-        <Iconify icon="mdi:close" width={14} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Stack>
   );
@@ -4407,9 +4670,15 @@ const TraceFilterPanel = ({
   operatorFilter,
   defaultOperatorForType,
   panelWidth,
+  placement = "bottom-start",
+  aiPlaceholder,
   defaultRow: defaultRowOverride,
   isSimulator = false,
   freeSoloValues = false,
+  // Offer the Skills fields (SKILL-TRACES §7.1) when the skillTraces flag is
+  // on. Panels whose filters are not sent to the list APIs (the trace
+  // drawer's client-side span filter) pass false.
+  skillFields = true,
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
@@ -4422,6 +4691,8 @@ const TraceFilterPanel = ({
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
 }) => {
   const { observeId: routeObserveId } = useParams();
+  const skillTracesFlag = useSkillTracesEnabled();
+  const skillTraces = skillTracesFlag && skillFields;
   const observeId = projectIdProp || routeObserveId;
   const skipDynamicProperties = Boolean(propertiesOverride);
   const effectivePropertyNamespace =
@@ -4495,6 +4766,7 @@ const TraceFilterPanel = ({
       propertyNamespace: effectivePropertyNamespace,
       dynamicProperties,
       filterFields,
+      skillTraces,
     });
     return propertyFilter ? merged.filter(propertyFilter) : merged;
   }, [
@@ -4506,9 +4778,16 @@ const TraceFilterPanel = ({
     source,
     tab,
     isSpansView,
+    skillTraces,
   ]);
   const propsLoading = skipDynamicProperties ? false : dynamicPropsLoading;
-  const effectiveCategories = categoriesOverride ?? CATEGORIES;
+  const hasSkillProperties = useMemo(
+    () => properties.some((property) => property.category === "skills"),
+    [properties],
+  );
+  const effectiveCategories =
+    categoriesOverride ??
+    (hasSkillProperties ? [...CATEGORIES, SKILLS_CATEGORY] : CATEGORIES);
   const effectiveDefaultRow = defaultRowOverride || DEFAULT_ROW;
   const [activeTab, setActiveTab] = useState("basic");
   const [aiQuery, setAiQuery] = useState("");
@@ -5307,8 +5586,14 @@ const TraceFilterPanel = ({
       open={open}
       anchorEl={anchorEl}
       onClose={onClose}
-      anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-      transformOrigin={{ vertical: "top", horizontal: "left" }}
+      anchorOrigin={{
+        vertical: "bottom",
+        horizontal: placement === "bottom-end" ? "right" : "left",
+      }}
+      transformOrigin={{
+        vertical: "top",
+        horizontal: placement === "bottom-end" ? "right" : "left",
+      }}
       slotProps={{
         paper: {
           sx: {
@@ -5332,7 +5617,8 @@ const TraceFilterPanel = ({
               placeholder={
                 aiLoading
                   ? "Parsing with AI..."
-                  : "Ask AI — e.g. 'show traces with errors on gpt-4'"
+                  : aiPlaceholder ||
+                    "Ask AI — e.g. 'show traces with errors on gpt-4'"
               }
               value={aiQuery}
               onChange={(e) => {
@@ -5347,7 +5633,11 @@ const TraceFilterPanel = ({
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon={aiLoading ? "mdi:loading" : "mdi:creation"}
+                      icon={
+                        aiLoading
+                          ? "mdi:loading"
+                          : "solar:stars-minimalistic-linear"
+                      }
                       width={16}
                       sx={{
                         color: "primary.main",
@@ -5372,17 +5662,17 @@ const TraceFilterPanel = ({
                         onClick={handleAiFilter}
                         sx={{ p: 0.25 }}
                       >
-                        <Iconify icon="mdi:arrow-right" width={16} />
+                        <Iconify icon="solar:arrow-right-linear" width={16} />
                       </IconButton>
                     </InputAdornment>
                   ) : null,
-                sx: { fontSize: 13, height: 32 },
+                sx: { fontSize: 12, height: 32 },
               }}
             />
             {aiError && (
               <Typography
                 variant="caption"
-                sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
+                sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
               >
                 AI unavailable, use filters below
               </Typography>
@@ -5390,7 +5680,7 @@ const TraceFilterPanel = ({
             {aiEmpty && !aiError && !aiLoading && (
               <Typography
                 variant="caption"
-                sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
+                sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
               >
                 Could not derive filters from that query. Try rephrasing or add
                 a filter manually below.
@@ -5404,17 +5694,10 @@ const TraceFilterPanel = ({
           <Tabs
             value={activeTab}
             onChange={(_, v) => setActiveTab(v)}
-            sx={{
-              minHeight: 24,
+            sx={{ boxShadow: "none",
               borderBottom: "1px solid",
               borderColor: "divider",
               "& .MuiTab-root": {
-                minHeight: 24,
-                py: 0.25,
-                px: 1,
-                textTransform: "none",
-                fontSize: 13,
-                fontWeight: 500,
                 minWidth: 0,
               },
             }}
@@ -5434,7 +5717,7 @@ const TraceFilterPanel = ({
                   sx={{ display: "flex", alignItems: "center", gap: 0.75 }}
                 >
                   <CircularProgress size={14} />
-                  <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                  <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
                     Loading properties…
                   </Typography>
                 </Box>
@@ -5527,13 +5810,11 @@ const TraceFilterPanel = ({
             >
               <Button
                 size="small"
-                startIcon={<Iconify icon="mdi:plus" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() =>
                   setRows((prev) => [...prev, { ...effectiveDefaultRow }])
                 }
                 sx={{
-                  textTransform: "none",
-                  fontSize: 12,
                   color: "text.secondary",
                 }}
               >
@@ -5544,7 +5825,6 @@ const TraceFilterPanel = ({
                   size="small"
                   data-filter-panel-action="clear"
                   onClick={handleClear}
-                  sx={{ textTransform: "none", fontSize: 12 }}
                 >
                   Clear all
                 </Button>
@@ -5655,7 +5935,7 @@ const TraceFilterPanel = ({
             {shouldFetchQueryValues && queryValuesMessage && (
               <Typography
                 role="status"
-                sx={{ fontSize: 11, color: "warning.main", mt: 0.75, px: 0.5 }}
+                sx={{ fontSize: 12, color: "warning.main", mt: 0.75, px: 0.5 }}
               >
                 {queryValuesMessage}
               </Typography>
@@ -5670,13 +5950,12 @@ const TraceFilterPanel = ({
                 size="small"
                 data-filter-panel-action="clear"
                 onClick={handleClear}
-                sx={{ textTransform: "none", fontSize: 12 }}
               >
                 Clear all
               </Button>
             </Stack>
             <Typography
-              sx={{ fontSize: 11, color: "text.disabled", mt: 1, px: 0.5 }}
+              sx={{ fontSize: 12, color: "text.disabled", mt: 1, px: 0.5 }}
             >
               Type property → pick operator → pick/type value. Backspace to
               undo. Click chip to edit.
@@ -5709,9 +5988,12 @@ TraceFilterPanel.propTypes = {
   operatorFilter: PropTypes.func,
   defaultOperatorForType: PropTypes.object,
   panelWidth: PropTypes.number,
+  placement: PropTypes.oneOf(["bottom-start", "bottom-end"]),
+  aiPlaceholder: PropTypes.string,
   defaultRow: PropTypes.object,
   isSimulator: PropTypes.bool,
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
+  skillFields: PropTypes.bool,
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -11,30 +10,46 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from accounts.authentication import viewer_denied
+from simulate.selectors.held_back import (
+    coding_agent_failure_message,
+    coding_agent_key,
+    coding_agent_run,
+    person_failure_message,
+)
+from simulate.serializers.harness_environment import (
+    HarnessAgentCredentialsResponseSerializer,
+    HarnessScenarioListQuerySerializer,
+    HarnessScenarioListResponseSerializer,
+)
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
     HarnessJobExtendSerializer,
-    HarnessScenarioAmendSerializer,
     HarnessJobReadSerializer,
     HarnessPreflightResponseSerializer,
     HarnessPreflightSerializer,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    HarnessScenarioAmendResponseSerializer,
+    HarnessScenarioAmendSerializer,
     HarnessSecretFileUploadResponseSerializer,
-    HarnessSecretValuesResponseSerializer,
     HarnessSecretValuesSerializer,
     HarnessSourceUploadResponseSerializer,
 )
 from simulate.serializers.hosted_harness_conversation import (
+    HarnessConversationHistoryPageSerializer,
+    HarnessConversationHistoryQuerySerializer,
     HarnessConversationMessageCreateSerializer,
     HarnessConversationReadSerializer,
+    HarnessJobReadQuerySerializer,
 )
 from simulate.services.harness_credentials import (
-    HOSTED_FILE_KEY_PREFIX,
     credential_file_ref,
     request_scope,
+    staged_file_key,
     store_credential_file,
 )
 from simulate.services.harness_provider import get_harness_provider
@@ -52,8 +67,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
     permission_classes = [IsAuthenticated]
 
+    @viewer_denied("create an environment")
     @validated_request(
         request_serializer=HarnessJobCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessJobReadSerializer},
         reject_unknown_fields=True,
     )
@@ -64,6 +81,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def list(self, request):
         return get_harness_provider().list(request)
 
+    @viewer_denied("upload agent code")
     @action(
         detail=False,
         methods=["post"],
@@ -73,17 +91,24 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @swagger_auto_schema(
         manual_parameters=[
             openapi.Parameter(
+                "archive",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=False,
+                description="One source ZIP, instead of files and paths.",
+            ),
+            openapi.Parameter(
                 "files",
                 openapi.IN_FORM,
                 type=openapi.TYPE_FILE,
-                required=True,
+                required=False,
                 description="Repeat this field once for every source file.",
             ),
             openapi.Parameter(
                 "paths",
                 openapi.IN_FORM,
                 type=openapi.TYPE_STRING,
-                required=True,
+                required=False,
                 description="Repeat in file order with each repository-relative path.",
             ),
             openapi.Parameter(
@@ -98,6 +123,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def source_upload(self, request):
         return get_harness_provider().source_upload(request)
 
+    @viewer_denied("add or change secrets")
     @action(
         detail=False,
         methods=["post"],
@@ -156,24 +182,25 @@ class HarnessJobViewSet(viewsets.ViewSet):
                     },
                     status=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 )
-            content = uploaded.read()
+            # Named for the error reporters' scrubbers: it holds a private key.
+            secret_content = uploaded.read()
             try:
-                document = json.loads(content.decode("utf-8"))
+                secret_document = json.loads(secret_content.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 return Response(
                     {"detail": "Google credential file must contain valid UTF-8 JSON"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if not isinstance(document, dict):
+            if not isinstance(secret_document, dict):
                 return Response(
                     {"detail": "Google credential JSON must contain an object"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             required_fields = {"type", "project_id", "client_email", "private_key"}
             missing_fields = sorted(
-                field for field in required_fields if not document.get(field)
+                field for field in required_fields if not secret_document.get(field)
             )
-            if document.get("type") != "service_account" or missing_fields:
+            if secret_document.get("type") != "service_account" or missing_fields:
                 detail = (
                     "Google credential file must be service-account JSON containing "
                     "type, project_id, client_email, and private_key"
@@ -182,12 +209,12 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
             from simulate.models import HostedHarnessSecret
 
-            key = f"{HOSTED_FILE_KEY_PREFIX}{uuid.uuid4().hex}"
+            key = staged_file_key(workspace)
             HostedHarnessSecret.objects.create(
                 organization=organization,
                 name=key,
                 version="1",
-                encrypted_value=json.dumps(document, separators=(",", ":")),
+                encrypted_value=json.dumps(secret_document, separators=(",", ":")),
             )
             result = {
                 "environment_name": "GOOGLE_APPLICATION_CREDENTIALS_JSON",
@@ -197,7 +224,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
                     "version": "1",
                     "purpose": "target_provider",
                 },
-                "size": len(content),
+                "size": len(secret_content),
             }
         else:
             record = store_credential_file(
@@ -213,48 +240,80 @@ class HarnessJobViewSet(viewsets.ViewSet):
             }
         return Response(result, status=status.HTTP_201_CREATED)
 
+    @viewer_denied("add or change secrets")
     @validated_request(
         request_serializer=HarnessSecretValuesSerializer,
+        responses={202: HarnessAgentCredentialsResponseSerializer},
         reject_unknown_fields=True,
     )
     @action(detail=False, methods=["post"], url_path="secret-values")
     @swagger_auto_schema(
         request_body=HarnessSecretValuesSerializer,
-        responses={201: HarnessSecretValuesResponseSerializer},
+        responses={202: HarnessAgentCredentialsResponseSerializer},
     )
     def secret_values(self, request):
-        """Persist uploaded agent values encrypted and return opaque hosted refs.
+        """Make an environment's next agent version from new credential values.
 
-        Values are intentionally separate from platform/model-provider settings. They are scoped
-        to the submitting organization and only resolved inside the selected hosted job.
+        The values (and staged ``files``) are stored encrypted on the new version, which
+        is checked next and returned with 202.
         """
-        import uuid
-
-        from simulate.models import HostedHarnessSecret
-
-        organization, _workspace = request_scope(request)
+        organization, workspace = request_scope(request)
         if organization is None:
             return Response(
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        refs = {}
-        for alias, value in request.validated_data["environment_values"].items():
-            key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"
-            HostedHarnessSecret.objects.create(
-                organization=organization,
-                name=key,
-                version="1",
-                encrypted_value=value,
-            )
-            refs[alias] = {
-                "manager": "platform-vault",
-                "key": key,
-                "version": "1",
-                "purpose": "target_provider",
-            }
-        return Response({"secret_refs": refs}, status=status.HTTP_201_CREATED)
+        return self._agent_credentials(request, organization, workspace)
 
+    @staticmethod
+    def _agent_credentials(request, organization, workspace):
+        from simulate.models import HostedHarnessJob
+        from simulate.services.harness_agent_versions import (
+            change_credentials,
+            staged_credential_files,
+        )
+        from simulate.services.harness_provider import scope_jobs
+        from simulate.services.harness_versioning.read import agent_version_item
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        # Locals holding values are named for the error tracker's scrubber.
+        secret_values = request.validated_data["environment_values"]
+        environment = scope_jobs(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=organization,
+                id=request.validated_data["environment_id"],
+                environment__isnull=True,
+                deleted=False,
+            ),
+            request,
+        ).first()
+        if environment is None:
+            return Response(
+                {"detail": "Environment not found"}, status=status.HTTP_404_NOT_FOUND
+            )
+        try:
+            secret_files = staged_credential_files(
+                organization,
+                request.validated_data.get("files") or [],
+                workspace=workspace,
+            )
+            version = change_credentials(
+                environment,
+                secret_values=secret_values,
+                secret_files=secret_files,
+                user=request.user,
+            )
+        except HostedHarnessError as exc:
+            return Response(
+                exc.as_dict(), status=exc.status_code, headers=exc.headers()
+            )
+        environment.refresh_from_db(fields=["agent_version"])
+        return Response(
+            {"agent_version": agent_version_item(environment, version)},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @viewer_denied("check an environment setup")
     @validated_request(
         request_serializer=HarnessPreflightSerializer,
         responses={200: HarnessPreflightResponseSerializer},
@@ -264,10 +323,37 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def preflight(self, request):
         return get_harness_provider().preflight(request)
 
-    @swagger_auto_schema(responses={200: HarnessJobReadSerializer})
+    @validated_request(
+        query_serializer=HarnessJobReadQuerySerializer,
+        responses={200: HarnessJobReadSerializer},
+    )
     def retrieve(self, request, pk=None):
-        return get_harness_provider().retrieve(request, pk)
+        """One harness job. A coding agent key reads its own run narrowly, outside
+        this schema: only `status` (its failure as domain, stage, code and a fixed
+        message), `receipts`, `consumption`, `platform`, and `job` with its ids and
+        five metadata keys. It never gets `events`, `stage_outputs`, `scenarios` or
+        `job.source`, which name every case of the suite."""
+        # A verify run reads as its counts only, as the environment's verify read gives
+        # them, and a coding agent key does not find it.
+        response = get_harness_provider().retrieve(request, pk)
+        if response.status_code != 200 or getattr(response, "counts_only", False):
+            # Not found, or a verify run's counts-only result.
+            return response
+        if coding_agent_key(request) is not None:
+            return Response(coding_agent_run(response.data))
+        job_status = response.data.get("status") or {}
+        failure = job_status.get("failure")
+        if isinstance(failure, dict) and failure.get("message"):
+            metadata = (response.data.get("job") or {}).get("metadata") or {}
+            message = (
+                coding_agent_failure_message(failure)
+                if metadata.get("coding_agent_key_id")
+                else person_failure_message(failure)
+            )
+            job_status["failure"] = {**failure, "person_message": message}
+        return response
 
+    @viewer_denied("cancel a build")
     @validated_request(
         request_serializer=HarnessJobActionSerializer,
         responses={200: HarnessJobReadSerializer},
@@ -277,6 +363,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def cancel(self, request, pk=None):
         return get_harness_provider().cancel(request, pk)
 
+    @viewer_denied("change a build")
     @validated_request(
         request_serializer=HarnessJobAdjustmentSerializer,
         reject_unknown_fields=True,
@@ -285,6 +372,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def adjust(self, request, pk=None):
         return get_harness_provider().adjust(request, pk)
 
+    @viewer_denied("extend a build")
     @validated_request(
         request_serializer=HarnessJobExtendSerializer,
         reject_unknown_fields=True,
@@ -293,6 +381,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def extend(self, request, pk=None):
         return get_harness_provider().extend(request, pk)
 
+    @validated_request(
+        query_serializer=HarnessScenarioListQuerySerializer,
+        responses={200: HarnessScenarioListResponseSerializer},
+    )
     @action(detail=True, methods=["get"], url_path="scenarios")
     def scenarios(self, request, pk=None):
         return get_harness_provider().list_scenarios(request, pk)
@@ -301,13 +393,17 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def scenario_coverage(self, request, pk=None):
         return get_harness_provider().scenario_coverage(request, pk)
 
+    @viewer_denied("change scenarios")
     @validated_request(
         request_serializer=HarnessScenarioAmendSerializer,
+        responses={200: HarnessScenarioAmendResponseSerializer},
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="scenarios/amend")
     def amend_scenarios(self, request, pk=None):
         return get_harness_provider().amend_scenarios(request, pk)
+
+    @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         responses={202: HarnessRunCreateResponseSerializer},
@@ -317,6 +413,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     def runs(self, request, pk=None):
         return get_harness_provider().run(request, pk)
 
+    @viewer_denied("send messages to the builder")
     @validated_request(
         request_serializer=HarnessConversationMessageCreateSerializer,
         responses={
@@ -328,6 +425,16 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @action(detail=True, methods=["post"], url_path=r"conversation/messages")
     def conversation_message(self, request, pk=None):
         return get_harness_provider().send_message(request, pk)
+
+    @validated_request(
+        query_serializer=HarnessConversationHistoryQuerySerializer,
+        responses={200: HarnessConversationHistoryPageSerializer},
+    )
+    @action(detail=True, methods=["get"], url_path=r"conversation/history")
+    def conversation_history(self, request, pk=None):
+        """The builder chat's messages or events just before a sequence, oldest first, for reading back past the
+        window a job read carries."""
+        return get_harness_provider().conversation_history(request, pk)
 
     @action(detail=False, methods=["get"])
     def health(self, request):

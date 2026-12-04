@@ -1,178 +1,326 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Stack, Typography, Button, Tab, TextField, Popover, MenuItem, IconButton, Tooltip } from "@mui/material";
+import {
+  Box,
+  Stack,
+  Button,
+  TextField,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  ListItemText,
+  Tooltip,
+} from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import SvgColor from "src/components/svg-color/svg-color";
-import ColumnResizer from "src/components/ColumnResizer/ColumnResizer";
-import { SegmentedTabs } from "src/components/tabs/tabs";
 import { FilterPanel } from "src/components/filter-panel";
-import { ROW_HEIGHTS, SCENARIOS_COPY } from "./scenarios.constants";
+import {
+  SCENARIOS_COPY,
+  SCENARIO_TOOLBAR_COMPACT,
+  scenarioToolbarButtonSx,
+} from "./scenarios.constants";
+import {
+  groupingIcon,
+  groupingLabel,
+  orderGroupings,
+} from "./scenarioGroupingUtils";
+import DisplayPanel from "./DisplayPanel";
 
-// Per-axis icon, keyed by the server grouping `value`. Falls back to a neutral
-// icon for any axis the backend adds later.
-const GROUPING_ICONS = {
-  goal: "solar:target-linear",
-  sub_goal: "solar:map-linear",
-  accent: "solar:soundwave-linear",
-  age: "solar:user-rounded-linear",
-  attack: "solar:shield-warning-linear",
-  task: "solar:checklist-minimalistic-linear",
-  "": "solar:list-linear",
-};
-const groupingIcon = (value) => GROUPING_ICONS[value] ?? "solar:list-linear";
+const SEARCH_OWN_ROW = "@container (max-width: 599px)";
+const SINGLE_ROW_TOOLBAR = "@container (min-width: 720px)";
 
-// Shared toolbar for both scenario views: search, the group-by axis, the
-// platform FilterPanel, an "N of M · N groups hidden" count with a Clear/Show
-// all reset, and the Table/List switch. Lifting it to the parent lets filters
-// and grouping survive a view change — both views read the same filtered,
-// grouped rows.
 export default function ScenarioToolbar({
-  query, onQueryChange,
-  view, onViewChange,
-  groupBy, onGroupByChange, groupings = [],
-  filterFields, filters, onApplyFilters, filterCount,
-  shownCount, totalCount, hiddenCount = 0, onClear,
-  rowHeight = "Short", onRowHeightChange,
+  query,
+  onQueryChange,
+  view,
+  onViewChange,
+  groupBy,
+  onGroupByChange,
+  groupings = [],
+  filterFields,
+  filters,
+  onApplyFilters,
+  filterCount,
+  rowHeight = "Short",
+  onRowHeightChange,
+  actions,
+  rightAction,
 }) {
   const [filterAnchor, setFilterAnchor] = useState(null);
-  const [heightAnchor, setHeightAnchor] = useState(null);
-  const [groupByAnchor, setGroupByAnchor] = useState(null);
-  const anyFilter = query.length > 0 || filterCount > 0;
-  // "Show all" reads truer than "Clear" when the only thing set is a hidden
-  // group; a search or filter present means the reset also drops those.
-  const onlyGroupsHidden = hiddenCount > 0 && query.length === 0 && filterCount === 0;
-  const activeGrouping = groupings.find((g) => g.value === groupBy) || groupings[0] || { value: groupBy, label: "" };
-  const hiddenSuffix = hiddenCount > 0
-    ? ` · ${hiddenCount} group${hiddenCount === 1 ? "" : "s"} hidden`
-    : "";
+  const [groupAnchor, setGroupAnchor] = useState(null);
+  const [displayAnchor, setDisplayAnchor] = useState(null);
+
+  const orderedGroupings = orderGroupings(groupings);
+  const activeGrouping =
+    orderedGroupings.find((item) => item.value === groupBy) ||
+    orderedGroupings[0];
+  const activeGroupLabel = groupingLabel(activeGrouping);
 
   return (
     <>
-      <Stack
-        direction="row" alignItems="center" spacing={1}
-        sx={{ px: 2.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider" }}
-      >
-        <TextField
-          size="small"
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
-          placeholder={SCENARIOS_COPY.searchPlaceholder}
-          InputProps={{
-            sx: { typography: "s2", height: 38 },
-            startAdornment: (
-              <Box sx={{ pr: 0.75, pl: 0.25, display: "flex", color: "text.subtitle" }}>
-                <Iconify icon="solar:magnifer-linear" width={14} />
-              </Box>
-            ),
-          }}
-          sx={{ maxWidth: 380, flex: 1 }}
-        />
-        <Button
-          size="medium" variant="outlined"
-          onClick={(e) => setGroupByAnchor(e.currentTarget)}
-          startIcon={<Iconify icon={groupingIcon(activeGrouping.value)} width={14} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+      <Box sx={{ containerType: "inline-size" }}>
+        <Stack
+          role="toolbar"
+          aria-label="Scenarios"
+          direction="row"
+          alignItems="center"
+          columnGap={0.75}
+          rowGap={1}
+          flexWrap="wrap"
           sx={{
-            typography: "s2", fontWeight: "fontWeightBold", textTransform: "none",
-            color: "text.primary", borderColor: "divider",
+            pb: 1.5,
+            [SINGLE_ROW_TOOLBAR]: { flexWrap: "nowrap" },
+            [SCENARIO_TOOLBAR_COMPACT]: { columnGap: 0.5 },
           }}
         >
-          {`${SCENARIOS_COPY.groupByLabel} · ${activeGrouping.label}`}
-        </Button>
-        <Popover
-          open={!!groupByAnchor}
-          anchorEl={groupByAnchor}
-          onClose={() => setGroupByAnchor(null)}
-          anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-          transformOrigin={{ vertical: "top", horizontal: "left" }}
-          slotProps={{ paper: { sx: { minWidth: 200, p: 0.5, mt: 0.5 } } }}
-        >
-          {groupings.map((g) => {
-            const active = g.value === groupBy;
-            return (
-              <MenuItem
-                key={g.value}
-                selected={active}
-                onClick={() => { onGroupByChange(g.value); setGroupByAnchor(null); }}
-                sx={{ gap: 1, px: 1.25, py: 0.875, borderRadius: 0.75 }}
+          <TextField
+            size="small"
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+            placeholder={SCENARIOS_COPY.searchPlaceholder}
+            InputProps={{
+              startAdornment: (
+                <Box
+                  sx={{
+                    pr: 0.75,
+                    pl: 0.25,
+                    display: "flex",
+                    color: "text.subtitle",
+                  }}
+                >
+                  <Iconify icon="solar:magnifer-linear" width={14} />
+                </Box>
+              ),
+            }}
+            sx={{
+              flex: "1 1 110px",
+              minWidth: 96,
+              maxWidth: 220,
+              [SEARCH_OWN_ROW]: {
+                flexBasis: "100%",
+                width: "100%",
+                maxWidth: "none",
+              },
+            }}
+          />
+
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={(e) => setFilterAnchor(e.currentTarget)}
+            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+            sx={{
+              ...scenarioToolbarButtonSx,
+              [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
+            }}
+          >
+            {SCENARIOS_COPY.filterLabel}
+            {filterCount > 0 && (
+              <Box
+                component="span"
+                sx={{
+                  ml: 0.5,
+                  px: 0.5,
+                  borderRadius: "4px",
+                  bgcolor: "action.selected",
+                  typography: "s3",
+                  fontWeight: 600,
+                  fontVariantNumeric: "tabular-nums",
+                }}
               >
-                <Iconify icon={groupingIcon(g.value)} width={14} sx={{ color: active ? "primary.main" : "text.subtitle" }} />
-                <Typography sx={{ typography: "s2", flex: 1, fontWeight: active ? "fontWeightBold" : "fontWeightMedium" }}>
-                  {g.label}
-                </Typography>
-                {active && <Iconify icon="eva:checkmark-fill" width={14} sx={{ color: "primary.main" }} />}
-              </MenuItem>
-            );
-          })}
-        </Popover>
-        <Button
-          size="medium" variant="outlined"
-          onClick={(e) => setFilterAnchor(e.currentTarget)}
-          startIcon={<Iconify icon="mage:filter" width={14} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
-          sx={{
-            typography: "s2", fontWeight: "fontWeightBold", textTransform: "none",
-            color: filterCount ? "primary.main" : "text.primary",
-            borderColor: filterCount ? "primary.main" : "divider",
-          }}
-        >
-          {SCENARIOS_COPY.filterLabel}{filterCount ? ` (${filterCount})` : ""}
-        </Button>
-        {(anyFilter || hiddenCount > 0) && (
-          <>
-            <Typography sx={{ typography: "s3", color: "text.subtitle", whiteSpace: "nowrap" }}>
-              {`${shownCount} of ${totalCount}${hiddenSuffix}`}
-            </Typography>
+                {filterCount}
+              </Box>
+            )}
+          </Button>
+
+          {orderedGroupings.length > 0 && (
+            <>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                aria-label={`${SCENARIOS_COPY.groupByLabel} ${activeGroupLabel}`}
+                aria-haspopup="menu"
+                aria-expanded={Boolean(groupAnchor)}
+                onClick={(e) => setGroupAnchor(e.currentTarget)}
+                startIcon={
+                  <Iconify
+                    icon={groupingIcon(activeGrouping?.value)}
+                    width={14}
+                  />
+                }
+                endIcon={
+                  <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+                }
+                sx={{
+                  ...scenarioToolbarButtonSx,
+                  [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
+                }}
+              >
+                <Box
+                  component="span"
+                  sx={{
+                    color: "text.secondary",
+                    [SCENARIO_TOOLBAR_COMPACT]: { display: "none" },
+                  }}
+                >
+                  {SCENARIOS_COPY.groupByLabel}
+                </Box>
+                <Box
+                  component="span"
+                  sx={{
+                    ml: 0.5,
+                    color: "text.primary",
+                    fontWeight: "fontWeightMedium",
+                    [SCENARIO_TOOLBAR_COMPACT]: { ml: 0 },
+                  }}
+                >
+                  {activeGroupLabel}
+                </Box>
+              </Button>
+              <Menu
+                open={Boolean(groupAnchor)}
+                anchorEl={groupAnchor}
+                onClose={() => setGroupAnchor(null)}
+                transitionDuration={0}
+                anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+                transformOrigin={{ vertical: "top", horizontal: "left" }}
+                slotProps={{
+                  paper: {
+                    sx: {
+                      mt: 0.5,
+                      minWidth: 184,
+                      maxHeight: 440,
+                      bgcolor: (theme) =>
+                        theme.palette.mode === "dark"
+                          ? theme.palette.grey[900]
+                          : theme.palette.common.white,
+                      backgroundImage: "none",
+                      backdropFilter: "none",
+                      WebkitBackdropFilter: "none",
+                      "& .MuiMenuItem-root": {
+                        minHeight: 32,
+                        typography: "s1",
+                        gap: 0.5,
+                      },
+                      "& .MuiMenuItem-root .MuiListItemIcon-root": {
+                        minWidth: 24,
+                      },
+                    },
+                  },
+                }}
+              >
+                {orderedGroupings.map((grouping) => {
+                  const isSelected =
+                    grouping.value === (activeGrouping?.value ?? "");
+                  const label = groupingLabel(grouping);
+                  return (
+                    <MenuItem
+                      key={grouping.value}
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      onClick={() => {
+                        onGroupByChange?.(grouping.value);
+                        setGroupAnchor(null);
+                      }}
+                      sx={
+                        isSelected
+                          ? {
+                              bgcolor: "primary.lighter",
+                              "&:hover": { bgcolor: "primary.lighter" },
+                            }
+                          : undefined
+                      }
+                    >
+                      <ListItemIcon
+                        sx={{
+                          color: isSelected ? "primary.main" : "text.subtitle",
+                        }}
+                      >
+                        <Iconify
+                          icon={groupingIcon(grouping.value)}
+                          width={14}
+                        />
+                      </ListItemIcon>
+                      <ListItemText primary={label} />
+                      {isSelected && (
+                        <Iconify
+                          icon="eva:checkmark-fill"
+                          width={15}
+                          sx={{ color: "primary.main", flexShrink: 0, ml: 1 }}
+                        />
+                      )}
+                    </MenuItem>
+                  );
+                })}
+              </Menu>
+            </>
+          )}
+
+          {actions}
+
+          <Tooltip arrow title={SCENARIOS_COPY.displayLabel}>
             <Button
               size="small"
-              onClick={onClear}
-              sx={{ typography: "s3", fontWeight: "fontWeightMedium", color: "text.secondary" }}
+              variant="outlined"
+              color="inherit"
+              aria-label={SCENARIOS_COPY.displayLabel}
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(displayAnchor)}
+              onClick={(e) => setDisplayAnchor(e.currentTarget)}
+              sx={{
+                ...scenarioToolbarButtonSx,
+                minWidth: 28,
+                px: 0,
+                ...(displayAnchor
+                  ? {
+                      borderColor: "text.primary",
+                      bgcolor: "action.selected",
+                      color: "text.primary",
+                    }
+                  : { color: "text.secondary" }),
+              }}
             >
-              {onlyGroupsHidden ? SCENARIOS_COPY.showAll : SCENARIOS_COPY.clearLabel}
+              <Iconify icon="solar:tuning-2-linear" width={15} />
             </Button>
-          </>
-        )}
-        <Box sx={{ flex: 1 }} />
-        {view === "table" && onRowHeightChange && (
-          <Tooltip arrow title={SCENARIOS_COPY.rowHeight}>
-            <IconButton
-              size="medium"
-              aria-label={SCENARIOS_COPY.rowHeight}
-              onClick={(e) => setHeightAnchor(e.currentTarget)}
-            >
-              <SvgColor src="/assets/icons/action_buttons/ic_height.svg" sx={{ width: 16, height: 16, color: "text.primary" }} />
-            </IconButton>
           </Tooltip>
-        )}
-        <SegmentedTabs value={view} onChange={(_, v) => onViewChange(v)} sx={{ flexShrink: 0 }}>
-          <Tab value="table" label="Table" />
-          <Tab value="list" label="List" />
-        </SegmentedTabs>
-      </Stack>
+          <DisplayPanel
+            anchorEl={displayAnchor}
+            onClose={() => setDisplayAnchor(null)}
+            view={view}
+            onViewChange={onViewChange}
+            rowHeight={rowHeight}
+            onRowHeightChange={onRowHeightChange}
+          />
 
-      {onRowHeightChange && (
-        <ColumnResizer
-          open={!!heightAnchor}
-          anchorEl={heightAnchor}
-          onClose={() => setHeightAnchor(null)}
-          sizeMapping={ROW_HEIGHTS}
-          defaultActive={rowHeight}
-          setCellHeight={onRowHeightChange}
-        />
-      )}
+          {rightAction && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              sx={{ ml: "auto" }}
+            >
+              {rightAction}
+            </Stack>
+          )}
+        </Stack>
+      </Box>
 
       <FilterPanel
         anchorEl={filterAnchor}
-        open={!!filterAnchor}
+        open={Boolean(filterAnchor)}
         onClose={() => setFilterAnchor(null)}
         filterFields={filterFields}
+        preserveTextOperators
         currentFilters={filters}
         onApply={onApplyFilters}
         placement="bottom-start"
-        // The grounded AI filter has no `scenarios` source in model-hub yet
-        // (README §8), so hide the AI box here — Basic + Query still work.
+        operatorKeys
         showAiFilter={false}
+        width={560}
+        compact
       />
     </>
   );
@@ -192,10 +340,8 @@ ScenarioToolbar.propTypes = {
   filters: PropTypes.object,
   onApplyFilters: PropTypes.func,
   filterCount: PropTypes.number,
-  shownCount: PropTypes.number,
-  totalCount: PropTypes.number,
-  hiddenCount: PropTypes.number,
-  onClear: PropTypes.func,
   rowHeight: PropTypes.string,
   onRowHeightChange: PropTypes.func,
+  actions: PropTypes.node,
+  rightAction: PropTypes.node,
 };

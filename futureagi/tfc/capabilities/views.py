@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import structlog
-
+from django.conf import settings
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -16,6 +16,7 @@ from tfc.licensing.types import (
     LicenseState,
     derive_display_mode,
 )
+from tracer.services.derived_metrics.feature_flag import metrics_enabled
 
 logger = structlog.get_logger(__name__)
 
@@ -44,15 +45,22 @@ class CapabilitiesView(APIView):
                 "oss_baseline": feature_def.oss_baseline,
             }
 
-        response_data = {
+        response_data: dict[str, object] = {
             "deployment_flavor": flavor.value,
             "display_mode": display_mode.value,
             "license_state": license_state.value,
             "features": features,
+            "run_limits": {
+                "max_executions_per_run": settings.HARNESS_MAX_EXECUTIONS_PER_RUN
+            },
+            "metrics_enabled": metrics_enabled(org=org),
+            "coding_agent_attempts_enabled": (
+                settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED
+            ),
         }
 
-        is_admin_view = (
-            location == DeploymentLocation.SELF_HOSTED and self._is_admin(request)
+        is_admin_view = location == DeploymentLocation.SELF_HOSTED and self._is_admin(
+            request
         )
         if is_admin_view:
             response_data["license"] = self._get_license_details()
@@ -87,9 +95,15 @@ class CapabilitiesView(APIView):
         return {
             "issued_to": snapshot.issued_to,
             "band": snapshot.band,
-            "license_type": snapshot.license_type.value if snapshot.license_type else None,
-            "expires_at": snapshot.expires_at.isoformat() if snapshot.expires_at else None,
-            "grace_ends_at": snapshot.grace_ends_at.isoformat() if snapshot.grace_ends_at else None,
+            "license_type": snapshot.license_type.value
+            if snapshot.license_type
+            else None,
+            "expires_at": snapshot.expires_at.isoformat()
+            if snapshot.expires_at
+            else None,
+            "grace_ends_at": snapshot.grace_ends_at.isoformat()
+            if snapshot.grace_ends_at
+            else None,
             "features_count": len(snapshot.features),
             "state": snapshot.state.value,
         }
@@ -118,9 +132,7 @@ class CapabilitiesView(APIView):
                 OrganizationRoles.OWNER,
                 OrganizationRoles.ADMIN,
             )
-            membership = user.organization_memberships.filter(
-                organization=org
-            ).first()
+            membership = user.organization_memberships.filter(organization=org).first()
             if membership and membership.role in admin_roles:
                 return True
         except Exception:

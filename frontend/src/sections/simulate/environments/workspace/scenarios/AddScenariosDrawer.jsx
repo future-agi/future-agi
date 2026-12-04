@@ -1,144 +1,209 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
-import { alpha } from "@mui/material/styles";
-import {
-  Box, Stack, Typography, Button, Checkbox, InputBase, Divider,
-} from "@mui/material";
+import { useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
-import EmptyState from "../../components/EmptyState";
-import { ADD_COPY, addCandidates } from "./addScenarios.constants";
-import { ENV_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import DatasetPanel from "../../evidence/DatasetPanel";
+import DraftingProgress from "../../evidence/DraftingProgress";
+import ObservePanel from "../../evidence/ObservePanel";
+import UploadPanel from "../../evidence/UploadPanel";
+import { readHandoff } from "../../evidence/sourcePanel";
+import { focusRing } from "../../buildDrawer/drawerStyles";
+import { SCENARIOS_COPY } from "./scenarios.constants";
 
-const checkboxSx = {
-  p: 0,
-  color: "text.disabled",
-  "&.Mui-checked": { color: "text.primary" },
-  "&.MuiCheckbox-indeterminate": { color: "text.primary" },
-};
+// The sources that work today. The design also has Generate, From chat, Write
+// one, From a script, From an Error Feed issue and From failing cases; each
+// joins this list once it has a working path. A source's `Panel` opens below
+// the tiles: every pick, the draft settings and the drafting stay in this
+// drawer, and nothing here navigates away.
+const SOURCES = [
+  {
+    id: "observe",
+    label: "From production",
+    blurb: "Traces or sessions from Observe",
+    icon: "solar:server-linear",
+    Panel: ObservePanel,
+  },
+  {
+    id: "dataset",
+    label: "From a dataset",
+    blurb: "Each row becomes a draft",
+    icon: "solar:database-linear",
+    Panel: DatasetPanel,
+  },
+  {
+    id: "files",
+    label: "Upload transcript or file",
+    blurb: "Transcripts, CSV or JSON",
+    icon: "solar:upload-minimalistic-linear",
+    Panel: UploadPanel,
+  },
+];
 
 // Add scenarios.
 //
-// Scenarios already exist by the time anyone reaches this drawer — they are
-// derived when the environment is built. So this is not how you get scenarios,
-// it is how you add ones the derivation could not know to write. The single
-// route generates from the agent (mock, no backend): pick from the pool of
-// probes not already on the environment and they append through `onAdd`.
-export default function AddScenariosDrawer({ open, onClose, env, selected, onAdd }) {
-  const candidates = useMemo(() => addCandidates(env, selected), [env, selected]);
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState(() => new Set());
+// Scenarios already exist by the time anyone reaches this panel: they are
+// derived from the agent when the environment is built. So these sources add
+// the ones the derivation could not know to write. The Observe and Datasets
+// shortcuts land here through `?add=`, with their picks in router state.
+export default function AddScenariosDrawer({
+  open,
+  onClose,
+  env,
+  onImported,
+  resumeImportId = null,
+}) {
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  // The pinned footer's slot, where the open panel puts its primary action.
+  const [footer, setFooter] = useState(null);
+  // The open panel: its source, what it starts with, and a key that remounts
+  // it when another panel hands it new picks.
+  const [panel, setPanel] = useState(null);
+  // An import whose drafting this drawer shows in place of the tiles.
+  const [draftingId, setDraftingId] = useState(null);
 
-  const q = query.trim().toLowerCase();
-  const shown = candidates.filter((r) => {
-    if (!q) return true;
-    const hay = `${r.name || ""} ${r.summary || ""} ${r.useCase || ""} ${r.persona?.name || ""}`.toLowerCase();
-    return hay.includes(q);
-  });
-  const shownIds = shown.map((r) => r.id);
-  const allShownPicked = shownIds.length > 0 && shownIds.every((id) => picked.has(id));
-  const someShownPicked = shownIds.some((id) => picked.has(id)) && !allShownPicked;
-
-  const close = () => { setPicked(new Set()); setQuery(""); onClose(); };
-  const toggle = (id) => setPicked((prev) => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
-  const toggleAll = () => setPicked((prev) => {
-    if (allShownPicked) {
-      const next = new Set(prev);
-      shownIds.forEach((id) => next.delete(id));
-      return next;
+  useEffect(() => {
+    if (!open) {
+      setPanel(null);
+      setDraftingId(null);
+      return;
     }
-    return new Set([...prev, ...shownIds]);
-  });
+    setDraftingId(resumeImportId);
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setPanel({ ...handoff, key: 0 });
+    // The hand-off is read once, as the drawer opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
-  const confirm = () => {
-    const rows = candidates.filter((r) => picked.has(r.id));
-    if (rows.length) onAdd(rows);
-    close();
-  };
+  const selectSource = (id, preselected = null) =>
+    setPanel((prev) => ({
+      source: id,
+      preselected,
+      key: (prev?.key ?? 0) + 1,
+    }));
+
+  // One drawer at a time: onImported closes this one as the review opens.
+  const review = (importId) => onImported(importId);
+
+  const selected = SOURCES.find((source) => source.id === panel?.source);
+  const Panel = selected?.Panel;
 
   return (
-    <SideDrawer open={open} onClose={close} width={720}>
+    <SideDrawer open={open} onClose={onClose} width={960}>
       <Stack sx={{ height: "100%" }}>
-        <Box sx={{ px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider", flexShrink: 0 }}>
-          <Typography sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}>
-            {ADD_COPY.title}
+        <Box
+          sx={{
+            px: 2.5,
+            py: 2,
+            // Room for the drawer's own close button.
+            pr: 6,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
+        >
+          <Typography
+            sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
+          >
+            {SCENARIOS_COPY.addLabel}
           </Typography>
-          <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
-            {ADD_COPY.subtitle}
+          <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+            This environment already has its scenarios. Add the ones it
+            couldn&apos;t work out from your agent on its own.
           </Typography>
         </Box>
 
-        {candidates.length === 0 ? (
-          <Box sx={{ flex: 1, display: "grid", placeItems: "center", p: 4 }}>
-            <EmptyState
-              icon="solar:check-circle-linear"
-              title={ADD_COPY.emptyTitle}
-              body={ADD_COPY.emptyBody}
-            />
-          </Box>
+        {draftingId ? (
+          <DraftingProgress
+            env={env}
+            importId={draftingId}
+            onReview={() => review(draftingId)}
+            onClose={onClose}
+          />
         ) : (
-          <>
-            <Stack
-              direction="row" alignItems="center" spacing={1}
-              sx={{ px: 2.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider", flexShrink: 0 }}
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.tertiary",
+                fontWeight: "fontWeightMedium",
+                mb: 0.75,
+              }}
             >
-              <Iconify icon="solar:magnifer-linear" width={16} sx={{ color: "text.subtitle" }} />
-              <InputBase
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={ADD_COPY.searchPlaceholder}
-                sx={{ typography: "s2", flex: 1 }}
-              />
-            </Stack>
-
-            <Stack
-              direction="row" alignItems="center" spacing={1.5}
-              sx={{ px: 2.5, py: 1, bgcolor: "background.neutral", borderBottom: "1px solid", borderColor: "divider", flexShrink: 0 }}
+              From what already happened
+            </Typography>
+            <Box
+              sx={{
+                display: "grid",
+                gap: 1,
+                // The design's five tiles to a row, so a tile keeps its size.
+                gridTemplateColumns: {
+                  xs: "repeat(2, minmax(0, 1fr))",
+                  md: "repeat(5, minmax(0, 1fr))",
+                },
+              }}
             >
-              <Checkbox
-                size="small"
-                checked={allShownPicked}
-                indeterminate={someShownPicked}
-                onChange={toggleAll}
-                inputProps={{ "aria-label": ADD_COPY.selectAll }}
-                sx={checkboxSx}
-              />
-              <Typography sx={{ typography: "s3", color: "text.subtitle", textTransform: "uppercase", letterSpacing: 0.4, fontWeight: "fontWeightBold" }}>
-                {ADD_COPY.routeLabel} · {shown.length}
-              </Typography>
-            </Stack>
-
-            <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-              <Stack divider={<Divider />}>
-                {shown.map((r) => (
-                  <CandidateRow key={r.id} row={r} checked={picked.has(r.id)} onToggle={() => toggle(r.id)} />
-                ))}
-              </Stack>
+              {SOURCES.map((source) => (
+                <SourceTile
+                  key={source.id}
+                  source={source}
+                  selected={source.id === panel?.source}
+                  onClick={() => selectSource(source.id)}
+                />
+              ))}
             </Box>
-          </>
+            {Panel ? (
+              <Box
+                sx={{
+                  mt: 2,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: "8px",
+                  bgcolor: "background.paper",
+                }}
+              >
+                <Panel
+                  key={`${panel.source}:${panel.key}`}
+                  env={env}
+                  preselected={panel.preselected}
+                  onCreated={setDraftingId}
+                  onSelectSource={selectSource}
+                  onClose={onClose}
+                  footer={footer}
+                />
+              </Box>
+            ) : null}
+          </Box>
         )}
 
-        <Stack
-          direction="row" justifyContent="flex-end" spacing={1}
-          sx={{ px: 2.5, py: 1.75, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}
-        >
-          <Button onClick={close} sx={{ typography: "s2", fontWeight: "fontWeightSemiBold", color: "text.secondary" }}>
-            {ADD_COPY.cancel}
-          </Button>
-          <Button
-            variant="contained" color="primary" size="small"
-            disabled={picked.size === 0}
-            onClick={confirm}
-            sx={{ typography: "s2", fontWeight: "fontWeightBold" }}
+        {/* The drafting view has its own footer. */}
+        {draftingId ? null : (
+          <Stack
+            direction="row"
+            justifyContent="flex-end"
+            gap={1}
+            sx={{
+              px: 2.5,
+              py: 1.75,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              flexShrink: 0,
+            }}
           >
-            {ADD_COPY.confirm(picked.size)}
-          </Button>
-        </Stack>
+            <Button
+              size="small"
+              onClick={onClose}
+              sx={{ color: "text.secondary" }}
+            >
+              Cancel
+            </Button>
+            {/* No box of its own: the panel's button sits beside Cancel. */}
+            <Box ref={setFooter} sx={{ display: "contents" }} />
+          </Stack>
+        )}
       </Stack>
     </SideDrawer>
   );
@@ -146,50 +211,81 @@ export default function AddScenariosDrawer({ open, onClose, env, selected, onAdd
 
 AddScenariosDrawer.propTypes = {
   open: PropTypes.bool,
-  onClose: PropTypes.func,
-  env: ENV_SHAPE,
-  selected: PropTypes.arrayOf(SCENARIO_SHAPE),
-  onAdd: PropTypes.func,
+  onClose: PropTypes.func.isRequired,
+  // The workspace environment: {id, name, testSubject}.
+  env: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+  }).isRequired,
+  // Closes this drawer and opens the review of an import: (importId).
+  onImported: PropTypes.func.isRequired,
+  // Opens on this import's drafting (Resume in Draft imports).
+  resumeImportId: PropTypes.string,
 };
 
-function CandidateRow({ row, checked, onToggle }) {
-  const p = row.persona;
+// One source: icon, name and one line. The open source's tile is outlined.
+function SourceTile({ source, selected, onClick }) {
   return (
-    <Stack
-      direction="row" alignItems="flex-start" spacing={1.5}
-      onClick={onToggle}
+    <ButtonBase
+      onClick={onClick}
+      aria-pressed={selected}
       sx={{
-        px: 2.5, py: 1.5, cursor: "pointer",
-        bgcolor: checked ? (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.06 : 0.03) : "transparent",
-        "&:hover": { bgcolor: "action.hover" },
+        display: "flex",
+        width: 1,
+        minWidth: 0,
+        alignItems: "flex-start",
+        justifyContent: "flex-start",
+        gap: 1,
+        px: 1.25,
+        py: 1,
+        textAlign: "left",
+        borderRadius: "8px",
+        border: "1px solid",
+        borderColor: selected ? "text.primary" : "divider",
+        bgcolor: selected ? "action.selected" : "background.paper",
+        transition: "border-color .16s ease",
+        "&:hover": { borderColor: "text.tertiary" },
+        "&.Mui-focusVisible": focusRing,
       }}
     >
-      <Checkbox
-        size="small"
-        checked={checked}
-        onChange={onToggle}
-        onClick={(e) => e.stopPropagation()}
-        inputProps={{ "aria-label": row.name }}
-        sx={{ ...checkboxSx, mt: 0.25 }}
+      <Iconify
+        icon={source.icon}
+        width={16}
+        sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
       />
-      <Box flex={1} minWidth={0}>
-        <Typography noWrap sx={{ typography: "s2", fontWeight: "fontWeightSemiBold" }}>
-          {row.name}
+      <Box minWidth={0}>
+        <Typography
+          sx={{
+            typography: "s2",
+            fontWeight: "fontWeightSemiBold",
+            color: "text.primary",
+          }}
+        >
+          {source.label}
         </Typography>
-        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-          {row.useCase}
+        <Typography
+          sx={{
+            typography: "s3",
+            color: "text.tertiary",
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+          }}
+        >
+          {source.blurb}
         </Typography>
-        {p?.name && (
-          <Typography sx={{ typography: "s3", color: "text.disabled", mt: 0.25 }}>
-            {p.name}
-          </Typography>
-        )}
       </Box>
-    </Stack>
+    </ButtonBase>
   );
 }
-CandidateRow.propTypes = {
-  row: SCENARIO_SHAPE,
-  checked: PropTypes.bool,
-  onToggle: PropTypes.func,
+
+SourceTile.propTypes = {
+  source: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    blurb: PropTypes.string.isRequired,
+    icon: PropTypes.string.isRequired,
+  }).isRequired,
+  selected: PropTypes.bool,
+  onClick: PropTypes.func.isRequired,
 };
