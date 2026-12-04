@@ -1460,5 +1460,105 @@ describe("participants.utils", () => {
     expect(multiOwnerFinalHandoffs[0].answer?.kind).toBe("answer");
     expect(multiOwnerFinalHandoffs[1].answer?.kind).toBe("answer");
     expect(multiOwnerFinalSeq.problems).toEqual([]);
+
+    // 9. Text-bearing completion for an earlier pending tool after Billing receives a 2nd
+    // delegation attaches the completion text to the original task (not the newer delegation)
+    // in both live and final output, AND updated tool steps retain exact sourceTurnIndex
+    // even when sharing a start timestamp with a coordinator turn.
+    const redelegatedTextCompletionTurns = [
+      ...returnWhilePendingTurns,
+      {
+        scenario_key: "redelegated-text-settle__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 6800,
+        end_ms: 7200,
+        text: "Please also run a credit check.",
+        tool_calls: [],
+        handoff: {
+          from: "Front desk",
+          to: "Billing",
+          reason: "Credit check",
+        },
+      },
+      {
+        scenario_key: "redelegated-text-settle__t1",
+        turn: 5,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 6800,
+        end_ms: 7400,
+        text: "Invoice paid.",
+        tool_calls: [
+          {
+            id: "invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+        ],
+        handoff: null,
+      },
+      {
+        scenario_key: "redelegated-text-settle__t1",
+        turn: 6,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 7600,
+        end_ms: 8200,
+        text: "Credit check approved.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Front desk" },
+      },
+    ];
+
+    const redelegatedTextLiveSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: redelegatedTextCompletionTurns, final: false },
+      isLive: true,
+    });
+    const liveTwoHandoffs = redelegatedTextLiveSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(liveTwoHandoffs).toHaveLength(2);
+    expect(liveTwoHandoffs[0].answer?.full).toBe(
+      "Submitted invoice lookup.\nInvoice paid.",
+    );
+    expect(liveTwoHandoffs[1].answer?.full).toBe("Credit check approved.");
+    expect(redelegatedTextLiveSeq.problems).toEqual([]);
+
+    const updatedInvoiceToolStep = redelegatedTextLiveSeq.steps.find(
+      (step) => step.kind === "tool" && step.tool === "lookup_invoice",
+    );
+    expect(updatedInvoiceToolStep).toBeDefined();
+    expect(updatedInvoiceToolStep.sourceTurnIndex).toBe(5);
+    expect(
+      findTurnIndexForSequenceStep(redelegatedTextCompletionTurns, {
+        turn: updatedInvoiceToolStep.turn,
+        at: updatedInvoiceToolStep.at,
+        sourceTurnIndex: updatedInvoiceToolStep.sourceTurnIndex,
+      }),
+    ).toBe(5);
+
+    const redelegatedTextFinalSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: {
+        persona_label: "Margaret Whitaker",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns: redelegatedTextCompletionTurns, final: true },
+      isLive: false,
+    });
+    const finalTwoHandoffs = redelegatedTextFinalSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(finalTwoHandoffs).toHaveLength(2);
+    expect(finalTwoHandoffs[0].answer?.full).toBe(
+      "Submitted invoice lookup.\nInvoice paid.",
+    );
+    expect(finalTwoHandoffs[1].answer?.full).toBe("Credit check approved.");
+    expect(redelegatedTextFinalSeq.problems).toEqual([]);
   });
 });

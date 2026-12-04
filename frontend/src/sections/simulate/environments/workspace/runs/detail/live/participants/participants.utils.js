@@ -1018,12 +1018,14 @@ export function buildLiveSequenceModel({
         _rawToolId: rawToolId,
       };
       if (existingIndex >= 0) {
-        callWithRawId.id = ownerBlock.calls[existingIndex].id;
+        const existingCall = ownerBlock.calls[existingIndex];
+        callWithRawId.id = existingCall.id;
+        callWithRawId.key = existingCall.key;
         ownerBlock.calls[existingIndex] = callWithRawId;
       } else {
         ownerBlock.calls.push(callWithRawId);
       }
-      sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+      sourceTurnIndexByKey.set(callWithRawId.key, sourceTurnIndex);
       ownerBlock._hasWorkerActivity = true;
       if (settledAt != null) {
         ownerBlock._observedEnd = Math.max(
@@ -1044,13 +1046,12 @@ export function buildLiveSequenceModel({
       return null;
     }
 
-    // Text-bearing completion settling pending tool(s) on already-returned block(s)
-    // when no open delegation exists: attach text to settled owner(s) without
-    // inventing a new delegation.
+    // Text-bearing completion settling pending tool(s) on known owner block(s):
+    // attach completion text to the settled owner(s) without altering a newer
+    // open delegation or inventing a new one.
     if (
       text &&
       !handoff &&
-      !openWorkerBlocks.has(workerKey) &&
       unmatchedRawTools.length === 0 &&
       pendingSettledOwners.size > 0
     ) {
@@ -1091,11 +1092,11 @@ export function buildLiveSequenceModel({
         if (rawToolId) {
           blockByWorkerToolId.set(`${workerKey}::${rawToolId}`, block);
           const callWithRawId = { ...call, _rawToolId: rawToolId };
-          sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+          sourceTurnIndexByKey.set(callWithRawId.key, sourceTurnIndex);
           block.calls.push(callWithRawId);
           return;
         }
-        sourceTurnIndexByKey.set(call.id, sourceTurnIndex);
+        sourceTurnIndexByKey.set(call.key, sourceTurnIndex);
         block.calls.push(call);
       });
     }
@@ -1151,7 +1152,7 @@ export function buildLiveSequenceModel({
         turnKey,
       );
       ownCalls.forEach((call) => {
-        sourceTurnIndexByKey.set(call.id, arrayIndex);
+        sourceTurnIndexByKey.set(call.key, arrayIndex);
       });
       round.own.push(...ownCalls);
 
