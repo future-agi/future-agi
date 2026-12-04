@@ -19,7 +19,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0141_backfill_hosted_production_projects"),
+        ("simulate", "0142_agent_fix_lifecycle_fields"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

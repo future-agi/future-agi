@@ -45,7 +45,7 @@ from simulate.services.regrade_snapshot import (
 
 # The one predicate for "this call already holds a sealed verdict for this
 # config" (``simulate/utils/verdicts.py::has_stored_verdict``).
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import has_stored_verdict, pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -676,7 +676,7 @@ def queue_evals_for_finished_calls(
                 # lands, the way the native rerun views mark theirs.
                 metadata["eval_started"] = True
                 metadata[EVAL_COMPLETED_KEY] = False
-                outputs[config_id] = {"status": "pending"}
+                outputs[config_id] = pending_placeholder(outputs.get(config_id))
                 stamped[config_id].append(str(call_execution.id))
                 per_call.setdefault(str(call_execution.id), []).append(config_id)
                 queued_here = True

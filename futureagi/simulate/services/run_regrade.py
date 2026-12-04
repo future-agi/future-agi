@@ -37,6 +37,7 @@ from simulate.services.regrade_snapshot import (
     merge_grading_snapshot,
 )
 from simulate.services.test_executor import run_new_evals_on_call_executions_task
+from simulate.utils.verdicts import pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -116,8 +117,12 @@ def pend_evals(
                 definitions=definitions,
             )
         )
+        # A harness result is held in its placeholder, so a regrade that ends
+        # without a verdict of its own puts it back.
         for key in keys:
-            call_execution.eval_outputs[key] = {"status": "pending"}
+            call_execution.eval_outputs[key] = pending_placeholder(
+                call_execution.eval_outputs.get(key)
+            )
         pended.calls.append(call_execution)
     if pended.calls:
         CallExecution.objects.bulk_update(
