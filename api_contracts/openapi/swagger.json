@@ -63517,6 +63517,13 @@
                         }
                     },
                     {
+                        "name": "revision",
+                        "in": "query",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    {
                         "name": "skill_id",
                         "in": "path",
                         "required": true,
