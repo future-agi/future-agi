@@ -810,20 +810,6 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "3d9f37dfa0bf8bb92de2331c4cea6852517fa499a74478f1ba1d210a74d29185",
-      "after_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
-      "declaration": {
-        "schema_version": 1,
-        "risk_classes": ["clickhouse_change"],
-        "tables": ["clickhouse:simulate_agent_definition"],
-        "mitigation": "Fresh-install DDL for simulate_agent_definition gains the same three nullable columns as cdc_003, so new and upgraded installs converge on one shape. CREATE TABLE IF NOT EXISTS only; no change to existing tables or data.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448272",
-        "reviewer": "nik13",
-        "large_volume_rehearsal": true
-      }
-    },
-    {
       "path": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
       "before_sha256": "88157a90cd2ef1118dc3ace72911828b3653fa4b8b1543fcb54c669f2a7526be",
       "after_sha256": "c04232e70334193b537fbaf0acc77941a272a91d8e142dfba4019ca58d80ee93",
