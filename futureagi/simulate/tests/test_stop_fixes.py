@@ -1884,43 +1884,206 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         )
         attempt.refresh_from_db()
 
+        real_watcher = gateway_activities._heartbeat_and_watch_cancel
+        orig_sleep = asyncio.sleep
+        virtual_seconds = 0.0
+        heartbeat_times: list[float] = []
+        watcher_invocations = 0
         provisioning_entered = threading.Event()
-        watcher_crashed = threading.Event()
+        post_crash_heartbeats_ready = threading.Event()
+        release_sleep_loop: asyncio.Event | None = None
+        active_loop: asyncio.AbstractEventLoop | None = None
 
-        async def crashing_watcher(
-            _job_id: str,
-            _cancel_event: threading.Event,
-            _stop_watcher: threading.Event,
+        async def flaky_then_real_watcher(
+            job_id: str,
+            cancel_event: threading.Event,
+            stop_watcher: threading.Event,
         ) -> bool:
+            nonlocal watcher_invocations
             await sync_to_async(provisioning_entered.wait, thread_sensitive=False)(10)
-            watcher_crashed.set()
-            raise RuntimeError("unexpected watcher error")
+            watcher_invocations += 1
+            if watcher_invocations == 1:
+                raise RuntimeError("unexpected watcher error")
+            return await real_watcher(job_id, cancel_event, stop_watcher)
+
+        def record_heartbeat(detail: str) -> None:
+            assert detail == "launching"
+            heartbeat_times.append(virtual_seconds)
+            if (
+                watcher_invocations >= 2
+                and virtual_seconds > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+                and len(heartbeat_times) >= 5
+            ):
+                post_crash_heartbeats_ready.set()
+
+        async def virtual_sleep(delay: float) -> None:
+            nonlocal virtual_seconds
+            virtual_seconds += delay
+            if post_crash_heartbeats_ready.is_set() and release_sleep_loop is not None:
+                await release_sleep_loop.wait()
+                return
+            await orig_sleep(0)
 
         def fake_launch(_self, _job, *, endpoint_base_url: str):
             provisioning_entered.set()
-            assert watcher_crashed.wait(timeout=10)
-            # Even after watcher exits with an exception, cancel_event stays unset.
-            check_launch_cancelled(job.id)
-            attempt.refresh_from_db()
-            attempt.job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
-            return attempt
+            try:
+                assert post_crash_heartbeats_ready.wait(timeout=10)
+                check_launch_cancelled(job.id)
+                attempt.refresh_from_db()
+                attempt.job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+                return attempt
+            finally:
+                if active_loop is not None and release_sleep_loop is not None:
+                    active_loop.call_soon_threadsafe(release_sleep_loop.set)
 
         monkeypatch.setattr(
             "simulate.services.hosted_harness_gateway.get_sandbox_provider",
             lambda: SimpleNamespace(name="daytona"),
         )
         monkeypatch.setattr(
-            gateway_activities, "_heartbeat_and_watch_cancel", crashing_watcher
+            gateway_activities, "_heartbeat_and_watch_cancel", flaky_then_real_watcher
         )
+        monkeypatch.setattr(gateway_activities.activity, "in_activity", lambda: True)
+        monkeypatch.setattr(gateway_activities.activity, "heartbeat", record_heartbeat)
+        monkeypatch.setattr(gateway_activities.asyncio, "sleep", virtual_sleep)
         monkeypatch.setattr(HostedHarnessGateway, "launch", fake_launch)
 
-        output = asyncio.run(
-            gateway_activities.launch_hosted_harness_job(_gateway_input(str(job.id)))
-        )
+        async def _run():
+            nonlocal active_loop, release_sleep_loop
+            active_loop = asyncio.get_running_loop()
+            release_sleep_loop = asyncio.Event()
+            return await gateway_activities.launch_hosted_harness_job(
+                _gateway_input(str(job.id))
+            )
 
+        output = asyncio.run(_run())
+
+        assert watcher_invocations >= 2
+        assert len(heartbeat_times) >= 5
+        assert heartbeat_times[-1] > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        for earlier, later in zip(heartbeat_times, heartbeat_times[1:], strict=False):
+            assert later - earlier < HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
         assert output.canceled is False
         assert output.attempt_id == str(attempt.id)
         job.refresh_from_db()
         assert job.state != HostedHarnessJob.State.CANCELED
         assert job.cancel_requested_at is None
         assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 0
+
+    @pytest.mark.django_db(transaction=True)
+    def test_launch_watcher_crash_restarts_heartbeats_and_detects_later_cancellation(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        job, _ = create_hosted_job(
+            organization,
+            sandbox_payload,
+            idempotency_key="b19-watcher-crash-later-cancel",
+        )
+
+        real_watcher = gateway_activities._heartbeat_and_watch_cancel
+        orig_sleep = asyncio.sleep
+        virtual_seconds = 0.0
+        heartbeat_times: list[float] = []
+        watcher_invocations = 0
+        launch_saw_cancel_error = False
+        provisioning_entered = threading.Event()
+        post_crash_heartbeats_ready = threading.Event()
+        watcher_detected_cancel = threading.Event()
+        cancel_requested_event: asyncio.Event | None = None
+        active_loop: asyncio.AbstractEventLoop | None = None
+
+        async def flaky_then_real_watcher(
+            job_id: str,
+            cancel_event: threading.Event,
+            stop_watcher: threading.Event,
+        ) -> bool:
+            nonlocal watcher_invocations
+            await sync_to_async(provisioning_entered.wait, thread_sensitive=False)(10)
+            watcher_invocations += 1
+            if watcher_invocations <= 2:
+                raise RuntimeError(f"unexpected watcher error #{watcher_invocations}")
+            canceled = await real_watcher(job_id, cancel_event, stop_watcher)
+            if canceled:
+                watcher_detected_cancel.set()
+            return canceled
+
+        def record_heartbeat(detail: str) -> None:
+            assert detail == "launching"
+            heartbeat_times.append(virtual_seconds)
+            if (
+                watcher_invocations >= 3
+                and virtual_seconds > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+                and len(heartbeat_times) >= 5
+            ):
+                post_crash_heartbeats_ready.set()
+
+        async def virtual_sleep(delay: float) -> None:
+            nonlocal virtual_seconds
+            virtual_seconds += delay
+            if (
+                post_crash_heartbeats_ready.is_set()
+                and cancel_requested_event is not None
+                and not cancel_requested_event.is_set()
+            ):
+                await cancel_requested_event.wait()
+                return
+            await orig_sleep(0)
+
+        def fake_launch(_self, _job, *, endpoint_base_url: str):
+            nonlocal launch_saw_cancel_error
+            provisioning_entered.set()
+            try:
+                assert post_crash_heartbeats_ready.wait(timeout=10)
+                check_launch_cancelled(job.id)
+                current_job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+                request_cancellation(current_job, "user_canceled")
+            finally:
+                if active_loop is not None and cancel_requested_event is not None:
+                    active_loop.call_soon_threadsafe(cancel_requested_event.set)
+            assert watcher_detected_cancel.wait(timeout=10)
+            try:
+                check_launch_cancelled(job.id)
+            except LaunchCancelledError:
+                launch_saw_cancel_error = True
+                raise
+            raise AssertionError("expected LaunchCancelledError after explicit cancel")
+
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+            lambda: SimpleNamespace(name="daytona"),
+        )
+        monkeypatch.setattr(
+            gateway_activities, "_heartbeat_and_watch_cancel", flaky_then_real_watcher
+        )
+        monkeypatch.setattr(gateway_activities.activity, "in_activity", lambda: True)
+        monkeypatch.setattr(gateway_activities.activity, "heartbeat", record_heartbeat)
+        monkeypatch.setattr(gateway_activities.asyncio, "sleep", virtual_sleep)
+        monkeypatch.setattr(HostedHarnessGateway, "launch", fake_launch)
+
+        async def _run():
+            nonlocal active_loop, cancel_requested_event
+            active_loop = asyncio.get_running_loop()
+            cancel_requested_event = asyncio.Event()
+            return await gateway_activities.launch_hosted_harness_job(
+                _gateway_input(str(job.id))
+            )
+
+        output = asyncio.run(_run())
+
+        assert watcher_invocations == 3
+        assert len(heartbeat_times) >= 5
+        assert heartbeat_times[-1] > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        for earlier, later in zip(heartbeat_times, heartbeat_times[1:], strict=False):
+            assert later - earlier < HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        assert launch_saw_cancel_error is True
+        assert output.canceled is True
+        job.refresh_from_db()
+        assert job.cancel_requested_at is not None
+        assert job.cancel_reason == "user_canceled"
+        stops = stop_history(job)
+        assert len(stops) == 1
+        assert stops[0]["status"] == RunStopRecord.Status.REQUESTED
