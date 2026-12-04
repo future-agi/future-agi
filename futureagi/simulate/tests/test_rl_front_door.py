@@ -5,6 +5,7 @@ import tarfile
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import requests
@@ -166,7 +167,7 @@ class FakeSandbox:
             name = json.loads(body)["name"]
             self.calls.append(json.loads(body))
             finished = name == "end_conversation"
-            metadata = (
+            metadata: dict[str, Any] = (
                 {"futureagi_grading": {"graded": self.graded}} if finished else {}
             )
             if finished and self.usage is not None:
@@ -286,6 +287,7 @@ def provider(monkeypatch):
             (one for one in fake.servers if bearer == f"Bearer {one.token}"),
             fake.server,
         )
+        assert server is not None, "no sandbox is up to take the call"
         return server.handle(method, url, headers or {}, body or b"")
 
     monkeypatch.setattr(
@@ -1972,9 +1974,10 @@ class TestBootRetry:
         sid, _response = self._boot(trainer)
 
         session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.failure is not None
         assert (session.state, session.failure["code"]) == (
             RlSession.State.FAILED,
-            "sandbox_start_failed",
+            "sandbox_not_ready",
         )
         assert provider.deleted == ["sbx-0", "sbx-1"]
         assert provider.sandboxes == {}
@@ -1994,6 +1997,7 @@ class TestBootRetry:
         sid, _response = self._boot(trainer)
 
         session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.failure is not None
         assert (session.state, session.failure["code"]) == (
             RlSession.State.FAILED,
             "sandbox_serve_failed",

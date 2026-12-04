@@ -8,7 +8,9 @@ __all__ = ["boot_rl_session", "sweep_rl_sessions"]
 
 
 # No retry: a failed boot records its failure on the session, and the trainer opens another.
-@temporal_activity(time_limit=900, max_retries=0, queue="default")
+# A minute past the sessions' own boot budget (BOOT_SECONDS, 900), so the sweep ends an
+# overdue boot and records why before the activity is killed.
+@temporal_activity(time_limit=960, max_retries=0, queue="default")
 def boot_rl_session(session_id: str) -> None:
     from simulate.services.rl_sessions import boot
 

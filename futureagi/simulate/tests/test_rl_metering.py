@@ -3,6 +3,7 @@ and a finished episode's charge is the sandbox's usage record, put on the billin
 simulation call's is."""
 
 import json
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -41,7 +42,7 @@ def out_of_credits(monkeypatch):
 
 @pytest.fixture
 def charges(monkeypatch):
-    emitted = []
+    emitted: list[dict[str, Any]] = []
     monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
     monkeypatch.setattr("tfc.ee_gating.is_oss", lambda: False)
     monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
@@ -142,12 +143,13 @@ def test_a_voice_environment_is_refused_at_open(trainer, lock, monkeypatch):
 
 
 def test_a_ready_environment_is_checked_on_the_chat_rail(monkeypatch):
-    asked = []
-    monkeypatch.setattr(
-        rl_sessions,
-        "check_harness_action",
-        lambda organization_id, action: asked.append(action) or {"allowed": True},
-    )
+    asked: list[str] = []
+
+    def check(organization_id, action):
+        asked.append(action)
+        return {"allowed": True}
+
+    monkeypatch.setattr(rl_sessions, "check_harness_action", check)
     rl_sessions.require_rl_usage(None, "org-1")
     assert asked == ["text_call"]
 

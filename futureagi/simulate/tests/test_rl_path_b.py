@@ -33,8 +33,12 @@ from simulate.tests.test_rl_front_door import (
     _suite,
     _tenant,
 )
+from simulate.tests.test_rl_ready_releases import READY
+from simulate.tests.test_rl_ready_releases import ready as _ready_fixture
 
 pytestmark = pytest.mark.django_db
+
+ready = _ready_fixture
 
 KEY = "sk-trainer-SENTINEL-4be1"
 POLICY = {"base_url": "https://trainer.example.com/v1", "api_key": KEY}
@@ -192,6 +196,19 @@ def test_a_chat_agent_whose_contract_says_chat_can_start_a_run(
 
     assert response.status_code == 201, response.content
     assert len(started) == 1
+
+
+def test_a_ready_environment_is_refused_with_its_own_code_and_keeps_no_key(
+    trainer, ready, started
+):
+    response = _start(trainer, {"env_name": READY})
+
+    assert (response.status_code, response.json()["error"]) == (
+        422,
+        "path_b_needs_own_environment",
+    )
+    assert started == []
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
 
 
 def test_another_organization_cannot_start_a_run_by_this_environments_name(
@@ -869,6 +886,7 @@ def test_an_ended_runs_calls_cannot_be_rerun(trainer, chat_agent, started, setti
     )
     calls = [one.call_execution_id for one in run.scenario_executions.all()]
 
+    assert run.test_execution is not None
     with pytest.raises(HostedHarnessError) as refused:
         rerun_calls_in_run(run.test_execution, calls[:1])
 

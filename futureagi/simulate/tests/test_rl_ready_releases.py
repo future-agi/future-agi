@@ -1,6 +1,8 @@
 """Training on a ready environment straight from the catalogue: no copy and no lock of the
 organization's own; the release's own stable split, and sessions record the release."""
 
+from typing import Any
+
 import pytest
 
 from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease, RlSession
@@ -226,7 +228,7 @@ class TestReadySessionsSafety:
     ):
         from simulate.services import harness_usage
 
-        emitted = []
+        emitted: list[Any] = []
         monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
         monkeypatch.setattr(
             harness_usage,

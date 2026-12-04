@@ -212,9 +212,11 @@ def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
     digest as the seed, so it never changes while the release does not."""
     from simulate.services.harness_versioning.locked_versions import Task, plan_splits
 
+    # A release's scenarios have no rows of ours; an id derived from the key stands in. The
+    # split order reads only the key, so the id never moves a task between splits.
     tasks = [
         Task(
-            str(entry["key"]),
+            uuid.uuid5(uuid.NAMESPACE_URL, f"rl-release-task:{entry['key']}"),
             str(entry["key"]),
             str(entry.get("use_case") or "").strip().casefold(),
         )
@@ -255,16 +257,18 @@ class Playable:
     @classmethod
     def of_session(cls, session: RlSession) -> Playable:
         """What a session plays: its lock's, or the ready releases it opened on."""
-        if session.locked_version_id is not None:
-            return cls.of(session.locked_version)
-        if session.suite_release_id is None or session.environment_release_id is None:
+        lock = session.locked_version
+        if lock is not None:
+            return cls.of(lock)
+        suite = session.suite_release
+        if suite is None or session.environment_release_id is None:
             # The catalogue release this session opened on was removed since.
             raise _refuse(
                 "release_removed",
                 "The environment this session trained on is no longer offered; open a new session.",
                 410,
             )
-        return cls.of_release(session.suite_release)
+        return cls.of_release(suite)
 
     @property
     def built(self) -> bool:
@@ -402,6 +406,11 @@ def ready_name(suite: HarnessSuiteRelease) -> str:
     """A ready release's own trainer-facing name: its environment and its release, e.g.
     ``retail@retail_base``. An organization's environment names never carry the separator."""
     return f"{suite.environment.name}{READY_NAME_SEPARATOR}{suite.name}"
+
+
+def is_ready_name(request, env_name: str) -> bool:
+    """Whether ``env_name`` names a ready environment from the catalogue the caller may use."""
+    return _ready_suite(request, env_name) is not None
 
 
 def _ready_suite(request, env_name: str):
@@ -689,9 +698,10 @@ def _lock_is_active(session: RlSession) -> bool:
 def cancel_sessions(sessions, reason: str) -> int:
     """End live sessions as cancelled (not scored), keeping their record; the sweep deletes
     their sandboxes. Returns how many ended."""
-    return sessions.filter(state__in=_LIVE).update(
+    ended: int = sessions.filter(state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now(), cancel_reason=reason
     )
+    return ended
 
 
 def live_session(request, session_id: str | None) -> RlSession:
@@ -725,9 +735,13 @@ def live_session(request, session_id: str | None) -> RlSession:
     if refreshed:
         # Unlocked or deleted since it opened: the episode can no longer be compared, so it
         # ends here.
-        deleted = not HostedHarnessJob.no_workspace_objects.filter(
-            id=session.locked_version.environment_id
-        ).exists()
+        # Only a session with a lock can lose it; a ready one is always active.
+        lock = session.locked_version
+        deleted = lock is None or not (
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=lock.environment_id
+            ).exists()
+        )
         cancel_sessions(
             RlSession.no_workspace_objects.filter(id=session.id),
             "environment_deleted" if deleted else "unlocked",
@@ -1038,12 +1052,11 @@ def boot(session_id) -> None:
                 raise
             _boot(session_id)
     except Exception as exc:
-        # A boot that timed out twice (or once, with no retry) failed to start, as any
-        # unexpected failure did.
+        # A boot that timed out twice (or once, with no retry) records that its sandbox never
+        # became ready; an unexpected failure records that it could not be started.
         public = (
             exc
             if isinstance(exc, HostedHarnessError)
-            and not isinstance(exc, _BootTimedOut)
             else _refuse(
                 "sandbox_start_failed",
                 "the session's sandbox could not be started",
@@ -1531,7 +1544,7 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         moves = list(session.moves or [])
         if len(moves) < _MAX_MOVES:
             moves.append(move)
-        fields = {"moves": moves}
+        fields: dict[str, Any] = {"moves": moves}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
             metadata = output.get("metadata") or {}
             grading = metadata.get("futureagi_grading") or {}
@@ -1630,11 +1643,7 @@ def _emit_episode_usage(session: RlSession, record: Any) -> None:
         return
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
         return
-    values = {
-        "session": session,
-        "record": valid,
-    }
-    transaction.on_commit(lambda: _emit_usage_event(**values))
+    transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 
 
 def _emit_usage_event(*, session: RlSession, record: dict) -> None:

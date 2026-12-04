@@ -2655,14 +2655,17 @@ def requeue_unscheduled_run(
             locked.payload = payload
             update_fields.append("payload")
         locked.save(update_fields=update_fields)
-        TestExecution.no_workspace_objects.filter(id=locked.test_execution_id).update(
-            status=TestExecution.ExecutionStatus.PENDING,
-            started_at=now,
-            completed_at=None,
-            completed_calls=0,
-            failed_calls=0,
-            error_reason=None,
-        )
+        if locked.test_execution_id is not None:
+            TestExecution.no_workspace_objects.filter(
+                id=locked.test_execution_id
+            ).update(
+                status=TestExecution.ExecutionStatus.PENDING,
+                started_at=now,
+                completed_at=None,
+                completed_calls=0,
+                failed_calls=0,
+                error_reason=None,
+            )
     return locked
 
 

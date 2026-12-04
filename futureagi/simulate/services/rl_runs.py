@@ -138,21 +138,34 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
 def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
     """The latest active lock of the caller's environment named ``env_name``. Path B runs the
     environment itself, from its source, so its lock needs no sealed release."""
+    not_found = _refuse(
+        "environment_not_found",
+        f"No locked environment named {env_name!r}.",
+        404,
+    )
+    if not env_name:
+        raise not_found
     # shortcut: names are derived, so they are matched here, over the organization's active
     # locks; index a stored name if an organization ever holds thousands of locks.
-    named = [
+    named: list[HarnessLockedVersion] = [
         lock
         for lock in rl_sessions.active_locks(request).select_related(
             "environment", "environment_version", "suite_version"
         )
-        if env_name and environment_name(lock.environment) == env_name
+        if environment_name(lock.environment) == env_name
     ]
     if not named:
-        raise _refuse(
-            "environment_not_found",
-            f"No locked environment named {env_name!r}.",
-            404,
-        )
+        if rl_sessions.is_ready_name(request, env_name):
+            # A run plays the environment's own agent from its source, which a ready
+            # environment from the catalogue does not give us.
+            raise _refuse(
+                "path_b_needs_own_environment",
+                f"{env_name!r} is a ready environment, which training sessions can use but"
+                " a run of your own model cannot. Start the run on one of your"
+                " organization's locked environments.",
+                422,
+            )
+        raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
     return named[0]
@@ -412,12 +425,12 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
     call = body.get("call") or {}
     failure = body.get("failure") or {}
     from simulate.services.hosted_harness import (
-        _TERMINAL_STATES,
         PLATFORM_FAILURE_DOMAINS,
+        TERMINAL_JOB_STATES,
     )
 
     if (
-        run.state not in _TERMINAL_STATES
+        run.state not in TERMINAL_JOB_STATES
         and failure.get("domain") in PLATFORM_FAILURE_DOMAINS
     ):
         # The platform lost this attempt and the run will play it again: no result yet.

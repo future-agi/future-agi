@@ -219,6 +219,7 @@ class TestSessionsEnd:
         sid = _open(trainer)
         assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
         session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.api_key_id is not None
         OrgApiKey.no_workspace_objects.filter(id=session.api_key_id).update(
             enabled=False
         )
@@ -478,6 +479,7 @@ def test_a_copy_with_no_agent_bound_still_shows_its_releases(lock):
     environment.save(update_fields=["payload", "updated_at"])
 
     section = _composition_section(environment)
+    assert section is not None
 
     assert section["binding"] is None
     assert section["agent"]["agent_version_id"] is None
