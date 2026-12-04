@@ -646,6 +646,19 @@ def test_an_episode_the_platform_lost_is_not_finished_until_the_run_ends(
     assert ended["grading"]["code"] == "sandbox_disappeared"
 
 
+def test_a_lock_with_no_release_is_recorded_by_its_own_versions(chat_agent):
+    from simulate.services import rl_sessions
+
+    playable = rl_sessions.Playable.of(chat_agent)
+
+    assert (playable.environment_release, playable.suite_release) == (None, None)
+    assert playable.name == ENV
+    assert rl_sessions.served_record(playable) == {
+        "environment": {"name": ENV, "digest": chat_agent.environment_version.hash},
+        "suite": {"name": ENV, "digest": chat_agent.suite_version.hash},
+    }
+
+
 def test_a_key_bound_to_another_environment_cannot_read_a_runs_episodes(
     trainer, chat_agent, started, user, workspace
 ):

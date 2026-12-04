@@ -237,8 +237,14 @@ class Playable:
 
     @property
     def name(self) -> str:
-        """The environment's name inside the sandbox, which is what the relay addresses."""
-        return self.environment_release.name
+        """The environment's name inside the sandbox, which is what the relay addresses: its
+        release's name, or for a lock whose versions index no release (an environment built
+        from the user's agent) the name of the environment it locks."""
+        if self.environment_release is not None or self.lock is None:
+            return self.environment_release.name
+        from simulate.services.harness_environment import environment_name
+
+        return environment_name(self.lock.environment)
 
     @property
     def public_name(self) -> str:
@@ -311,6 +317,28 @@ def ready_suites():
 
 
 READY_NAME_SEPARATOR = "@"
+
+
+def served_record(playable: Playable) -> dict[str, dict[str, str]]:
+    """What a session plays, by name and digest: its sealed releases, or for a lock whose
+    versions index none (an environment built from the user's agent) its locked versions,
+    whose hashes are of their own trees."""
+    if playable.environment_release is not None and playable.suite_release is not None:
+        return {
+            "environment": {
+                "name": playable.environment_release.name,
+                "digest": playable.environment_release.digest,
+            },
+            "suite": {
+                "name": playable.suite_release.name,
+                "digest": playable.suite_release.digest,
+            },
+        }
+    lock = playable.lock
+    return {
+        "environment": {"name": playable.name, "digest": lock.environment_version.hash},
+        "suite": {"name": playable.name, "digest": lock.suite_version.hash},
+    }
 
 
 def ready_name(suite: HarnessSuiteRelease) -> str:
@@ -499,14 +527,7 @@ def open_session(request, playable: Playable) -> RlSession:
         last_seen_at=now,
         expires_at=now + timedelta(seconds=IDLE_SECONDS),
         release={
-            "environment": {
-                "name": playable.environment_release.name,
-                "digest": playable.environment_release.digest,
-            },
-            "suite": {
-                "name": playable.suite_release.name,
-                "digest": playable.suite_release.digest,
-            },
+            **served_record(playable),
             "lock": playable.label,
             "reward_version": REWARD_VERSION,
         },
@@ -1449,16 +1470,7 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
         "train_tasks": len(playable.train_tasks()),
         "lock": playable.label,
         "ready": playable.lock is None,
-        "release": {
-            "environment": {
-                "name": playable.environment_release.name,
-                "digest": playable.environment_release.digest,
-            },
-            "suite": {
-                "name": playable.suite_release.name,
-                "digest": playable.suite_release.digest,
-            },
-        },
+        "release": served_record(playable),
         "reward_version": REWARD_VERSION,
     }
     return body
