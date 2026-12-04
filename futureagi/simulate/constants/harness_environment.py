@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Literal
 
 # The list's status-pill states; the pipeline's finer stage travels alongside as ``stage``.
@@ -46,4 +47,32 @@ WORKER_REASON_CODES = (
     "shared_binding",
     "held_at_world_cooperative",
     "worker_not_sealed",
+)
+
+
+ARCHIVE_KEYS_MAX = 50
+
+
+class ScenarioRunOutcomeChoice(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    FLAKY = "flaky"
+    INCONCLUSIVE = "inconclusive"
+
+
+class HistoryKindChoice(StrEnum):
+    RUN = "run"
+    SUITE_VERSION = "suite_version"
+    ENVIRONMENT_VERSION = "environment_version"
+    EVIDENCE_IMPORT = "evidence_import"
+
+
+class BulkArchiveSkipCode(StrEnum):
+    SCENARIO_ARCHIVED = "scenario_archived"
+    SCENARIO_UNSAVED = "scenario_unsaved"
+    SCENARIO_NOT_FOUND = "scenario_not_found"
+
+
+NON_BEHAVIOURAL_SCENARIO_FIELDS: frozenset[str] = frozenset(
+    {"name", "sources", "must_pass"}
 )
