@@ -97,8 +97,24 @@ def _add_ws_member(
     )
 
 
+class _ResettingAPIClient(APIClient):
+    """Mirror production's WorkspaceContextMiddleware around each test request.
+
+    ``tfc.settings.test`` omits ``WorkspaceContextMiddleware``, so without
+    clearing the ContextVar between calls an unbound ``OrgApiKey`` becomes
+    invisible on the second request in the same test.
+    """
+
+    def generic(self, *args, **kwargs):
+        clear_workspace_context()
+        try:
+            return super().generic(*args, **kwargs)
+        finally:
+            clear_workspace_context()
+
+
 def _client_for(user: User, workspace: Workspace) -> APIClient:
-    client = APIClient()
+    client = _ResettingAPIClient()
     client.force_authenticate(user=user)
     # Emulate authentication workspace binding headers
     client.credentials(
@@ -111,7 +127,7 @@ def _client_for(user: User, workspace: Workspace) -> APIClient:
 def _api_key_client(
     api_key: OrgApiKey, workspace: Workspace | None = None
 ) -> APIClient:
-    client = APIClient()
+    client = _ResettingAPIClient()
     headers = {
         "HTTP_X_API_KEY": api_key.api_key,
         "HTTP_X_SECRET_KEY": api_key.secret_key,
@@ -226,6 +242,7 @@ def org_setup():
 
 def _with_request_ws(client: APIClient, ws: Workspace, user: User):
     """Attach workspace context via APIKeyAuthentication path using a real OrgApiKey."""
+    clear_workspace_context()
     key = OrgApiKey.no_workspace_objects.create(
         organization=ws.organization,
         user=user,
