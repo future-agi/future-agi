@@ -859,7 +859,14 @@ def _require_sandbox_capacity(session: RlSession) -> None:
                 state__in=_TERMINAL,
                 sandbox_deleted_at__isnull=True,
             )
-            & (~Q(provider_ref="") | Q(boot_started_at__gt=boot_window))
+            & (
+                ~Q(provider_ref="")
+                # A boot still running may yet make one; a failed boot kept none it made.
+                | (
+                    Q(boot_started_at__gt=boot_window)
+                    & ~Q(state=RlSession.State.FAILED)
+                )
+            )
         )
         .count()
     )
@@ -971,13 +978,19 @@ def sweep_sessions() -> dict[str, int]:
             state__in=_TERMINAL, sandbox_deleted_at__isnull=True
         )
         .exclude(provider_ref="")
-        .order_by("ended_at")
+        # Never tried first, then the longest since a failed try: a delete that keeps failing
+        # never holds back newer ones.
+        .order_by(F("sandbox_delete_tried_at").asc(nulls_first=True), "ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
     deleted = 0
     for session_id in pending:
         if _delete_sandbox(session_id):
             deleted += 1
+        else:
+            RlSession.no_workspace_objects.filter(id=session_id).update(
+                sandbox_delete_tried_at=timezone.now()
+            )
     return {
         "boot_timeouts": timed_out,
         "expired": expired,

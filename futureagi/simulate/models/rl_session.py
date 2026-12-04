@@ -80,6 +80,8 @@ class RlSession(BaseModel):
     ended_at = models.DateTimeField(null=True, blank=True)
     # Cleanup is its own fact, so a failed delete never rewrites the outcome above.
     sandbox_deleted_at = models.DateTimeField(null=True, blank=True)
+    # The sweep's last failed delete, so one that keeps failing goes to the back of the queue.
+    sandbox_delete_tried_at = models.DateTimeField(null=True, blank=True)
 
     # --- the episode's record, kept after the sandbox is gone -------------------------------
     # The train task the episode played (its scenario key), once the episode started.

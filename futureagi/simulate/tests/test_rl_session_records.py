@@ -252,6 +252,64 @@ class TestSessionsEnd:
             "cancelled",
         )
 
+    def test_a_failed_boot_with_no_sandbox_frees_its_place_at_once(
+        self, trainer, lock, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 1
+        first = _open(trainer)
+        booting = RlSession.no_workspace_objects.filter(id=first)
+        # Ended while its boot may still make a sandbox: the place is held.
+        booting.update(
+            state=RlSession.State.CLOSED,
+            provider_ref="",
+            boot_started_at=timezone.now(),
+            ended_at=timezone.now(),
+        )
+        second = _open(trainer)
+        held = _call(trainer, "post", "/create", second, {"split": "train", "index": 0})
+        assert (held.status_code, held.json()["error"]) == (429, "rl_session_limit")
+        # The boot failed and kept no sandbox: the place is free straight away.
+        booting.update(state=RlSession.State.FAILED)
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_a_delete_that_keeps_failing_never_holds_back_a_newer_one(
+        self, trainer, lock, monkeypatch, request
+    ):
+        sandboxes = request.getfixturevalue("provider")
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        _call(trainer, "post", "/delete_session", sid)
+        newer = RlSession.no_workspace_objects.get(id=sid)
+        earlier = newer.ended_at - timedelta(hours=1)
+        for index in range(100):
+            stuck = RlSession.no_workspace_objects.get(id=sid)
+            stuck.pk = uuid.uuid4()
+            stuck.provider_ref = f"stuck-{index}"
+            stuck.ended_at = earlier
+            stuck.save(force_insert=True)
+        found = sandboxes.get
+
+        def get(sandbox_id, *, request_timeout=None):
+            if sandbox_id.startswith("stuck-"):
+                raise RuntimeError("provider is down for this one")
+            return found(sandbox_id, request_timeout=request_timeout)
+
+        monkeypatch.setattr(sandboxes, "get", get)
+
+        first = rl_sessions.sweep_sessions()
+        newer.refresh_from_db()
+        # The batch is full of older ones that all fail; the newer one waits one pass.
+        assert (first["sandboxes_deleted"], first["delete_failures"]) == (0, 100)
+        assert newer.sandbox_deleted_at is None
+
+        second = rl_sessions.sweep_sessions()
+        newer.refresh_from_db()
+        assert second["sandboxes_deleted"] == 1
+        assert newer.sandbox_deleted_at is not None
+        assert sandboxes.deleted == [newer.provider_ref]
+
     def test_a_lapsed_session_keeps_its_sandbox_place_until_the_sweep_ends_it(
         self, trainer, lock, settings
     ):
