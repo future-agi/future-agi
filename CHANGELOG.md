@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **evals:** An eval whose key mapping names a dataset column by its name (such as `"input"`) now finds the column by name instead of failing the run with a validation error; an unknown column still gets the existing "not found" message.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
