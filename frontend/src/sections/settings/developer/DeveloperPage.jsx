@@ -257,7 +257,7 @@ jobs:
         >
           <CodeBlock code={rlOrsExampleOf({ id: "<env-slug>" })} />
           <Note>
-            Open the environment&apos;s RL access tab for its key and the full
+            Open the environment&apos;s RL endpoint tab for its key and the full
             guide. Attempts use the same credits as simulations.
           </Note>
         </Section>

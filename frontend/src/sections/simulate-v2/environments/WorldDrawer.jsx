@@ -306,7 +306,7 @@ export default function WorldDrawer({
             <Tab value="customize" label="Customize" />
             {/* rl.md step 1: a trainer starts from the catalogue. */}
             {/* RL access is chat only (voice is refused by the endpoint). */}
-            {entry && isRlEnv(world) && <Tab value="rl" label="RL access" />}
+            {entry && isRlEnv(world) && <Tab value="rl" label="RL endpoint" />}
             {/* T26: a public benchmark proves its scores match its own grader. */}
             {entry?.benchmark && <Tab value="parity" label="Score parity" />}
           </CustomTabs>

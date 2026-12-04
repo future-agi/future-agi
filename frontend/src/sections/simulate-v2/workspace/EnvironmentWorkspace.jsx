@@ -304,7 +304,7 @@ const TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
-  { id: "rl", label: "RL access", icon: "solar:cpu-bolt-linear" },
+  { id: "rl", label: "RL endpoint", icon: "solar:cpu-bolt-linear" },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
 ];

@@ -394,7 +394,7 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
       sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}
     >
       <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-        RL access
+        RL endpoint
       </Typography>
       <Typography
         noWrap
@@ -423,7 +423,7 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
           onClick={onOpen}
           sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
         >
-          Open RL access
+          Open RL endpoint
         </Button>
       )}
     </Stack>
