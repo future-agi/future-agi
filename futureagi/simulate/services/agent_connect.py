@@ -24,8 +24,13 @@ from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     advisory_xact_lock,
     create_agent_version,
+    uploaded_fingerprint,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectSelection,
+    apply_production_project_selection,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -216,7 +221,7 @@ def connect_lock_name(
     else:
         identity = (
             f"github:{str(source.get('repository') or '').lower()}"
-            f":{source.get('subfolder') or ''}"
+            f":{source.get('subfolder') or ''}:{source.get('ref') or ''}"
         )
     return (
         f"agent-connect:{organization_id}:{workspace_id}:{identity}"
@@ -226,18 +231,19 @@ def connect_lock_name(
 
 def _picked(
     source: Mapping[str, Any], agent_payload: Mapping[str, Any]
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     return (
         str(source.get("subfolder") or ""),
         str(agent_payload.get("entry") or ""),
+        str(source.get("ref") or ""),
     )
 
 
 def existing_connected_agent(
     organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
 ) -> tuple[AgentDefinition, AgentVersion] | None:
-    """The agent already connected from this repository and folder (or upload) and
-    entry file in the workspace, with its first version."""
+    """The agent already connected from this repository, folder and branch (or
+    upload) and entry file in the workspace, with its first version."""
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         organization_id=organization_id,
         workspace_id=workspace_id,
@@ -269,40 +275,57 @@ def existing_connected_agent(
     return match.agent_definition, match.agent_version
 
 
-def connect_agent(
+def build_connect_source(
+    payload: Mapping[str, Any], repository_id: int | None = None
+) -> dict[str, Any] | None:
+    """The connect source an environment build from a GitHub repository stands for:
+    its repository, folder, branch and the entry file it names. None for any other
+    source."""
+    source = payload.get("source") or {}
+    if source.get("kind") != "github":
+        return None
+    metadata = payload.get("metadata") or {}
+    return _clean_source(
+        {
+            **source,
+            "entry": metadata.get("agent_entry"),
+            "repository_id": repository_id or source.get("repository_id"),
+        }
+    )
+
+
+def connect_checked_source(
     *,
     organization,
     workspace,
     user,
     source: Mapping[str, Any],
     name: str,
-    env_values: Mapping[str, str] | None = None,
+    secret_values: Mapping[str, str] | None = None,
+    secret_files: list | None = None,
+    queue_check: bool = True,
+    source_fingerprint: str | None = None,
+    project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
-    """Make the agent and its first version from a source, and start the version's
-    reading. The same repository and folder connected again answers the agent that
-    already stands for it."""
-    from simulate.services.agent_versions import branch_head_of
-
-    _require_reading()
+    """Make the agent and its first version from a source already checked, under the
+    lock every connect of it takes; the agent that already stands for it is answered
+    instead. Without ``queue_check`` the version's check is left to the caller."""
     workspace_id = getattr(workspace, "id", None)
-    cleaned = _clean_source(source)
-    cleaned = _check_source(organization.id, workspace_id, cleaned)
-    found = existing_connected_agent(organization.id, workspace_id, cleaned)
-    if found is not None:
-        definition, version = found
-        logger.info(
-            "agent_connect_exists",
-            agent_definition_id=str(definition.id),
-            version_id=str(version.id),
-        )
-        return Connected(definition, version, created=False)
-    if cleaned.get("kind") == "github" and not cleaned.get("commit_sha"):
-        cleaned["commit_sha"] = branch_head_of(organization.id, workspace_id, cleaned)
+    user_id = str(getattr(user, "pk", "") or "") or None
     with transaction.atomic():
-        advisory_xact_lock(connect_lock_name(organization.id, workspace_id, cleaned))
-        found = existing_connected_agent(organization.id, workspace_id, cleaned)
+        advisory_xact_lock(connect_lock_name(organization.id, workspace_id, source))
+        found = existing_connected_agent(organization.id, workspace_id, source)
         if found is not None:
-            return Connected(*found, created=False)
+            definition, version = found
+            if project_selection is not None and project_selection.has_any:
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
+            return Connected(definition, version, created=False)
         definition = AgentDefinition.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
@@ -315,35 +338,101 @@ def connect_agent(
             definition,
             parent=None,
             env=None,
-            source=cleaned,
+            source=source,
             agent_payload={
                 "connector": "auto",
                 "config": {},
                 "definition_owner": CONNECTED_OWNER,
-                **({"entry": cleaned["entry"]} if cleaned.get("entry") else {}),
+                **({"entry": source["entry"]} if source.get("entry") else {}),
             },
-            secret_values=dict(env_values or {}) or None,
+            secret_values=dict(secret_values or {}) or None,
+            secret_files=secret_files,
             trigger=Trigger.CONNECT,
             user=user if getattr(user, "pk", None) else None,
+            activate=queue_check,
+            source_fingerprint=source_fingerprint,
         )
+        if project_selection is not None and project_selection.has_any:
+            apply_production_project_selection(
+                agent_definition=definition,
+                selection=project_selection,
+                workspace=workspace,
+                user_id=user_id,
+                existing_agent=False,
+            )
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),
         version_id=str(version.id),
-        kind=cleaned.get("kind"),
-        subfolder=cleaned.get("subfolder") or "",
-        entry=cleaned.get("entry") or "",
+        kind=source.get("kind"),
+        subfolder=source.get("subfolder") or "",
+        entry=source.get("entry") or "",
     )
     return Connected(definition, version, created=True)
 
 
+def connect_agent(
+    *,
+    organization,
+    workspace,
+    user,
+    source: Mapping[str, Any],
+    name: str,
+    env_values: Mapping[str, str] | None = None,
+    project_selection: ProductionProjectSelection | None = None,
+) -> Connected:
+    """Make the agent and its first version from a source, and start the version's
+    reading. The same repository, folder and branch connected again answers the
+    agent that already stands for it."""
+    from simulate.services.agent_versions import branch_head_of
+
+    _require_reading()
+    workspace_id = getattr(workspace, "id", None)
+    user_id = str(getattr(user, "pk", "") or "") or None
+    cleaned = _clean_source(source)
+    cleaned = _check_source(organization.id, workspace_id, cleaned)
+    found = existing_connected_agent(organization.id, workspace_id, cleaned)
+    if found is not None:
+        definition, version = found
+        if project_selection is not None and project_selection.has_any:
+            with transaction.atomic():
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
+        logger.info(
+            "agent_connect_exists",
+            agent_definition_id=str(definition.id),
+            version_id=str(version.id),
+        )
+        return Connected(definition, version, created=False)
+    if cleaned.get("kind") == "github" and not cleaned.get("commit_sha"):
+        cleaned["commit_sha"] = branch_head_of(organization.id, workspace_id, cleaned)
+    return connect_checked_source(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        source=cleaned,
+        name=name,
+        secret_values=env_values,
+        source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
+        project_selection=project_selection,
+    )
+
+
 def found_check_required(definition: AgentDefinition) -> bool:
-    """An agent connected on its own is built or run only once someone confirmed
-    what its first reading found."""
+    """A code agent connected on its own is built or run only once someone confirmed
+    what its first reading found. A Vapi, Retell, LiveKit or phone agent's
+    definition is read from its platform or entered by hand, so nothing waits."""
     if definition.found_checked_at is not None:
         return False
     return HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition_id=definition.id, trigger=Trigger.CONNECT
+        agent_definition_id=definition.id,
+        trigger=Trigger.CONNECT,
+        source_kind__in=(SourceKind.GITHUB, SourceKind.ARCHIVE),
     ).exists()
 
 

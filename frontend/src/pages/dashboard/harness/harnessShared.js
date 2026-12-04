@@ -216,6 +216,91 @@ export const displayText = (value, fallback = "") => {
   }
 };
 
+// "sha256:<64 hex>" reads as noise in a label; the first 12 hex digits identify it on screen.
+export const shortDigest = (digest) => {
+  const text = String(digest || "");
+  const hex = text.startsWith("sha256:") ? text.slice(7) : text;
+  return hex ? hex.slice(0, 12) : "";
+};
+
+// How agent-learning-kit's adaptation workbench opens its approval question (`approval_question`).
+export const isAdaptationApproval = (question) =>
+  String(question?.prompt || "").startsWith("Use this binding for ");
+
+// A design's steps (environment-releases.md §7.9), each done once the builder's tool for it
+// succeeded. Building starts only after the person approves the proposal, so the first build
+// tool to succeed marks the design approved.
+export const DESIGN_STEPS = [
+  {
+    key: "approved",
+    label: "Design approved",
+    activeLabel: "Preparing your design",
+    tools: [
+      "create_schema",
+      "define_tool",
+      "add_policy_rule",
+      "import_rows",
+      "save_world",
+    ],
+  },
+  {
+    key: "world",
+    label: "World, tools and rules built",
+    activeLabel: "Building the world, tools and rules",
+    tools: ["save_world"],
+  },
+  {
+    key: "suite",
+    label: "Scenarios written and proved",
+    activeLabel: "Writing and proving scenarios",
+    tools: ["check_design"],
+  },
+  {
+    key: "sealed",
+    label: "Sealed as your environment",
+    activeLabel: "Sealing your environment",
+    tools: ["finish_design"],
+  },
+];
+
+// The failure codes of a design that can be continued from its checkpoint.
+export const CONTINUABLE_DESIGN_CODES = ["design_waiting", "design_unfinished"];
+
+export const designProgress = (conversation) => {
+  const done = new Set();
+  for (const event of conversation?.events || []) {
+    if (event?.kind !== "tool_result" || event?.payload?.is_error) continue;
+    const tool = String(event?.payload?.tool || "");
+    for (const step of DESIGN_STEPS) {
+      if (step.tools.some((one) => tool === one || tool.endsWith(`__${one}`))) {
+        done.add(step.key);
+      }
+    }
+  }
+  return done;
+};
+
+// The answers that workbench takes as yes; any other keeps the binding open.
+const ADAPTATION_YES = new Set(["yes", "y", "true", "approve", "approved", "ok"]);
+export const isAdaptationYes = (answer) =>
+  ADAPTATION_YES.has(String(answer || "").trim().toLowerCase());
+
+export const BINDING_MODE_LABELS = {
+  canonical: "Canonical",
+  tool_routed: "Tool-routed",
+  conversation_only: "Conversation only",
+};
+
+export const SCENARIO_ORIGIN_LABELS = {
+  base: "Base",
+  specialized: "Specialized",
+  custom: "Custom",
+};
+
+export const percent = (rate) =>
+  typeof rate === "number" && Number.isFinite(rate)
+    ? `${Math.round(rate * 100)}%`
+    : "\u2014";
 // credentials.detected_connectors is how ALK reports what the submitted source talks to.
 // It is lexical detection over the source files, so it is multi-valued and a voice agent
 // that also serves HTTP reports both — check for a voice transport before falling back to chat.

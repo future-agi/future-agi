@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   fireEvent,
   render,
@@ -120,6 +120,30 @@ const renderAt = (agent, search = "") =>
     </QueryClientProvider>,
   );
 
+const renderPlatformAgent = (source, agentKind, origin) => {
+  const agent = {
+    ...HOSTED_AGENT_DETAIL,
+    provider: source,
+    source,
+    agent_kind: agentKind,
+  };
+  serve(
+    agent,
+    {
+      "v2-id": {
+        ...HOSTED_VERSION_DETAIL,
+        agent_kind: agentKind,
+        configuration_snapshot: {
+          ...HOSTED_VERSION_DETAIL.configuration_snapshot,
+          provider: source,
+        },
+      },
+    },
+    { "v2-id": { ...STORED_AGENT, origin, sdk_version: "platform" } },
+  );
+  renderAt(agent);
+};
+
 beforeEach(() => {
   auth.role = "Owner";
   environments.current = AGENT_ENVIRONMENTS;
@@ -131,21 +155,22 @@ describe("AgentDefinitionTab", () => {
   it("shows a hosted agent's configuration for the active version", async () => {
     serve(HOSTED_AGENT_DETAIL, { "v2-id": HOSTED_VERSION_DETAIL });
     renderAt(HOSTED_AGENT_DETAIL);
-    expect(await screen.findByText("Configuration")).toBeInTheDocument();
     expect(await screen.findByText("v2")).toBeInTheDocument();
     expect(screen.getByText("Read-only · read from Vapi")).toBeInTheDocument();
     expect(await screen.findByText("sk-a...9f2c")).toBeInTheDocument();
     expect(screen.getByText("gpt-4o")).toBeInTheDocument();
   });
 
-  it("lays out Identity, Source and Reach from the version", async () => {
+  it("lays out the prompt, then every other field in one table", async () => {
     serve(HOSTED_AGENT_DETAIL, { "v2-id": HOSTED_VERSION_DETAIL });
     renderAt(HOSTED_AGENT_DETAIL);
     await screen.findByText("sk-a...9f2c");
-    ["Identity", "Source", "Reach", "Configuration", "Links"].forEach((t) =>
+    // Source, identity, reach and links sit in one table, beside the configuration.
+    ["Lives in", "Observe project", "Environments"].forEach((t) =>
       expect(screen.getByText(t)).toBeInTheDocument(),
     );
-    expect(screen.getByText("Northwind Pharmacy")).toBeInTheDocument();
+    // The name is the page title, so the tab doesn't repeat it.
+    expect(screen.queryByText("Northwind Pharmacy")).toBeNull();
     // The type under Identity, and the Voice row under Reach.
     expect(screen.getAllByText("Voice")).toHaveLength(2);
     expect(screen.getByText("es")).toBeInTheDocument();
@@ -154,6 +179,76 @@ describe("AgentDefinitionTab", () => {
       screen.getByText("Phone call · inbound · caller speaks first"),
     ).toBeInTheDocument();
     expect(screen.getByText("+14155550100")).toBeInTheDocument();
+  });
+
+  describe("Show the whole prompt", () => {
+    // jsdom has no layout: lay text out at 50 characters per 24px line, and
+    // clip it at the element's six-line clamp (144px).
+    const LINE = 24;
+    const lines = (el) => Math.max(1, Math.ceil(el.textContent.length / 50));
+    let restore;
+    beforeEach(() => {
+      const proto = HTMLElement.prototype;
+      const saved = ["scrollHeight", "clientHeight"].map((key) => [
+        key,
+        Object.getOwnPropertyDescriptor(proto, key),
+      ]);
+      Object.defineProperty(proto, "scrollHeight", {
+        configurable: true,
+        get() {
+          return lines(this) * LINE;
+        },
+      });
+      Object.defineProperty(proto, "clientHeight", {
+        configurable: true,
+        get() {
+          return Math.min(lines(this) * LINE, 144);
+        },
+      });
+      restore = () =>
+        saved.forEach(([key, desc]) =>
+          desc ? Object.defineProperty(proto, key, desc) : delete proto[key],
+        );
+    });
+    afterEach(() => restore());
+
+    const servePrompt = (description) =>
+      serve(HOSTED_AGENT_DETAIL, {
+        "v2-id": {
+          ...HOSTED_VERSION_DETAIL,
+          configuration_snapshot: {
+            ...HOSTED_VERSION_DETAIL.configuration_snapshot,
+            description,
+          },
+        },
+      });
+
+    it("offers it when the clamp hides text, however few characters or line breaks", async () => {
+      // One line of 400 characters: eight lines at this width, so the clamp
+      // cuts it, though it has no line breaks and is under any length cutoff.
+      const prompt = `${"Refill prescriptions politely. ".repeat(13)}End.`;
+      servePrompt(prompt);
+      renderAt(HOSTED_AGENT_DETAIL);
+      expect(await screen.findByTestId("prompt-text")).toHaveTextContent(
+        "End.",
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Show the whole prompt" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+      expect(
+        screen.getByRole("button", { name: "Show the whole prompt" }),
+      ).toBeInTheDocument();
+    });
+
+    it("doesn't offer it when the whole prompt already fits", async () => {
+      servePrompt("Callers ring you to refill a prescription.");
+      renderAt(HOSTED_AGENT_DETAIL);
+      await screen.findByTestId("prompt-text");
+      expect(
+        screen.queryByRole("button", { name: "Show the whole prompt" }),
+      ).toBeNull();
+    });
   });
 
   it("shows the Files card for a code agent, on the version the page shows", async () => {
@@ -186,7 +281,7 @@ describe("AgentDefinitionTab", () => {
     ).toHaveAttribute("href", "/dashboard/observe/p-prod/llm-tracing");
   });
 
-  it("offers Link a project for an unlinked code agent, opening the setup drawer", async () => {
+  it("opens the tracing setup for a code agent with no tracing, with no switch or link", async () => {
     serve(
       CODE_AGENT_DETAIL,
       { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
@@ -194,13 +289,88 @@ describe("AgentDefinitionTab", () => {
     );
     renderAt(CODE_AGENT_DETAIL);
     const row = await screen.findByTestId("observe-project-link");
-    expect(row).toHaveTextContent("Not linked");
+    expect(row).toHaveTextContent("Not traced");
+    expect(
+      screen.queryByRole("checkbox", { name: "Observability" }),
+    ).toBeNull();
+    expect(
+      within(row).queryByRole("button", { name: "Link a project" }),
+    ).toBeNull();
     fireEvent.click(
-      within(row).getByRole("button", { name: "Link a project" }),
+      within(row).getByRole("button", { name: "Set up tracing" }),
     );
     const drawer = await screen.findByRole("presentation");
+    expect(within(drawer).getByText("Set up tracing")).toBeInTheDocument();
+    expect(within(drawer).queryByLabelText("Observe project")).toBeNull();
+  });
+
+  it("does not call a code agent untraced when its stored Agent fails to load", async () => {
+    serve(CODE_AGENT_DETAIL, { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL });
+    const served = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      /\/agent\/$/.test(url)
+        ? Promise.reject({ statusCode: 500, message: "Server error" })
+        : served(url),
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Server error")).toBeInTheDocument();
+    const row = screen.getByTestId("observe-project-link");
+    expect(row).toHaveTextContent("Not linked");
+    expect(row).not.toHaveTextContent("Not traced");
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Connect traces" }),
+    );
+    const drawer = await screen.findByRole("presentation");
+    expect(within(drawer).getByText("Set up tracing")).toBeInTheDocument();
+  });
+
+  it("keeps the observability switch for an untraced code agent that has it on", async () => {
+    const observed = { ...CODE_AGENT_DETAIL, observability_enabled: true };
+    serve(
+      observed,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(observed);
+    const row = await screen.findByTestId("observe-project-link");
+    expect(row).toHaveTextContent("Not traced");
     expect(
-      within(drawer).getByText("Connect production traces"),
+      screen.getByRole("checkbox", { name: "Observability" }),
+    ).toBeChecked();
+  });
+
+  it("lets a traced code agent link a project and switch observability on", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: { ...STORED_AGENT.agent, instrumentation: "traceai" },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    const row = await screen.findByTestId("observe-project-link");
+    expect(row).toHaveTextContent("Not linked");
+    expect(
+      await screen.findByText(
+        "Turn on to send this agent's traces from simulation runs to Observe, prompts and replies included.",
+      ),
+    ).toBeInTheDocument();
+    const linkButton = within(row).getByRole("button", {
+      name: "Link a project",
+    });
+    // A secondary action: the view's one primary button is elsewhere.
+    expect(linkButton).toHaveClass("MuiButton-outlined");
+    expect(linkButton).not.toHaveClass("MuiButton-contained");
+    fireEvent.click(linkButton);
+    const drawer = await screen.findByRole("presentation");
+    expect(
+      within(drawer).getByText("Link a tracing project"),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByLabelText("Tracing project"),
     ).toBeInTheDocument();
   });
 
@@ -222,7 +392,7 @@ describe("AgentDefinitionTab", () => {
     renderAt(CODE_AGENT_DETAIL);
     const row = await screen.findByTestId("observe-project-link");
     expect(
-      within(row).getByRole("button", { name: "Link a project" }),
+      within(row).getByRole("button", { name: "Set up tracing" }),
     ).toBeDisabled();
   });
 
@@ -281,6 +451,102 @@ describe("AgentDefinitionTab", () => {
     expect(screen.getByText("+14155550199")).toBeInTheDocument();
     expect(screen.queryByText("uber_voice_agent")).toBeNull();
     expect(screen.queryByText(/may be out of date/i)).toBeNull();
+  });
+
+  it("says a code agent's reading came from the code", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: { ...STORED_AGENT, origin: "reading" } },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(
+      await screen.findByText("Read from the code on 14-10-2026 · SDK 0.2.3"),
+    ).toBeInTheDocument();
+  });
+
+  it("says a hosted agent's reading came from its provider", async () => {
+    const hosted = { ...HOSTED_AGENT_DETAIL, agent_kind: "hosted" };
+    serve(
+      hosted,
+      { "v2-id": { ...HOSTED_VERSION_DETAIL, agent_kind: "hosted" } },
+      {
+        "v2-id": {
+          ...STORED_AGENT,
+          origin: "reading",
+          sdk_version: "platform",
+        },
+      },
+    );
+    renderAt(hosted);
+    expect(
+      await screen.findByText("Read from Vapi on 14-10-2026"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SDK platform/)).toBeNull();
+    expect(screen.queryByText(/from the code/)).toBeNull();
+  });
+
+  it.each([
+    [
+      "a Retell",
+      "retell",
+      "hosted",
+      "reading",
+      "Read from Retell on 14-10-2026",
+    ],
+    [
+      "a LiveKit",
+      "livekit",
+      "endpoint",
+      "reading",
+      "Read from LiveKit on 14-10-2026",
+    ],
+    [
+      "a rebuilt LiveKit",
+      "livekit",
+      "endpoint",
+      "build",
+      "Read from LiveKit on 14-10-2026",
+    ],
+  ])(
+    "says %s agent's platform setup came from its platform",
+    async (_kind, source, agentKind, origin, note) => {
+      renderPlatformAgent(source, agentKind, origin);
+      expect(await screen.findByText(note)).toBeInTheDocument();
+      expect(
+        screen.getByText(`Read-only · read from ${note.split(" ")[2]}`),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/SDK platform/)).toBeNull();
+      expect(screen.queryByText(/from the code/)).toBeNull();
+    },
+  );
+
+  it.each(["reading", "build"])(
+    "says a Phone agent's setup (%s) was entered by the user",
+    async (origin) => {
+      renderPlatformAgent("phone", "endpoint", origin);
+      expect(
+        await screen.findByText("Entered by you on 14-10-2026"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Read-only · entered by you"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/read from/i)).toBeNull();
+      expect(screen.queryByText(/SDK platform/)).toBeNull();
+    },
+  );
+
+  it("keeps the SDK on a hosted agent's setup its SDK stored", async () => {
+    const hosted = { ...HOSTED_AGENT_DETAIL, agent_kind: "hosted" };
+    serve(
+      hosted,
+      { "v2-id": { ...HOSTED_VERSION_DETAIL, agent_kind: "hosted" } },
+      { "v2-id": STORED_AGENT },
+    );
+    renderAt(hosted);
+    expect(
+      await screen.findByText("Stored by SDK 0.2.3 on 14-10-2026"),
+    ).toBeInTheDocument();
   });
 
   it("warns when the stored setup is stale", async () => {
@@ -344,7 +610,7 @@ describe("AgentDefinitionTab", () => {
   it("shows no Files card for a hosted agent", async () => {
     serve(HOSTED_AGENT_DETAIL, { "v2-id": HOSTED_VERSION_DETAIL });
     renderAt(HOSTED_AGENT_DETAIL);
-    await screen.findByText("Configuration");
+    await screen.findByText("sk-a...9f2c");
     expect(screen.queryByTestId("code-card")).toBeNull();
   });
 
@@ -355,10 +621,10 @@ describe("AgentDefinitionTab", () => {
         : Promise.resolve({ data: HOSTED_AGENT_DETAIL }),
     );
     renderAt(HOSTED_AGENT_DETAIL);
-    // Once the agent is in, Identity, Source and Reach still wait for the
-    // version, two rows each, beside Configuration's four.
+    // Once the agent is in, the whole definition still waits for the
+    // version: one set of four skeleton rows.
     await waitFor(() =>
-      expect(screen.getAllByTestId("definition-row-skeleton")).toHaveLength(10),
+      expect(screen.getAllByTestId("definition-row-skeleton")).toHaveLength(4),
     );
     expect(screen.queryByText("Northwind Pharmacy")).toBeNull();
   });
@@ -372,7 +638,7 @@ describe("AgentDefinitionTab", () => {
     renderAt(HOSTED_AGENT_DETAIL);
     expect(
       (await screen.findAllByText("Couldn't load this version")).length,
-    ).toBeGreaterThanOrEqual(3);
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("+14155550100")).toBeNull();
   });
 

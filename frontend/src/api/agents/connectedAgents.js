@@ -43,11 +43,17 @@ export const mapConnectedAgent = (raw) => ({
         ? "inbound"
         : "outbound"
       : null,
+  agentKind: raw.agent_kind ?? null,
   source: raw.source ?? null,
   latestLabel: raw.latest_version != null ? `v${raw.latest_version}` : null,
   versionCount: raw.version_count,
+  observeProject: raw.observe_project
+    ? { id: raw.observe_project.id, name: raw.observe_project.name }
+    : null,
   environments: raw.environments,
   environmentCount: raw.environment_count,
+  // Whether anything still tests it, listed here or not: the server keeps it if so.
+  testedByEnvironment: !!raw.tested_by_environment,
   createdAt: raw.created_at ?? null,
   updatedAt: raw.updated_at ?? null,
 });
@@ -62,8 +68,13 @@ const fetchConnectedAgents = async (args) => {
   return res.data;
 };
 
-export function useConnectedAgents({ page, pageSize, search, filters }) {
+export function useConnectedAgents(
+  { page, pageSize, search, filters },
+  { refetchOnWindowFocus, enabled } = {},
+) {
   return useQuery({
+    ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
+    ...(enabled !== undefined && { enabled }),
     queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
     queryFn: () => fetchConnectedAgents({ page, pageSize, search, filters }),
     select: (d) => ({

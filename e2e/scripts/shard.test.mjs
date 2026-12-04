@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -14,23 +17,37 @@ import path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
 import {
+  DB_REUSE_LOADS,
   SPEC_GLOBS,
   listSpecFiles,
   parseShard,
   planShards,
   readDurations,
   shardTestMatch,
+  startingLoads,
 } from "../lib/shard.ts";
 import { grepInvertPattern } from "../lib/quarantine.ts";
 import {
+  API_ATTEMPT_TIMEOUT_SECONDS,
+  API_BACKOFF_CAP_SECONDS,
+  API_RETRY_BUDGET_SECONDS,
+  API_RETRY_CUTOFF_SECONDS,
   annotation,
+  apiBackoff,
   checkParity,
   fileDurations,
   checkStackImages,
+  ghDownload,
+  ghJson,
+  JOBS_PAGE_SIZE,
   readRuntimeSkips,
   receiptArtifact,
+  runAttempt,
   runDate,
+  settledListings,
+  SETTLE_PAUSES,
   shardAttempts,
+  unsettled,
 } from "./shard-report.mjs";
 
 const flat = (groups) => groups.flat().sort();
@@ -76,6 +93,102 @@ test("the split balances time, not test or file count", () => {
     Math.max(...load) < 0.3 * load.reduce((a, b) => a + b, 0),
     JSON.stringify(load),
   );
+});
+
+test("only a run that restores starts shards 2 and 3 with load", () => {
+  // Shard 2 still boots from zero; shard 3 compares the dump after its suite.
+  assert.deepEqual(startingLoads(8, "distributed", "true"), [
+    0, 660, 870, 0, 0, 0, 0, 0,
+  ]);
+  for (const restores of ["", "false", "TRUE"])
+    assert.deepEqual(startingLoads(8, "distributed", restores), new Array(8).fill(0));
+  // A run restores only with both of those legs.
+  assert.deepEqual(startingLoads(2, "distributed", "true"), [0, 0]);
+  assert.deepEqual(startingLoads(6, "standalone", "true"), [0, 820, 900, 0, 0, 0]);
+  // A stack without measured loads splits evenly.
+  assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
+  assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
+});
+
+test("whether a run restores is read from the environment unless it is given", () => {
+  // Set and cleared here: a leg of a restoring run has it set when these tests run.
+  const { E2E_DB_RESTORES } = process.env;
+  const none = new Array(8).fill(0);
+  try {
+    process.env.E2E_DB_RESTORES = "true";
+    assert.deepEqual(startingLoads(8, "distributed"), startingLoads(8, "distributed", "true"));
+    assert.deepEqual(startingLoads(8, "distributed", "false"), none);
+    process.env.E2E_DB_RESTORES = "false";
+    assert.deepEqual(startingLoads(8, "distributed"), none);
+    delete process.env.E2E_DB_RESTORES;
+    assert.deepEqual(startingLoads(8, "distributed"), none);
+  } finally {
+    if (E2E_DB_RESTORES === undefined) delete process.env.E2E_DB_RESTORES;
+    else process.env.E2E_DB_RESTORES = E2E_DB_RESTORES;
+  }
+});
+
+test("a starting load takes tests off that shard and keeps every file once", () => {
+  const { files, durations } = suite();
+  const even = planShards(files, durations, 4);
+  const starting = [0, 400, 300, 0];
+  const loaded = planShards(files, durations, 4, starting);
+  assert.deepEqual(flat(loaded), [...files].sort());
+  const time = (group) => group.reduce((sum, file) => sum + durations[file], 0);
+  assert.ok(time(loaded[1]) < time(even[1]), "shard 2 runs less");
+  assert.ok(time(loaded[2]) < time(even[2]), "shard 3 runs less");
+  // The legs still end together: load plus tests, within one file.
+  const ends = loaded.map((group, index) => time(group) + starting[index]);
+  const longest = Math.max(...Object.values(durations));
+  assert.ok(Math.max(...ends) - Math.min(...ends) <= longest, JSON.stringify(ends));
+  // No starting load is the even split.
+  assert.deepEqual(planShards(files, durations, 4, [0, 0, 0, 0]), even);
+});
+
+test("a starting load never leaves a leg of a small suite without a file", () => {
+  for (const [stack, total] of [["distributed", 8], ["standalone", 6]]) {
+    const loads = startingLoads(total, stack, "true");
+    for (const count of [total, total + 1, 20, 40]) {
+      const files = Array.from({ length: count }, (_, i) => `flows/${String(i).padStart(2, "0")}.spec.ts`);
+      const durations = Object.fromEntries(files.map((file) => [file, 10]));
+      const groups = planShards(files, durations, total, loads);
+      assert.ok(groups.every((group) => group.length), `${stack} ${count}`);
+      assert.deepEqual(flat(groups), files);
+      // The same for every leg, whatever the order the files are listed in.
+      assert.deepEqual(planShards([...files].reverse(), durations, total, loads), groups);
+    }
+    // Fewer files than legs: some leg has none, as without a load.
+    assert.ok(planShards(["flows/a.spec.ts"], {}, total, loads).some((group) => !group.length));
+  }
+});
+
+test("a leg's share carries the starting loads only in a run that restores", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shard-"));
+  const { E2E_STACK, E2E_DB_RESTORES } = process.env;
+  try {
+    const { files, durations } = suite();
+    for (const file of files) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), "");
+    }
+    const recorded = path.join(dir, "durations.json");
+    writeFileSync(recorded, JSON.stringify(durations));
+    const share = (index) => shardTestMatch(`${index}/4`, dir, recorded);
+    const legs = [1, 2, 3, 4];
+    process.env.E2E_STACK = "distributed";
+    process.env.E2E_DB_RESTORES = "true";
+    const loads = startingLoads(4, "distributed", "true");
+    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4, loads));
+    assert.notDeepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+    process.env.E2E_DB_RESTORES = "false";
+    assert.deepEqual(legs.map(share), planShards([...files].sort(), durations, 4));
+  } finally {
+    for (const [name, value] of Object.entries({ E2E_STACK, E2E_DB_RESTORES })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the plan does not depend on the order the files are listed in", () => {
@@ -235,14 +348,16 @@ test("the committed durations split the real spec files into CI shards of simila
       "utf8",
     ),
   );
-  const total = Number(workflow.env.E2E_SHARDS);
-  assert.ok(
-    Number.isInteger(total) && total >= 2,
-    `E2E_SHARDS=${workflow.env.E2E_SHARDS}`,
-  );
-  const groups = planShards(files, durations, total);
-  assert.deepEqual(flat(groups), files);
-  assert.ok(groups.every((group) => group.length > 0));
+  for (const name of ["E2E_SHARDS", "E2E_STANDALONE_SHARDS"]) {
+    const total = Number(workflow.env[name]);
+    assert.ok(
+      Number.isInteger(total) && total >= 2,
+      `${name}=${workflow.env[name]}`,
+    );
+    const groups = planShards(files, durations, total);
+    assert.deepEqual(flat(groups), files);
+    assert.ok(groups.every((group) => group.length > 0));
+  }
   for (const [file, seconds] of Object.entries(durations))
     assert.ok(Number.isFinite(seconds) && seconds >= 0, file);
   assert.deepEqual(SPEC_GLOBS, ["flows/**/*.spec.ts", "harness/**/*.spec.ts"]);
@@ -329,6 +444,496 @@ test("each shard's receipts come from the attempt that ran it", () => {
     () => shardAttempts("distributed", 3, [...first, job(2, 3, 1)]),
     /inconsistent/,
   );
+});
+
+test("a caller's prefix names the shard jobs; without one today's names hold", () => {
+  const job = (name, attempt = 1) => ({
+    name,
+    run_attempt: attempt,
+    started_at: "2026-11-23T01:00:00Z",
+    completed_at: "2026-11-23T01:30:00Z",
+  });
+  const called = [1, 2].map((i) =>
+    job(`retarget-e2e / e2e (distributed, ${i}/2)`),
+  );
+  assert.deepEqual(
+    shardAttempts("distributed", 2, called, "retarget-e2e / "),
+    [1, 1],
+  );
+  // Unprefixed lookups do not see a caller's jobs, and the reverse.
+  assert.throws(
+    () => shardAttempts("distributed", 2, called),
+    /missing producer/,
+  );
+  const direct = [1, 2].map((i) => job(`e2e (distributed, ${i}/2)`));
+  assert.deepEqual(shardAttempts("distributed", 2, direct), [1, 1]);
+  assert.throws(
+    () => shardAttempts("distributed", 2, direct, "retarget-e2e / "),
+    /missing producer/,
+  );
+  for (const bad of ["retarget-e2e", " / ", "a / b / ", "x/ "])
+    assert.throws(
+      () => shardAttempts("distributed", 2, called, bad),
+      /invalid job prefix/,
+      bad,
+    );
+  // The report job passes the input through; empty unless a caller set it.
+  const report = workflow().jobs.report;
+  assert.equal(report.env.E2E_JOB_PREFIX, "${{ inputs.job_prefix }}");
+  assert.equal(workflow().on.workflow_call.inputs.job_prefix.default, "");
+});
+
+// Run 45334240608: a paginated read came back cut short ("unexpected end of
+// JSON input") and the verdict failed with every shard green.
+const CUT = "unexpected end of JSON input";
+const BAD_GATEWAY = [1, "", "gh: HTTP 502: Bad Gateway"];
+// gh hung past the attempt timeout: spawnSync killed it.
+const HANG = "hang";
+// Every pause of one read whose tries all fail at once: 300 s in all.
+const FULL = [2, 4, 8, 16, ...Array(9).fill(30)].map((s) => s * 1000);
+// A monotonic clock that moves only when slept on, or when a try runs.
+const fakeClock = () => {
+  const clock = { at: 0, sleeps: [], warnings: [] };
+  clock.now = () => clock.at;
+  clock.sleep = (ms) => {
+    clock.sleeps.push(ms);
+    clock.at += ms;
+  };
+  clock.log = (line) => clock.warnings.push(line);
+  return clock;
+};
+// A try past the results throws a TypeError: the retries must have ended.
+const fakeGh = (...results) => {
+  let clock = null;
+  let took = 0;
+  if (results.at(-1)?.clock) ({ clock, took = 0 } = results.pop());
+  const calls = [];
+  const run = (command, args, options) => {
+    calls.push([command, ...args]);
+    assert.equal(options.timeout, 60_000);
+    const next = results.shift();
+    if (next === HANG) {
+      if (clock) clock.at += options.timeout;
+      const error = Object.assign(new Error("spawnSync gh ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      });
+      return { status: null, signal: "SIGTERM", error, stdout: null, stderr: "" };
+    }
+    if (clock) clock.at += took;
+    const [status, out, err] = next;
+    if (options.stdio && out) writeSync(options.stdio[1], out);
+    return { status, stdout: options.stdio ? null : out, stderr: err };
+  };
+  return { run, calls };
+};
+const quiet = (clock) => ({
+  sleep: clock.sleep,
+  now: clock.now,
+  log: clock.log,
+});
+
+test("an API read cut short or failing for a moment is read again from scratch", () => {
+  const clock = fakeClock();
+  const { run, calls } = fakeGh(
+    [1, "", CUT],
+    [0, '[{"jobs": [1,', ""],
+    [0, '[{"jobs": [1]}]', ""],
+  );
+  assert.deepEqual(
+    ghJson(["--paginate", "--slurp", "x"], { run, ...quiet(clock) }),
+    [{ jobs: [1] }],
+  );
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0], ["gh", "api", "--paginate", "--slurp", "x"]);
+  assert.deepEqual(clock.sleeps, [2000, 4000]);
+  // Each retry is announced, naming the read, the error and the pause.
+  assert.equal(clock.warnings.length, 2);
+  assert.equal(
+    clock.warnings[0],
+    `::warning title=GitHub API read retried::gh api --paginate --slurp x failed (exit 1): ${CUT}; try 2 in 2 s`,
+  );
+  assert.match(
+    clock.warnings[1],
+    /^::warning title=GitHub API read retried::gh api --paginate --slurp x returned cut-short JSON \(.+\); try 3 in 4 s$/,
+  );
+});
+
+test("gh's deadline, stream and connection errors are read again", () => {
+  for (const error of [
+    'Get "https://api.github.com/x": context deadline exceeded',
+    "stream error: stream ID 1; CANCEL; received from peer",
+    "stream error: stream ID 5; INTERNAL_ERROR; received from peer",
+    "error connecting to api.github.com",
+  ]) {
+    const clock = fakeClock();
+    const { run, calls } = fakeGh([1, "", error], [0, "[]", ""]);
+    assert.deepEqual(ghJson(["x"], { run, ...quiet(clock) }), [], error);
+    assert.equal(calls.length, 2, error);
+    assert.deepEqual(clock.sleeps, [2000], error);
+  }
+});
+
+test("other API errors fail at once", () => {
+  for (const error of [
+    "gh: Not Found (HTTP 404)",
+    "gh: Bad credentials (HTTP 401)",
+    "gh: Resource not accessible by integration (HTTP 403)",
+  ]) {
+    const clock = fakeClock();
+    const { run, calls } = fakeGh([1, "", error]);
+    assert.throws(
+      () => ghJson(["x"], { run, ...quiet(clock) }),
+      /\(HTTP 40[134]\), after 1 tries in 0 s$/,
+    );
+    assert.equal(calls.length, 1);
+    assert.deepEqual(clock.sleeps, []);
+  }
+  // Output over maxBuffer would be over it again: not retried.
+  const clock = fakeClock();
+  const buffer = Object.assign(new Error("spawnSync gh ENOBUFS"), {
+    code: "ENOBUFS",
+  });
+  let tries = 0;
+  const run = () => {
+    tries++;
+    return { status: null, error: buffer, stdout: "", stderr: "" };
+  };
+  assert.throws(
+    () => ghJson(["x"], { run, ...quiet(clock) }),
+    /ENOBUFS, after 1 tries/,
+  );
+  assert.equal(tries, 1);
+});
+
+test("a 5xx streak shorter than the budget is read out", () => {
+  // The jobs listing answered HTTP 502 for minutes on 4 Dec 2026; four tries
+  // (14 s) ejected the merge group. A 300 s streak is now read out.
+  const clock = fakeClock();
+  const { run, calls } = fakeGh(...Array(13).fill(BAD_GATEWAY), [0, "[{}]", ""]);
+  assert.deepEqual(ghJson(["x"], { run, ...quiet(clock) }), [{}]);
+  assert.equal(calls.length, 14);
+  assert.deepEqual(clock.sleeps, FULL);
+  assert.equal(clock.warnings.length, 13);
+  assert.match(clock.warnings.at(-1), /HTTP 502: Bad Gateway; try 14 in 30 s$/);
+});
+
+test("a streak longer than the budget fails closed with its tries and time", () => {
+  for (const bad of [
+    [1, "", CUT],
+    BAD_GATEWAY,
+    [1, "", "stream error: stream ID 3; REFUSED_STREAM; received from peer"],
+    [0, "[{", ""],
+  ]) {
+    const clock = fakeClock();
+    const always = fakeGh(...Array(14).fill(bad));
+    assert.throws(
+      () => ghJson(["x"], { run: always.run, ...quiet(clock) }),
+      /, after 14 tries in 300 s$/,
+    );
+    assert.equal(always.calls.length, 14);
+    assert.deepEqual(clock.sleeps, FULL);
+  }
+});
+
+test("the backoff doubles up to its cap, and slow or hung tries count against the budget", () => {
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map(apiBackoff),
+    [2, 4, 8, 16, 30, 30, 30, 30, 30],
+  );
+  assert.equal(API_BACKOFF_CAP_SECONDS, 30);
+  assert.equal(
+    FULL.reduce((sum, ms) => sum + ms, 0),
+    API_RETRY_BUDGET_SECONDS * 1000,
+  );
+  assert.equal(API_ATTEMPT_TIMEOUT_SECONDS, 60);
+  // Tries of 50 s: 50, +2, 50, +4, 50, +8, 50, +16, 50 = 280 s, and the next
+  // pause would end past 300 s.
+  let clock = fakeClock();
+  const slow = fakeGh(...Array(5).fill([1, "", "HTTP 503: Service Unavailable"]), {
+    clock,
+    took: 50_000,
+  });
+  assert.throws(
+    () => ghJson(["x"], { run: slow.run, ...quiet(clock) }),
+    /after 5 tries in 280 s$/,
+  );
+  assert.deepEqual(clock.sleeps, [2000, 4000, 8000, 16000]);
+  // A hung gh is killed after 60 s and read again.
+  clock = fakeClock();
+  const once = fakeGh(HANG, [0, "[]", ""], { clock });
+  assert.deepEqual(ghJson(["x"], { run: once.run, ...quiet(clock) }), []);
+  assert.deepEqual(clock.sleeps, [2000]);
+  clock = fakeClock();
+  const hung = fakeGh(...Array(5).fill(HANG), { clock });
+  assert.throws(
+    () => ghJson(["x"], { run: hung.run, ...quiet(clock) }),
+    /ETIMEDOUT, after 5 tries in 330 s$/,
+  );
+  assert.deepEqual(clock.sleeps, [2000, 4000, 8000, 16000]);
+});
+
+test("the receipts cutoff ends every read's retries", () => {
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  // Only `receipts` sets it, from its own start.
+  assert.match(
+    readFileSync(fileURLToPath(new URL("./shard-report.mjs", import.meta.url)), "utf8"),
+    /if \(command === "receipts"\) \{\n    retryDeadline = monotonic\(\) \+ API_RETRY_CUTOFF_SECONDS \* 1000;\n/,
+  );
+  let clock = fakeClock();
+  const cut = fakeGh(...Array(4).fill(BAD_GATEWAY));
+  assert.throws(
+    () => ghJson(["x"], { run: cut.run, ...quiet(clock), deadline: 20_000 }),
+    /after 4 tries in 14 s$/,
+  );
+  assert.deepEqual(clock.sleeps, [2000, 4000, 8000]);
+  // Past the cutoff a transient failure fails at once.
+  clock = fakeClock();
+  clock.at = 25_000;
+  const late = fakeGh(BAD_GATEWAY);
+  assert.throws(
+    () => ghJson(["x"], { run: late.run, ...quiet(clock), deadline: 20_000 }),
+    /after 1 tries in 0 s$/,
+  );
+  assert.deepEqual(clock.sleeps, []);
+});
+
+test("a download cut short is fetched again until it matches its digest, in one budget", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gh-download-"));
+  try {
+    const file = path.join(dir, "artifact.zip");
+    const whole = "whole archive";
+    const sha = (data) => createHash("sha256").update(data).digest("hex");
+    const digest = `sha256:${sha(whole)}`;
+    const hash = (target) => sha(readFileSync(target));
+    let clock = fakeClock();
+    const { run, calls } = fakeGh(
+      [1, "", CUT],
+      [0, "whole arch", ""],
+      [0, whole, ""],
+    );
+    ghDownload(["a/zip"], file, digest, { run, hash, ...quiet(clock) });
+    assert.equal(readFileSync(file, "utf8"), whole);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.sleeps, [2000, 4000]);
+    // Mismatches and failures share the one budget (never a loop in a loop);
+    // then it fails closed and leaves no mismatching file.
+    clock = fakeClock();
+    const short = fakeGh(
+      ...Array(7).fill([[0, "whole arch", ""], BAD_GATEWAY]).flat(),
+    );
+    assert.throws(
+      () =>
+        ghDownload(["a/zip"], file, digest, {
+          run: short.run,
+          hash,
+          ...quiet(clock),
+        }),
+      /HTTP 502: Bad Gateway, after 14 tries in 300 s$/,
+    );
+    assert.equal(short.calls.length, 14);
+    assert.deepEqual(clock.sleeps, FULL);
+    assert.equal(existsSync(file), false);
+    clock = fakeClock();
+    const mismatch = fakeGh(...Array(14).fill([0, "whole arch", ""]));
+    assert.throws(
+      () =>
+        ghDownload(["a/zip"], file, digest, {
+          run: mismatch.run,
+          hash,
+          ...quiet(clock),
+        }),
+      new RegExp(`does not match ${digest}, after 14 tries in 300 s$`),
+    );
+    assert.equal(existsSync(file), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the report reads both listings again until they show every shard and receipt", () => {
+  // As in merge group run 45343675711: a shard had finished, but neither
+  // listing showed it yet.
+  const job = (i) => ({
+    name: `e2e (distributed, ${i}/2)`,
+    run_attempt: 1,
+    started_at: "2026-11-24T07:20:00Z",
+    completed_at: "2026-11-24T07:30:04Z",
+  });
+  const receipts = (i) => [
+    { name: `blob-report-distributed-${i}-attempt-1`, expired: false },
+    { name: `stack-images-distributed-${i}-attempt-1`, expired: false },
+  ];
+  const record = {
+    name: "once-per-stack-distributed-attempt-1",
+    expired: false,
+  };
+  const full = {
+    jobs: [job(1), job(2)],
+    artifacts: [...receipts(1), ...receipts(2), record],
+  };
+  const lagging = { jobs: [job(1)], artifacts: receipts(1) };
+  const settle = (...rounds) => {
+    const reads = [];
+    const sleeps = [];
+    const logs = [];
+    const read = (what) => {
+      const round =
+        rounds[Math.min(Math.floor(reads.length / 2), rounds.length - 1)];
+      reads.push(what);
+      return structuredClone(round[what]);
+    };
+    try {
+      const result = settledListings(
+        read,
+        { stack: "distributed", total: 2, attempt: 1 },
+        { sleep: (ms) => sleeps.push(ms), log: (line) => logs.push(line) },
+      );
+      return { result, reads, sleeps, logs };
+    } catch (error) {
+      return { error, reads, sleeps, logs };
+    }
+  };
+  // Listed in full: one read of each, and no wait.
+  let s = settle(full);
+  assert.deepEqual(
+    [s.reads, s.sleeps, s.logs],
+    [["jobs", "artifacts"], [], []],
+  );
+  assert.deepEqual(s.result, full);
+  // Behind twice, then caught up: both read again, in full, after each pause.
+  s = settle(lagging, lagging, full);
+  assert.deepEqual(s.sleeps, [5000, 10000]);
+  assert.deepEqual(s.reads, [
+    "jobs",
+    "artifacts",
+    "jobs",
+    "artifacts",
+    "jobs",
+    "artifacts",
+  ]);
+  assert.deepEqual(s.result, full);
+  assert.match(
+    s.logs[0],
+    /do not show job e2e \(distributed, 2\/2\) yet; reading them again in 5 s$/,
+  );
+  // Never caught up: after the pauses it fails closed, naming what is missing.
+  s = settle(lagging);
+  assert.deepEqual(
+    s.sleeps,
+    SETTLE_PAUSES.map((pause) => pause * 1000),
+  );
+  assert.equal(
+    SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0),
+    90,
+  );
+  assert.equal(s.reads.length, 2 * (SETTLE_PAUSES.length + 1));
+  assert.match(
+    s.error.message,
+    /^after 90 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
+  );
+  // Every job listed, one receipt not yet: it waits for that receipt too.
+  s = settle({
+    jobs: full.jobs,
+    artifacts: [...receipts(1), receipts(2)[0], record],
+  });
+  assert.match(
+    s.error.message,
+    /still do not show artifact stack-images-distributed-2-attempt-1$/,
+  );
+  // A plan or caller prefix that cannot name the shards fails before any read.
+  for (const [plan, cause] of [
+    [
+      { stack: "distributed", total: 2, prefix: "retarget-e2e" },
+      /invalid job prefix/,
+    ],
+    [{ stack: "both", total: 2 }, /invalid stack plan/],
+    [{ stack: "distributed", total: 0 }, /invalid stack plan/],
+  ]) {
+    const reads = [];
+    assert.throws(
+      () =>
+        settledListings((what) => reads.push(what) && [], plan, {
+          sleep: () => assert.fail("slept"),
+        }),
+      cause,
+    );
+    assert.deepEqual(reads, []);
+  }
+});
+
+test("a shard shows once its job in this attempt has finished; its receipts are the producing attempt's", () => {
+  const job = (i, attempt, ran = attempt, finished = true) => ({
+    name: `e2e (distributed, ${i}/2)`,
+    run_attempt: attempt,
+    started_at: `2026-11-24T0${ran}:00:00Z`,
+    completed_at: finished ? `2026-11-24T0${ran}:30:00Z` : null,
+  });
+  const listed = (...names) => names.map((name) => ({ name, expired: false }));
+  // Attempt 2 re-ran shard 2; shard 1 appears again as a copy of attempt 1.
+  const jobs = [job(1, 1), job(2, 1), job(1, 2, 1), job(2, 2)];
+  const artifacts = listed(
+    "blob-report-distributed-1-attempt-1",
+    "stack-images-distributed-1-attempt-1",
+    "blob-report-distributed-2-attempt-2",
+    "stack-images-distributed-2-attempt-2",
+    "once-per-stack-distributed-attempt-2",
+  );
+  assert.deepEqual(unsettled("distributed", 2, jobs, artifacts, "", 2), []);
+  // Attempt 2 lists only attempt 1's job for shard 2 so far, or not finished.
+  for (const shown of [
+    jobs.slice(0, 3),
+    [...jobs.slice(0, 3), job(2, 2, 2, false)],
+  ])
+    assert.deepEqual(unsettled("distributed", 2, shown, artifacts, "", 2), [
+      "job e2e (distributed, 2/2)",
+    ]);
+  // The re-run shard's receipts are attempt 2's; the record is the last shard's.
+  assert.deepEqual(
+    unsettled("distributed", 2, jobs, artifacts.slice(0, 2), "", 2),
+    [
+      "artifact blob-report-distributed-2-attempt-2",
+      "artifact stack-images-distributed-2-attempt-2",
+      "artifact once-per-stack-distributed-attempt-2",
+    ],
+  );
+  // An expired receipt counts as listed: waiting cannot bring it back, and
+  // the report rejects it at once.
+  const expired = artifacts.map((row, i) =>
+    i === 0 ? { ...row, expired: true } : row,
+  );
+  assert.deepEqual(unsettled("distributed", 2, jobs, expired, "", 2), []);
+  assert.throws(
+    () => receiptArtifact(expired, "blob-report-distributed-1-attempt-1"),
+    /missing or repeated receipt/,
+  );
+  // A caller's prefix names the jobs.
+  const called = jobs.map((row) => ({
+    ...row,
+    name: `retarget-e2e / ${row.name}`,
+  }));
+  assert.deepEqual(
+    unsettled("distributed", 2, called, artifacts, "retarget-e2e / ", 2),
+    [],
+  );
+  assert.deepEqual(unsettled("distributed", 2, called, artifacts, "", 2), [
+    "job e2e (distributed, 1/2)",
+    "job e2e (distributed, 2/2)",
+  ]);
+  // Outside Actions the attempt is unknown: a shard's latest job counts.
+  assert.deepEqual(unsettled("distributed", 2, jobs, artifacts), []);
+  // Copies with a gap are not a listing delay: nothing to wait for, and the
+  // report fails on them as before.
+  const gap = [job(1, 1), job(2, 1), job(1, 3, 1), job(2, 3)];
+  assert.deepEqual(unsettled("distributed", 2, gap, artifacts, "", 3), []);
+  assert.throws(() => shardAttempts("distributed", 2, gap), /inconsistent/);
+  assert.equal(runAttempt({ GITHUB_RUN_ATTEMPT: "3" }), 3);
+  for (const env of [
+    {},
+    { GITHUB_RUN_ATTEMPT: "" },
+    { GITHUB_RUN_ATTEMPT: "0" },
+    { GITHUB_RUN_ATTEMPT: "x" },
+  ])
+    assert.equal(runAttempt(env), 0);
 });
 
 test("a receipt is exactly one unexpired artifact", () => {
@@ -522,23 +1127,12 @@ test("the run-time skip list is strict, and the committed one is what CI measure
     readRuntimeSkips(file, new Date("2027-01-07T00:00:00Z"))[1].expired,
     true,
   );
-  const committed = readRuntimeSkips();
-  const by = (stack) =>
-    committed
-      .filter((entry) => entry.stack === stack)
-      .map((entry) => entry.id)
-      .sort();
-  // Exact flow ids, ticketed, owned and expiring: the pager tests skip
-  // themselves in CI (TH-10597). The two Distributed-only tests are
-  // discovery-time skips on Standalone, so they need no entry.
-  assert.deepEqual(by("distributed"), ["OBS-E2E-031", "OBS-E2E-032"]);
-  assert.deepEqual(by("standalone"), ["OBS-E2E-031", "OBS-E2E-032"]);
-  for (const entry of committed) {
-    assert.equal(entry.issue, "TH-10597");
-    assert.ok(entry.owner.trim() && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(entry.expires));
-  }
-  const names = committed.map((entry) => `${entry.stack} ${entry.id}`);
-  assert.equal(new Set(names).size, names.length);
+  // No listed flow may skip itself at run time today. The pager tests
+  // (TH-10597) ran and passed on Distributed (E2E CI run 45072697985) and on
+  // Standalone (E2E CI run 45329428602), so their entries are gone. The two
+  // Distributed-only tests are discovery-time skips on Standalone, so they
+  // need no entry. A new entry has to change this line too.
+  assert.deepEqual(readRuntimeSkips(), []);
 });
 
 test("skip expiry is judged on the run date, not wall time", () => {
@@ -552,9 +1146,21 @@ test("skip expiry is judged on the run date, not wall time", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "e2e-run-date-"));
   try {
     const file = path.join(dir, "skips.json");
-    writeFileSync(file, JSON.stringify([{ id: "OBS-E2E-031", stack: "distributed", issue: "TH-1",
-      reason: "r", owner: "o", expires: "2027-01-06" }]));
-    const on = (day) => readRuntimeSkips(file, runDate({ E2E_QUARANTINE_TODAY: day }))[0].expired;
+    writeFileSync(
+      file,
+      JSON.stringify([
+        {
+          id: "OBS-E2E-031",
+          stack: "distributed",
+          issue: "TH-1",
+          reason: "r",
+          owner: "o",
+          expires: "2027-01-06",
+        },
+      ]),
+    );
+    const on = (day) =>
+      readRuntimeSkips(file, runDate({ E2E_QUARANTINE_TODAY: day }))[0].expired;
     assert.equal(on("2027-01-06"), false);
     assert.equal(on("2027-01-07"), true);
   } finally {
@@ -693,17 +1299,17 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
   const step = (job, name) => job.steps.find((entry) => entry.name === name);
   assert.equal(
     step(jobs.e2e, "Run E2E suite").env.E2E_SHARD,
-    "${{ matrix.shard }}/${{ needs.changes.outputs.shard_total }}",
+    "${{ matrix.shard }}/${{ matrix.total }}",
   );
   assert.equal(
-    jobs.e2e.strategy.matrix.shard,
-    "${{ fromJSON(needs.changes.outputs.shards) }}",
+    jobs.e2e.strategy.matrix.include,
+    "${{ fromJSON(needs.changes.outputs.legs) }}",
   );
   assert.equal(jobs.e2e.strategy["fail-fast"], false);
   // Once per stack: on the last shard, never on none.
   assert.equal(
     jobs.e2e.env.E2E_LAST_SHARD,
-    "${{ matrix.shard == needs.changes.outputs.shard_total }}",
+    "${{ matrix.shard == matrix.total }}",
   );
   assert.equal(
     step(jobs.e2e, "Flow catalog is current").if,
@@ -734,48 +1340,355 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     jobs.report.if,
     "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
   );
-  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report"]);
-  // A title or body edit, or a label other than e2e-standalone, is metadata:
-  // its run has no jobs and no "E2E Tests Pass" check.
-  const metadata =
-    "((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'e2e-standalone'))";
-  assert.equal(
-    jobs["e2e-tests"].name,
-    `\${{ ${metadata} && 'E2E metadata edit' || 'E2E Tests Pass' }}`,
-  );
-  assert.equal(jobs["e2e-tests"].if, `\${{ always() && !${metadata} }}`);
-  assert.equal(jobs.changes.if, `\${{ !${metadata} }}`);
-  assert.ok(
-    workflowText().includes(`${metadata} && github.run_id || 'candidate'`),
-  );
+  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed"]);
+  // Edits and labels start no run: a run would become this workflow's newest
+  // suite for the head commit and hide the required check (#4332). So the
+  // check's name and condition are fixed, and no job reads such an event.
+  assert.equal(jobs["e2e-tests"].name, "E2E Tests Pass");
+  assert.equal(jobs["e2e-tests"].if, "${{ always() }}");
+  assert.equal(jobs.changes.if, undefined);
   assert.deepEqual(workflow().on.pull_request.types, [
     "opened",
     "synchronize",
     "reopened",
-    "edited",
-    "labeled",
   ]);
-  // The same expressions, evaluated: only a real candidate event, or adding
-  // e2e-standalone, gets jobs and the protected check name.
-  const evaluate = (expression, event) =>
-    new Function("github", `return (${expression});`)({ event });
-  const name = jobs["e2e-tests"].name.slice(4, -3);
-  for (const [event, real] of [
-    [{ action: "opened", changes: {} }, true],
-    [{ action: "synchronize", changes: {} }, true],
-    [{ action: "edited", changes: { body: { from: "x" } } }, false],
-    [{ action: "edited", changes: { title: { from: "x" } } }, false],
-    [{ action: "edited", changes: { base: { ref: { from: "main" } }, body: {} } }, true],
-    [{ action: "labeled", changes: {}, label: { name: "e2e-standalone" } }, true],
-    [{ action: "labeled", changes: {}, label: { name: "general-factory" } }, false],
-  ]) {
-    assert.equal(!evaluate(metadata, event), real, JSON.stringify(event));
-    assert.equal(
-      evaluate(name, event),
-      real ? "E2E Tests Pass" : "E2E metadata edit",
-      JSON.stringify(event),
+  const text = workflowText();
+  for (const expression of [
+    "github.event.action",
+    "github.event.changes",
+    "github.event.label",
+    "metadata edit",
+  ])
+    assert.ok(!text.includes(expression), expression);
+  // One "candidate" group per pull request, except Retarget proof's calls.
+  assert.match(
+    workflow().concurrency.group,
+    /-\$\{\{ github\.workflow == 'Retarget proof' && github\.run_id \|\| 'candidate' \}\}$/,
+  );
+});
+
+test("each stack gets its own shard count, and every leg and report agree on it", (t) => {
+  const { env, jobs } = workflow();
+  const step = jobs.changes.steps.find((s) => s.id === "shards");
+  assert.equal(jobs.changes.outputs.legs, "${{ steps.shards.outputs.legs }}");
+  assert.equal(
+    jobs.changes.outputs.shard_totals,
+    "${{ steps.shards.outputs.totals }}",
+  );
+  assert.equal(
+    jobs.report.steps.find(
+      (s) => s.name === "Download verified shard and once-per-stack receipts",
+    ).env.SHARD_TOTAL,
+    "${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}",
+  );
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-shards-step-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    "#!/usr/bin/env bash\necho 2026-11-27T08:00:00Z\n",
+    { mode: 0o755 },
+  );
+  const run = (stacks, extra = {}) => {
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_RUN_ID: "1",
+        E2E_SHARDS: env.E2E_SHARDS,
+        E2E_STANDALONE_SHARDS: env.E2E_STANDALONE_SHARDS,
+        ANY: "true",
+        STACKS: JSON.stringify(stacks),
+        FALLIBILITY: "false",
+        ...extra,
+      },
+    });
+    const out = Object.fromEntries(
+      readFileSync(output, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => [
+          line.slice(0, line.indexOf("=")),
+          line.slice(line.indexOf("=") + 1),
+        ]),
+    );
+    return { status: result.status, stderr: result.stderr, out };
+  };
+  const both = run(["distributed", "standalone"]);
+  assert.equal(both.status, 0, both.stderr);
+  const totals = {
+    distributed: Number(env.E2E_SHARDS),
+    standalone: Number(env.E2E_STANDALONE_SHARDS),
+  };
+  assert.deepEqual(JSON.parse(both.out.totals), totals);
+  const legs = JSON.parse(both.out.legs);
+  for (const stack of ["distributed", "standalone"]) {
+    const mine = legs.filter((leg) => leg.stack === stack);
+    assert.deepEqual(
+      mine.map((leg) => leg.shard),
+      [...Array(totals[stack]).keys()].map((i) => i + 1),
+    );
+    assert.ok(mine.every((leg) => leg.total === totals[stack]));
+    // Exactly one leg per stack runs the once-per-stack steps: the last.
+    assert.deepEqual(
+      mine.filter((leg) => leg.catalog_and_sdk).map((leg) => leg.shard),
+      [totals[stack]],
     );
   }
+  assert.equal(both.out.today, "2026-11-27");
+  // A plan without Standalone has no Standalone legs and no Standalone total.
+  assert.deepEqual(JSON.parse(run(["distributed"]).out.totals), {
+    distributed: totals.distributed,
+  });
+  // The fallibility proof runs the whole suite in one job.
+  const one = run(["distributed"], { FALLIBILITY: "true" });
+  assert.deepEqual(JSON.parse(one.out.legs), [
+    { stack: "distributed", shard: 1, total: 1, catalog_and_sdk: true },
+  ]);
+  // No legs when nothing E2E covers changed; a stack with no count fails the plan.
+  assert.deepEqual(
+    JSON.parse(run(["distributed"], { ANY: "false" }).out.legs),
+    [],
+  );
+  assert.notEqual(run(["unknown"]).status, 0);
+  assert.notEqual(run(["distributed"], { E2E_SHARDS: "0" }).status, 0);
+});
+
+test("the run's creation date is read again while GitHub answers 5xx, then fails closed", (t) => {
+  const { env, jobs } = workflow();
+  const step = jobs.changes.steps.find((s) => s.id === "shards");
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-created-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  const calls = path.join(dir, "calls");
+  const sleeps = path.join(dir, "sleeps");
+  // A fake gh: fails with FAKE_ERROR (exit FAKE_EXIT) for its first
+  // FAKE_FAILURES calls, then answers.
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    `#!/usr/bin/env bash\necho "$*" >> "${calls}"\nif [ "$(wc -l < "${calls}")" -le "$FAKE_FAILURES" ]; then echo "$FAKE_ERROR" >&2; exit "$FAKE_EXIT"; fi\necho 2026-11-27T08:00:00Z\n`,
+    { mode: 0o755 },
+  );
+  // A fake sleep: records each pause and returns at once.
+  writeFileSync(
+    path.join(dir, "bin", "sleep"),
+    `#!/usr/bin/env bash\necho "$1" >> "${sleeps}"\n`,
+    { mode: 0o755 },
+  );
+  const lines = (file) =>
+    existsSync(file)
+      ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+      : [];
+  const run = (failures, error, exit = 1) => {
+    rmSync(calls, { force: true });
+    rmSync(sleeps, { force: true });
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_RUN_ID: "1",
+        E2E_SHARDS: env.E2E_SHARDS,
+        E2E_STANDALONE_SHARDS: env.E2E_STANDALONE_SHARDS,
+        ANY: "true",
+        STACKS: '["distributed"]',
+        FALLIBILITY: "false",
+        FAKE_FAILURES: String(failures),
+        FAKE_ERROR: error,
+        FAKE_EXIT: String(exit),
+      },
+    });
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      output: readFileSync(output, "utf8"),
+      calls: lines(calls),
+      sleeps: lines(sleeps).map(Number),
+    };
+  };
+  const pauses = [2, 4, 8, 16, ...Array(9).fill(30)];
+  // HTTP 502 for 300 s of pauses (as on 4 Dec 2026), then the answer.
+  const streak = run(13, "gh: HTTP 502: Bad Gateway");
+  assert.equal(streak.status, 0, streak.stderr);
+  assert.match(streak.output, /^today=2026-11-27$/m);
+  assert.deepEqual(
+    streak.calls,
+    Array(14).fill("api repos/owner/repo/actions/runs/1 --jq .created_at"),
+  );
+  assert.deepEqual(streak.sleeps, pauses);
+  assert.match(
+    streak.stderr,
+    /::warning title=GitHub API read retried::gh api repos\/owner\/repo\/actions\/runs\/1 --jq \.created_at: gh: HTTP 502: Bad Gateway; try 2 in 2 s\n/,
+  );
+  // Still failing when the budget is spent: the plan fails, naming the tries
+  // and the time, with gh's own error, and writes no date.
+  const outage = run(99, "gh: HTTP 502: Bad Gateway");
+  assert.notEqual(outage.status, 0);
+  assert.equal(outage.calls.length, 14);
+  assert.deepEqual(outage.sleeps, pauses);
+  assert.match(outage.stderr, /failed after 14 tries in 300 s: gh: HTTP 502/);
+  assert.doesNotMatch(outage.output, /^today=/m);
+  // Cut short, it is read again.
+  const cut = run(1, `failed to parse jq expression: ${CUT}`);
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.deepEqual(cut.sleeps, [2]);
+  // A try that timeout(1) had to kill (exit 137, nothing on stderr) hung:
+  // it is read again, like one that timed out (124).
+  const killed = run(1, "", 137);
+  assert.equal(killed.status, 0, killed.stderr);
+  assert.deepEqual(killed.sleeps, [2]);
+  assert.match(killed.stderr, /: no answer within 60 s; try 2 in 2 s\n/);
+  // Anything else fails at once.
+  const missing = run(99, "gh: Not Found (HTTP 404)");
+  assert.notEqual(missing.status, 0);
+  assert.equal(missing.calls.length, 1);
+  assert.deepEqual(missing.sleeps, []);
+  // Bash's SECONDS is whole seconds: a boundary may fall inside the one try.
+  assert.match(missing.stderr, /failed after 1 tries in [01] s: gh: Not Found/);
+});
+
+test("the jobs that retry GitHub reads have room for the retries", () => {
+  const { jobs } = workflow();
+  // The shards step: 300 s of pauses and a last 60 s try, the db step's
+  // 2 minutes and about 2 for the rest, inside the changes job.
+  assert.equal(jobs.changes["timeout-minutes"], 15);
+  assert.ok(300 + 60 + 120 + 120 <= 15 * 60);
+  // The receipts step: no retry pause after 540 s, one try in flight and
+  // about 90 s of downloads, inside its own limit and then the job's.
+  const receipts = jobs.report.steps.find(
+    (s) => s.run === "node scripts/shard-report.mjs receipts",
+  );
+  assert.equal(receipts["timeout-minutes"], 13);
+  assert.ok(
+    API_RETRY_CUTOFF_SECONDS + API_ATTEMPT_TIMEOUT_SECONDS + 90 <= 13 * 60,
+  );
+  assert.equal(jobs.report["timeout-minutes"], 25);
+  assert.ok(13 * 60 + 4 * 60 <= 25 * 60);
+});
+
+test("a pull request run also reads its current labels, adds Standalone only, and keeps the event's labels when the read fails", (t) => {
+  const changes = workflow().jobs.changes;
+  const step = changes.steps.find((s) => s.id === "labels");
+  const planner = changes.steps.find((s) => s.id === "filter");
+  const stacks = changes.steps.find((s) => s.id === "stacks");
+  // Both readers take the step's answer, and it runs before them.
+  for (const reader of [planner, stacks])
+    assert.equal(
+      reader.env.STANDALONE_LABEL,
+      "${{ steps.labels.outputs.standalone }}",
+    );
+  assert.ok(changes.steps.indexOf(step) < changes.steps.indexOf(planner));
+  assert.equal(
+    step.env.EVENT_LABEL,
+    "${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}",
+  );
+  assert.equal(changes.permissions.issues, "read");
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-labels-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  const calls = path.join(dir, "calls");
+  // A fake gh: records each call, then prints FAKE_LABELS (one per line) or fails with FAKE_ERROR.
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    `#!/usr/bin/env bash\necho "$*" >> "${calls}"\nif [ -n "\${FAKE_ERROR:-}" ]; then echo "$FAKE_ERROR" >&2; exit 1; fi\nprintf '%s\\n' $FAKE_LABELS\n`,
+    { mode: 0o755 },
+  );
+  const run = (event, eventLabel, env = {}) => {
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    rmSync(calls, { force: true });
+    const result = spawnSync("bash", ["-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_EVENT_NAME: event,
+        GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_OUTPUT: output,
+        RUNNER_TEMP: dir,
+        EVENT_LABEL: String(eventLabel),
+        PR: "4354",
+        FAKE_LABELS: "",
+        ...env,
+      },
+    });
+    return {
+      status: result.status,
+      stdout: result.stdout,
+      output: readFileSync(output, "utf8"),
+      calls: existsSync(calls) ? readFileSync(calls, "utf8") : "",
+    };
+  };
+  // The event carried the label: nothing to read.
+  let r = run("pull_request", true, { FAKE_LABELS: "infra" });
+  assert.deepEqual([r.status, r.output, r.calls], [0, "standalone=true\n", ""]);
+  // Added with the pull request, after "opened" (#4354): the live labels add it.
+  r = run("pull_request", false, { FAKE_LABELS: "infra e2e-standalone" });
+  assert.deepEqual([r.status, r.output], [0, "standalone=true\n"]);
+  assert.match(r.calls, /repos\/owner\/repo\/issues\/4354\/labels/);
+  // Not on the pull request now either (an exact name only): Distributed only.
+  r = run("pull_request", false, { FAKE_LABELS: "infra e2e-standalone-later" });
+  assert.deepEqual([r.status, r.output], [0, "standalone=false\n"]);
+  // The read fails: the event's labels stand, a warning says so, and the job goes on.
+  r = run("pull_request", false, { FAKE_ERROR: "HTTP 502: Bad Gateway" });
+  assert.deepEqual([r.status, r.output], [0, "standalone=false\n"]);
+  assert.match(r.stdout, /::warning title=E2E stacks::.*HTTP 502: Bad Gateway/);
+  // Not a pull request: no read (the stacks step runs both stacks or follows a dispatch).
+  for (const event of [
+    "merge_group",
+    "push",
+    "schedule",
+    "workflow_dispatch",
+  ]) {
+    r = run(event, false, { FAKE_LABELS: "e2e-standalone" });
+    assert.deepEqual(
+      [r.status, r.output, r.calls],
+      [0, "standalone=false\n", ""],
+      event,
+    );
+  }
+});
+
+test("CI guidance asks for a push, never a close and reopen", () => {
+  const files = [
+    ".github/workflows/e2e-ci.yml",
+    ".github/workflows/backend-ci.yml",
+    ".github/workflows/python-lint.yml",
+    ".github/workflows/retarget-proof.yml",
+    ".github/scripts/ci_base_gate.py",
+    "e2e/README.md",
+  ];
+  for (const file of files) {
+    const text = readFileSync(
+      new URL(`../../${file}`, import.meta.url),
+      "utf8",
+    );
+    assert.doesNotMatch(
+      text,
+      /close and reopen|\bor reopen\b|\bor a close\b/i,
+      file,
+    );
+  }
+  // A change to any of them starts this self-test.
+  const harness = parseYaml(
+    readFileSync(
+      new URL(
+        "../../.github/workflows/e2e-harness-selftest.yml",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const { paths } of [harness.on.pull_request, harness.on.push])
+    for (const file of files.filter((f) => !f.startsWith("e2e/")))
+      assert.ok(paths.includes(file), file);
 });
 
 test("the E2E gate passes only on a green suite with its report, or when nothing was needed", () => {
@@ -821,6 +1734,107 @@ test("the E2E gate passes only on a green suite with its report, or when nothing
   }
 });
 
+test("the E2E gate also requires the Skills receipts, or nothing needed to run", () => {
+  const gate = workflow().jobs["e2e-tests"].steps[1];
+  assert.equal(gate.if, undefined);
+  assert.deepEqual(gate.env, {
+    E2E_NEEDED: "${{ needs.changes.outputs.any }}",
+    SKILLS: "${{ needs.skills-receipts.result }}",
+  });
+  const receipts = workflow().jobs["skills-receipts"];
+  assert.equal(receipts.if, "${{ !cancelled() && needs.changes.outputs.any == 'true' }}");
+  assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys"]);
+  const cases = [
+    // e2e needed, Skills receipts, passes
+    ["true", "success", true],
+    ["false", "skipped", true],
+    ["true", "failure", false],
+    ["true", "skipped", false],
+    ["true", "cancelled", false],
+    ["false", "success", false],
+    ["", "skipped", false],
+  ];
+  for (const [E2E_NEEDED, SKILLS, passes] of cases) {
+    const run = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
+      { encoding: "utf8", env: { PATH: process.env.PATH, E2E_NEEDED, SKILLS } },
+    );
+    assert.equal(run.status === 0, passes, `${E2E_NEEDED}/${SKILLS}: ${run.stdout}`);
+  }
+  // Every Skills job must pass; the registered journeys only when this run selected any.
+  const check = receipts.steps[0];
+  const result = (overrides, journeys) => {
+    const needs = Object.fromEntries(receipts.needs.map((id) => [id, { result: "success" }]));
+    needs.changes.outputs = { any: "true", journeys };
+    Object.assign(needs, overrides);
+    return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", check.run],
+      { encoding: "utf8", env: { PATH: process.env.PATH, NEEDS: JSON.stringify(needs) } }).status === 0;
+  };
+  assert.equal(result({}, '["j3"]'), true);
+  assert.equal(result({ "skills-journeys": { result: "skipped" } }, "[]"), true);
+  assert.equal(result({ "skills-journeys": { result: "skipped" } }, '["j3"]'), false);
+  assert.equal(result({}, "[]"), false);
+  for (const id of ["skill-packages", "application-wheels", "skills", "campaign-executor"]) {
+    for (const outcome of ["failure", "skipped", "cancelled"]) {
+      assert.equal(result({ [id]: { result: outcome } }, '["j3"]'), false, `${id} ${outcome}`);
+    }
+  }
+});
+
+test("the Error Feed suite keeps both reporter streams private, including on failure", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "error-feed-streams-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(path.join(dir, "bin/e2e"), `#!/bin/bash
+phase=ran
+for arg in "$@"; do [[ $arg != --list ]] || phase=listed; done
+echo "private-out-$phase"
+echo "private-err-$phase" >&2
+[[ $phase != "$FAIL_PHASE" ]]
+`, { mode: 0o755 });
+  const suite = workflow().jobs["error-feed"].steps.find(step => step.id === "suite");
+  // The step refuses to start once setup has used its 45-minute budget.
+  const startBy = String(Math.floor(Date.now() / 1000) + 3600);
+  const late = path.join(dir, "late");
+  mkdirSync(late, { mode: 0o700 });
+  const expired = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
+    env: { PATH: process.env.PATH, ERROR_FEED_DIR: late, SUITE_START_BY: "1" } });
+  assert.equal(expired.status, 1);
+  assert.match(expired.stdout, /Setup exceeded 45 minutes/);
+  assert.deepEqual(readdirSync(late), []);
+  for (const phase of ["listed", "ran", "neither"]) {
+    const privateDir = path.join(dir, phase);
+    mkdirSync(privateDir, { mode: 0o700 });
+    const run = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, ERROR_FEED_DIR: privateDir, FAIL_PHASE: phase,
+        SUITE_START_BY: startBy } });
+    assert.equal(run.status, phase === "neither" ? 0 : 1);
+    assert.doesNotMatch(run.stdout + run.stderr, /private-(out|err)-/);
+    for (const step of phase === "listed" ? ["listed"] : ["listed", "ran"]) {
+      assert.equal(readFileSync(path.join(privateDir, `${step}.log`), "utf8"),
+        `private-out-${step}\nprivate-err-${step}\n`);
+    }
+  }
+});
+
+test("the Error Feed gate requires the exact selected outcome", () => {
+  const gate = workflow().jobs["e2e-tests"].steps[2];
+  assert.deepEqual(gate.env, {
+    NEEDED: "${{ needs.changes.outputs.error_feed_needed }}",
+    ERROR_FEED: "${{ needs.error-feed.result }}",
+  });
+  for (const NEEDED of ["true", "false", ""]) {
+    for (const ERROR_FEED of ["success", "failure", "skipped", "cancelled", ""]) {
+      const { status } = spawnSync("bash", ["-ec", gate.run], {
+        env: { PATH: process.env.PATH, NEEDED, ERROR_FEED },
+      });
+      assert.equal(status === 0, (NEEDED === "true" && ERROR_FEED === "success") ||
+        (NEEDED === "false" && ERROR_FEED === "skipped"), `${NEEDED}/${ERROR_FEED}`);
+    }
+  }
+});
+
 test("the report job requires proof that the once-per-stack steps ran and passed", () => {
   const jobs = workflow().jobs;
   const step = (job, name) => job.steps.find((entry) => entry.name === name);
@@ -839,7 +1853,7 @@ test("the report job requires proof that the once-per-stack steps ran and passed
     SDK_PYTHON: "${{ steps.sdk-python.outcome }}",
     SDK_TYPESCRIPT: "${{ steps.sdk-typescript.outcome }}",
     SDK_SHA: "${{ steps.sdk-ref.outputs.ref }}",
-    TOTAL: "${{ needs.changes.outputs.shard_total }}",
+    TOTAL: "${{ matrix.total }}",
   });
   assert.equal(step(jobs.e2e, "Flow catalog is current").id, "catalog");
   assert.equal(step(jobs.e2e, "Python SDK live suite").id, "sdk-python");
@@ -928,11 +1942,17 @@ const BUILT_DIGESTS = [
   "futureagi/future-agi@sha256:ed3f275ec2c5318327acdbab48e3ddb043daf72c325d3e99612d26b39c024021",
   "futureagi/future-agi@sha256:5ce2bddd0adf0916d07d90e3472b146e1cf94de6e7ae0abd4e24c49616d92b40",
 ];
-const PULLED_LATEST = "futureagi/future-agi@sha256:5299263cf2029419b301d6fe7dd401e5d21bdc3011da832928ccb57dea9f99fe";
-const PULLED_POSTGRES = "postgres@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f";
+const PULLED_LATEST =
+  "futureagi/future-agi@sha256:5299263cf2029419b301d6fe7dd401e5d21bdc3011da832928ccb57dea9f99fe";
+const PULLED_POSTGRES =
+  "postgres@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f";
 const stackRecord = (built, postgres = PULLED_POSTGRES) => [
   { ref: "futureagi/future-agi:e2e-ci", built: true, digests: [built] },
-  { ref: "futureagi/future-agi:latest", built: false, digests: [PULLED_LATEST] },
+  {
+    ref: "futureagi/future-agi:latest",
+    built: false,
+    digests: [PULLED_LATEST],
+  },
   { ref: "postgres:16", built: false, digests: [postgres] },
 ];
 
@@ -945,15 +1965,23 @@ test("shards from different attempts join one report only with the same pulled i
   checkStackImages([stackRecord(a), stackRecord(b), stackRecord(c)], [2, 1, 2]);
   // Shards of one attempt ran together: a mutable tag that moved between two
   // of them does not fail the run (as before re-run shards could join).
-  checkStackImages([stackRecord(a), stackRecord(b, moved), stackRecord(c)], [1, 1, 1]);
+  checkStackImages(
+    [stackRecord(a), stackRecord(b, moved), stackRecord(c)],
+    [1, 1, 1],
+  );
   assert.throws(
-    () => checkStackImages([stackRecord(a), stackRecord(b, moved), stackRecord(c)], [1, 2, 1]),
+    () =>
+      checkStackImages(
+        [stackRecord(a), stackRecord(b, moved), stackRecord(c)],
+        [1, 2, 1],
+      ),
     /shards ran different pulled images \(postgres:16\); rerun all jobs/,
   );
   // A pulled image only one shard ran is drift too.
   const redis = { ref: "redis:7", built: false, digests: ["redis@sha256:c"] };
   assert.throws(
-    () => checkStackImages([stackRecord(a), [...stackRecord(b), redis]], [2, 1]),
+    () =>
+      checkStackImages([stackRecord(a), [...stackRecord(b), redis]], [2, 1]),
     /\(redis:7\)/,
   );
   // Every record is validated on every run, including the built marker.
@@ -965,16 +1993,26 @@ test("shards from different attempts join one report only with the same pulled i
     [{ ref: "x", digests: [] }],
     [{ ref: "x", built: "true", digests: [] }],
   ])
-    assert.throws(() => checkStackImages([bad], [1]), /invalid stack image record/);
+    assert.throws(
+      () => checkStackImages([bad], [1]),
+      /invalid stack image record/,
+    );
   for (const attempts of [[], [0], [1, 1], ["1"]])
-    assert.throws(() => checkStackImages([stackRecord(a)], attempts), /invalid shard attempts/);
+    assert.throws(
+      () => checkStackImages([stackRecord(a)], attempts),
+      /invalid shard attempts/,
+    );
 });
 
 test("receipts take each shard from the attempt that ran it and the stack record from the last shard's", () => {
   // Drives `shard-report.mjs receipts` against fake gh, unzip and sha256sum.
   const root = mkdtempSync(path.join(tmpdir(), "e2e-receipts-test-"));
   const tool = (name, body) =>
-    writeFileSync(path.join(root, "bin", name), `#!/usr/bin/env node\n${body}\n`, { mode: 0o755 });
+    writeFileSync(
+      path.join(root, "bin", name),
+      `#!/usr/bin/env node\n${body}\n`,
+      { mode: 0o755 },
+    );
   mkdirSync(path.join(root, "bin"));
   tool(
     "gh",
@@ -1036,21 +2074,44 @@ process.stdout.write(hash + "  " + file + "\\n");`,
         if (shards.includes(i)) {
           last[i] = attempt;
           jobs.push(job(i, attempt));
-          put(`blob-report-distributed-${i}-attempt-${attempt}`, `report-${i}-of-3.zip`, `blob ${i} attempt ${attempt}`);
-          put(`stack-images-distributed-${i}-attempt-${attempt}`, "images.json", JSON.stringify(images(i, attempt)));
+          put(
+            `blob-report-distributed-${i}-attempt-${attempt}`,
+            `report-${i}-of-3.zip`,
+            `blob ${i} attempt ${attempt}`,
+          );
+          put(
+            `stack-images-distributed-${i}-attempt-${attempt}`,
+            "images.json",
+            JSON.stringify(images(i, attempt)),
+          );
           if (i === 3)
-            put(`once-per-stack-distributed-attempt-${attempt}`, "record.json", JSON.stringify({
-              run: "77", sha: "a".repeat(40), stack: "distributed", total: 3,
-              attempt, date: "2026-11-22", sdk: "b".repeat(40),
-            }));
+            put(
+              `once-per-stack-distributed-attempt-${attempt}`,
+              "record.json",
+              JSON.stringify({
+                run: "77",
+                sha: "a".repeat(40),
+                stack: "distributed",
+                total: 3,
+                attempt,
+                date: "2026-11-22",
+                sdk: "b".repeat(40),
+              }),
+            );
         } else jobs.push(job(i, attempt, last[i]));
       }
     });
     writeFileSync(path.join(store, "jobs.json"), JSON.stringify([{ jobs }]));
-    writeFileSync(path.join(store, "artifacts.json"), JSON.stringify([{ artifacts }]));
+    writeFileSync(
+      path.join(store, "artifacts.json"),
+      JSON.stringify([{ artifacts }]),
+    );
     const run = spawnSync(
       process.execPath,
-      [fileURLToPath(new URL("./shard-report.mjs", import.meta.url)), "receipts"],
+      [
+        fileURLToPath(new URL("./shard-report.mjs", import.meta.url)),
+        "receipts",
+      ],
       {
         cwd: work,
         encoding: "utf8",
@@ -1064,6 +2125,8 @@ process.stdout.write(hash + "  " + file + "\\n");`,
           E2E_STACK: "distributed",
           SHARD_TOTAL: "3",
           E2E_QUARANTINE_TODAY: "2026-11-22",
+          // The attempt the report job runs in: the last one.
+          GITHUB_RUN_ATTEMPT: String(ran.length),
         },
       },
     );
@@ -1075,26 +2138,65 @@ process.stdout.write(hash + "  " + file + "\\n");`,
   try {
     // Re-run failed jobs re-ran shard 1 and the last shard; shard 2 is carried
     // over from attempt 1. Each job rebuilt its images; the pulls match.
-    const mixed = receipts("mixed", [[1, 2, 3], [1, 3]], own);
+    const mixed = receipts(
+      "mixed",
+      [
+        [1, 2, 3],
+        [1, 3],
+      ],
+      own,
+    );
     assert.equal(mixed.status, 0, mixed.stderr);
-    assert.equal(mixed.read("all-blob-reports/report-1-of-3.zip"), "blob 1 attempt 2");
-    assert.equal(mixed.read("all-blob-reports/report-2-of-3.zip"), "blob 2 attempt 1");
-    assert.equal(mixed.read("all-blob-reports/report-3-of-3.zip"), "blob 3 attempt 2");
-    assert.equal(JSON.parse(mixed.read("once-per-stack/record.json")).attempt, 2);
-    assert.match(mixed.stdout, /stack-images-distributed-2-attempt-1: attempt 1/);
-    assert.match(mixed.stdout, /once-per-stack-distributed-attempt-2: attempt 2/);
+    assert.equal(
+      mixed.read("all-blob-reports/report-1-of-3.zip"),
+      "blob 1 attempt 2",
+    );
+    assert.equal(
+      mixed.read("all-blob-reports/report-2-of-3.zip"),
+      "blob 2 attempt 1",
+    );
+    assert.equal(
+      mixed.read("all-blob-reports/report-3-of-3.zip"),
+      "blob 3 attempt 2",
+    );
+    assert.equal(
+      JSON.parse(mixed.read("once-per-stack/record.json")).attempt,
+      2,
+    );
+    assert.match(
+      mixed.stdout,
+      /stack-images-distributed-2-attempt-1: attempt 1/,
+    );
+    assert.match(
+      mixed.stdout,
+      /once-per-stack-distributed-attempt-2: attempt 2/,
+    );
     // The same re-run after a mutable tag moved: the report says to rerun all.
-    const drift = receipts("drift", [[1, 2, 3], [1, 3]], (i, attempt) =>
-      attempt === 2 ? stackRecord(BUILT_DIGESTS[i % 3], moved) : own(i, attempt),
+    const drift = receipts(
+      "drift",
+      [
+        [1, 2, 3],
+        [1, 3],
+      ],
+      (i, attempt) =>
+        attempt === 2
+          ? stackRecord(BUILT_DIGESTS[i % 3], moved)
+          : own(i, attempt),
     );
     assert.notEqual(drift.status, 0);
-    assert.match(drift.stderr, /shards ran different pulled images \(postgres:16\); rerun all jobs/);
+    assert.match(
+      drift.stderr,
+      /shards ran different pulled images \(postgres:16\); rerun all jobs/,
+    );
     // One attempt: the tag moved between two shards, and the run still passes.
     const single = receipts("single", [[1, 2, 3]], (i) =>
       i === 2 ? stackRecord(BUILT_DIGESTS[1], moved) : own(i, 1),
     );
     assert.equal(single.status, 0, single.stderr);
-    assert.equal(JSON.parse(single.read("once-per-stack/record.json")).attempt, 1);
+    assert.equal(
+      JSON.parse(single.read("once-per-stack/record.json")).attempt,
+      1,
+    );
     // A record without the built marker fails even on one attempt.
     const unmarked = receipts("unmarked", [[1, 2, 3]], (i) =>
       own(i, 1).map(({ built, ...row }) => (i === 3 ? row : { built, ...row })),
@@ -1108,27 +2210,69 @@ process.stdout.write(hash + "  " + file + "\\n");`,
 
 test("both workflows record and upload each shard's pulled images under one name", () => {
   const steps = (file) => {
-    const text = readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), "utf8");
-    const start = text.indexOf("      - name: Record the stack's pulled images\n");
+    const text = readFileSync(
+      new URL(`../../.github/workflows/${file}`, import.meta.url),
+      "utf8",
+    );
+    const start = text.indexOf(
+      "      - name: Record the stack's pulled images\n",
+    );
     const end = text.indexOf("      - name: Upload blob report\n");
     assert.ok(start > 0 && end > start, file);
     return text.slice(start, end);
   };
   const ci = steps("e2e-ci.yml");
   assert.equal(steps("e2e-stack-profile.yml"), ci);
-  assert.ok(ci.includes("name: stack-images-${{ matrix.stack }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}"));
-  const report = readFileSync(new URL("./shard-report.mjs", import.meta.url), "utf8");
-  assert.ok(report.includes("`stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`"));
+  assert.ok(
+    ci.includes(
+      "name: stack-images-${{ matrix.stack }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}",
+    ),
+  );
+  const report = readFileSync(
+    new URL("./shard-report.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.ok(
+    report.includes("`stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`"),
+  );
   assert.ok(report.includes("checkStackImages(images, attempts);"));
-  // Every image a build step tags is marked built in the record.
-  for (const file of ["e2e-ci.yml", "e2e-stack-profile.yml"]) {
-    const text = readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), "utf8");
-    const tagged = new Set(
-      [...text.matchAll(/(?:tags: |-t ")(futureagi\/[a-z-]+):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG)/g)].map((m) => m[1]),
+  // Every image a build tags is marked built in the record. E2E CI builds
+  // its five from e2e/stack/docker-bake.hcl and wraps two of them.
+  for (const [file, count] of [
+    ["e2e-ci.yml", 2],
+    ["e2e-stack-profile.yml", 5],
+    ["../../e2e/stack/docker-bake.hcl", 5],
+  ]) {
+    const text = readFileSync(
+      new URL(`../../.github/workflows/${file}`, import.meta.url),
+      "utf8",
     );
-    assert.equal(tagged.size, 5, file);
-    for (const repo of tagged) assert.ok(ci.includes(`"${repo}:$IMAGE_TAG"`), `${file}: ${repo}`);
+    const tagged = new Set(
+      [
+        ...text.matchAll(
+          /(?:tags: |-t "|tags\s*=\s*\[")(futureagi\/[a-z-]+):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
+        ),
+      ].map((m) => m[1]),
+    );
+    assert.equal(tagged.size, count, file);
+    for (const repo of tagged)
+      assert.ok(ci.includes(`"${repo}:$IMAGE_TAG"`), `${file}: ${repo}`);
   }
-  assert.ok(ci.includes('if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi'));
+  assert.ok(
+    ci.includes(
+      'if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi',
+    ),
+  );
 });
 
+test("receipts read the jobs listing thirty to a page", () => {
+  // GitHub answered per_page=100 with HTTP 502 on large runs while
+  // per_page=30 returned every job, so the listing asks for 30.
+  assert.equal(JOBS_PAGE_SIZE, 30);
+  const source = readFileSync(
+    fileURLToPath(new URL("./shard-report.mjs", import.meta.url)),
+    "utf8",
+  );
+  assert.match(source, /jobs\?filter=all&per_page=\$\{JOBS_PAGE_SIZE\}/);
+  assert.doesNotMatch(source, /jobs\?[^`"]*per_page=100/);
+});

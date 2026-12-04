@@ -3,6 +3,7 @@ import time
 
 import structlog
 from app.config.settings import MODEL_NAME_TO_CLASS_MAPPING, SUPPORTED_MODELS
+from app.utils import request_params
 
 logger = structlog.get_logger(__name__)
 
@@ -68,6 +69,16 @@ class ModelLoader:
             logger.info("Started model cleanup thread")
 
     @classmethod
+    def _make_room_for_request_instance(cls):
+        """Unload the least recently used instances built from request
+        arguments until one more fits under the cap."""
+        last_used = {key: cls._model_last_used.get(key, 0.0) for key in cls._models}
+        for key in request_params.keys_to_unload(last_used):
+            cls._models.pop(key, None)
+            cls._model_last_used.pop(key, None)
+            logger.info("model_unloaded_for_cap", model_key=key)
+
+    @classmethod
     def _update_model_usage(cls, model_key: str):
         """Update the last used timestamp for a model."""
         cls._model_last_used[model_key] = time.time()
@@ -102,12 +113,8 @@ class ModelLoader:
                 f"Model '{model_name}' is not supported. Supported models: {SUPPORTED_MODELS}"
             )
 
-        # ✅ IMPROVED: Generate a unique key for the model instance based on its parameters
-        instance_key = model_name
-        if kwargs:
-            # Create a stable key from kwargs
-            sorted_kwargs = sorted(kwargs.items())
-            instance_key += "_" + "&".join(f"{k}={v}" for k, v in sorted_kwargs)
+        request_params.check_request_params(model_name, kwargs)
+        instance_key = request_params.instance_key(model_name, kwargs)
 
         # Return cached model if already loaded
         if instance_key in cls._models:
@@ -131,7 +138,8 @@ class ModelLoader:
                 if not model_class:
                     raise ValueError(f"No model class found for '{model_name}'")
 
-                # Initialize model with correct arguments from kwargs
+                if request_params.is_request_instance(instance_key):
+                    cls._make_room_for_request_instance()
                 model_instance = model_class(**kwargs)
                 cls._models[instance_key] = model_instance
                 cls._update_model_usage(instance_key)  # Set initial usage timestamp
@@ -139,6 +147,8 @@ class ModelLoader:
                 logger.info(f"Successfully loaded model: {instance_key}")
                 return model_instance
 
+            except request_params.RequestParamsError:
+                raise
             except Exception as e:
                 logger.error(
                     f"Failed to load model '{instance_key}': {e}", exc_info=True

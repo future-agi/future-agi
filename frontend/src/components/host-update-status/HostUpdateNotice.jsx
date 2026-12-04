@@ -3,7 +3,7 @@ import { Link as RouterLink } from "react-router-dom";
 
 import { useHostUpdateStatus } from "src/api/hostUpdates/host-update-status";
 import { paths } from "src/routes/paths";
-import { noticeForStatus } from "src/sections/settings/Updates/explainer-sections";
+import { noticeForStatus } from "src/sections/settings/Updates/host-update-notice";
 
 export default function HostUpdateNotice() {
   const { data, automaticNotice } = useHostUpdateStatus();

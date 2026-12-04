@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 import time
-import traceback
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -37,8 +36,10 @@ from accounts.models.auth_token import (
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
+from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
-from tfc.constants.roles import OrganizationRoles
+from tfc.constants.levels import Level
 from tfc.ee_gating import is_oss
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
 from tfc.utils.api_errors import (
@@ -46,6 +47,11 @@ from tfc.utils.api_errors import (
     build_error_envelope,
     error_details,
     exception_code,
+)
+from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing callers)
+    _PRIVATE_IPV4_NETWORKS,
+    _parse_client_ip,
+    get_client_ip,
 )
 from tfc.utils.error_codes import get_error_message
 
@@ -59,6 +65,18 @@ INFRASTRUCTURE_ERRORS = (
     ConnectionInterrupted,
     RedisError,
 )
+
+
+def _has_nul(*values):
+    """A credential containing a NUL byte can never match a stored one.
+
+    PostgreSQL refuses NUL in a text value with a DataError, which the token
+    path treats as an infrastructure failure and answers with a 500. Refuse it
+    as an invalid credential before any lookup instead.
+    """
+    return any(isinstance(value, str) and "\x00" in value for value in values)
+
+
 # The cache could not be reached; any other Redis error is a bug and stays a 500.
 _CACHE_UNAVAILABLE_ERRORS = (
     ConnectionInterrupted,
@@ -119,9 +137,11 @@ def workspace_read_only(view_cls):
 class ViewerReadOnly(PermissionDenied):
     default_code = VIEWER_READ_ONLY_CODE
 
-    def __init__(self, action=None):
+    def __init__(self, action=None, advice=None):
         self.action = action
-        super().__init__(viewer_denied_message(action), code=VIEWER_READ_ONLY_CODE)
+        super().__init__(
+            viewer_denied_message(action, advice), code=VIEWER_READ_ONLY_CODE
+        )
 
 
 WORKSPACE_WRITE_DENIED = "Write access denied to this workspace"
@@ -131,16 +151,32 @@ _VIEWER_REASON_PREFIX = "/simulate/"
 # - Don't modify workspace data (switch operations, profile updates)
 # - Or need to be accessible regardless of workspace role
 WORKSPACE_WRITE_EXEMPT_PATHS = (
-    "workspace/switch/",
-    "organizations/switch/",
-    "update-user-full-name",  # Users can always update their own profile
-    "onboarding/",  # Users can always update their own onboarding profile
-    "logout/",  # Users can always invalidate their own access token
-    "2fa/",  # Users can always manage their own second factor state
-    "passkey/",  # Users can always manage their own passkey challenges
-    "passkeys/",  # Users can always manage their own passkey records
+    "/accounts/workspace/switch/",
+    "/accounts/organizations/switch/",
+    "/accounts/update-user-full-name/",  # Users can always update their own profile
+    "/accounts/onboarding/",  # Users can always update their own onboarding profile
+    "/accounts/logout/",  # Users can always invalidate their own access token
+    "/accounts/2fa/",  # Users can always manage their own second factor state
+    "/accounts/passkey/",  # Users can always manage their own passkey challenges
+    "/accounts/passkeys/",  # Users can always manage their own passkey records
 )
 _WRITE_METHODS = ("post", "put", "patch", "delete")
+NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
+NO_ORGANIZATION_WRITE_PATHS = (
+    "/accounts/organizations/create/",
+    "/accounts/organizations/new/",
+)
+NO_ORGANIZATION_READ_PREFIX = "/accounts/"
+
+
+def _is_workspace_write(request) -> bool:
+    if (getattr(request, "method", "") or "").lower() not in _WRITE_METHODS:
+        return False
+    return not (
+        _is_workspace_write_exempt_view(request)
+        or request.path.startswith(WORKSPACE_WRITE_EXEMPT_PATHS)
+        or _is_annotation_queue_role_scoped_write_path(request.path)
+    )
 
 
 def _with_viewer_refusal(schema):
@@ -155,9 +191,13 @@ def _with_viewer_refusal(schema):
     }
 
 
-def viewer_denied(action):
+def viewer_denied(action, *, advice=None):
+    """Name what a Viewer tried. ``advice`` says who can do it when the Member role
+    isn't enough."""
+
     def mark(handler):
         handler._viewer_denied_action = action
+        handler._viewer_denied_advice = advice
         schema = getattr(handler, "_swagger_auto_schema", None) or {}
         methods = [method for method in _WRITE_METHODS if method in schema]
         if methods:
@@ -176,11 +216,20 @@ def workspace_write_denied(request) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
     what a Viewer tried; every other route keeps its original response."""
     if request.path.startswith(_VIEWER_REASON_PREFIX):
-        return ViewerReadOnly(_viewer_denied_action(request))
+        handler = _write_handler(request)
+        return ViewerReadOnly(
+            _handler_text(handler, "_viewer_denied_action"),
+            _handler_text(handler, "_viewer_denied_advice"),
+        )
     return PermissionDenied(WORKSPACE_WRITE_DENIED)
 
 
-def _viewer_denied_action(request):
+def _handler_text(handler, name):
+    value = getattr(handler, name, None)
+    return value if isinstance(value, str) else None
+
+
+def _write_handler(request):
     view_cls = _resolve_view_class(request)
     if view_cls is None:
         return None
@@ -193,10 +242,7 @@ def _viewer_denied_action(request):
         handler_name = method
     if not isinstance(handler_name, str):
         return None
-    action = getattr(
-        getattr(view_cls, handler_name, None), "_viewer_denied_action", None
-    )
-    return action if isinstance(action, str) else None
+    return getattr(view_cls, handler_name, None)
 
 
 def _resolve_view_class(request):
@@ -243,6 +289,20 @@ def is_coding_agent_key(request) -> bool:
     return org_api_key is not None and org_api_key.type == "coding_agent"
 
 
+def is_browser_session(request) -> bool:
+    """Whether ``request`` authenticated as a person's signed-in session: the JWT branch of
+    ``APIKeyAuthentication``, whose ``request.auth`` is the token. An allowlist, so a new
+    way in, a subclass included, is not a session: an API key's ``request.auth`` is None,
+    and an MCP call is forced in (``ForcedAuthentication``) with none either."""
+    authenticator = getattr(request, "successful_authenticator", None)
+    return (
+        type(authenticator) is APIKeyAuthentication
+        and isinstance(getattr(request, "auth", None), str)
+        and bool(request.auth)
+        and getattr(request, "org_api_key", None) is None
+    )
+
+
 class APIKeyAuthentication(BaseAuthentication):
     def authenticate_header(self, request):
         return "ApiKey"
@@ -282,6 +342,14 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
     def authenticate(self, request):
+        scheme = request.META.get("HTTP_AUTHORIZATION", "").split()
+        if scheme and scheme[0].lower() == "context":
+            # Only explicitly opted-in purpose views accept isolated credentials.
+            # Do not fall back to a broad key or select an organization's user.
+            raise AuthenticationFailed(
+                "Context credentials are not accepted on this endpoint.",
+                code="credential_operation_forbidden",
+            )
         # Check for JWT token first
         auth_token = (
             request.META.get("HTTP_AUTHORIZATION", "")
@@ -290,6 +358,8 @@ class APIKeyAuthentication(BaseAuthentication):
         )
 
         if auth_token:
+            if _has_nul(auth_token):
+                raise AuthenticationFailed("Invalid token")
             try:
                 user, token, auth_scope = decode_token(auth_token)
                 # Allow org-less users to authenticate (they were removed
@@ -314,8 +384,13 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise
             except (PermissionDenied, *INFRASTRUCTURE_ERRORS):
                 raise  # Authorization denials and database or cache failures are not bad tokens.
+            except AuthenticationFailed:
+                # A refused token already carries its message; decode_token logs it.
+                raise
             except Exception as e:
-                traceback.print_exc()
+                logger.warning(
+                    "auth_bearer_unexpected_error", error_type=type(e).__name__
+                )
                 raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
         # Fallback to API key authentication
@@ -324,6 +399,8 @@ class APIKeyAuthentication(BaseAuthentication):
 
         if not api_key or not secret_key:
             return None
+        if _has_nul(api_key, secret_key):
+            raise AuthenticationFailed("Invalid API key")
 
         try:
             org_api_key = OrgApiKey.objects.select_related(
@@ -341,6 +418,10 @@ class APIKeyAuthentication(BaseAuthentication):
             # so it can never act as the organisation's system user.
             if org_api_key.type == "ingest":
                 raise AuthenticationFailed("ingest keys cannot call the API")
+            # The platform's own per-workspace key only sends spans to the
+            # collector.
+            if org_api_key.type == "platform_emit":
+                raise AuthenticationFailed("platform emit keys cannot call the API")
             # A coding agent's key runs on the developer's machine beside the
             # agent being fixed; it may make only its loop's calls, on its own
             # environment.
@@ -358,21 +439,14 @@ class APIKeyAuthentication(BaseAuthentication):
             if not org_api_key.enabled:
                 raise AuthenticationFailed("API key is disabled")
 
-            # Get or create a system user for this organization
-            if org_api_key.type == "system":
-                user = (
-                    User.objects.select_related("organization")
-                    .filter(organization=org_api_key.organization)
-                    .order_by("created_at")
-                    .first()
-                )
-            elif org_api_key.type == "coding_agent":
-                # Its user is null, so an older build refuses it; its minter acts.
-                user = org_api_key.minted_by
-            else:
-                user = org_api_key.user
+            # A system key acts as its organization's earliest linked user and is
+            # refused if that user is deactivated or not an active member; it never
+            # acts as a later user. A coding agent key's user is null, so an older
+            # build refuses it; its minter acts. A key whose user is missing or
+            # deactivated is refused like a wrong key pair.
+            user = api_key_user(org_api_key, minter_acts=True)
             if user is None:
-                raise AuthenticationFailed("No user found for API key")
+                raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             # Store the API key info in request for workspace context
             request.org_api_key = org_api_key
@@ -400,9 +474,33 @@ class APIKeyAuthentication(BaseAuthentication):
         organization = self._resolve_organization(request, user)
 
         if not organization:
+            if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
+                _is_workspace_write(request)
+                and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
+            ):
+                logger.info(
+                    "access_denied",
+                    reason="no_organization",
+                    user_id=str(user.id),
+                    path=request.path,
+                    method=request.method,
+                )
+                raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
             request.workspace = None
             request.organization = None
             return
+
+        org_level = user.get_membership_level(organization)
+        if org_level is None:
+            logger.warning(
+                "access_denied",
+                reason="not_an_organization_member",
+                user_id=str(user.id),
+                organization_id=str(organization.id),
+                path=request.path,
+                method=request.method,
+            )
+            raise PermissionDenied("You're not a member of this organization.")
 
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
@@ -417,21 +515,24 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace and not self._user_has_workspace_access(user, workspace):
             raise PermissionDenied("Access denied to this workspace")
 
-        should_skip_write_check = (
-            _is_workspace_write_exempt_view(request)
-            or any(
-                exempt_path in request.path
-                for exempt_path in WORKSPACE_WRITE_EXEMPT_PATHS
-            )
-            or _is_annotation_queue_role_scoped_write_path(request.path)
-        )
-
-        if (
-            request.method in ["POST", "PUT", "PATCH", "DELETE"]
-            and workspace
-            and not should_skip_write_check
-        ):
-            if not self._can_write_to_workspace(user, workspace):
+        if _is_workspace_write(request):
+            if workspace is None:
+                can_write = org_level >= Level.ADMIN
+            else:
+                can_write = self._can_write_to_workspace(user, workspace)
+            if not can_write:
+                logger.info(
+                    "access_denied",
+                    reason="read_only" if workspace else "no_workspace",
+                    user_id=str(user.id),
+                    organization_id=str(organization.id),
+                    path=request.path,
+                    method=request.method,
+                )
+                if workspace is None and org_level >= Level.MEMBER:
+                    raise PermissionDenied(
+                        "Ask an admin to add you to a workspace before making changes."
+                    )
                 raise workspace_write_denied(request)
 
         # Per-request attributes (safe, no race condition)
@@ -718,41 +819,22 @@ class APIKeyAuthentication(BaseAuthentication):
         """Get or create the default workspace for an organization.
 
         Also ensures the user has a WorkspaceMembership for the workspace,
-        creating one (as workspace_admin) if missing.  Without a membership
-        the next request's ``_user_has_workspace_access`` check would fail.
+        creating one at the role their organization level grants if missing.
+        Without a membership the next request's ``_user_has_workspace_access``
+        check would fail.
         """
+        org_level = user.get_membership_level(organization)
+        if org_level is None:
+            return None
         try:
-            default_workspace = Workspace.objects.get(
-                organization=organization, is_default=True, is_active=True
+            # A concurrent first login may create it between our read and
+            # insert; the helper then returns that workspace instead.
+            default_workspace, _created = get_or_create_default_workspace(
+                organization, created_by=user
             )
-        except Workspace.DoesNotExist:
-            try:
-                default_workspace = Workspace.objects.create(
-                    name="Default Workspace",
-                    organization=organization,
-                    is_default=True,
-                    is_active=True,
-                    created_by=user,
-                )
-            except IntegrityError as e:
-                if "unique_default_workspace_per_org" in str(e):
-                    try:
-                        default_workspace = Workspace.objects.get(
-                            organization=organization,
-                            is_default=True,
-                            is_active=True,
-                        )
-                    except Workspace.DoesNotExist:
-                        logger.error(
-                            f"Failed to get default workspace after creation conflict: {e}"
-                        )
-                        return None
-                else:
-                    logger.error(f"Failed to create default workspace: {e}")
-                    return None
-            except Exception as e:
-                logger.error(f"Failed to create default workspace: {e}")
-                return None
+        except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
+            logger.error(f"Failed to create default workspace: {e}")
+            return None
 
         # Ensure the user has a workspace membership so that subsequent
         # _user_has_workspace_access checks pass.
@@ -763,7 +845,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 create_workspace_membership(
                     workspace=default_workspace,
                     user=user,
-                    role=OrganizationRoles.WORKSPACE_ADMIN,
+                    role=Level.to_ws_role(Level.get_default_ws_level(org_level)),
                     invited_by=user,
                 )
             except IntegrityError:
@@ -811,6 +893,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         if not public_key or not secret_key:
             raise AuthenticationFailed("Empty credentials in Basic auth")
+        if _has_nul(public_key, secret_key):
+            raise AuthenticationFailed("Invalid Basic auth format")
 
         # Look up OrgApiKey using the Langfuse credentials
         try:
@@ -836,24 +920,18 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         # to the collector, even if a user was attached to it.
         if org_api_key.type == "ingest":
             raise AuthenticationFailed("ingest keys cannot call the API")
+        if org_api_key.type == "platform_emit":
+            raise AuthenticationFailed("platform emit keys cannot call the API")
         if org_api_key.type == "coding_agent":
             from simulate.authentication import refuse_coding_agent_request
 
             refuse_coding_agent_request(request, org_api_key)
 
-        # Resolve user (same logic as parent class)
-        if org_api_key.type == "system":
-            user = (
-                User.objects.select_related("organization")
-                .filter(organization=org_api_key.organization)
-                .order_by("created_at")
-                .first()
-            )
-        else:
-            user = org_api_key.user
-
-        if not user:
-            raise AuthenticationFailed("No user found for API key")
+        # Same resolution as the parent class, except a coding agent key, whose
+        # user is null, is never accepted here.
+        user = api_key_user(org_api_key)
+        if user is None:
+            raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
         request.org_api_key = org_api_key
         self._bind_user_context(user)
@@ -861,64 +939,12 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         return user, None
 
 
-def get_client_ip(request):
-    """
-    Get client IP address from request object.
-    Returns tuple of (ip_address, is_routable).
-    """
-    # Try to get IP from X-Forwarded-For header first
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-
-    if x_forwarded_for:
-        # X-Forwarded-For header can contain multiple IPs
-        # First IP is the client's, followed by proxy IPs
-        ip = x_forwarded_for.split(",")[0].strip()
-    else:
-        # If no X-Forwarded-For header, use REMOTE_ADDR
-        ip = request.META.get("REMOTE_ADDR")
-
-    # Check if IP is private/routable
-    is_routable = True
-
-    # Private IP ranges
-    private_ips = [
-        ("10.0.0.0", "10.255.255.255"),
-        ("172.16.0.0", "172.31.255.255"),
-        ("192.168.0.0", "192.168.255.255"),
-    ]
-
-    # Convert IP string to integer for range comparison
-    ip_parts = ip.split(".")
-    if len(ip_parts) == 4:
-        ip_int = (
-            (int(ip_parts[0]) << 24)
-            + (int(ip_parts[1]) << 16)
-            + (int(ip_parts[2]) << 8)
-            + int(ip_parts[3])
-        )
-
-        for start, end in private_ips:
-            start_parts = start.split(".")
-            end_parts = end.split(".")
-
-            start_int = (
-                (int(start_parts[0]) << 24)
-                + (int(start_parts[1]) << 16)
-                + (int(start_parts[2]) << 8)
-                + int(start_parts[3])
-            )
-            end_int = (
-                (int(end_parts[0]) << 24)
-                + (int(end_parts[1]) << 16)
-                + (int(end_parts[2]) << 8)
-                + int(end_parts[3])
-            )
-
-            if start_int <= ip_int <= end_int:
-                is_routable = False
-                break
-
-    return ip, is_routable
+def login_service_unavailable_result() -> dict[str, str]:
+    return {
+        "error": "Login temporarily unavailable",
+        "error_code": "LOGIN_SERVICE_UNAVAILABLE",
+        "message": get_error_message("LOGIN_SERVICE_UNAVAILABLE"),
+    }
 
 
 class AuthMonitoringMiddleware:
@@ -941,7 +967,90 @@ class AuthMonitoringMiddleware:
     def __call__(self, request):
         if is_oss():
             return self.get_response(request)
+        try:
+            refused = self._refuse_throttled(request)
+        except _CACHE_UNAVAILABLE_ERRORS as exc:
+            if _cache_transport_category(exc) is None:
+                raise
+            # Signup and reset rely on this middleware for their IP limit.
+            limit_required = request.method == "POST" and request.path_info in (
+                "/accounts/signup/",
+                "/accounts/password-reset-initiate/",
+            )
+            logger.warning(
+                "auth_rate_limit_cache_unavailable",
+                component="auth_rate_limit",
+                fallback="service_unavailable" if limit_required else "not_throttled",
+                **_cache_unavailable_metadata(exc),
+            )
+            if limit_required:
+                return JsonResponse(
+                    build_error_envelope(
+                        login_service_unavailable_result(), status_code=503
+                    ),
+                    status=503,
+                )
+            refused = None
+        if refused is not None:
+            return refused
+        response = self.get_response(request)
+        reserved = getattr(request, "_sign_in_reservation", None)
+        if reserved and not self._sign_in_failed(request, response):
+            # Only failed sign-ins count: refund the reservation for a success, a
+            # sign-in that continues to two-factor, or a server error.
+            try:
+                self._refund(reserved)
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="auth_rate_limit",
+                    fallback="not_refunded",
+                    **_cache_unavailable_metadata(exc),
+                )
+        return response
 
+    @staticmethod
+    def _is_sign_in(request):
+        return request.path.endswith("login/") or request.path.endswith("token/")
+
+    @staticmethod
+    def _sign_in_failed(request, response):
+        if 400 <= response.status_code < 500:
+            return True
+        # The Django admin's login form redirects when it succeeds and shows the
+        # form again, with 200, when it fails.
+        return request.path.endswith("/admin/login/") and response.status_code == 200
+
+    @staticmethod
+    def _recent(key):
+        now = time.time()
+        return now, [
+            at for at in cache.get(key, []) if now - at < RATE_LIMIT_WINDOW_SECONDS
+        ]
+
+    @staticmethod
+    def _reserve(key):
+        """Atomically take one slot in the address's window; returns the count."""
+        cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+        try:
+            return cache.incr(key)
+        except ValueError:
+            # The window expired between add and incr: start a new one.
+            cache.add(key, 0, RATE_LIMIT_WINDOW_SECONDS)
+            return cache.incr(key)
+
+    @staticmethod
+    def _refund(key):
+        try:
+            cache.decr(key)
+        except ValueError:
+            # The window already expired; nothing to give back.
+            pass
+
+    def _refuse_throttled(self, request):
+        """The 403 for a throttled IP, or None to let the request through."""
         client_ip, _ = get_client_ip(request)
 
         if request.path.endswith("password-reset-initiate/"):
@@ -973,40 +1082,43 @@ class AuthMonitoringMiddleware:
                 f"rate_limit_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS
             )
 
-        if (
-            request.path.endswith("login/")
-            or request.path.endswith("token/")
-            or request.path.endswith("signup/")
-        ):
-            # Check if IP is blocked
+        if self._is_sign_in(request) or request.path.endswith("signup/"):
             if cache.get(f"blocked_ip_{client_ip}"):
                 return self._json_forbidden(
                     "LOGIN_IP_BLOCKED",
-                    "IP address temporarily blocked due to multiple failed attempts",
+                    "IP address temporarily blocked after too many attempts",
                     blocked=True,
                 )
 
-            # Check rate limiting
-            requests = cache.get(f"ip_requests_{client_ip}", [])
-            now = time.time()
-
-            # Remove requests older than 1 hour
-            requests = [
-                req for req in requests if now - req < RATE_LIMIT_WINDOW_SECONDS
-            ]
-
-            if len(requests) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+        if self._is_sign_in(request) and request.method == "POST":
+            # Each sign-in reserves a slot before the view runs, so concurrent
+            # requests cannot overrun the limit; the slot is refunded afterwards
+            # unless the sign-in failed. Only failed sign-ins stay counted.
+            key = f"sign_in_failures_{client_ip}"
+            if self._reserve(key) > MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                self._refund(key)
                 cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
                 return self._json_forbidden(
                     "LOGIN_IP_RATE_LIMITED",
-                    "Too many login attempts",
+                    "Too many failed sign-in attempts from this IP address",
                     blocked=True,
                 )
+            request._sign_in_reservation = key
+        elif request.path.endswith("signup/"):
+            # Every sign-up attempt counts, as before.
+            key = f"signup_requests_{client_ip}"
+            now, attempts = self._recent(key)
+            if len(attempts) >= MAX_LOGIN_ATTEMPTS_PER_HOUR:
+                cache.set(f"blocked_ip_{client_ip}", True, IP_BLOCK_DURATION)
+                return self._json_forbidden(
+                    "LOGIN_IP_RATE_LIMITED",
+                    "Too many sign-up attempts from this IP address",
+                    blocked=True,
+                )
+            attempts.append(now)
+            cache.set(key, attempts, RATE_LIMIT_WINDOW_SECONDS)
 
-            requests.append(now)
-            cache.set(f"ip_requests_{client_ip}", requests, RATE_LIMIT_WINDOW_SECONDS)
-
-        return self.get_response(request)
+        return None
 
 
 def generate_encrypted_message(key_value_pairs: dict) -> str:
@@ -1192,7 +1304,21 @@ def decode_token(token: str, *, transport: str = "http"):
         if not token:
             raise AuthenticationFailed("empty token")
 
-        decrypted_token_obj = decrypt_message(token)
+        try:
+            decrypted_token_obj = decrypt_message(token)
+        except AuthenticationFailed as exc:
+            # One bounded event per bearer that cannot be read; only a fixed
+            # reason class is logged, never the token or the exception text.
+            logger.warning(
+                "auth_bearer_undecryptable",
+                reason={
+                    "Invalid token encryption": "invalid_encryption",
+                    "Malformed token data": "malformed_data",
+                    "Invalid token format": "invalid_format",
+                }.get(str(exc.detail), "unknown"),
+                transport=transport,
+            )
+            raise
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
         if not user_id:
@@ -1302,7 +1428,16 @@ def decode_token(token: str, *, transport: str = "http"):
         raise
     except (*INFRASTRUCTURE_ERRORS, SamlCredentialInvalid):
         raise
+    except AuthenticationFailed:
+        # Already a credential refusal with its own message; do not wrap it.
+        raise
     except Exception as e:
+        # An unexpected fault, not a bad token: record its type before refusing.
+        logger.warning(
+            "auth_bearer_unexpected_error",
+            error_type=type(e).__name__,
+            transport=transport,
+        )
         raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
     finally:

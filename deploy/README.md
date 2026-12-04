@@ -136,6 +136,14 @@ $COMPOSE run --rm \
   -e CLICKHOUSE_PASSWORD=<clickhouse admin password> \
   --entrypoint /bin/sh property-catalog-clickhouse-bootstrap \
   /bootstrap/bootstrap_clickhouse.sh
+
+# 6. The Metrics ClickHouse schema (packaged files 009, 011 and 028-038).
+#    Only while METRICS_ENABLED=1; with it off this exits without a change.
+#    Run it again whenever you turn Metrics on. The overlay's advisory --check
+#    only logs a missing schema: the product starts, and Metrics answers
+#    metric_schema_not_installed until this ran. Each file has a receipt, so a
+#    rerun applies only what is missing.
+$COMPOSE run --rm metrics-schema-bootstrap --apply
 ```
 
 The writer and reader passwords this step installs come from
@@ -151,7 +159,10 @@ mirrors existing, which is why it waits rather than assuming.
 Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`
 and `register_temporal_schedules` and exit 0 with "One-shot database bootstrap
 completed successfully"; an install whose step 1 stopped at `migrate` has no
-system evals and no registered schedules.
+system evals and no registered schedules. In between, `seed_ready_environments`
+downloads the ready environments from GitHub and registers them; without egress
+to github.com it logs "seed_ready_environments failed (continuing)" and the
+install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
 the install, and `--confirm-initialized` is your acknowledgement that the steps
@@ -420,7 +431,7 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin.
+Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 
@@ -648,7 +659,8 @@ git fetch --tags && git checkout vX.Y.Z
 $COMPOSE pull
 # run the release's initialization jobs: the commands of "Performing that
 # initialization" above that its release notes call for (every release with
-# database migrations needs step 1); `run --rm` starts nothing else
+# database migrations needs step 1, and step 6 is a no-op unless
+# METRICS_ENABLED=1); `run --rm` starts nothing else
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
 ```
 

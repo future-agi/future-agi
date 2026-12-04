@@ -296,6 +296,17 @@ describe("ScenarioEditor test conditions", () => {
     ).toBeInTheDocument();
   });
 
+  it("says a fixed field was set when the scenario was written, not that it was proved", () => {
+    openEditor();
+    expect(
+      screen.getAllByText(
+        "Set when the scenario was written; ask the builder to change it.",
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/Proved/)).toBeNull();
+    expect(screen.queryByText(/proved, not described/)).toBeNull();
+  });
+
   it("disables tools that run inside the agent", () => {
     openEditor();
     fireEvent.click(
@@ -630,5 +641,28 @@ describe("ScenarioEditor test conditions", () => {
     const still = screen.getByText("Delay in seconds: At most 30");
     expect(still.parentElement).toHaveTextContent("second: Times out");
     expect(screen.queryByText("This tool cannot be held")).toBeNull();
+  });
+});
+
+describe("ScenarioEditor grading-only fields", () => {
+  it("groups only the fields the environment keeps for grading under one badge", () => {
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        scenarioEditing={EDITING}
+        privateFields={["tests", "negative_controls"]}
+      />,
+    );
+    expect(screen.getAllByText("Grading only")).toHaveLength(1);
+    const marked = screen.getByText("How it's marked");
+    const after = (field) =>
+      marked.compareDocumentPosition(screen.getByLabelText(field)) &
+      Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(after("Passes when")).toBeTruthy();
+    expect(after("Sub-goals")).toBeFalsy();
   });
 });

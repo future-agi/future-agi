@@ -10,7 +10,12 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from django.utils import timezone
 
-from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentScan,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+)
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
@@ -27,6 +32,7 @@ from simulate.services.agent_reading_sandbox import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
+from simulate.tests.e2b_commands import E2BBackedSandbox
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _connect, _runtime
@@ -394,6 +400,21 @@ class TestReadingSandbox:
 
         assert env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
 
+    def test_a_reading_is_given_the_platforms_call_limit(self, settings, simulator):
+        settings.ALK_HOSTED_READING_MAX_MODEL_CALLS = 7
+
+        _spec, env, material, _timeout = _launch_spec(_Provider(), {})
+
+        assert env["ALK_READING_MAX_MODEL_CALLS"] == "7"
+        assert "ALK_READING_MAX_MODEL_CALLS" not in material
+
+    def test_the_call_limit_is_60_unless_set(self, settings, simulator):
+        del settings.ALK_HOSTED_READING_MAX_MODEL_CALLS
+
+        _spec, env, _material, _timeout = _launch_spec(_Provider(), {})
+
+        assert env["ALK_READING_MAX_MODEL_CALLS"] == "60"
+
     def test_the_simulator_values_reach_the_sandbox_in_a_private_file(
         self, simulator, monkeypatch
     ):
@@ -455,6 +476,43 @@ class TestReadingSandbox:
         assert uploaded == {**gateway, "HARNESS_OBSERVABILITY": "off"}
         assert env["HARNESS_OBSERVABILITY"] == "off"
         assert {name: env[name] for name in gateway} == gateway
+
+    def test_a_reading_on_e2b_runs_with_handler_isolation(self, simulator, monkeypatch):
+        # The reading passes on this weaker setting, so it reaches the adapter.
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_READING_MATERIAL",
+            agent_reading_sandbox._READING_MATERIAL | {"ALK_HANDLER_ISOLATION"},
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_platform_simulator_material",
+            lambda: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
+        )
+        provider = _Provider()
+        provider.name = "e2b"
+        provider.max_egress_domains = None
+        provider.sandbox = E2BBackedSandbox(_ReadingSandbox())
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+
+        run = agent_reading_sandbox.run_reading(
+            b"source",
+            {"job_id": "job-1"},
+            args=agent_reading_sandbox.READ_ARGS,
+            labels={},
+            collect=lambda run: run,
+        )
+
+        assert run.exit_code == 0
+        [handed] = provider.sandbox.handed(agent_reading_sandbox.ENTRYPOINT)
+        assert handed["ALK_HANDLER_ISOLATION"] == "process"
+        [reading] = provider.sandbox.envs(agent_reading_sandbox.ENTRYPOINT)
+        assert reading["ALK_HARNESS"] == "vertex-gemini"
+        assert "ALK_READING_MAX_DURATION_SECONDS" in reading
+        assert reading["ALK_HANDLER_ISOLATION"] == "namespace"
+        sent = provider.sandbox.all_envs()
+        assert len(sent) == 2  # the preparation, then the reading
+        assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
 
 
 class TestReadingSpend:
@@ -815,13 +873,19 @@ class TestDocumentOnlyReading:
         assert (outcome.status, outcome.code) == ("skipped", "already_stored")
 
     @pytest.mark.usefixtures("storage", "no_evals")
-    def test_the_document_is_stored_and_the_version_and_agent_left_alone(
+    def test_the_document_is_stored_and_an_environments_agent_left_alone(
         self, agent, monkeypatch
     ):
         version = _connect(agent)
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version=version
-        ).update(preflight_status=Status.PASSED)
+        ).update(
+            preflight_status=Status.PASSED,
+            agent_payload={
+                **_runtime(version).agent_payload,
+                "definition_owner": "environment",
+            },
+        )
         _reading(
             monkeypatch,
             (
@@ -843,6 +907,60 @@ class TestDocumentOnlyReading:
         agent.refresh_from_db()
         assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
         assert _runtime(version).preflight_status == Status.PASSED
+
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_no_document_or_calls_takes_the_readings_type(
+        self, agent, monkeypatch
+    ):
+        version = _connect(agent)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        assert _runtime(version).agent_payload["definition_owner"] == "connected"
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        snapshot = AgentVersion._base_manager.get(id=version.id).configuration_snapshot
+        assert snapshot["agent_type"] == AgentDefinition.AgentTypeChoices.VOICE
+        assert _runtime(version).preflight_status == Status.PASSED
+
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_a_chat_document_keeps_its_type(
+        self, agent, monkeypatch
+    ):
+        read = _connect(agent)
+        store_agent(agent_version_id=read.id, agent=source_agent(), sdk_version="0.2.3")
+        version = _connect(agent, parent=read, commit="b")
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
     def test_a_credentials_change_on_the_same_code_takes_its_parents_document(
         self, agent, monkeypatch
@@ -936,3 +1054,53 @@ class TestReadingStepCheck:
 
         assert step.status == "done"
         assert [one["check_id"] for one in billed] == ["run-1"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "limit"),
+    [
+        (None, 60),
+        ("", 60),
+        ("  ", 60),
+        ("abc", 60),
+        ("60.0", 60),
+        ("0", 60),
+        ("-5", 60),
+        ("7", 7),
+        (" 12 ", 12),
+    ],
+)
+def test_the_call_limit_setting_reads_anything_but_a_positive_whole_number_as_60(
+    monkeypatch, raw, limit
+):
+    from tfc.settings.settings import _reading_call_limit
+
+    if raw is None:
+        monkeypatch.delenv("ALK_HOSTED_READING_MAX_MODEL_CALLS", raising=False)
+    else:
+        monkeypatch.setenv("ALK_HOSTED_READING_MAX_MODEL_CALLS", raw)
+
+    assert _reading_call_limit() == limit
+
+
+def test_a_bad_call_limit_never_stops_settings_import():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import tfc.settings.settings as s; print(s.ALK_HOSTED_READING_MAX_MODEL_CALLS)",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "ALK_HOSTED_READING_MAX_MODEL_CALLS": "abc"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().splitlines()[-1] == "60"

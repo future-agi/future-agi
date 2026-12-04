@@ -138,6 +138,8 @@ const DrawerHeader = ({
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
+        flexWrap: { xs: "wrap", sm: "nowrap" },
+        rowGap: 1,
         minHeight: 48,
       }}
     >

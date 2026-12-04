@@ -4,20 +4,40 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft7Validator
 from mcp.types import Tool, ToolAnnotations
 
+from mcp_server.request_headers import validate_header_mapping
+
 DEFAULT_MANIFEST_PATH = Path(__file__).with_name("catalog") / "tools.generated.json"
 
 
 class GeneratedToolRegistryError(ValueError):
     """Raised when the generated tool manifest is invalid."""
+
+
+def _route_shapes(resolver: Any, prefix: str = "") -> Iterator[str]:
+    from django.urls import URLResolver
+    from django.utils.regex_helper import normalize
+
+    for entry in resolver.url_patterns:
+        for template, _ in normalize(entry.pattern.regex.pattern):
+            route = prefix + re.sub(r"%\(\w+\)s", "{}", template)
+            if isinstance(entry, URLResolver):
+                yield from _route_shapes(entry, route)
+            else:
+                yield route
+
+
+@lru_cache(maxsize=8)
+def _mounted_routes(resolver: Any) -> frozenset[str]:
+    return frozenset(_route_shapes(resolver))
 
 
 @dataclass(frozen=True)
@@ -38,22 +58,10 @@ class GeneratedTool:
 
     def is_available(self) -> bool:
         """Only expose operations mounted in this deployment's URL configuration."""
-        from django.urls import Resolver404, resolve
+        from django.urls import get_resolver, get_urlconf
 
-        def placeholder(match: re.Match) -> str:
-            schema = self.input_schema["properties"][match.group(1)]
-            return (
-                "1"
-                if schema.get("type") == "integer"
-                else "00000000-0000-0000-0000-000000000001"
-            )
-
-        path = re.sub(r"{([^}]+)}", placeholder, self.request["path"])
-        try:
-            resolve(path)
-        except Resolver404:
-            return False
-        return True
+        route = re.sub(r"{[^}]+}", "{}", self.request["path"]).removeprefix("/")
+        return route in _mounted_routes(get_resolver(get_urlconf()))
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> GeneratedTool:
@@ -72,6 +80,17 @@ class GeneratedTool:
             raise GeneratedToolRegistryError(
                 f"Generated tool is missing fields: {', '.join(missing)}"
             )
+        try:
+            headers = validate_header_mapping(
+                value["request"]["parameters"].get("header", [])
+            )
+            if any(
+                name not in value["inputSchema"].get("properties", {})
+                for name in headers
+            ):
+                raise ValueError("Every mapped header must be an explicit input.")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise GeneratedToolRegistryError("Invalid request header mapping.") from exc
         return cls(
             name=value["name"],
             description=value["description"],

@@ -41,11 +41,19 @@ function renderNavigation(capabilities = { metrics_enabled: true }) {
   });
 }
 
-function simulateTitles() {
-  const { result } = renderNavigation();
-  const section = result.current.find((s) => s.subheader === "Simulate");
-  return section.items.map((item) => item.title);
+function simulateItems(capabilities) {
+  const { result } = renderNavigation(capabilities);
+  return result.current.find((s) => s.subheader === "Simulate").items;
 }
+
+function simulateTitles(capabilities) {
+  return simulateItems(capabilities).map((item) => item.title);
+}
+
+const WITH_EPOCHS = {
+  metrics_enabled: true,
+  features: { fix_my_agent: { allowed: true } },
+};
 
 describe("Simulate menu", () => {
   beforeEach(() => {
@@ -179,6 +187,31 @@ describe("Simulate menu", () => {
   it("shows only Environment to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
     expect(simulateTitles()).toEqual(["Environment"]);
+  });
+
+  it("lists Epochs right after Environment, opening the Epochs page", () => {
+    expect(simulateTitles(WITH_EPOCHS)).toEqual([
+      "Environment",
+      "Epochs",
+      "Scenarios",
+      "Run Simulation",
+    ]);
+    const epochs = simulateItems(WITH_EPOCHS).find(
+      (item) => item.title === "Epochs",
+    );
+    expect(epochs.path).toBe("/dashboard/simulate/improvements");
+  });
+
+  it("shows Epochs to an org restricted to Environments", () => {
+    authState.user.restrict_simulate_to_environments = true;
+    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environment", "Epochs"]);
+  });
+
+  it.each([
+    ["denied", { features: { fix_my_agent: { allowed: false } } }],
+    ["missing", {}],
+  ])("omits Epochs when the org's Epoch access is %s", (_label, caps) => {
+    expect(simulateTitles(caps)).not.toContain("Epochs");
   });
 
   it.each([false, undefined])(

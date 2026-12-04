@@ -25,13 +25,13 @@ test(
         'read the exact six seeded session identities in the API and desktop grid',
         'open the two-turn Copilot session and navigate to its first source trace',
         'scroll the grid to inspect observed-only native costs, coverage unknown and exact request and trace counts',
-        'open each remaining session and match its history card, source trace, tokens and cost',
+        'open each remaining session and match its conversation trace section, source trace, tokens and cost',
       ],
       backendChecks: [
         'session list and history totals sum all request contributions, not parent summaries',
         'two-turn history has exactly the source chronology, 86142 tokens, two traces and 1.20 USD',
         'single-trace session API, card and header retain exact membership, token breakdown and known, zero or null cost',
-        'View Trace opens the exact source trace, without unexpected browser or HTTP errors',
+        'Open trace opens the exact source trace, without unexpected browser or HTTP errors',
       ],
     }),
   },
@@ -106,7 +106,7 @@ test(
           (r) => new URL(r.url()).pathname === `/tracer/trace/${multi[0].traceId}/` && r.request().method() === 'GET',
           { timeout: UI_READY },
         );
-        await drawer.getByRole('button', { name: 'View Trace', exact: true }).first().click();
+        await drawer.getByRole('button', { name: 'Open trace', exact: true }).first().click();
         expect((await trace).status()).toBe(200);
         await expect(page.getByText(multi[0].traceId, { exact: true }).last()).toBeVisible({ timeout: UI_READY });
         await shot(page, testInfo, 'session-opened-trace');
@@ -171,26 +171,15 @@ test(
           await expect(
             drawer.getByText(`${key.startsWith('copilot') ? 'Observed Cost' : 'Total Cost'}: ${c.cost === null ? 'N/A' : c.display}`, { exact: true }),
           ).toBeVisible({ timeout: UI_READY });
-          // ShowTrace is a Grid container with the history card's View Trace button.
-          // The auto-selected detail panel repeats this ID outside that card.
-          const cards = drawer
-            .locator('.MuiGrid-container')
-            .filter({ has: page.getByRole('button', { name: 'View Trace', exact: true }) });
-          const card = cards.filter({ has: page.getByText(c.traceId, { exact: true }) });
+          // SessionConversation renders one section per trace, its full ID once,
+          // and its own Open trace button.
+          const card = drawer.locator(`[data-testid="session-trace"][data-trace-id="${c.traceId}"]`);
           await expect(card).toHaveCount(1, { timeout: UI_READY });
-          // Pin the exact labelled Trace ID row in TraceCardRightSection's
-          // history card, rather than a second detail-summary ID within the card.
-          const identityRow = card.getByText('Trace ID:', { exact: true }).locator('..');
-          await expect(identityRow.getByText(c.traceId, { exact: true })).toBeVisible({ timeout: UI_READY });
-          const renderedIds = await cards
-            .getByText('Trace ID:', { exact: true })
-            .locator('..')
-            .locator('p')
-            .evaluateAll((es) =>
-              es
-                .map((e) => (e.textContent ?? '').trim())
-                .filter((t) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(t)),
-            );
+          await expect(card.getByTestId('session-trace-id')).toHaveText(c.traceId, { timeout: UI_READY });
+          await expect(card.getByRole('button', { name: 'Open trace', exact: true })).toBeVisible({
+            timeout: UI_READY,
+          });
+          const renderedIds = (await drawer.getByTestId('session-trace-id').allTextContents()).map((t) => t.trim());
           expect(renderedIds).toEqual([c.traceId]);
           expect(body.result.session_metadata.session_id).toBe(sid);
           const row = body.result.response.find((r) => r.trace_id === c.traceId)!;

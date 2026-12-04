@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -261,6 +263,13 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     MEASURED_OSS = json.loads(
         (CI / "fixtures/runtime-skips-measured-oss.json").read_text()
     )
+    # The files whose rule entries #4296 retired: their suites now run.
+    RETIRED = json.loads((CI / "fixtures/runtime-skips-retired.json").read_text())
+    # Since #4296 this file's tests run against the CI ClickHouse sidecar,
+    # which they seed themselves, so "no spans to plan against" cannot happen
+    # on CI: it skipped 0 times in #4296's own run and its landing merge group
+    # (artifact backend-runtime-skips 14893650282). Its rule is gone as well.
+    HOURLY = "tracer/tests/test_hourly_aggregate_state_route_live_ch.py"
     # The measurement date; rules are read as of it so these tests do not age.
     DAY = datetime.date(2026, 11, 22)
 
@@ -358,9 +367,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         return {pair["file"] for pair in self.MEASURED["pairs"]}
 
     def test_enforced_the_measured_skips_all_pass(self):
-        # Every skipped test of a real Backend CI run on 22 Nov, each under an
+        # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
+        # platform and ALK source lifecycle suites measured on 1 Dec, each under an
         # exact, ticketed, owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 1811)
+        self.assertEqual(self.MEASURED["total"], 284)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -372,16 +382,41 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
         # skips the tests that import the private package, under its own names.
+        # It was measured before #4296 made the retired suites run; their skips
+        # there had the same reasons and counts as on the internal run, and
+        # none of those files imports the private package. They are left out,
+        # and so are the hourly-state file's 2 skips (see HOURLY). What is
+        # kept is exactly what #4296's landing merge group measured, file by
+        # file: 274 skips (artifact backend-runtime-skips 14893650282).
         self.assertEqual(self.MEASURED_OSS["total"], 1818)
+        retired = set(self.RETIRED["files"])
+        self.assertEqual(len(retired), 46)
+        self.assertNotIn(self.HOURLY, retired)
+        retired.add(self.HOURLY)
+        kept = {
+            **self.MEASURED_OSS,
+            "pairs": [
+                p for p in self.MEASURED_OSS["pairs"] if p["file"] not in retired
+            ],
+        }
+        dropped = self.MEASURED_OSS["total"] - sum(p["tests"] for p in kept["pairs"])
+        self.assertEqual(dropped, 1542 + 2)
         error, report, _ = self.report(
-            self.measured_rows(self.MEASURED_OSS, runs="oss"),
-            files={pair["file"] for pair in self.MEASURED_OSS["pairs"]},
+            self.measured_rows(kept, runs="oss"),
+            files={pair["file"] for pair in kept["pairs"]},
             runs=("oss",),
         )
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED_OSS["total"])
+        self.assertEqual(len(report["allowed"]), self.MEASURED_OSS["total"] - dropped)
+
+    def test_retired_suites_have_no_rule(self):
+        # A skip in a file whose suite now runs is unexpected again.
+        rules = self.rules()
+        for path in [*self.RETIRED["files"], self.HOURLY]:
+            with self.subTest(path=path):
+                self.assertFalse(any(path in rule["files"] for rule in rules))
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):
         rules = self.rules()
@@ -408,9 +443,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                         if i == index
                     },
                 )
-        self.assertEqual(
-            [sum(rule["files"].values()) for rule in rules[:2]], [1462, 327]
-        )
+        # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
+        # installed and its suites run.
+        self.assertEqual(sum(rules[0]["files"].values()), 251)
+        self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
         rules = self.rules()
@@ -418,7 +454,8 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(rule["reason"].startswith("^"), rule["reason"])
             for path in rule["files"]:
                 self.assertNotRegex(path, r"[*?\[\]]")
-        self.assertTrue(all(rule["reason"].endswith("$") for rule in rules[:2]))
+        self.assertTrue(rules[0]["reason"].endswith("$"))
+        covered = self.measured("test_derived_metric_user_rules_clickhouse")
         for path, reason in (
             (
                 "simulate/tests/test_new.py",
@@ -432,10 +469,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 "model_hub/tests/test_y.py",
                 "Skipped: optional isolated ClickHouse engine",
             ),
-            (
-                "tracer/tests/test_relational_filter_native.py",
-                "Skipped: could not import 'chdb': No module named 'chdb' (also prefixed)",
-            ),
+            (covered["file"], covered["reason"] + " (also suffixed)"),
         ):
             with self.subTest(path=path):
                 self.assertIsNone(
@@ -443,7 +477,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 )
 
     def test_more_skips_in_a_file_than_were_measured_fail(self):
-        pair = self.measured("test_relational_filter_native")
+        pair = self.measured("test_derived_metric_user_rules_clickhouse")
         rows = self.rows([(pair["file"], pair["reason"])] * (pair["tests"] + 2))
         error, report, out = self.report(rows, files={pair["file"]})
         self.assertEqual(
@@ -478,7 +512,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         rows = self.rows(
             [
                 (
-                    "tracer/tests/test_relational_filter_native.py",
+                    "tracer/tests/test_derived_metric_user_rules_clickhouse.py",
                     "Skipped: database is not reachable",
                 )
             ]
@@ -487,11 +521,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertTrue(error.startswith("1 eligible"), error)
         self.assertEqual(
             report["tests"][0]["test"].split("::")[0],
-            "tracer/tests/test_relational_filter_native.py",
+            "tracer/tests/test_derived_metric_user_rules_clickhouse.py",
         )
 
     def test_every_skip_of_a_test_must_be_covered(self):
-        pair = self.measured("test_relational_filter_native")
+        pair = self.measured("test_derived_metric_user_rules_clickhouse")
         row = self.rows([(pair["file"], pair["reason"])])[0]
         row["skips"].append({"phase": "call", "reason": "Skipped: something else"})
         self.assertIsNone(checker.allowing_rule(row, self.rules()))
@@ -600,7 +634,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(rule["owner"].strip(), rule)
 
     def test_an_expired_rule_allows_nothing_and_fails_the_check(self):
-        pair = self.measured("test_relational_filter_native")
+        pair = self.measured("test_derived_metric_user_rules_clickhouse")
         rules = self.rules(today=datetime.date(2027, 1, 7))
         self.assertTrue(all(rule["expired"] for rule in rules))
         error, report, out = self.report(
@@ -639,11 +673,30 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertIn("(internal runs) matched nothing", report["rule_problems"][0])
 
     def test_a_varying_rule_is_an_upper_bound_from_the_inventory(self):
-        rules = self.rules()
-        (rule,) = [r for r in rules if "varies" in r]
-        ((path, bound),) = rule["files"].items()
-        self.assertEqual(bound, 8)  # the file's collected tests on 22 Nov
+        # No committed rule varies today: the last one (the hourly-state file)
+        # went once its tests ran on the CI sidecar. The mechanism stays, so
+        # it is exercised with a rule of the same shape.
+        self.assertFalse(any("varies" in rule for rule in self.rules()))
+        path = "tracer/tests/test_shared_table_example.py"
         reason = "Skipped: test ClickHouse has no spans to plan against"
+        rules = self.rules(
+            self.rule_file(
+                [
+                    {
+                        "files": {path: 8},
+                        "varies": "The skip depends on spans other tests leave.",
+                        "reason": f"^{re.escape(reason)}$",
+                        "why": "Earlier tests on the shard decide it.",
+                        "issue": "TH-1",
+                        "owner": "tracer",
+                        "expires": "2027-01-06",
+                    }
+                ]
+            )
+        )
+        (rule,) = rules
+        ((path, bound),) = rule["files"].items()
+        self.assertEqual(bound, 8)
         collected = {path: bound}
         for skipped, unexpected, problems in (
             (0, 0, 0),
@@ -655,6 +708,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             with self.subTest(skipped=skipped):
                 error, report, out = self.report(
                     self.rows([(path, reason)] * skipped),
+                    rules,
                     files={path},
                     collected=collected,
                 )
@@ -665,7 +719,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                     self.assertIn("above its bound 8", report["rule_problems"][0])
         self.assertIn("(of up to 8 collected)", out)
         # The bound is what the inventory collects there, checked on each run.
-        _, report, _ = self.report([], files={path}, collected={path: 9})
+        _, report, _ = self.report([], rules, files={path}, collected={path: 9})
         self.assertEqual(
             report["rule_problems"],
             [
@@ -673,11 +727,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             ],
         )
         # A run that did not schedule the file says nothing about it.
-        _, report, _ = self.report([], files=set(), collected={})
+        _, report, _ = self.report([], rules, files=set(), collected={})
         self.assertEqual(report["rule_problems"], [])
 
     def test_counts_are_judged_only_on_a_complete_run(self):
-        pair = self.measured("test_relational_filter_native")
+        pair = self.measured("test_derived_metric_user_rules_clickhouse")
         rows = self.rows([(pair["file"], pair["reason"])] * (pair["tests"] + 2))
         error, report, _ = self.report(rows, files={pair["file"]}, partial=True)
         # Partial evidence lists the skips and never fails on counts.
@@ -688,7 +742,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_a_skip_is_allowed_only_for_the_path_the_inventory_recorded(self):
         rules = self.rules()
-        pair = self.measured("test_relational_filter_native")
+        pair = self.measured("test_derived_metric_user_rules_clickhouse")
         row = self.rows([(pair["file"], pair["reason"])])[0]
         row.pop("inventory_test")
         self.assertIsNone(checker.allowing_rule(row, rules))
@@ -807,6 +861,34 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(checker.malformed_inventory(bad), bad)
 
 
+class JobPrefixTest(unittest.TestCase):
+    """The shard job names a run's receipts are looked up under."""
+
+    def test_without_a_caller_prefix_today_s_names_hold(self):
+        self.assertEqual(checker.job_prefix({"GITHUB_EVENT_NAME": "pull_request"}), "")
+        self.assertEqual(checker.job_prefix({"GITHUB_EVENT_NAME": "push"}), "")
+        self.assertEqual(
+            checker.job_prefix({"GITHUB_EVENT_NAME": "merge_group"}), "backend / "
+        )
+        # The workflow passes the input even when nobody set it.
+        self.assertEqual(
+            checker.job_prefix(
+                {"GITHUB_EVENT_NAME": "merge_group", "BACKEND_JOB_PREFIX": ""}
+            ),
+            "backend / ",
+        )
+
+    def test_a_caller_s_prefix_is_used_and_must_be_a_job_name(self):
+        env = {"GITHUB_EVENT_NAME": "pull_request"}
+        self.assertEqual(
+            checker.job_prefix({**env, "BACKEND_JOB_PREFIX": "retarget-backend / "}),
+            "retarget-backend / ",
+        )
+        for bad in ("retarget-backend", " / ", "a / b / ", "x/ ", "x\n / "):
+            with self.subTest(prefix=bad), self.assertRaises(ValueError):
+                checker.job_prefix({**env, "BACKEND_JOB_PREFIX": bad})
+
+
 class ProducerIdentityTest(unittest.TestCase):
     def test_partial_rerun_needs_the_latest_success_for_each_leg(self):
         matrix = json.dumps(
@@ -824,6 +906,8 @@ class ProducerIdentityTest(unittest.TestCase):
             "GITHUB_RUN_ID": "100",
             "GITHUB_REPOSITORY": "fixture/repo",
             "GITHUB_SHA": "c" * 40,
+            # Not the runner's own attempt: these listings are attempt-less.
+            "GITHUB_RUN_ATTEMPT": "",
             "SHARDS": matrix,
         }
         common = {
@@ -879,9 +963,52 @@ class ProducerIdentityTest(unittest.TestCase):
             ),
             patch.object(checker, "verify_artifact", side_effect=artifact),
             patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            # A producer the listings do not show is read again after a pause.
+            patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             checker.verify_run()
+            self.assertFalse(slept.called)  # Everything listed: no wait.
+
+            # The listings show shard 2 only from their second read: it
+            # qualifies after one pause. Shown nowhere, it fails closed by name.
+            def lagging(reads):
+                def pages(_, field):
+                    reads.append(field)
+                    if len(reads) > 2:
+                        return jobs if field == "jobs" else artifacts
+                    if field == "jobs":
+                        return [j for j in jobs if j["name"] != "pytest shard 2"]
+                    return artifacts[:1]
+
+                return pages
+
+            with patch.object(checker, "pages", side_effect=lagging([])):
+                checker.verify_run()
+            self.assertEqual([c.args[0] for c in slept.call_args_list], [5])
+            slept.reset_mock()
+            with (
+                # The listings never show shard 2.
+                patch.object(
+                    checker,
+                    "pages",
+                    side_effect=lambda endpoint, field: (
+                        [j for j in jobs if j["name"] != "pytest shard 2"]
+                        if field == "jobs"
+                        else artifacts[:1]
+                    ),
+                ),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "after 90 s of reading, the run's listings still do not show"
+                    " job 'pytest shard 2', artifact collected-ids-main-2",
+                ),
+            ):
+                checker.verify_run()
+            self.assertEqual(
+                [c.args[0] for c in slept.call_args_list], list(checker.SETTLE_PAUSES)
+            )
+            slept.reset_mock()
             with patch.dict(os.environ, GITHUB_EVENT_NAME="merge_group"):
                 with self.assertRaisesRegex(ValueError, "missing producer"):
                     checker.verify_run()
@@ -996,7 +1123,8 @@ class ProducerIdentityTest(unittest.TestCase):
                     "id": 1,
                     "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
                 }
-                with patch.object(checker.subprocess, "check_output", return_value=raw):
+                done = subprocess.CompletedProcess([], 0, stdout=raw, stderr=b"")
+                with patch.object(checker.subprocess, "run", return_value=done):
                     if status == b"0\n":
                         self.assertEqual(
                             checker.verify_artifact(artifact, "repo")[3], []
@@ -1005,19 +1133,673 @@ class ProducerIdentityTest(unittest.TestCase):
                         with self.assertRaises((ValueError, KeyError)):
                             checker.verify_artifact(artifact, "repo")
 
+    def test_an_extra_services_receipt_changes_no_verdict(self):
+        # service_receipt.py adds services.json to the same artifact. The
+        # verifier reads named members only, so the result is identical.
+        results = []
+        for extra in (False, True):
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w") as archive:
+                archive.writestr("receipt.json", '{"group":1,"suite":"main"}')
+                archive.writestr("terminal.jsonl", "[]\n")
+                archive.writestr("collected-ids.txt", "some-id\n")
+                archive.writestr("eligible.json", "[]")
+                archive.writestr("inventory-exit.txt", b"0\n")
+                if extra:
+                    archive.writestr("services.json", '{"schema":1,"services":{}}\n')
+            raw = stream.getvalue()
+            artifact = {"id": 1, "digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
+            done = subprocess.CompletedProcess([], 0, stdout=raw, stderr=b"")
+            with patch.object(checker.subprocess, "run", return_value=done):
+                results.append(checker.verify_artifact(artifact, "repo"))
+        self.assertEqual(results[0], results[1])
+
     def test_raw_archive_digest_is_mandatory(self):
+        wrong = subprocess.CompletedProcess([], 0, stdout=b"wrong bytes", stderr=b"")
         with (
-            patch.object(
-                checker.subprocess, "check_output", return_value=b"wrong bytes"
+            patch.object(checker.subprocess, "run", return_value=wrong) as ran,
+            patch.object(checker.time, "sleep") as slept,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(
+                ValueError, "digest mismatch for artifact 1, after 14 tries in 300 s"
             ),
-            self.assertRaisesRegex(ValueError, "digest"),
         ):
             checker.verify_artifact({"id": 1, "digest": "sha256:other"}, "fixture/repo")
+        # A wrong digest is fetched again from scratch, in the one retry budget
+        # (a sleep that does not sleep still ends it), before failing closed.
+        self.assertEqual(
+            [c.args[0] for c in slept.call_args_list], [2, 4, 8, 16] + [30] * 9
+        )
+        self.assertEqual(ran.call_count, 14)
+
+    def test_a_full_rerun_reads_each_shard_s_artifact_from_its_attempt(self):
+        """Run 45532046719, attempt 2 (a full re-run), listed
+        collected-ids-metrics-11 twice: attempt 1's upload (02:54:44Z, inside
+        02:19:38-02:54:51Z) and attempt 2's (03:20:38Z, inside
+        02:57:55-03:20:43Z). Each leg qualifies on its own attempt's artifact
+        and stays exactly-once within that attempt."""
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": n} for n in (1, 2)
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "c" * 40,
+            "GITHUB_RUN_ATTEMPT": "2",
+            "SHARDS": matrix,
+        }
+        common = {
+            "sha": env["GITHUB_SHA"],
+            "run": "100",
+            "suite": "main",
+            "ee": "oss",
+            "db": "schema",
+            "durations": "0" * 64,
+            "temporal": "1" * 64,
+            "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+        }
+        windows = {
+            1: ("2026-11-25T02:19:38Z", "2026-11-25T02:54:51Z"),
+            2: ("2026-11-25T02:57:55Z", "2026-11-25T03:20:43Z"),
+        }
+        jobs = [
+            {
+                "name": f"pytest shard {group}",
+                "run_attempt": attempt,
+                "conclusion": "success",
+                "started_at": windows[attempt][0],
+                "completed_at": windows[attempt][1],
+            }
+            for group in (1, 2)
+            for attempt in (1, 2)
+        ]
+        # Shard 1 lists one artifact (attempt 2's); shard 2 lists both.
+        artifacts = [
+            {
+                "name": "collected-ids-main-1",
+                "id": 11,
+                "digest": "sha256:fixture",
+                "created_at": "2026-11-25T03:19:02Z",
+            },
+            {
+                "name": "collected-ids-main-2",
+                "id": 21,
+                "digest": "sha256:fixture",
+                "created_at": "2026-11-25T02:54:44Z",
+            },
+            {
+                "name": "collected-ids-main-2",
+                "id": 22,
+                "digest": "sha256:fixture",
+                "created_at": "2026-11-25T03:20:38Z",
+            },
+        ]
+        receipts = {
+            11: dict(common, group=1, attempt=2),
+            21: dict(common, group=2, attempt=1),
+            22: dict(common, group=2, attempt=2),
+        }
+        rows = {
+            n: [
+                str(n),
+                f"test_{n}",
+                [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]],
+            ]
+            for n in (1, 2)
+        }
+        downloaded = []
+
+        def artifact(a, repo):
+            downloaded.append(a["id"])
+            group = receipts[a["id"]]["group"]
+            return (
+                receipts[a["id"]],
+                [rows[group]],
+                "same-order",
+                [r[:2] + ["pass"] for r in rows.values()] if group == 1 else None,
+            )
+
+        listed = list(artifacts)
+        with (
+            patch.dict(os.environ, env),
+            patch.object(
+                checker,
+                "pages",
+                side_effect=lambda _, field: jobs if field == "jobs" else listed,
+            ),
+            patch.object(checker, "verify_artifact", side_effect=artifact),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 25)),
+            patch.object(checker.time, "sleep") as slept,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            # Before this change: "the run does not have exactly one artifact
+            # per planned shard".
+            checker.verify_run()
+            self.assertFalse(slept.called)
+            self.assertEqual(sorted(downloaded), [11, 22])
+            self.assertIn(
+                "main/2: attempt 2, artifact 22 sha256:fixture", output.getvalue()
+            )
+
+            # Still exactly once within the attempt: a second artifact from
+            # attempt 2's own window fails.
+            listed = [*artifacts, dict(artifacts[2], id=23)]
+            with self.assertRaisesRegex(
+                ValueError,
+                "main/2: 2 artifacts from the producing attempt 2, not exactly one",
+            ):
+                checker.verify_run()
+
+            # Only attempt 1's artifact listed: the listings wait for attempt
+            # 2's, then fail closed naming it; attempt 1's is never read.
+            listed = [artifacts[0], artifacts[1], dict(artifacts[1], id=24)]
+            downloaded.clear()
+            with self.assertRaisesRegex(ValueError, "artifact collected-ids-main-2"):
+                checker.verify_run()
+            self.assertNotIn(21, downloaded)
+            self.assertNotIn(24, downloaded)
+
+            # One listed artifact is taken as the leg's (no clock comparison
+            # can fail it), so a lone stale one is read: its receipt names
+            # attempt 1, not the producing attempt 2, and the leg fails closed.
+            listed = [artifacts[0], artifacts[1]]
+            slept.reset_mock()
+            with self.assertRaisesRegex(
+                ValueError, "main/2: absent or superseded producer for main/2"
+            ):
+                checker.verify_run()
+            self.assertFalse(slept.called)
+
+    def test_an_artifact_belongs_to_the_job_that_ran_when_it_was_created(self):
+        job = {
+            "started_at": "2026-11-25T02:57:55Z",
+            "completed_at": "2026-11-25T03:20:43Z",
+        }
+        listed = [
+            {"id": 1, "created_at": "2026-11-25T02:54:44Z"},
+            {"id": 2, "created_at": "2026-11-25T03:20:38Z"},
+            {"id": 3, "created_at": "2026-11-25T03:20:45Z"},  # GitHub rounding
+            {"id": 4, "created_at": "2026-11-25T03:21:00Z"},
+            {"id": 5},
+        ]
+        self.assertEqual([a["id"] for a in checker.produced_by(listed, job)], [2, 3])
+        self.assertEqual(
+            checker.produced_by(listed, {"started_at": job["started_at"]}), []
+        )
+        # One listed artifact is the leg's whatever its time: its receipt must
+        # still name the producing attempt.
+        self.assertEqual(checker.shard_artifacts(listed[:1], job), listed[:1])
+        self.assertEqual(checker.shard_artifacts([], job), [])
+
+
+class ListingSettleTest(unittest.TestCase):
+    """GitHub can list a run's jobs seconds behind the jobs themselves.
+
+    Merge group run 45343675711 read its jobs between 07:30:08 and 07:30:17Z
+    without "backend / metrics shard 4", which had finished at 07:30:04Z; a
+    fresh read shows it. Two of that run's planned metrics legs, as listed.
+    """
+
+    LEGS = {
+        f"collected-ids-metrics-{n}": {
+            "suite": "metrics",
+            "name": "metrics",
+            "group": n,
+        }
+        for n in (3, 4)
+    }
+    PREFIX = "backend / "
+
+    @staticmethod
+    def job(n, attempt=1, finished=True, conclusion="success"):
+        return {
+            "name": f"backend / metrics shard {n}",
+            "run_attempt": attempt,
+            "started_at": "2026-11-24T07:20:00Z",
+            "completed_at": "2026-11-24T07:30:04Z" if finished else None,
+            "conclusion": conclusion if finished else None,
+        }
+
+    @staticmethod
+    def artifact(n):
+        return {"name": f"collected-ids-metrics-{n}", "id": n, "digest": "sha256:x"}
+
+    def settle(self, *rounds, attempt=1):
+        """listings() over these (jobs, artifacts) rounds, the last one repeating."""
+        reads, pauses = [], []
+
+        def pages(endpoint, field):
+            jobs, artifacts = rounds[min(len(reads) // 2, len(rounds) - 1)]
+            reads.append(field)
+            return [dict(row) for row in (jobs if field == "jobs" else artifacts)]
+
+        with (
+            patch.object(checker, "pages", pages),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            jobs, artifacts, missing = checker.listings(
+                "runs/1", self.LEGS, self.PREFIX, attempt, pause=pauses.append
+            )
+        return jobs, artifacts, missing, pauses, reads, out.getvalue()
+
+    def test_the_jobs_listing_is_read_thirty_to_a_page(self):
+        # GitHub answered per_page=100 with HTTP 502 on large runs while
+        # per_page=30 returned every job, so every round asks for 30.
+        endpoints = []
+
+        def pages(endpoint, field):
+            endpoints.append(endpoint)
+            return []
+
+        with (
+            patch.object(checker, "pages", pages),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.listings("runs/1", self.LEGS, self.PREFIX, 1, pause=[].append)
+        self.assertEqual(checker.JOBS_PAGE_SIZE, 30)
+        jobs = {endpoint for endpoint in endpoints if "/jobs?" in endpoint}
+        self.assertEqual(jobs, {"runs/1/jobs?filter=all&per_page=30"})
+
+    def test_a_run_listed_in_full_is_read_once_and_waits_for_nothing(self):
+        full = ([self.job(3), self.job(4)], [self.artifact(3), self.artifact(4)])
+        _, artifacts, missing, pauses, reads, out = self.settle(full)
+        self.assertEqual(
+            (missing, pauses, reads, out), ([], [], ["jobs", "artifacts"], "")
+        )
+        self.assertEqual(
+            sorted(artifacts), ["collected-ids-metrics-3", "collected-ids-metrics-4"]
+        )
+
+    def test_a_producer_the_listings_lag_behind_is_read_again_in_full(self):
+        lagging = ([self.job(3)], [self.artifact(3)])
+        full = ([self.job(3), self.job(4)], [self.artifact(3), self.artifact(4)])
+        jobs, artifacts, missing, pauses, reads, out = self.settle(
+            lagging, lagging, full
+        )
+        self.assertEqual(missing, [])
+        self.assertEqual(pauses, [5, 10])
+        # Both listings, in full, on every read: nothing is kept between reads.
+        self.assertEqual(reads, ["jobs", "artifacts"] * 3)
+        self.assertEqual(jobs["backend / metrics shard 4"], [self.job(4)])
+        self.assertEqual(artifacts["collected-ids-metrics-4"], [self.artifact(4)])
+        self.assertIn(
+            "do not show job 'backend / metrics shard 4', artifact"
+            " collected-ids-metrics-4 yet; reading them again in 5 s",
+            out,
+        )
+
+    def test_a_producer_never_listed_is_still_missing_after_the_pauses(self):
+        lagging = ([self.job(3)], [self.artifact(3)])
+        _, _, missing, pauses, reads, _ = self.settle(lagging)
+        self.assertEqual(
+            missing,
+            ["job 'backend / metrics shard 4'", "artifact collected-ids-metrics-4"],
+        )
+        self.assertEqual(pauses, list(checker.SETTLE_PAUSES))
+        self.assertEqual(sum(pauses), 90)
+        self.assertEqual(len(reads), 2 * (len(checker.SETTLE_PAUSES) + 1))
+
+    def test_only_a_finished_job_of_this_attempt_counts(self):
+        artifacts = [self.artifact(3), self.artifact(4)]
+        for jobs in (
+            # Attempt 2 lists only attempt 1's job for shard 4 so far.
+            [self.job(3, 2), self.job(4, 1)],
+            # Or lists it, but not yet as finished.
+            [self.job(3, 2), self.job(4, 1), self.job(4, 2, finished=False)],
+        ):
+            with self.subTest(jobs=jobs):
+                missing = self.settle((jobs, artifacts), attempt=2)[2]
+                self.assertEqual(missing, ["job 'backend / metrics shard 4'"])
+        # A re-run attempt lists a finished copy of each job it did not re-run.
+        copied = [self.job(3, 2), self.job(4, 1), self.job(4, 2)]
+        self.assertEqual(self.settle((copied, artifacts), attempt=2)[2], [])
+        # Outside Actions the attempt is unknown: the latest job counts.
+        self.assertEqual(self.settle((copied, artifacts), attempt=None)[2], [])
+        unfinished = [self.job(3), self.job(4, 1), self.job(4, 2, finished=False)]
+        self.assertEqual(
+            self.settle((unfinished, artifacts), attempt=None)[2],
+            ["job 'backend / metrics shard 4'"],
+        )
+
+    def test_an_unsuccessful_producer_s_artifact_is_not_waited_for(self):
+        # A shard that failed before its upload never lists an artifact, and
+        # the verdict fails on it anyway: nothing to wait for.
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            with self.subTest(conclusion=conclusion):
+                jobs = [self.job(3), self.job(4, conclusion=conclusion)]
+                _, _, missing, pauses, _, _ = self.settle((jobs, [self.artifact(3)]))
+                self.assertEqual((missing, pauses), ([], []))
+        # Its job not yet listed as finished: still waited for, with its artifact.
+        jobs = [self.job(3), self.job(4, finished=False)]
+        missing = self.settle((jobs, [self.artifact(3)]))[2]
+        self.assertEqual(
+            missing,
+            ["job 'backend / metrics shard 4'", "artifact collected-ids-metrics-4"],
+        )
+
+    def test_another_attempt_s_artifact_of_the_same_name_is_not_this_one(self):
+        def job(n, attempt, start, end):
+            return dict(self.job(n, attempt), started_at=start, completed_at=end)
+
+        jobs = [
+            job(3, 2, "2026-11-25T02:57:55Z", "2026-11-25T03:20:43Z"),
+            job(4, 2, "2026-11-25T02:57:55Z", "2026-11-25T03:20:43Z"),
+        ]
+        old = dict(self.artifact(4), id=40, created_at="2026-11-25T02:54:44Z")
+        new = dict(self.artifact(4), id=41, created_at="2026-11-25T03:20:38Z")
+        three = dict(self.artifact(3), created_at="2026-11-25T03:10:00Z")
+        # Attempt 1's artifact and a second one listed, neither from attempt 2.
+        stale = dict(old, id=42, created_at="2026-11-25T02:50:00Z")
+        missing = self.settle((jobs, [three, old, stale]), attempt=2)[2]
+        self.assertEqual(missing, ["artifact collected-ids-metrics-4"])
+        lagging = (jobs, [three, old, stale])
+        full = (jobs, [three, old, new])
+        _, _, missing, pauses, _, _ = self.settle(lagging, full, attempt=2)
+        self.assertEqual((missing, pauses), ([], [5]))
+
+    def test_the_run_attempt_comes_from_actions(self):
+        self.assertEqual(checker.run_attempt({"GITHUB_RUN_ATTEMPT": "3"}), 3)
+        for environ in ({}, {"GITHUB_RUN_ATTEMPT": ""}, {"GITHUB_RUN_ATTEMPT": "0"}):
+            with self.subTest(environ=environ):
+                self.assertIsNone(checker.run_attempt(environ))
+        self.assertIsNone(checker.run_attempt({"GITHUB_RUN_ATTEMPT": "x"}))
+
+
+class FakeClock:
+    """time.monotonic for gh_api: it moves only when paused or when a try runs."""
+
+    def __init__(self, now=0.0):
+        self.now = now
+        self.pauses = []
+
+    def __call__(self):
+        return self.now
+
+    def pause(self, seconds):
+        self.pauses.append(seconds)
+        self.now += seconds
+
+
+class GhApiRetryTest(unittest.TestCase):
+    """Transient GitHub API failures, as in run 45334240608 and the 4 Dec 2026
+    merge queue (HTTP 502 for minutes), are read again within a time budget."""
+
+    CUT = b"unexpected end of JSON input"
+    BAD_GATEWAY = (1, b"", b"gh: HTTP 502: Bad Gateway")
+    HANG = "hang"
+    # Every pause of one read whose tries all fail at once: 300 s in all.
+    FULL = [2, 4, 8, 16] + [30] * 9
+
+    def runner(self, *results, clock=None, took=0):
+        """subprocess.run over these (code, stdout, stderr) results; HANG times
+        out. Each try moves the clock by took seconds (by the timeout on HANG).
+        A try past the results raises IndexError: the retries must have ended."""
+        calls = []
+        queue = list(results)
+
+        def run(cmd, capture_output, timeout):
+            calls.append(cmd)
+            self.assertEqual((capture_output, timeout), (True, 60))
+            result = queue.pop(0)
+            if result == self.HANG:
+                if clock:
+                    clock.now += timeout
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            if clock:
+                clock.now += took
+            code, out, err = result
+            return subprocess.CompletedProcess(cmd, code, stdout=out, stderr=err)
+
+        return run, calls
+
+    def gh(self, run, clock, args=("x",)):
+        """gh_api(args) under the fake clock: (its result, what it printed)."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            value = checker.gh_api(list(args), run=run, pause=clock.pause, clock=clock)
+        return value, out.getvalue()
+
+    def test_a_transient_failure_is_read_again_from_scratch(self):
+        clock = FakeClock()
+        run, calls = self.runner((1, b"", self.CUT), (0, b'[{"jobs": [1, 2]}]', b""))
+        value, out = self.gh(run, clock, ["--paginate", "--slurp", "x"])
+        self.assertEqual(value, [{"jobs": [1, 2]}])
+        self.assertEqual(calls, [["gh", "api", "--paginate", "--slurp", "x"]] * 2)
+        self.assertEqual(clock.pauses, [2])
+        # Each retry is announced, naming the read, the error and the pause.
+        self.assertEqual(
+            out,
+            "::warning title=GitHub API read retried::gh api --paginate --slurp x:"
+            " unexpected end of JSON input; try 2 in 2 s\n",
+        )
+
+    def test_an_http2_stream_reset_is_read_again(self):
+        reset = (
+            b"gh api --paginate --slurp repos/o/r/actions/runs/1/jobs failed: "
+            b"stream error: stream ID 1; CANCEL; received from peer"
+        )
+        clock = FakeClock()
+        run, calls = self.runner((1, b"", reset), (0, b'[{"jobs": [1]}]', b""))
+        self.assertEqual(self.gh(run, clock)[0], [{"jobs": [1]}])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(clock.pauses, [2])
+
+    def test_gh_s_deadline_and_connection_errors_are_read_again(self):
+        for error in (
+            b'Get "https://api.github.com/x": context deadline exceeded',
+            b"stream error: stream ID 5; INTERNAL_ERROR; received from peer",
+            b"error connecting to api.github.com",
+        ):
+            with self.subTest(error=error):
+                clock = FakeClock()
+                run, calls = self.runner((1, b"", error), (0, b"[]", b""))
+                self.assertEqual(self.gh(run, clock)[0], [])
+                self.assertEqual((len(calls), clock.pauses), (2, [2]))
+
+    def test_a_cut_short_body_is_never_used(self):
+        clock = FakeClock()
+        run, _ = self.runner((0, b'[{"jobs": [1,', b""), (0, b'[{"jobs": [1]}]', b""))
+        self.assertEqual(self.gh(run, clock)[0], [{"jobs": [1]}])
+        self.assertEqual(clock.pauses, [2])
+
+    def test_other_failures_fail_at_once_with_gh_s_error(self):
+        for error in (
+            b"gh: Not Found (HTTP 404)",
+            b"gh: Bad credentials (HTTP 401)",
+            b"gh: Resource not accessible by integration (HTTP 403)",
+        ):
+            with self.subTest(error=error):
+                clock = FakeClock()
+                run, calls = self.runner((1, b"", error))
+                with self.assertRaisesRegex(
+                    subprocess.CalledProcessError, r"after 1 tries in 0 s: gh: "
+                ):
+                    self.gh(run, clock)
+                self.assertEqual((len(calls), clock.pauses), (1, []))
+
+    def test_a_5xx_streak_shorter_than_the_budget_succeeds(self):
+        # The jobs listing answered HTTP 502 for minutes on 4 Dec 2026; four
+        # tries (14 s) ejected the merge group. A 300 s streak is now read out.
+        clock = FakeClock()
+        run, calls = self.runner(*[self.BAD_GATEWAY] * 13, (0, b"[{}]", b""))
+        value, out = self.gh(run, clock)
+        self.assertEqual(value, [{}])
+        self.assertEqual(len(calls), 14)
+        self.assertEqual(clock.pauses, self.FULL)
+        self.assertEqual(out.count("::warning title=GitHub API read retried::"), 13)
+        self.assertIn("HTTP 502: Bad Gateway; try 14 in 30 s\n", out)
+
+    def test_a_streak_longer_than_the_budget_fails_closed(self):
+        for bad in (
+            (1, b"", self.CUT),
+            self.BAD_GATEWAY,
+            (1, b"", b"stream error: stream ID 3; REFUSED_STREAM; received from peer"),
+            (0, b"[{", b""),
+        ):
+            with self.subTest(bad=bad):
+                clock = FakeClock()
+                run, calls = self.runner(*[bad] * 14)
+                with self.assertRaisesRegex(
+                    (subprocess.CalledProcessError, ValueError),
+                    r"after 14 tries in 300 s",
+                ):
+                    self.gh(run, clock)
+                self.assertEqual(len(calls), 14)
+                self.assertEqual(clock.pauses, self.FULL)
+
+    def test_the_backoff_doubles_up_to_its_cap(self):
+        self.assertEqual(
+            [checker.api_backoff(n) for n in range(1, 10)],
+            [2, 4, 8, 16, 30, 30, 30, 30, 30],
+        )
+        self.assertEqual(checker.API_BACKOFF_CAP_SECONDS, 30)
+        self.assertEqual(sum(self.FULL), checker.API_RETRY_BUDGET_SECONDS)
+
+    def test_slow_tries_count_against_the_budget(self):
+        clock = FakeClock()
+        bad = (1, b"", b"gh: HTTP 503: Service Unavailable")
+        run, calls = self.runner(*[bad] * 5, clock=clock, took=50)
+        with self.assertRaisesRegex(checker.GhApiError, "after 5 tries in 280 s"):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [2, 4, 8, 16])
+
+    def test_a_hung_try_is_killed_and_read_again(self):
+        clock = FakeClock()
+        run, calls = self.runner(self.HANG, (0, b"[]", b""), clock=clock)
+        self.assertEqual(self.gh(run, clock)[0], [])
+        self.assertEqual(clock.pauses, [2])
+        # Hung every time: it fails closed as a failed gh (exit 124, as
+        # timeout(1) exits), which the verdict's handlers catch like any other.
+        clock = FakeClock()
+        run, calls = self.runner(*[self.HANG] * 5, clock=clock)
+        with self.assertRaisesRegex(
+            subprocess.CalledProcessError,
+            r"after 5 tries in 330 s: no answer within 60 s",
+        ) as caught:
+            self.gh(run, clock)
+        self.assertEqual(caught.exception.returncode, 124)
+        self.assertEqual(clock.pauses, [2, 4, 8, 16])
+
+    def test_the_verdict_s_cutoff_ends_every_read_s_retries(self):
+        # Only the --terminal entry point sets the cutoff, from its own start.
+        self.assertIsNone(checker.retry_deadline)
+        source = (CI / "check_collected_ids.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "        retry_deadline = time.monotonic() + API_RETRY_CUTOFF_SECONDS\n"
+            "        verify_run()\n",
+            source.split('if __name__ == "__main__":\n', 1)[1],
+        )
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        clock = FakeClock()
+        run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
+        with (
+            patch.object(checker, "retry_deadline", 20),
+            self.assertRaisesRegex(checker.GhApiError, "after 4 tries in 14 s"),
+        ):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [2, 4, 8])
+        # Past the cutoff, a transient failure fails at once.
+        clock = FakeClock(now=25)
+        run, calls = self.runner(self.BAD_GATEWAY)
+        with (
+            patch.object(checker, "retry_deadline", 20),
+            self.assertRaisesRegex(checker.GhApiError, "after 1 tries in 0 s"),
+        ):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [])
+
+    def test_the_qualification_job_outlasts_the_retry_cutoff(self):
+        match = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)
+        job = match.group(1)
+        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
+        self.assertEqual(minutes, 15)
+        # The last pause ends by the cutoff, one try may then run its 60 s, the
+        # downloads and checks after recovery take about 60 s and the job's
+        # other steps about 60 s: 12 minutes, 3 short of the timeout.
+        cutoff = checker.API_RETRY_CUTOFF_SECONDS
+        worst = cutoff + checker.API_ATTEMPT_TIMEOUT_SECONDS + 60 + 60
+        self.assertLessEqual(worst + 180, minutes * 60)
+
+    def test_the_verdict_s_reads_go_through_the_retry(self):
+        run, calls = self.runner(
+            (1, b"", self.CUT),
+            (0, b'[{"jobs": [{"name": "a"}]}, {"jobs": [{"name": "b"}]}]', b""),
+            (0, b'{"created_at": "2026-11-24T05:00:00Z"}', b""),
+        )
+        with (
+            patch.object(checker.subprocess, "run", run),
+            patch.object(checker.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(
+                [job["name"] for job in checker.pages("runs/1/jobs", "jobs")],
+                ["a", "b"],
+            )
+            self.assertEqual(checker.run_date("runs/1"), datetime.date(2026, 11, 24))
+        self.assertEqual(len(calls), 3)
+
+    def test_a_download_cut_short_is_fetched_again_in_the_same_budget(self):
+        good = b"whole archive"
+        artifact = {"id": 7, "digest": "sha256:" + hashlib.sha256(good).hexdigest()}
+        short = (0, b"whole arch", b"")
+        clock = FakeClock()
+        run, calls = self.runner(short, self.BAD_GATEWAY, (0, good, b""))
+        with contextlib.redirect_stdout(io.StringIO()):
+            raw = checker.download_artifact(
+                artifact, "repo", run=run, pause=clock.pause, clock=clock
+            )
+        self.assertEqual(raw, good)
+        self.assertEqual(
+            calls, [["gh", "api", "repos/repo/actions/artifacts/7/zip"]] * 3
+        )
+        self.assertEqual(clock.pauses, [2, 4])
+        # One budget for mismatches and failures alike, never a loop in a loop.
+        clock = FakeClock()
+        run, calls = self.runner(*[short, self.BAD_GATEWAY] * 7)
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(
+                subprocess.CalledProcessError, "after 14 tries in 300 s"
+            ),
+        ):
+            checker.download_artifact(
+                artifact, "repo", run=run, pause=clock.pause, clock=clock
+            )
+        self.assertEqual((len(calls), clock.pauses), (14, self.FULL))
+
+
+class TimeoutOverridesFileTest(unittest.TestCase):
+    """The shard's per-test limit overrides name real tests with sane limits."""
+
+    def test_every_listed_test_exists_and_its_limit_is_bounded(self):
+        overrides = json.loads(
+            (CI / "test_timeout_overrides.json").read_text(encoding="utf-8")
+        )
+        self.assertIsInstance(overrides, dict)
+        self.assertTrue(overrides)
+        for nodeid, seconds in overrides.items():
+            with self.subTest(nodeid=nodeid):
+                path, _, name = nodeid.partition("::")
+                source = ROOT / "futureagi" / path
+                self.assertTrue(source.is_file(), path)
+                function = name.split("[", 1)[0].rsplit("::", 1)[-1]
+                self.assertIn(f"def {function}(", source.read_text(encoding="utf-8"))
+                # Above the 600 s default, and short enough to fire before the
+                # 45-minute main shard job is cancelled.
+                self.assertGreater(seconds, 600)
+                self.assertLessEqual(seconds, 1500)
 
 
 @unittest.skipUnless(plugin, "run with the shard pytest installation")
 class PluginProtocolTest(unittest.TestCase):
-    def pytest_run(self, root, *args, env=None, check=True):
+    def pytest_run(self, root, *args, env=None, check=True, timeout=None):
         return subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "collected_ids", *args],
             cwd=root,
@@ -1031,7 +1813,239 @@ class PluginProtocolTest(unittest.TestCase):
             check=check,
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_marker_only_selects_tests_in_its_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            for path in (suite / "test_inside.py", root / "test_outside.py"):
+                path.write_text("def test_example(): pass")
+            for marker, selected in (
+                ("agentic_eval", "agentic_eval/test_inside.py"),
+                ("not metrics and not agentic_eval", "test_outside.py"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "::test_example" in line
+                ]
+                self.assertEqual(nodes, [f"{selected}::test_example"])
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_live_tests_are_marked_live_llm(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            (suite / "test_probe.py").write_text(
+                "def test_example(): pass\n\ndef test_live_provider_call(): pass\n"
+            )
+            for marker, selected in (
+                ("(not live_llm) and agentic_eval", "test_example"),
+                ("live_llm", "test_live_provider_call"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "test_probe.py::" in line
+                ]
+                self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
+
+    def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            dump = root / "hang.txt"
+            started = time.monotonic()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-hang-dump={dump}",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertLess(time.monotonic() - started, 25)
+            text = dump.read_text()
+            self.assertIn("armed test_hang.py::test_hang\n", text)
+            self.assertRegex(text, r"Thread 0x[0-9a-f]+ \(most recent call first\)")
+            self.assertIn("test_hang", text.split("armed", 1)[1].split("Thread", 1)[1])
+
+    def test_a_fast_test_passes_and_leaves_only_armed_lines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_fast.py").write_text(
+                "def test_one(): pass\n\ndef test_two(): pass\n"
+            )
+            dump = root / "hang.txt"
+            self.pytest_run(
+                root, "--ci-test-timeout=60", f"--ci-hang-dump={dump}", timeout=60
+            )
+            self.assertEqual(
+                dump.read_text().splitlines(),
+                ["armed test_fast.py::test_one", "armed test_fast.py::test_two"],
+            )
+
+    def test_a_failed_test_whose_teardown_hangs_is_still_ended(self):
+        # pytest's faulthandler plugin cancels the timer when a call fails;
+        # the watchdog must re-arm it so the teardown cannot run unbounded.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_fail_then_hang.py").write_text(
+                "import time\n"
+                "import pytest\n\n"
+                "@pytest.fixture\n"
+                "def slow_teardown():\n"
+                "    yield\n"
+                "    time.sleep(30)\n\n"
+                "def test_fails(slow_teardown):\n"
+                "    assert False\n"
+            )
+            dump = root / "hang.txt"
+            started = time.monotonic()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=2",
+                f"--ci-hang-dump={dump}",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertLess(time.monotonic() - started, 20)
+            text = dump.read_text()
+            self.assertIn("armed test_fail_then_hang.py::test_fails\n", text)
+            self.assertIn("Timeout (0:00:0", text)
+            self.assertIn("slow_teardown", text)
+
+    def test_a_listed_test_gets_its_own_longer_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_slow.py").write_text(
+                "import time\n\ndef test_slow():\n    time.sleep(2)\n"
+            )
+            overrides = root / "overrides.json"
+            overrides.write_text('{"test_slow.py::test_slow": 30}')
+            dump = root / "hang.txt"
+            self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-test-timeout-overrides={overrides}",
+                f"--ci-hang-dump={dump}",
+                timeout=60,
+            )
+            self.assertEqual(
+                dump.read_text().splitlines(),
+                ["armed test_slow.py::test_slow limit=30s"],
+            )
+
+    def test_an_unlisted_test_keeps_the_default_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            overrides = root / "overrides.json"
+            overrides.write_text('{"test_hang.py::test_other": 60}')
+            dump = root / "hang.txt"
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-test-timeout-overrides={overrides}",
+                f"--ci-hang-dump={dump}",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            text = dump.read_text()
+            self.assertIn("armed test_hang.py::test_hang\n", text)
+            self.assertIn("Timeout (0:00:01)!", text)
+
+    def test_a_malformed_overrides_file_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_fast.py").write_text("def test_one(): pass\n")
+            for content, message in (
+                ('["x"]', "expected an object of test id -> seconds"),
+                ('{"test_fast.py::test_one": 0}', "needs a positive number"),
+                ('{"test_fast.py::test_one": "60"}', "needs a positive number"),
+                ('{"test_fast.py::test_one": true}', "needs a positive number"),
+            ):
+                with self.subTest(content=content):
+                    overrides = root / "overrides.json"
+                    overrides.write_text(content)
+                    result = self.pytest_run(
+                        root,
+                        "--ci-test-timeout=60",
+                        f"--ci-test-timeout-overrides={overrides}",
+                        check=False,
+                        timeout=60,
+                    )
+                    # The loader's own usage error, not an unknown option.
+                    self.assertEqual(result.returncode, 4)
+                    self.assertIn(message, result.stderr + result.stdout)
+                    self.assertNotIn("unrecognized arguments", result.stderr)
+
+    def test_without_a_timeout_no_watchdog_is_registered(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_off.py").write_text(
+                "def test_off(request):\n"
+                "    plugins = request.config.pluginmanager.get_plugins()\n"
+                "    names = [type(p).__name__ for p in plugins]\n"
+                "    assert 'HangWatchdog' not in names\n"
+            )
+            dump = root / "hang.txt"
+            self.pytest_run(root, f"--ci-hang-dump={dump}", timeout=60)
+            self.assertFalse(dump.exists())
+
+    def test_full_nodeids_are_opt_in_for_collection_and_terminal_receipts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            param_id = "long" * 100 + "tail"
+            (root / "test_case.py").write_text(
+                "import pytest\n"
+                f"@pytest.mark.parametrize('value', [1], ids=[{param_id!r}])\n"
+                "def test_case(value): assert value == 1\n"
+            )
+            nodeid = f"test_case.py::test_case[{param_id}]"
+            digest = hashlib.sha256(nodeid.encode()).hexdigest()
+            for full in (False, True):
+                with self.subTest(full=full):
+                    collected = root / "collected.txt"
+                    terminal = root / "terminal.jsonl"
+                    terminal.write_text("")
+                    options = ["--ci-full-nodeids"] if full else []
+                    self.pytest_run(
+                        root,
+                        f"--ci-collected-ids={collected}",
+                        f"--ci-terminal-ids={terminal}",
+                        *options,
+                    )
+                    display = nodeid if full else nodeid[: plugin.SHOWN_ID_LENGTH]
+                    self.assertEqual(
+                        collected.read_text(), f"{digest[:24]} {display}\n"
+                    )
+                    self.assertEqual(
+                        json.loads(terminal.read_text())[:2], [digest, display]
+                    )
 
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1151,6 +2165,11 @@ class PluginProtocolTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_agentic_eval_is_a_disjoint_suite(self):
+        self.assertIn("not metrics and not agentic_eval", WORKFLOW)
+        self.assertIn('legs agentic_eval "agentic eval" agentic_eval', WORKFLOW)
+        self.assertIn("AGENTIC_EVAL_SPLITS", WORKFLOW)
+
     def test_every_shard_records_its_collection(self):
         shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
             "  saml-multiworker:\n", 1
@@ -1169,6 +2188,16 @@ class WorkflowTest(unittest.TestCase):
             '--ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json"', inventory
         )
         self.assertIn(" -p collected_ids ", shard)
+        # A hung test ends the process with its stacks in the uploaded receipt.
+        self.assertIn(
+            "--ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }}", shard
+        )
+        self.assertIn(
+            "--ci-test-timeout-overrides=.ci/test_timeout_overrides.json", shard
+        )
+        self.assertIn(
+            '--ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt"', shard
+        )
         self.assertIn(
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
             shard,
@@ -1211,7 +2240,7 @@ class WorkflowTest(unittest.TestCase):
             "agentic-eval",
             "slim-smoke",
         )
-        for selected in (True, False):
+        for selected, internal in itertools.product((True, False), repeat=2):
             value = str(selected).lower()
             wanted = "success" if selected else "skipped"
             needs = {job: {"result": wanted} for job in jobs}
@@ -1222,6 +2251,7 @@ class WorkflowTest(unittest.TestCase):
                         "outputs": {
                             "backend": value,
                             "metrics": value,
+                            "internal": str(internal).lower(),
                             "executor_base": "false",
                             "update_safety": "true",
                         },

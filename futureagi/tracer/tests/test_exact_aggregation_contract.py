@@ -2617,6 +2617,79 @@ def test_snapshot_key_fails_closed_for_unknown_identity_types():
 
 
 @pytest.mark.unit
+def test_skill_snapshot_reads_as_miss_after_load_via_denylist_change(settings):
+    import hashlib
+
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "dashboard-query"
+    skill_filter = {
+        "column_id": "skill.version_id",
+        "filter_config": {
+            "col_type": "SKILL",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "v",
+        },
+    }
+    skill_identity = {
+        "workspace_id": "w",
+        "query_config": {"filters": [skill_filter]},
+    }
+    plain_identity = {"workspace_id": "w", "query_config": {"filters": []}}
+    payload = {
+        "metric_name": "traffic",
+        "data": [{"timestamp": "2026-08-01T00:00:00", "value": 4}],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    pending = {
+        **payload,
+        "data": [],
+        "query_complete": False,
+        "query_status": "pending",
+    }
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    keys = {}
+    for name, identity in (("skill", skill_identity), ("plain", plain_identity)):
+        # An empty denylist keeps the pre-B7 key byte for byte.
+        keys[name] = snapshot_cache_key(namespace, identity)
+        digest = hashlib.sha256(
+            cache_module._canonical_json(identity).encode("utf-8")
+        ).hexdigest()
+        assert keys[name] == (
+            f"exact-aggregation:v{cache_module._CACHE_VERSION}:{namespace}:{digest}"
+        )
+        publish_exact_snapshot(namespace, identity, payload)
+    assert read_exact_snapshot(namespace, skill_identity)["data"] == payload["data"]
+
+    # The denial only runs in SQL, on a miss: a SKILL snapshot computed under
+    # the old list must not be served.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.claude-code"]}
+    assert snapshot_cache_key(namespace, skill_identity) != keys["skill"]
+    assert read_exact_snapshot(namespace, skill_identity) is None
+    probe = read_or_schedule_exact_snapshot(
+        namespace,
+        skill_identity,
+        refresh=False,
+        pending_payload=pending,
+        schedule_on_miss=False,
+    )
+    assert probe["query_status"] == "pending" and probe["data"] == []
+    # Identities that cannot read skill loads keep their snapshots.
+    assert snapshot_cache_key(namespace, plain_identity) == keys["plain"]
+    assert read_exact_snapshot(namespace, plain_identity)["data"] == payload["data"]
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert read_exact_snapshot(namespace, skill_identity) is None
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    assert snapshot_cache_key(namespace, skill_identity) == keys["skill"]
+
+
+@pytest.mark.unit
 def test_cache_outage_does_not_hide_a_fresh_exact_result(monkeypatch):
     from tracer.services import exact_aggregation_cache as cache_module
 
@@ -6340,7 +6413,10 @@ def test_public_filtered_graph_runs_direct_raw_reader_inline_without_scheduling(
     assert result["query_sampled"] is False
     assert result["query_exact"] is False
     assert result["query_provenance"] == "bounded_candidates"
-    assert exact_calls[0]["filters"] == _exact_multi_filters(start, end)
+    assert exact_calls[0]["filters"] == [
+        *_exact_multi_filters(start, end),
+        graph_dispatch._TRACE_TRAFFIC_ROOT_FILTER,
+    ]
 
 
 @pytest.mark.unit

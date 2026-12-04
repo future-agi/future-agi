@@ -23,7 +23,10 @@ from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
-from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    InvalidCustomModelKeyError,
+    LiteLLMModelManager,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -65,6 +68,7 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -93,6 +97,23 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+
+def _log_provider_override(template_provider, credential_provider):
+    """Note when the saved credentials' provider replaces the template's."""
+    if template_provider and template_provider != credential_provider:
+        logger.warning(
+            "eval_provider_overridden_by_credentials",
+            template_provider=template_provider,
+            credential_provider=credential_provider,
+        )
+
+
+# Cell reasons for rows the runner cannot score; shown to users as is.
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
+
 try:
     from ee.usage.utils.usage_entries import (
         count_tiktoken_tokens,
@@ -103,6 +124,27 @@ except ImportError:
     count_tiktoken_tokens = None
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+
+
+def _evaluator_returned_no_result(eval_result):
+    """True when an evaluator run produced nothing to score.
+
+    Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
+    an evaluator that could not run returns None inside that list. Other
+    non-list shapes are left to the formatter as before.
+    """
+    if eval_result is None:
+        return True
+    eval_results = getattr(eval_result, "eval_results", None)
+    if eval_results is None:
+        return True
+    if not isinstance(eval_results, (list, tuple)):
+        return False
+    if not eval_results or any(entry is None for entry in eval_results):
+        return True
+    first = eval_results[0]
+    # Some evaluators nest the result in one more list: [[{...}]].
+    return isinstance(first, list) and (not first or first[0] is None)
 
 
 def _request_organization(request):
@@ -835,6 +877,10 @@ def process_mapping(
 
 
 class EvaluationRunner:
+    # Few-shot examples from past feedback join the evaluator's message. A caller
+    # that measures that message before sending turns them off.
+    examples_from_feedback = True
+
     def __init__(
         self,
         user_eval_metric_id,
@@ -898,6 +944,11 @@ class EvaluationRunner:
         self._effective_config_cache_key: tuple | None = None
         if not format_output:
             self._initialize_eval_metric(update_status=update_metric_status)
+
+    def _feedback_examples(self, mapping, required_field=None):
+        if not self.examples_from_feedback:
+            return []
+        return self.get_few_shot_examples(mapping, required_field)
 
     def get_few_shot_examples(self, mapping, required_field=None):
         """
@@ -1366,6 +1417,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise ValueError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -1823,7 +1876,7 @@ class EvaluationRunner:
                     required_field=required_field,
                 )
 
-            few_shot_examples = self.get_few_shot_examples(
+            few_shot_examples = self._feedback_examples(
                 final_mapping, final_required_field
             )
 
@@ -1889,7 +1942,7 @@ class EvaluationRunner:
                 else:
                     resolved_required_field = list(required_field)
                     resolved_mapping = list(mapping)
-                few_shot_examples = self.get_few_shot_examples(
+                few_shot_examples = self._feedback_examples(
                     resolved_mapping, resolved_required_field
                 )
                 required_field.append("few_shots")
@@ -2491,8 +2544,12 @@ class EvaluationRunner:
             except Exception as e:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
+        eval_result = eval_instance.run(**_mapped)
+        if _evaluator_returned_no_result(eval_result):
+            raise ValueError(EVAL_NO_RESULT_REASON)
+
         return (
-            eval_instance.run(**_mapped),
+            eval_result,
             required_field_error,
             mapping_error,
             config_error,
@@ -2801,12 +2858,17 @@ class EvaluationRunner:
                 config["api_key"] = None
                 config["provider"] = "turing"
             else:
-                # External models: use litellm with org API key
+                # External models: use litellm with org API key, sent to the
+                # provider the saved credentials belong to.
                 config["api_key"] = self._get_api_key(
                     config["model"],
                     organization_id=self.eval_template.organization.id,
                     workspace_id=getattr(self.eval_template, "workspace_id", None),
                 )
+                credential_provider = getattr(self, "_credential_provider", None)
+                if credential_provider:
+                    _log_provider_override(config.get("provider"), credential_provider)
+                    config["provider"] = credential_provider
 
             # Pass agent config flags to evaluator
             config["check_internet"] = effective_config.get("check_internet", False)
@@ -2826,6 +2888,10 @@ class EvaluationRunner:
                 organization_id=config.get("organization_id"),
                 workspace_id=config.get("workspace_id"),
             )
+            credential_provider = getattr(self, "_credential_provider", None)
+            if credential_provider:
+                _log_provider_override(config.get("provider"), credential_provider)
+                config["provider"] = credential_provider
 
         if self.futureagi_eval:
             config = self._prepare_futureagi_config(config=config, model=model)
@@ -2844,6 +2910,11 @@ class EvaluationRunner:
                 f"No API key found for organization {self.user_eval_metric.organization.id}"
             )
 
+        if not model_manager.credential_provider:
+            # Saved credentials with no provider can't be sent to a known provider.
+            raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
+        # The provider these credentials were saved for, used for the call.
+        self._credential_provider = model_manager.credential_provider
         return api_key
 
     def _prepare_futureagi_config(self, config, model=ModelChoices.TURING_LARGE.value):

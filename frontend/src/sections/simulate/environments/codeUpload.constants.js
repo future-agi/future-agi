@@ -10,8 +10,8 @@ export const CODE_UPLOAD_COPY = {
   uploadingHint: "Uploading your folder to the runner…",
   entryHelper: "The file that starts the agent. Leave it empty and we find it.",
   nameHelper: "Names the environment and its agent.",
-  // The runner rejects an upload whose form-field count exceeds the server
-  // limit; each file contributes two fields, so very large folders trip it.
+  // Shown when the runner refuses an upload for having more files than it
+  // accepts (the server's source_file_limit_exceeded code).
   tooManyFiles:
     "This folder has too many files for the runner to accept in one upload. Trim it to your agent's own source, or upload a smaller subfolder.",
 };

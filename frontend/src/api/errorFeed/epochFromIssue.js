@@ -16,7 +16,7 @@ import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEn
 // The job's phase, derived by the server: before the epoch, launched, or ended.
 const LIVE_PHASES = new Set(["drafting", "measuring"]);
 
-const ISSUE_EPOCH_PLAN = "agent-fix-issue-plan";
+export const ISSUE_EPOCH_PLAN = "agent-fix-issue-plan";
 export const issueEpochPlanKey = (projectId, clusterId, environmentId) => [
   ISSUE_EPOCH_PLAN,
   projectId,
@@ -63,6 +63,7 @@ export function issueEpochStatus(job, epoch = null) {
     evidenceImport: job.evidence_import ?? null,
     baseline: job.baseline ?? null,
     defaults: job.defaults ?? null,
+    diagnosisOverride: job.diagnosis_override ?? null,
     epoch: epoch ?? epochOfJob(job.epoch),
   };
 }
@@ -116,7 +117,8 @@ export async function stopIssueEpoch(jobId) {
 
 // The plan makes no model call, but it reads the issue's traces to sample them: it is
 // read when the person opens a new plan, never on page load. A blocked plan is read
-// again when they come back to the tab, after fixing what blocked it.
+// again when they come back to the tab, after fixing what blocked it; one that only
+// waits for them to pick an environment is not.
 export function useIssueEpochPlan(
   { clusterId, projectId, environmentId },
   { enabled },
@@ -125,27 +127,31 @@ export function useIssueEpochPlan(
     queryKey: issueEpochPlanKey(projectId, clusterId, environmentId),
     queryFn: () => getIssueEpochPlan({ clusterId, projectId, environmentId }),
     enabled: enabled && !!clusterId && !!projectId,
-    refetchOnWindowFocus: (query) => !!query.state.data?.blocked,
+    refetchOnWindowFocus: (query) => {
+      const code = query.state.data?.blocked?.code;
+      return !!code && code !== "environment_not_picked";
+    },
     retry: false,
     meta: { errorHandled: true },
   });
 }
 
-// An epoch runs only on a code agent: one uploaded or from GitHub. The plan refuses
-// any other with its reason; the picker lists only these.
-const CODE_SOURCES = new Set(["github", "archive"]);
-const READY_STATUSES = new Set(["completed", "running"]);
+// An epoch runs only on a code agent: one uploaded or from GitHub. The server says
+// which environments those are (`epoch_pickable`), as the plan decides it; one not
+// ready yet is listed too (and LinkProjectModal lists building code environments as
+// well), so the plan can explain that the build is in progress instead of showing an
+// empty state.
 const PICKER_PAGE = 100;
+const READY_ENV_STATUSES = new Set(["completed", "ready"]);
+
+export const isReadyEnvironment = (env) =>
+  READY_ENV_STATUSES.has(env?.status) || env?.state === "ready";
 
 export function useCodeAgentEnvironments({ enabled }) {
   return useQuery({
     queryKey: ["agent-fix-issue-environments"],
     queryFn: () => listHarnessEnvironments({ page: 1, limit: PICKER_PAGE }),
-    select: (data) =>
-      (data?.results ?? []).filter(
-        (env) =>
-          CODE_SOURCES.has(env.source_kind) && READY_STATUSES.has(env.status),
-      ),
+    select: (data) => (data?.results ?? []).filter((env) => env.epoch_pickable),
     enabled,
     meta: { errorHandled: true },
   });

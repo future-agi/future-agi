@@ -172,7 +172,7 @@ export function resolveBackendContainer(
 
 /** Copies a seed script into the backend container, runs it there with `env`, and
  *  parses the JSON line it prints last. */
-function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
+export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
   execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/${name}`]);
   const stdout = execFileSync('docker', ['exec',
     ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
@@ -182,7 +182,7 @@ function runSeedScript(container: string, scriptPath: string, name: string, env:
   return JSON.parse(stdout.trim().split('\n').pop() ?? '');
 }
 
-function seedSuffix(): string {
+export function seedSuffix(): string {
   return `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
 }
 
@@ -218,15 +218,27 @@ export interface HarnessEnvironmentSeed {
   scenarioKeys: string[];
   refundKeys: string[];
   lookupKeys: string[];
-  /** With `trial`: the finished run and its one trial. */
+  /** With `trial`: the finished run and its one trial. With `chatCalls`: the finished run of chat calls. */
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `chatCalls`: each call's id by its scenario key. */
+  callIds?: Record<string, string>;
+  /** With `pendingCheck`: the queued re-check the pairing waits for. */
+  pendingCheckJobId?: string;
 }
 
 /**
- * Seeds a finished-build Environment and versions it with the real backfill; `certified` adds the pairing's bundle.
- * See e2e/lib/harness_environment_seed.py.
+ * Seeds an Environment as a finished build leaves it, then versions it with the
+ * real backfill: agent, environment and suite versions, suite members and, when
+ * `certified`, the pairing's certified bundle (every check passed, both tools
+ * certified). Uncertified, the pairing has no bundle and its first check is a
+ * validation. `productionOnly` names a tool the contract says reaches production.
+ * `failedCheck` names an action an uncertified pairing's last validation failed on,
+ * leaving its bundle failed by that check. `pendingCheck` starts a re-check of an
+ * uncertified pairing whose workflow never starts, so the pairing stays validating.
+ * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
+ * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
 export function seedHarnessEnvironment(opts: {
   organizationId: string;
@@ -236,12 +248,28 @@ export function seedHarnessEnvironment(opts: {
   certified?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
+  pendingCheck?: boolean;
+  /** The default pair's proofs by key; without it every case is proved. A key left out has no proof. */
+  proofs?: Record<string, Record<string, unknown>>;
+  /** Keys archived with their content kept. */
+  archived?: string[];
   /** The refunds include a world actor with no channel (Dana Brooks). */
   actors?: boolean;
   /** One finished trial; the string variants pick its World changes (see harness_environment_seed.py). */
   trial?: boolean | 'fault' | 'actor' | 'duplicate' | 'refused';
   /** The contract's tools with their fields: inputs, units and what each returns. */
   toolDetail?: boolean;
+  // Two separately wired workers and what ALK sealed for them: a tool proxy holding their limits, no door in front of
+  // the tool service, or, as an old seal, nothing.
+  workers?: 'sealed' | 'not_fronted' | 'old_seal';
+  // Each refund case gives the refund worker a budget, so the case relies on that worker.
+  refundWorkerBudget?: boolean;
+  /**
+   * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
+   * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
+   * ended in `outcome`. Not with `trial`.
+   */
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
 }): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
@@ -258,12 +286,118 @@ export function seedHarnessEnvironment(opts: {
         certified: opts.certified ?? true,
         production_only: opts.productionOnly ?? null,
         failed_check: opts.failedCheck ?? null,
+        pending_check: opts.pendingCheck ?? false,
+        proofs: opts.proofs ?? null,
+        archived: opts.archived ?? [],
         actors: opts.actors ?? false,
         trial: opts.trial ?? false,
         tool_detail: opts.toolDetail ?? false,
+        workers: opts.workers ?? null,
+        refund_worker_budget: opts.refundWorkerBudget ?? false,
+        chat_calls: opts.chatCalls ?? null,
       }),
     },
   ) as HarnessEnvironmentSeed;
+}
+
+/** The chat-cited rule `seedReviewDraft` writes into an Environment draft. */
+export interface ReviewDraftSeed {
+  messageId: string;
+  rule: string;
+  amendment: string;
+}
+
+function runReviewSeed<T>(operation: string, env: Record<string, string>): T {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./harness_review_seed.py', import.meta.url)),
+    `review-seed-${suffix}.py`,
+    { ...env, SEED_OPERATION: operation, SEED_SUFFIX: suffix },
+  ) as T;
+}
+
+/**
+ * Writes a rule into the Environment's draft the way a builder-chat turn does: the
+ * person's message, then `record_draft` citing it, with the rule's amendment line. Run
+ * it on an Environment from `seedHarnessEnvironment`. See e2e/lib/harness_review_seed.py.
+ */
+export function seedReviewDraft(opts: { environmentId: string; userEmail: string }): ReviewDraftSeed {
+  return runReviewSeed<ReviewDraftSeed>('chat_rule', {
+    SEED_ENVIRONMENT_ID: opts.environmentId,
+    SEED_USER_EMAIL: opts.userEmail,
+  });
+}
+
+/** The scenario `seedChatCase` adds to an Environment's suite draft. */
+export interface ChatCaseSeed {
+  messageId: string;
+  scenarioKey: string;
+  name: string;
+}
+
+/**
+ * Adds a scenario to the Environment's suite draft the way a builder-chat turn does (the stack runs no
+ * builder sandbox): the person's message, then `record_draft` citing it. See e2e/lib/harness_review_seed.py.
+ */
+export function seedChatCase(opts: { environmentId: string; userEmail: string }): ChatCaseSeed {
+  return runReviewSeed<ChatCaseSeed>('chat_case', {
+    SEED_ENVIRONMENT_ID: opts.environmentId,
+    SEED_USER_EMAIL: opts.userEmail,
+  });
+}
+
+/**
+ * Stands in for the validation job's success on the Environment's live candidate set (the stack has no sandbox to
+ * run it): every case's proof recorded as the gateway records a proofs file, a ready bundle with a certified sealed
+ * archive for that pairing, then the job completed.
+ */
+export function proveCandidates(opts: { environmentId: string }): { bundleId: string } {
+  return runReviewSeed<{ bundleId: string }>('prove_candidates', { SEED_ENVIRONMENT_ID: opts.environmentId });
+}
+
+function runEpochSeed<T>(operation: string, importId: string): T {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
+    `epoch-seed-${suffix}.py`,
+    { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+  ) as T;
+}
+
+/**
+ * Stands in for the builder (the stack runs no builder sandbox): the evidence import's drafting batch ends with one
+ * scenario saved per case, landed through `evidence_drafts.land`, then the settled batch is forgotten. Returns the
+ * case ids it drafted. See e2e/lib/evidence_epoch_seed.py.
+ */
+export function landEvidenceBatch(opts: { importId: string }): { drafted: string[] } {
+  return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
+}
+
+/**
+ * Stands in for the runner (the stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. See e2e/lib/evidence_epoch_seed.py.
+ */
+/** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */
+export interface EvidenceBaseline {
+  jobId: string;
+  runId: string;
+  testExecutionId: string | null;
+  state: string;
+  failure: string | null;
+  selected: string[] | null;
+  workflow: { id: string; status: string | null };
+}
+
+export function readEvidenceBaseline(opts: { importId: string }): EvidenceBaseline {
+  return runEpochSeed<EvidenceBaseline>('baseline', opts.importId);
+}
+
+export function endEvidenceBaseline(opts: { importId: string }): {
+  jobId: string; baseline: string; ending: { code: string; message: string } | null;
+} {
+  return runEpochSeed('end_baseline', opts.importId);
 }
 
 /**
@@ -405,7 +539,7 @@ def main():
         payload={"source": {"kind": "archive"}, "metadata": {"name": f"e2e-participants-env-{suffix}"}},
     )
     # A built environment: its run detail shows calls rather than the build overview.
-    # The contract snapshot declares the two workers, as the Contract tab's Workers card reads them.
+    # The contract snapshot declares the two workers, as the World & tools tab's Participants card reads them.
     contract = {"workers": [
         {"id": "order_lookup", "name": "Order-lookup worker", "tools": ["get_order", "list_refunds", "update_order_status"],
          "allowed_tools": ["get_order", "list_refunds"], "binding": "separate", "address_env": "ORDER_LOOKUP_API_URL"},
@@ -422,6 +556,8 @@ def main():
         "started_at": at(0),
         "spans_received": True,
         "collection": "complete",
+        # The project its spans were read from, as record_call_workers keeps it: Participants opens a step's trace there.
+        "project_id": str(project.id),
         "coordinator": {"name": "Returns coordinator"},
         "workers": [
             {"worker_id": f"{run}/order_lookup", "id": "order_lookup", "name": "Order-lookup worker",
@@ -537,6 +673,171 @@ main()
 
 export function seedParticipantsCall(opts: { organizationId: string; workspaceId: string }): ParticipantsSeed {
   return runInlineSeed<ParticipantsSeed>('e2e-participants-', PARTICIPANTS_SEED_SCRIPT, opts);
+}
+
+/**
+ * Seeds two connected agents read from their code, each with one active version whose agent document is stored through
+ * the product's own `store_agent` (`futureagi/simulate/services/agent_setup.py`), the way the kit's reading arrives:
+ *
+ * - `withSetting`: the code reads its model from a setting. The document's `model.name` is only that setting's default,
+ *   and `extension.model_source` names the setting and the line that reads it (as the kit writes it, TH-10714).
+ * - `withoutSetting`: a model with no `model_source`, as every reading stored before the kit recorded settings.
+ *
+ * The setting's name is minted per call, so the page's sentence can only be this seed's. Built through the ORM for the
+ * same reason as `seedParticipantsCall`: no reader runs on this stack, so nothing else stores a source agent.
+ */
+export interface SourceAgentModelsSeed {
+  withSetting: { agentId: string; versionId: string; agentName: string };
+  withoutSetting: { agentId: string; versionId: string; agentName: string };
+  setting: string;
+}
+
+const SOURCE_AGENT_MODELS_SEED_SCRIPT = `
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition
+from simulate.services.agent_setup import store_agent
+
+
+def source_agent(name, model_name, extension):
+    return {
+        "schema_version": "1.0", "type": "chat", "kind": "source", "name": name, "provider_ref": None,
+        "behaviour": [{"id": "main", "shape": "external", "instructions": "Answers questions.",
+                       "tools": [], "transitions": []}],
+        "tools": [],
+        "model": {"provider": None, "name": model_name, "temperature": None, "max_tokens": None},
+        "voice": None, "telephony": [], "supports": [], "direction_answer": None, "gaps": [],
+        "instrumentation": "none", "extension": extension, "setup_hash": "sh1:" + "d" * 64,
+    }
+
+
+def connected(organization, workspace, name, document):
+    agent = AgentDefinition.objects.create(
+        agent_name=name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e AGENT model setting seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(description="", commit_message="first", status="active")
+    store_agent(agent_version_id=version.id, agent=document, sdk_version="0.4.0")
+    return {"agentId": str(agent.id), "versionId": str(version.id), "agentName": name}
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    setting = f"E2E_{suffix.upper()}_MODEL"
+    with_setting = connected(
+        organization, workspace, f"e2e-model-setting-{suffix}-a",
+        source_agent(f"e2e_model_setting_{suffix}_a", "vertex_ai/gemini-3.7-flash",
+                     {"model_source": {"setting": setting, "path": "agent.py", "line": 19}}),
+    )
+    without_setting = connected(
+        organization, workspace, f"e2e-model-setting-{suffix}-b",
+        source_agent(f"e2e_model_setting_{suffix}_b", "gpt-4.1", {}),
+    )
+    print(json.dumps({"withSetting": with_setting, "withoutSetting": without_setting, "setting": setting}))
+
+
+main()
+`;
+
+export function seedSourceAgentModels(opts: { organizationId: string; workspaceId: string }): SourceAgentModelsSeed {
+  return runInlineSeed<SourceAgentModelsSeed>('e2e-model-setting-', SOURCE_AGENT_MODELS_SEED_SCRIPT, opts);
+}
+
+/**
+ * Seeds a connected agent whose production version holds two values, one the agent's reading lists as required, for
+ * the agent page's Values tab (`simulate/agent-definitions/{id}/versions/{vid}/values/`). The values are saved through
+ * the product's own `create_agent_version`, so they are encrypted as the agent page stores them; the version is made
+ * production with `make_production`, as a passed check makes it. The required list is set on the version's runtime
+ * row as a stored reading sets it: the reader is a model run this flow does not need. Nothing is built or checked.
+ * The secret strings are minted test values; callers keep them out of the report.
+ */
+export interface AgentValuesSeed {
+  agentId: string;
+  versionId: string;
+  agentName: string;
+  requiredName: string;
+  optionalName: string;
+  requiredSecret: string;
+  optionalSecret: string;
+}
+
+const AGENT_VALUES_SEED_SCRIPT = `
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+from simulate.services.harness_agent_versions import create_agent_version, make_production
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    tag = suffix.upper()
+    required_name = f"E2E_REQUIRED_{tag}"
+    optional_name = f"E2E_OPTIONAL_{tag}"
+    required_secret = f"e2e-required-secret-{suffix}"
+    optional_secret = f"e2e-optional-secret-{suffix}"
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-agent-values-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e agent values seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={"kind": "github", "repository": "e2e/agent", "ref": "main",
+                "commit_sha": "e" * 40, "visibility": "public"},
+        prompt="You help.",
+        agent_payload={"connector": "auto", "config": {}},
+        secret_values={required_name: required_secret, optional_name: optional_secret},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        activate=False,
+    )
+    outcome = make_production(version)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=version).update(
+        required_variable_names=[required_name]
+    )
+    print(json.dumps({
+        "agentId": str(agent.id),
+        "versionId": str(version.id),
+        "agentName": agent.agent_name,
+        "requiredName": required_name,
+        "optionalName": optional_name,
+        "requiredSecret": required_secret,
+        "optionalSecret": optional_secret,
+        "production": str(outcome),
+    }))
+
+
+main()
+`;
+
+export function seedConnectedAgentValues(opts: { organizationId: string; workspaceId: string }): AgentValuesSeed {
+  return runInlineSeed<AgentValuesSeed>('e2e-agent-values-', AGENT_VALUES_SEED_SCRIPT, opts);
 }
 
 /** Runs one seed script in the backend container for the caller's org and workspace; returns its last JSON line. */
@@ -718,4 +1019,139 @@ main()
 
 export function seedStopJourney(opts: { organizationId: string; workspaceId: string }): StopJourneySeed {
   return runInlineSeed<StopJourneySeed>('e2e-stop-', STOP_JOURNEY_SEED_SCRIPT, opts);
+}
+
+const STOP_CONFIRMATION_SEED_SCRIPT = `
+import json
+import os
+import uuid
+from datetime import timedelta
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
+from simulate.models import (
+    AgentDefinition,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+    RunTest,
+    Scenarios,
+)
+from simulate.models.test_execution import CallExecution, TestExecution
+
+
+def job(organization, workspace, run_test, name, payload, **fields):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        name=name,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={**payload, "metadata": {"name": name}},
+        **fields,
+    )
+
+
+def running_run(organization, workspace, run_test, agent, environment, scenario, name, payload):
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        total_scenarios=1,
+        total_calls=1,
+    )
+    run_job = job(organization, workspace, run_test, name, payload, environment=environment,
+                  test_execution=execution)
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=HostedHarnessJob.State.RUNNING, current_stage="running", current_attempt_number=1,
+    )
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=run_job, attempt_number=1, token_hash=uuid.uuid4().hex, fence_hash=uuid.uuid4().hex,
+        expires_at=timezone.now() + timedelta(hours=1), state=HostedHarnessAttempt.State.RUNNING,
+    )
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.ONGOING,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        started_at=timezone.now(),
+    )
+    return execution, run_job
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-stopc-agent-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e SIM stop confirmation seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    scenario = Scenarios.objects.create(
+        name=f"e2e-stopc-scenario-{suffix}",
+        description="e2e SIM stop confirmation scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        agent_definition=agent,
+        status=StatusType.COMPLETED.value,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-stopc-run-{suffix}", agent_definition=agent, organization=organization, workspace=workspace,
+    )
+    run_test.scenarios.add(scenario)
+    environment = job(organization, workspace, run_test, f"e2e-stopc-env-{suffix}", {"source": {"kind": "archive"}})
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED, current_stage="completed",
+    )
+    remote, remote_job = running_run(
+        organization, workspace, run_test, agent, environment, scenario, f"e2e-stopc-env-{suffix}",
+        {"source": {"kind": "remote"}, "agent": {"connector": "http", "config": {}}},
+    )
+    sandboxed, sandboxed_job = running_run(
+        organization, workspace, run_test, agent, environment, scenario, f"e2e-stopc-env-{suffix}",
+        {"source": {"kind": "archive"}},
+    )
+    print(json.dumps({
+        "environmentId": str(environment.id),
+        "runTestId": str(run_test.id),
+        "remoteExecutionId": str(remote.id),
+        "remoteJobId": str(remote_job.id),
+        "sandboxedExecutionId": str(sandboxed.id),
+        "sandboxedJobId": str(sandboxed_job.id),
+    }))
+
+
+main()
+`;
+
+export interface StopConfirmationSeed {
+  environmentId: string;
+  runTestId: string;
+  remoteExecutionId: string;
+  remoteJobId: string;
+  sandboxedExecutionId: string;
+  sandboxedJobId: string;
+}
+
+export function seedStopConfirmationJourney(opts: { organizationId: string; workspaceId: string }): StopConfirmationSeed {
+  return runInlineSeed<StopConfirmationSeed>('e2e-stopc-', STOP_CONFIRMATION_SEED_SCRIPT, opts);
 }

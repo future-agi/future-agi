@@ -33,6 +33,7 @@ function liveEvalCell(col, data) {
     status: String(data.status || "succeeded").toLowerCase(),
     threshold: 0.5,
     removed: data.removed === true,
+    required: data.required === true,
   };
 }
 
@@ -110,6 +111,9 @@ export function mapCallRow(row, evalColumns = []) {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
     subGoalResults: row?.sub_goal_results ?? [],
+    // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
+    failureDomain: row?.failure_domain ?? null,
+    failureCode: row?.failure_code ?? null,
     scenario: trialIndex
       ? `${scenarioName} · Trial ${trialIndex}`
       : scenarioName,
@@ -118,6 +122,7 @@ export function mapCallRow(row, evalColumns = []) {
     sourceScenarioKey: row?.source_scenario_key ?? null,
     harnessOutcomeStatus: row?.harness_outcome_status ?? outcome ?? null,
     outcomeReason: row?.outcome_reason ?? null,
+    requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
     scenarioDetails: row?.scenario_details ?? null,
     idealOutcome: row?.ideal_outcome ?? null,
@@ -215,6 +220,38 @@ export function buildTraceColumns(columnOrder = []) {
 }
 
 /**
+ * One `/calls/` `groups[]` entry's figures, as the group header reads them:
+ * the call count, measured and passed calls, and the per-column aggregates.
+ * The caller adds the group's rows. Pure.
+ * @param {Object} group
+ */
+export function mapGroupAggregates(group) {
+  const aggregates = group?.aggregates ?? {};
+  const evals = Object.fromEntries(
+    Object.entries(aggregates.evaluations ?? {}).map(([id, aggregate]) => [
+      id,
+      { scored: aggregate.scored, scoreSum: aggregate.score_sum },
+    ]),
+  );
+  return {
+    label: group?.label,
+    count: group?.total,
+    measured: group?.measured,
+    passed: group?.outcomes?.passed ?? 0,
+    passRate: group?.pass_rate ?? null,
+    agg: {
+      csat: aggregates.csat ?? null,
+      turns: aggregates.turns ?? null,
+      latency: aggregates.latency_ms ?? null,
+      stopLatency: aggregates.avg_stop_time_after_interruption ?? null,
+      aiInterruptions: aggregates.ai_interruptions ?? null,
+      tokens: aggregates.tokens ?? null,
+      evals,
+    },
+  };
+}
+
+/**
  * The run header's read. Every calls page carries the same whole-run
  * `execution`, so the table feeds it and the header only fetches without one.
  * @param {string} executionId
@@ -283,7 +320,7 @@ export function runCallsQueryOptions(executionId, opts = {}) {
  * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string, enabled?: boolean }} [opts]
  * @returns {{ tasks: import("./runDetail").RunTask[],
  *   columns: import("./runDetail").TraceColumn[], count: number,
- *   isLoading: boolean }}
+ *   isLoading: boolean, isFirstLoad: boolean }}
  */
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
@@ -312,7 +349,14 @@ export function useRunCalls(executionId, opts = {}) {
     if (current != null && current >= data.requestedAt) return;
     queryClient.setQueryData(
       key,
-      { execution: data.execution, requestedAt: data.requestedAt },
+      {
+        execution: data.execution,
+        // The calls table owns this cache entry on the default tab. Preserve
+        // the server's run-level scoring summary so the header can observe
+        // pending verdicts and invalidate dependent data when they settle.
+        summary: data.summary,
+        requestedAt: data.requestedAt,
+      },
       { updatedAt: dataUpdatedAt },
     );
   }, [data, dataUpdatedAt, executionId, queryClient]);
@@ -332,39 +376,12 @@ export function useRunCalls(executionId, opts = {}) {
       const evalColumns = data.evaluation_columns ?? [];
       const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
       const rowsById = new Map(rows.map((row) => [row.id, row]));
-      const serverGroups = (data.groups ?? []).map((group) => {
-        const groupRows = (group.result_ids ?? [])
+      const serverGroups = (data.groups ?? []).map((group) => ({
+        ...mapGroupAggregates(group),
+        rows: (group.result_ids ?? [])
           .map((id) => rowsById.get(id))
-          .filter(Boolean);
-        const evals = Object.fromEntries(
-          Object.entries(group.aggregates?.evaluations ?? {}).map(
-            ([id, aggregate]) => [
-              id,
-              {
-                scored: aggregate.scored,
-                scoreSum: aggregate.score_sum,
-              },
-            ],
-          ),
-        );
-        return {
-          label: group.label,
-          rows: groupRows,
-          count: group.total,
-          measured: group.measured,
-          passed: group.outcomes?.passed ?? 0,
-          agg: {
-            csat: group.aggregates?.csat ?? null,
-            turns: group.aggregates?.turns ?? null,
-            latency: group.aggregates?.latency_ms ?? null,
-            stopLatency:
-              group.aggregates?.avg_stop_time_after_interruption ?? null,
-            aiInterruptions: group.aggregates?.ai_interruptions ?? null,
-            tokens: group.aggregates?.tokens ?? null,
-            evals,
-          },
-        };
-      });
+          .filter(Boolean),
+      }));
       return {
         tasks: rows,
         columns: buildTraceColumns(evalColumns),
@@ -376,6 +393,7 @@ export function useRunCalls(executionId, opts = {}) {
       };
     }, [data]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
+  const levelLabels = useMemo(() => data?.level_labels ?? {}, [data]);
 
   return {
     tasks,
@@ -383,12 +401,16 @@ export function useRunCalls(executionId, opts = {}) {
     count,
     groups,
     facets,
+    levelLabels,
     statusCounts,
     summary,
     totalPages,
     agentType: data?.execution?.agent_type ?? null,
     runActive: ACTIVE_EXECUTION_STATUSES.has(data?.execution?.status),
     isLoading: !!executionId && (query.isPending || query.isPlaceholderData),
+    // No response yet and nothing kept over from an earlier one. Unlike
+    // isLoading, a reload that shows the previous page's data is not this.
+    isFirstLoad: !!executionId && query.isPending,
     error: query.error,
   };
 }

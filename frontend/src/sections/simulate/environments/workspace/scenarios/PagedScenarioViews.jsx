@@ -13,7 +13,8 @@ import {
 import Iconify from "src/components/iconify";
 import ScenarioTable from "./ScenarioTable";
 import GroupedScenarioList from "./GroupedScenarioList";
-import { SCENARIOS_COPY } from "./scenarios.constants";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
+import { SCENARIOS_COPY, scenarioBatch } from "./scenarios.constants";
 
 /**
  * The Scenarios list body — table or list, one page at a time.
@@ -41,12 +42,18 @@ export default function PagedScenarioViews({
   groupBy,
   showInspector,
   locked,
+  editLocked,
   lockTooltip,
   rowHeight,
+  isValidating,
   readout,
   onOpen,
 }) {
   const [inspect, setInspect] = useState(false);
+  const versions = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(env?.versioning?.enabled),
+  });
+  const batch = scenarioBatch(versions.data?.suite);
   const { rows, total, pageCount, limit, pageGroups, pageIds, loading } =
     pageData;
 
@@ -140,8 +147,13 @@ export default function PagedScenarioViews({
             pageIds={pageIds}
             onTogglePage={onTogglePage}
             locked={locked}
+            editLocked={editLocked}
             lockTooltip={lockTooltip}
             rowHeight={rowHeight}
+            envId={env?.id}
+            batch={batch}
+            total={total}
+            isValidating={isValidating}
           />
         ) : (
           <GroupedScenarioList
@@ -152,7 +164,9 @@ export default function PagedScenarioViews({
             onHideGroup={onHideGroup}
             selection={selection}
             locked={locked}
+            editLocked={editLocked}
             lockTooltip={lockTooltip}
+            isValidating={isValidating}
           />
         )}
       </Box>
@@ -297,8 +311,11 @@ PagedScenarioViews.propTypes = {
   groupBy: PropTypes.string,
   showInspector: PropTypes.bool,
   locked: PropTypes.bool,
+  editLocked: PropTypes.bool,
   lockTooltip: PropTypes.string,
   rowHeight: PropTypes.string,
+  // (row) => whether a running validation is proving it.
+  isValidating: PropTypes.func,
   onOpen: PropTypes.func,
   // Set while a search, filter or hidden group narrows the list.
   readout: PropTypes.shape({

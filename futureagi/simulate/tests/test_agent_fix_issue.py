@@ -11,10 +11,15 @@ boundary; ClickHouse is a stand-in reader.
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
+from threading import Barrier, Event, local
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import Organization, Workspace
@@ -24,6 +29,7 @@ from simulate.models import (
     AgentFixRun,
     EvidenceImport,
     EvidenceImportCase,
+    HarnessAgentVersionRuntime,
     HarnessSuiteMember,
     HostedHarnessConversation,
     HostedHarnessJob,
@@ -37,13 +43,18 @@ from simulate.pydantic_schemas.agent_fix_issue import (
     IssueLaunch,
 )
 from simulate.selectors import agent_fix_issue as reads
-from simulate.selectors.agent_fix import launch_blocker
+from simulate.selectors.agent_fix import (
+    launch_blocker,
+    launch_options,
+    variations_blocker,
+)
 from simulate.services import agent_fix_issue as jobs
 from simulate.services import harness_usage
 from simulate.services.evidence_drafts import _proposal, scenario_key_for
+from simulate.services.evidence_import import create_evidence_import
 from simulate.services.harness_versioning import archives
 from simulate.services.harness_versioning.versions import suite_documents
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_conversation import ensure_conversation
 from simulate.tests.test_agent_fix_api import BASE as RUNS
 from simulate.tests.test_agent_fix_api import _out_of_credits
@@ -51,6 +62,7 @@ from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _fix_run,
+    _locked_version,
     _receipts,
     _run,
 )
@@ -67,6 +79,8 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
     storage as storage,
 )
 from simulate.tests.test_harness_versioning_record import _authoring
+from simulate.tests.test_hosted_harness_channels import _payload
+from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
 from tracer.services.clickhouse.v2.span_reader import TraceUnit
@@ -140,6 +154,19 @@ def _members(issue, count=None, *, traces=None, sessions=False):
     return ids
 
 
+_NOUNS = (
+    "apple", "bread", "chair", "door", "egg", "fork", "glass", "hat",
+    "ink", "jar", "kite", "lamp", "map", "nut", "oar", "pen",
+)  # fmt: skip
+
+
+def _said_by(trace):
+    """A request of its own for ``trace``, in plain nouns: redaction may read a raw
+    id as a phone number, name or place, and two inputs redacted alike would then
+    fingerprint as one conversation."""
+    return "Refund order " + " ".join(_NOUNS[int(c, 16)] for c in trace[:8])
+
+
 def _roots(by_trace, *, said=None):
     """A stand-in ClickHouse reader whose roots are ``{trace: (type, session)}``: the
     sample reads their units, and an import reads each one as a trace with an
@@ -160,7 +187,7 @@ def _roots(by_trace, *, said=None):
         _root(
             one,
             kind=by_trace[one][0],
-            input=said or f"Refund order {one}",
+            input=said or _said_by(one),
             output="Refunded twice.",
         )
         for one in ids
@@ -247,6 +274,47 @@ def _in_review(environment, issue, user, *, drafts=1):
     made = _import(environment, issue, [str(uuid.uuid4()) for _ in range(drafts)])
     cases = [_drafted(environment, case) for case in made.cases.order_by("position")]
     return _job(environment, made, created_by=user), cases[0]
+
+
+# Another import's case of ``pick`` that no longer drafts or reviews it.
+
+
+def _in_another_environment(environment, issue, pick, *, user, workspace):
+    other, _ = create_hosted_job(
+        user.organization, _payload(), idempotency_key="other", workspace=workspace
+    )
+    _import(other, None, [pick], project=issue.project)
+
+
+def _in_a_deleted_import(environment, issue, pick, **_):
+    EvidenceImport.objects.filter(
+        id=_import(environment, None, [pick], project=issue.project).id
+    ).update(deleted=True)
+
+
+def _discarded(environment, issue, pick, **_):
+    _import(environment, None, [pick], project=issue.project, status="discarded")
+
+
+def _added_and_gone_from_the_suite(environment, issue, pick, **_):
+    added = _import(environment, None, [pick], project=issue.project, status="added")
+    # The scenario it was added as is no longer in the suite.
+    added.cases.update(scenario_key="removed-since")
+    return added.cases.get()
+
+
+def _a_repeat(environment, issue, pick, **_):
+    # A repeat of an added case of another source, which is not picked.
+    original = _added_and_gone_from_the_suite(environment, issue, str(uuid.uuid4()))
+    _import(environment, None, [pick], project=issue.project, status="duplicate")
+    EvidenceImportCase.objects.filter(source_id=pick).update(duplicate_of=original)
+
+
+def _a_stale_draft(environment, issue, pick, **_):
+    made = _import(environment, None, [pick], project=issue.project)
+    EvidenceImportCase.objects.filter(evidence_import=made).update(
+        status="drafted", environment_hash="older"
+    )
 
 
 class TestSample:
@@ -428,6 +496,39 @@ class TestLinks:
 
 
 class TestCreate:
+    def test_evidence_read_precedes_environment_row_lock(
+        self, environment, issue, user, boundaries
+    ):
+        picks = _members(issue, 1)
+        with (
+            _roots(_sdk(picks)) as reader,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            fetch = reader.return_value.roots_by_trace_ids
+            read = fetch.side_effect
+            locked_at_read = []
+
+            def trace_read(*args, **kwargs):
+                locked_at_read.append(
+                    any(
+                        "FOR UPDATE" in query["sql"]
+                        and HostedHarnessJob._meta.db_table in query["sql"]
+                        for query in queries.captured_queries
+                    )
+                )
+                return read(*args, **kwargs)
+
+            fetch.side_effect = trace_read
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=picks,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+        assert locked_at_read == [False]
+
     def test_the_picks_are_imported_and_drafted(
         self, environment, issue, user, boundaries
     ):
@@ -513,6 +614,72 @@ class TestCreate:
         assert refused.value.message == reads.OPEN_ELSEWHERE
         assert not refused.value.details
 
+    @pytest.mark.django_db(transaction=True)
+    def test_overlapping_source_locks_are_ordered_without_deadlock(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        other = _issue(issue.project, "S-REFUND-2")
+        picks = _members(issue, 2)
+        others = _members(other, 2)
+        a, b = sorted(str(uuid.uuid4()) for _ in range(2))
+        traces = {
+            pick: ("chain", session)
+            for pick, session in zip(picks + others, [a, b, b, a], strict=True)
+        }
+        rendezvous = Barrier(2)
+        worker = local()
+        acquire = jobs.advisory_xact_lock
+
+        def lock(key):
+            if key.startswith("issue-epoch-source:"):
+                if not worker.order:
+                    rendezvous.wait(timeout=10)
+                worker.order.append(key.rsplit(":", 1)[1])
+            acquire(key)
+
+        def start(owner, members):
+            worker.order = []
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+            ):
+                try:
+                    jobs.create_issue_job(
+                        owner,
+                        environment=environment,
+                        member_ids=members,
+                        user=user,
+                        endpoint_base_url="https://platform.test",
+                        environments=_mine(environment),
+                    )
+                except HostedHarnessError as exc:
+                    outcome = exc.code
+                else:
+                    outcome = "created"
+                return outcome, worker.order
+
+        with (
+            _roots(traces) as reader,
+            patch.object(jobs, "advisory_xact_lock", lock),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            reader.return_value.roots_by_session_ids.return_value = [
+                _root(pick, session=session, input=_said_by(pick), output="Yes")
+                for pick, (_, session) in traces.items()
+            ]
+            futures = [
+                pool.submit(start, issue, picks),
+                pool.submit(start, other, others),
+            ]
+            results = [future.result(timeout=20) for future in futures]
+
+        assert sorted(outcome for outcome, _ in results) == [
+            "created",
+            "issue_epoch_picks_in_review",
+        ]
+        assert all(order == [a, b] for _, order in results)
+        boundaries.drafting.assert_called_once()
+
     def test_a_pick_another_import_reviews_is_named_and_nothing_is_kept(
         self, environment, issue, user, boundaries
     ):
@@ -538,6 +705,218 @@ class TestCreate:
         assert EvidenceImport.objects.count() == before
         assert not AgentFixIssueJob.no_workspace_objects.exists()
         boundaries.drafting.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_review_guard_rechecks_under_environment_lock(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        (pick,) = _members(issue, 1)
+        read = jobs.import_evidence
+        check = jobs.sources_awaiting_review
+        made = []
+        checked_under_lock = []
+
+        def plain_import():
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+            ):
+                with _roots(_sdk([pick]), said="Different conversation"):
+                    imported, _ = create_evidence_import(
+                        environment=environment,
+                        project=issue.project,
+                        source_kind="trace",
+                        source_ids=[pick],
+                        user=user,
+                    )
+                return imported.pk
+
+        with (
+            _roots(_sdk([pick])),
+            ThreadPoolExecutor(max_workers=1) as pool,
+            CaptureQueriesContext(connection) as queries,
+        ):
+
+            def after_read(*args):
+                evidence = read(*args)
+                made.append(pool.submit(plain_import).result(timeout=10))
+                return evidence
+
+            def guard(*args, **kwargs):
+                if made:
+                    checked_under_lock.append(
+                        any(
+                            "FOR UPDATE" in q["sql"]
+                            and HostedHarnessJob._meta.db_table in q["sql"]
+                            for q in queries.captured_queries
+                        )
+                    )
+                return check(*args, **kwargs)
+
+            with (
+                patch.object(jobs, "import_evidence", after_read),
+                patch.object(jobs, "sources_awaiting_review", guard),
+                pytest.raises(HostedHarnessError) as refused,
+            ):
+                jobs.create_issue_job(
+                    issue,
+                    environment=environment,
+                    member_ids=[pick],
+                    user=user,
+                    endpoint_base_url="https://platform.test",
+                    environments=_mine(environment),
+                )
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert checked_under_lock == [True]
+        case = EvidenceImportCase.objects.get(source_id=pick)
+        assert (case.evidence_import_id, case.status) == (made[0], "pending")
+        boundaries.drafting.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_issue_jobs_cannot_both_take_the_same_session(
+        self, environment, issue, user, workspace, boundaries
+    ):
+        other = _issue(issue.project, "S-REFUND-2")
+        (first,) = _members(issue, 1)
+        (second,) = _members(other, 1)
+        session = str(uuid.uuid4())
+        traces = dict.fromkeys((first, second), ("chain", session))
+        at_source_lock = Event()
+
+        def start(owner, pick):
+            return jobs.create_issue_job(
+                owner,
+                environment=environment,
+                member_ids=[pick],
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        acquire = jobs.advisory_xact_lock
+
+        def signal_source_lock(key):
+            if key.startswith("issue-epoch-source:"):
+                at_source_lock.set()
+            acquire(key)
+
+        def start_second():
+            with (
+                closing(connection),
+                workspace_context(workspace, organization=user.organization),
+                patch.object(
+                    jobs, "advisory_xact_lock", side_effect=signal_source_lock
+                ),
+            ):
+                return start(other, second)
+
+        with _roots(traces) as reader, ThreadPoolExecutor(max_workers=1) as pool:
+            reader.return_value.roots_by_session_ids.return_value = [
+                _root(trace, session=session, input="Refund?", output="Yes")
+                for trace in traces
+            ]
+            reader.return_value.activity_by_trace_ids.side_effect = ConnectionError
+            with transaction.atomic():
+                winner = start(issue, first)
+                case = winner.evidence_import.cases.get()
+                assert case.digest == case.content_digest == ""
+                contender = pool.submit(start_second)
+                # Keep the winner invisible until the contender requests the same source.
+                # A check made before that lock would already have missed the case.
+                assert at_source_lock.wait(10), "second start did not reach lock"
+            with pytest.raises(HostedHarnessError) as refused:
+                contender.result(timeout=10)
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert refused.value.details == {"member_ids": [second]}
+        assert (
+            AgentFixIssueJob.no_workspace_objects.get(environment=environment) == winner
+        )
+        made = EvidenceImport.objects.get(environment=environment)
+        assert made == winner.evidence_import
+        reader.return_value.roots_by_session_ids.assert_called_once()
+        case.refresh_from_db()
+        assert (case.source_id, case.status) == (session, "pending")
+        boundaries.drafting.assert_called_once()
+
+    def test_a_pick_in_review_is_named_while_its_history_cannot_be_read(
+        self, environment, issue, user, boundaries
+    ):
+        kept, reviewed = _members(issue, 2)
+        with _roots(_sdk([reviewed])):
+            other, _evidence = create_evidence_import(
+                environment=environment,
+                project=issue.project,
+                source_kind="trace",
+                source_ids=[reviewed],
+                user=user,
+            )
+        waiting = other.cases.get()
+        assert waiting.status == "pending" and waiting.digest
+        before = EvidenceImport.objects.count()
+
+        with (
+            _roots(_sdk([kept, reviewed])),
+            patch(
+                "simulate.services.evidence_import.current_evidence",
+                side_effect=ConnectionError,
+            ),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=[kept, reviewed],
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert refused.value.details == {"member_ids": [reviewed]}
+        assert EvidenceImport.objects.count() == before
+        waiting.refresh_from_db()
+        assert waiting.status == "pending"
+        assert not AgentFixIssueJob.no_workspace_objects.exists()
+        boundaries.drafting.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "unrelated",
+        [
+            pytest.param(_in_another_environment, id="another-environment"),
+            pytest.param(_in_a_deleted_import, id="deleted-import"),
+            pytest.param(_discarded, id="discarded"),
+            pytest.param(_a_repeat, id="duplicate"),
+            pytest.param(_a_stale_draft, id="stale-draft"),
+            pytest.param(_added_and_gone_from_the_suite, id="added-gone-from-suite"),
+        ],
+    )
+    def test_a_pick_no_other_import_still_reviews_is_drafted(
+        self, environment, issue, user, workspace, boundaries, unrelated
+    ):
+        # One pick per case: two picks' texts can redact to one fingerprint, and
+        # the second would be stored as a repeat of the first.
+        (pick,) = _members(issue, 1)
+        unrelated(environment, issue, pick, user=user, workspace=workspace)
+
+        with _roots(_sdk([pick])):
+            job = jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=[pick],
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        assert list(
+            job.evidence_import.cases.order_by("position").values_list(
+                "source_id", "status"
+            )
+        ) == [(pick, "pending")]
+        (_made, pending), _kwargs = boundaries.drafting.call_args
+        assert pending == [str(job.evidence_import.cases.get().id)]
 
     def test_picks_of_two_kinds_or_outside_the_issue_are_refused(
         self, environment, issue, user
@@ -620,6 +999,52 @@ class TestRunEpoch:
             kept.id: "added",
             job.evidence_import.cases.exclude(id=kept.id).get().id: "discarded",
         }
+
+    def test_an_environment_still_building_refuses_the_run_before_the_baseline(
+        self, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state="running", environment_version=None
+        )
+
+        with pytest.raises(HostedHarnessError) as refused:
+            jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
+
+        assert refused.value.code == "environment_not_built"
+        job.refresh_from_db()
+        assert job.baseline_run_id is None
+
+    @pytest.mark.parametrize(
+        "flag", ["HARNESS_VERSIONING_ENABLED", "HARNESS_BUNDLE_CERTIFY_ENABLED"]
+    )
+    def test_without_versions_or_builds_the_run_is_refused_before_the_baseline(
+        self, environment, issue, user, settings, flag
+    ):
+        job, case = _in_review(environment, issue, user)
+        suite = environment.suite_version_id
+        setattr(settings, flag, False)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "fix_unavailable"
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        job.refresh_from_db()
+        assert (job.baseline_run_id, job.ending) == (None, None)
+
+    def test_variations_are_refused_while_the_environment_is_still_building(
+        self, environment, source_run
+    ):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state="running", environment_version=None
+        )
+        source_run.refresh_from_db()
+
+        refused = variations_blocker(source_run)
+
+        assert refused is not None and refused.code == "environment_not_built"
 
     # With the floor at 2 and both drafts kept, the epoch writes variations only if
     # one passes, which the baseline has not shown yet: its checks run first anyway.
@@ -765,6 +1190,39 @@ class TestRunEpoch:
         # The stale draft can go no further, so it holds back no later import.
         assert EvidenceImportCase.objects.get(id=case.id).status == "discarded"
 
+    def test_conflicting_checks_point_at_the_review_s_discard(
+        self, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user, drafts=2)
+        first, second = job.evidence_import.cases.order_by("position")
+        EvidenceImportCase.objects.filter(id=first.id).update(
+            new_sub_goals=[{"name": "no_second_refund", "what": "refused"}]
+        )
+        EvidenceImportCase.objects.filter(id=second.id).update(
+            new_sub_goals=[{"name": "no_second_refund", "what": "something else"}]
+        )
+        suite = environment.suite_version_id
+
+        with pytest.raises(HostedHarnessError) as refused:
+            jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
+
+        assert refused.value.code == "evidence_check_conflict"
+        assert refused.value.status_code == 409
+        # An issue's import is not listed in Draft imports: the way out is the
+        # review's Discard, which stays open because the job is still in review.
+        assert "Draft imports" not in refused.value.message
+        assert "Discard this review" in refused.value.message
+        assert "run Epoch from the issue again" in refused.value.message
+        job.refresh_from_db()
+        assert job.ending is None
+        assert job.baseline_run_id is None
+        assert reads.issue_job_phase(job) == IssueJobPhase.REVIEW
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        assert set(job.evidence_import.cases.values_list("status", flat=True)) == {
+            "drafted"
+        }
+
     def test_an_epoch_running_in_the_environment_is_named(
         self, environment, issue, user, source_run
     ):
@@ -834,6 +1292,55 @@ class TestAdvance:
         assert job.ending["code"] == "fix_targets_passed"
         assert job.fix_run_id is None
 
+    def test_a_baseline_failing_only_in_the_test_split_has_nothing_to_learn_from(
+        self, environment, issue, user
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _locked_version(job.baseline_run, test=KEYS)
+
+        assert jobs.advance_issue_job(str(job.id)) is True
+
+        job.refresh_from_db()
+        assert job.ending["code"] == "fix_targets_all_test"
+        assert job.fix_run_id is None
+
+    def test_one_failing_case_in_the_test_split_ends_the_job(
+        self, environment, issue, user
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _receipts(
+            job.baseline_run,
+            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}},
+        )
+        _locked_version(job.baseline_run, test=[KEYS[0]], train=[KEYS[1]])
+
+        assert jobs.advance_issue_job(str(job.id)) is True
+
+        job.refresh_from_db()
+        assert job.ending["code"] == "fix_targets_all_test"
+
+    def test_a_passing_test_split_case_is_not_protected(self, environment, issue, user):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _receipts(
+            job.baseline_run,
+            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}},
+        )
+        _locked_version(job.baseline_run, test=[KEYS[1]], train=[KEYS[0]])
+
+        with patch(
+            "simulate.services.agent_fix_issue.launch_fix_run",
+            side_effect=HostedHarnessError("stop", "Stop", status_code=422),
+        ) as launch:
+            jobs.advance_issue_job(str(job.id))
+
+        assert launch.call_args.kwargs["protected_scenario_keys"] == []
+
     def test_a_launch_that_keeps_failing_ends_on_the_job_s_clock(
         self, environment, issue, user
     ):
@@ -873,6 +1380,9 @@ class TestAdvance:
         refused = launch_blocker(source_run)
 
         assert refused is not None and refused.code == "issue_epoch_measuring"
+        # The launch form links that issue, as the issue's own refusal does.
+        assert refused.details == {"cluster_id": issue.cluster_id}
+        assert launch_options(source_run).blocked.cluster_id == issue.cluster_id
         job.refresh_from_db()
         assert launch_blocker(job.baseline_run) is None
 
@@ -1006,9 +1516,180 @@ class TestApi:
 
         assert response.status_code == 200, response.content
         body = response.json()
-        assert body["environment"] is None and body["blocked"] is None
+        assert body["environment"] is None and body["ship"] is None
+        # One of the caller's environments can run it: the person picks it.
+        assert body["blocked"]["code"] == "environment_not_picked"
         assert [one["member_id"] for one in body["sample"]["picks"]] == traces
         assert body["defaults"]["budget_credits"] > 0
+
+    def test_a_plan_with_no_environment_to_run_on_says_build_one(
+        self, auth_client, environment, issue
+    ):
+        traces = _members(issue, 3)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            deleted=True
+        )
+
+        with _roots(_sdk(traces)):
+            body = auth_client.get(
+                f"{ISSUES}/plan/",
+                {"cluster_id": issue.cluster_id, "project_id": str(issue.project_id)},
+            ).json()
+
+        assert body["environment"] is None
+        assert body["blocked"]["code"] == "environment_none"
+
+    @pytest.mark.parametrize(
+        ("built", "state", "extending", "rebuilding", "code"),
+        [
+            (False, "running", False, False, "environment_not_built"),
+            (False, "failed", False, False, "environment_build_failed"),
+            (False, "canceled", False, False, "environment_build_failed"),
+            (True, "failed", False, False, "environment_update_failed"),
+            # More scenarios run the environment again: its state says so.
+            (True, "queued", True, False, "environment_updating"),
+            (True, "completed", False, True, "environment_updating"),
+            # A settled environment's leftover extend marker holds nothing up.
+            (True, "completed", True, False, None),
+            (True, "completed", False, False, None),
+        ],
+    )
+    def test_the_plan_says_why_the_environment_cannot_take_an_epoch_yet(
+        self,
+        auth_client,
+        environment,
+        issue,
+        built,
+        state,
+        extending,
+        rebuilding,
+        code,
+    ):
+        traces = _members(issue, 3)
+        meta = {"scenario_extend": {"target_count": 9}} if extending else {}
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state=state,
+            payload={
+                **environment.payload,
+                "metadata": {**(environment.payload.get("metadata") or {}), **meta},
+            },
+            **({} if built else {"environment_version": None}),
+        )
+        refuse = patch(
+            "simulate.services.harness_versioning.drafts.require_no_rebuild",
+            side_effect=HostedHarnessError("rebuild_running", "busy", status_code=409),
+        )
+
+        with _roots(_sdk(traces)), refuse if rebuilding else nullcontext():
+            body = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": issue.cluster_id,
+                    "project_id": str(issue.project_id),
+                    "environment_id": str(environment.id),
+                },
+            ).json()
+
+        assert (body["blocked"] or {}).get("code") == code
+
+    def test_the_plan_says_how_the_winner_ships_before_any_run(
+        self, auth_client, environment, issue
+    ):
+        traces = _members(issue, 3)
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            source_kind="github",
+            source={"repository": "acme/agent", "ref": "refs/heads/main"},
+            agent_payload={"source_access": {"installation_id": "42"}},
+        )
+
+        with _roots(_sdk(traces)):
+            body = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": issue.cluster_id,
+                    "project_id": str(issue.project_id),
+                    "environment_id": str(environment.id),
+                },
+            ).json()
+
+        # No run has checked a commit out yet, so none is asked for.
+        assert body["ship"] == {"path": "pull_request", "blocked": None}
+
+    def _plan(self, auth_client, issue, environment=None):
+        traces = _members(issue, 3)
+        query = {"cluster_id": issue.cluster_id, "project_id": str(issue.project_id)}
+        if environment is not None:
+            query["environment_id"] = str(environment.id)
+        with _roots(_sdk(traces)):
+            response = auth_client.get(f"{ISSUES}/plan/", query)
+        assert response.status_code == 200, response.content
+        return response.json()
+
+    def _pickable(self, auth_client, environment):
+        """The environment's row on the environments list the picker reads."""
+        response = auth_client.get("/simulate/api/harness-environments/")
+        assert response.status_code == 200, response.content
+        rows = {row["id"]: row for row in response.json()["results"]}
+        return rows[str(environment.id)]["epoch_pickable"]
+
+    @staticmethod
+    def _source(environment, kind, **columns):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={**environment.payload, "source": {"kind": kind}}, **columns
+        )
+        environment.refresh_from_db()
+
+    @pytest.mark.parametrize("kind", ["github", "archive"])
+    def test_an_environment_made_before_agent_versions_is_listed_and_says_what_to_do(
+        self, auth_client, environment, issue, kind
+    ):
+        # Completed with no versions at all, as one made before they were kept.
+        self._source(environment, kind, agent_version=None, environment_version=None)
+
+        assert self._pickable(auth_client, environment) is True
+        body = self._plan(auth_client, issue, environment)
+
+        assert body["blocked"]["code"] == "environment_agent_unversioned"
+        assert body["ship"] is None
+        # With none picked, it is one the person can pick.
+        unpicked = self._plan(auth_client, issue)
+        assert unpicked["blocked"]["code"] == "environment_not_picked"
+
+    def test_an_only_environment_still_building_is_picked_then_said_to_be_building(
+        self, auth_client, environment, issue
+    ):
+        self._source(
+            environment,
+            "github",
+            state="running",
+            agent_version=None,
+            environment_version=None,
+        )
+
+        assert self._pickable(auth_client, environment) is True
+        assert self._plan(auth_client, issue)["blocked"]["code"] == (
+            "environment_not_picked"
+        )
+        picked = self._plan(auth_client, issue, environment)
+        assert picked["blocked"]["code"] == "environment_not_built"
+
+    @pytest.mark.parametrize("kind", ["provider", "remote"])
+    def test_an_agent_epoch_cannot_change_is_not_listed_and_ships_nothing(
+        self, auth_client, environment, issue, kind
+    ):
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=environment.agent_version_id
+        ).update(source_kind="provider")
+        self._source(environment, kind)
+
+        assert self._pickable(auth_client, environment) is False
+        picked = self._plan(auth_client, issue, environment)
+        assert picked["blocked"]["code"] == "fix_agent_not_editable"
+        assert picked["ship"] is None
+        assert self._plan(auth_client, issue)["blocked"]["code"] == "environment_none"
 
     def test_the_status_read_spans_projects(
         self, auth_client, environment, issue, user
@@ -1062,7 +1743,68 @@ class TestApi:
             "job_id": str(job.id),
             "cluster_id": issue.cluster_id,
             "project_id": str(issue.project_id),
+            "title": "Refund quoted twice",
         }
+        assert response.json()["from_issue"] is True
+
+    @pytest.mark.parametrize("title", [None, ""])
+    def test_an_issue_with_no_title_yet_reads_as_null(
+        self, auth_client, environment, issue, source_run, title
+    ):
+        epoch = _fix_run(source_run)
+        _job(environment, _import(environment, issue, ["t1"]), fix_run=epoch)
+        TraceErrorGroup.objects.filter(id=issue.id).update(title=title)
+
+        response = auth_client.get(f"{RUNS}/{epoch.id}/")
+
+        assert response.status_code == 200, response.content
+        assert response.json()["issue"]["title"] is None
+        assert response.json()["from_issue"] is True
+
+    def test_an_epoch_says_it_came_from_an_issue_once_the_issue_is_gone(
+        self, auth_client, environment, issue, source_run
+    ):
+        epoch = _fix_run(source_run)
+        made = _import(environment, issue, ["t1"])
+        _job(environment, made, fix_run=epoch)
+        # Deleting the issue leaves its import, with no issue (SET_NULL).
+        EvidenceImport.objects.filter(id=made.id).update(source_issue=None)
+
+        body = auth_client.get(f"{RUNS}/{epoch.id}/").json()
+
+        assert body["issue"] is None
+        assert body["from_issue"] is True
+
+    def test_an_epoch_from_a_run_came_from_no_issue(self, auth_client, source_run):
+        epoch = _fix_run(source_run)
+
+        body = auth_client.get(f"{RUNS}/{epoch.id}/").json()
+
+        assert body["issue"] is None
+        assert body["from_issue"] is False
+
+    def test_listing_more_issue_epochs_costs_no_more_queries(
+        self, auth_client, environment, issue, source_run
+    ):
+        def add():
+            epoch = _fix_run(source_run, state=AgentFixRun.State.READY)
+            _job(environment, _import(environment, issue, ["t1"]), fix_run=epoch)
+
+        def read():
+            with CaptureQueriesContext(connection) as captured:
+                response = auth_client.get(
+                    f"{RUNS}/", {"environment_id": str(environment.id)}
+                )
+            assert response.status_code == 200, response.content
+            assert all(one["from_issue"] for one in response.json()["results"])
+            return len(captured.captured_queries)
+
+        add()
+        one = read()
+        for _ in range(3):
+            add()
+
+        assert read() == one
 
     def test_the_environment_page_leaves_an_issue_import_alone(
         self, auth_client, environment, issue, user

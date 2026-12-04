@@ -30,12 +30,20 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
     latest_completed_eval_rows,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
 )
+from tracer.services.clickhouse.query_builders.expressions import (
+    nullable_score_project_expr,
+)
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
+    SkillEvidenceWindow,
+    is_skill_filter,
     normalize_filter_op,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -94,7 +102,7 @@ def _unix_microseconds(value: datetime) -> int:
 # filter shape: the published timestamp, the tombstone and the root test.
 _SPAN_MATCH_INVARIANT_AGGREGATES_SQL = (
     "argMax(start_time, _peerdb_version) AS latest_start_time,\n"
-    "                    argMax(is_deleted, _peerdb_version) AS latest_is_deleted,\n"
+    "                    argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted,\n"
     "                    argMax(tuple(parent_span_id), _peerdb_version).1"
     " AS latest_parent_span_id"
 )
@@ -1555,6 +1563,12 @@ class SpanListQueryBuilder(BaseQueryBuilder):
 
         residual_predicate = "1 = 1"
         if residual_filters:
+            window = None
+            if any(is_skill_filter(item) for item in residual_filters):
+                assert request_start is not None and request_end is not None
+                window = SkillEvidenceWindow.from_bounds(
+                    request_start, request_end, self.filters
+                )
             org_scope = self.project_ids is not None
             if org_scope:
                 requires_project_label_sets = any(
@@ -1615,6 +1629,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                         ]
                         branch_label_set_known = True
                     branch_builder = self._FILTER_BUILDER_CLS(
+                        skill_window=window,
                         eval_count_mode=self.eval_count_mode,
                         table=self.TABLE,
                         query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_SPAN,
@@ -1679,6 +1694,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     for item in residual_filters
                 )
                 residual_builder = self._FILTER_BUILDER_CLS(
+                    skill_window=window,
                     eval_count_mode=self.eval_count_mode,
                     table=self.TABLE,
                     query_mode=self._FILTER_BUILDER_CLS.QUERY_MODE_SPAN,
@@ -1748,6 +1764,20 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 argMax(tuple(end_user_id), _peerdb_version).1 AS latest_end_user_id,
                 argMax(created_at, _peerdb_version) AS latest_created_at"""
 
+        # The residual runs outside the election, including on org and
+        # identity-only reads. Carry the winner's attributes only for scope
+        # filters; they are classifier input, not part of a published row.
+        private_columns = "parent_span_id"
+        if any(
+            is_skill_filter(item) and item.get("column_id") == "skill.in_scope"
+            for item in residual_filters
+        ):
+            # The v2 schema boundary rewrites this legacy JSON projection
+            # to the attributes_extra field of its packed physical winner.
+            hydrate_aggregate_fragment += ", argMax(tuple(span_attributes_raw), _peerdb_version).1 AS latest_attributes_extra"
+            select_fragment += ", latest_attributes_extra AS attributes_extra"
+            private_columns += ", attributes_extra"
+
         identity_select, identity_aggregates = self._filter_match_identity_fragments()
         match_consumer_sql = " ".join(
             (
@@ -1795,7 +1825,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             WHERE latest_is_deleted = 0{latest_time_fragment}{datetime_fragment}
               AND {predicate}
         )
-        SELECT * EXCEPT (parent_span_id)
+        SELECT * EXCEPT ({private_columns})
         FROM resolved_annotation_candidates AS latest_candidates
         WHERE {residual_predicate}
         {self._filter_order_sql()}
@@ -2008,7 +2038,12 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             LIMIT %(limit)s
             {self._FILTER_READ_SETTINGS}
             """
-            return query, self.params
+            return filtered_window_statement(
+                query,
+                self.params,
+                self.filters,
+                ("start_date", "end_date", "slice_start"),
+            )
 
         # Light columns only — input/output fetched via build_content_query().
         #
@@ -2052,7 +2087,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         {self._FILTER_READ_SETTINGS}
         """
-        return query, self.params
+        return filtered_window_statement(
+            query, self.params, self.filters, ("start_date", "end_date", "slice_start")
+        )
 
     def build_id_query(
         self,
@@ -2060,6 +2097,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         limit: int | None = None,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        resolved_candidate_spans_table: str | None = None,
+        observation_types: tuple[str, ...] = (),
     ) -> tuple[str, dict[str, Any]]:
         """Filtered span ids only — same filter/time window as build(), no pivots.
 
@@ -2073,7 +2112,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         arrival time (``created_at``) instead of event time (``start_time``), so a
         span whose ingestion lagged its ``start_time`` is still picked up. ``None``
         keeps the ``start_time`` window used by the UI list and historical tasks.
+
+        For a compiler-owned resolved relation, return (trace_id, id) so that
+        projecting the matching rows cannot transfer eligibility between traces.
         """
+        id_columns = "id" if resolved_candidate_spans_table is None else "trace_id, id"
         start_date, end_date = self.parse_time_range(self.filters)
         if created_at_floor is not None:
             self.params["created_at_floor"] = created_at_floor
@@ -2093,6 +2136,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
             project_ids=self.project_ids,
+            resolved_candidate_spans_table=resolved_candidate_spans_table,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -2121,18 +2165,27 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             limit_fragment = "LIMIT %(id_limit)s"
             self.params["id_limit"] = int(limit)
 
+        if observation_types:
+            self.params["otypes"] = observation_types
+            filter_fragment += " AND observation_type IN %(otypes)s"
+
         query = f"""
-        SELECT id
+        SELECT {id_columns}
         FROM {self.TABLE}
         {self.project_where()}
           {time_where}{datetime_fragment}
           {pv_fragment}
           {filter_fragment}
         {order_fragment}
-        LIMIT 1 BY id
+        LIMIT 1 BY {id_columns}
         {limit_fragment}
         """
-        return query, self.params
+        return filtered_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -2286,7 +2339,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             )
             WHERE resolved_end_user_id = %(end_user_id)s
             """
-            return query, params
+            return filtered_window_statement(query, params, self.filters)
 
         query = f"""
         SELECT count() AS total
@@ -2297,7 +2350,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
           {pv_fragment}
           {filter_fragment}
         """
-        return query, params
+        return filtered_window_statement(query, params, self.filters)
 
     # ------------------------------------------------------------------
     # Phase 2: Eval scores for a set of span IDs
@@ -2550,9 +2603,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             """
         project_select = project_inner_select = project_group = ""
         if by_project:
-            project_select = "toString(tracer_project_id) AS tracer_project_id, "
-            project_inner_select = "tracer_project_id, "
-            project_group = "tracer_project_id, "
+            project_inner_select = (
+                f"{nullable_score_project_expr('tracer_project_id')} AS score_project, "
+            )
+            project_select = "toString(score_project) AS tracer_project_id, "
+            project_group = "score_project, "
 
         # Candidate-scoped latest replay. Deletion predicates remain outside
         # LIMIT 1 BY id so an unmerged tombstone cannot resurrect an old score.

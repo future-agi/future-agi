@@ -21,15 +21,6 @@ class HarnessIngressResponseSerializer(serializers.Serializer):
     expires_in_seconds = serializers.IntegerField(min_value=60, max_value=86400)
 
 
-class HarnessIngressProxyRequestSerializer(serializers.Serializer):
-    """Accept arbitrary callback payloads while keeping the relay in the API contract."""
-
-    payload = serializers.JSONField(required=False)
-
-    def to_internal_value(self, data):
-        return {"payload": data}
-
-
 class HarnessGitHubPushRepositorySerializer(serializers.Serializer):
     id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     full_name = serializers.CharField(max_length=256)
@@ -168,6 +159,8 @@ class HarnessCallSerializer(serializers.Serializer):
     )
     script_completed = serializers.BooleanField(required=False)
     target_metrics = HarnessTargetMetricsSerializer(required=False, allow_null=True)
+    # Writes the world applied twice after the agent's answer was lost: the agent's failure, whatever the checks say.
+    duplicate_commits = serializers.IntegerField(min_value=0, required=False)
 
 
 HARNESS_FAILURE_DOMAINS = (

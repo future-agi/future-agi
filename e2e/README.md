@@ -33,23 +33,31 @@ Playwright config — and it imports nothing from `frontend/` or `futureagi/`.
 └─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The distributed harness starts the dedicated `code-executor` and sets
-`CODE_EXECUTOR_LOCAL_FALLBACK=false`; it never executes evaluator code in a worker.
-`EVAL-E2E-016` uses the shipped templates and an owned HTTP listener. The executor
-only joins internal Docker networks, with no default route. `allowed.example`
-resolves to the listener at public-numbered `11.23.0.10` **inside that network**,
-not on the internet. `private.example` resolves to its private interface and is
-operator-listed to prove that admission cannot override the public-IP rule.
-The listener never makes outbound requests. Its loopback-only journal is at
-`http://127.0.0.1:28082/requests?prefix=...` (`E2E_LINK_CANARY_URL` in attach mode).
-Redirects point only to that owned private interface. No real third party is contacted.
+Both harness stacks start the dedicated `code-executor` and set
+`CODE_EXECUTOR_LOCAL_FALLBACK=false`; they never execute evaluator code in a worker.
+`EVAL-E2E-016` uses the shipped templates to check link format entirely offline.
+Owned HTTP listeners remain only as negative witnesses: both complete journals must
+stay empty after every browser submission and the Temporal harness task. The executor
+only joins internal Docker networks, with no default route. `allowed.example` and
+`worker-allowed.example` resolve to the listeners at public-numbered `11.23.0.10`
+and `11.23.0.11` **inside those networks**, not on the internet; `private.example`
+resolves to the first listener's private interface. These aliases and local redirects
+make an accidental destination request observable without contacting a real third party.
+The listeners never make outbound requests. Their loopback-only journals are at
+`http://127.0.0.1:28082/requests` and `http://127.0.0.1:28083/requests`
+(`E2E_LINK_CANARY_URL` and `E2E_LINK_WORKER_CANARY_URL` in attach mode).
+The browser's local-only request guard remains in place as an additional boundary.
 
-Error Feed flows use the local mock Slack OAuth/API service and inspect its captured messages at
+Error Feed Slack flows use the local mock Slack OAuth/API service and inspect its captured messages at
 `http://localhost:28081/messages`. They seed issue transitions through the authenticated
 `POST /tracer/e2e/feed-issue/` route, which exists only in the distributed E2E backend image.
 That image also supplies its own Error Feed entitlement in E2E-only settings; neither fixture is
 present in the product image. The E2E API and worker share a test-only integration encryption key
 so the worker can decrypt the connection created during OAuth.
+
+The nine escalation flows and three source-harness cases instead use the
+[entitled Error Feed profile](../docs/error-feed/escalation.md#managed-e2e-profile).
+CI runs them in a separate path-selected job, not on the ordinary shards.
 
 Eval results, annotation scores and the dataset/simulation dashboards reach ClickHouse **only**
 through the PeerDB mirrors — Django writes those rows to Postgres alone. That is why PeerDB is part
@@ -219,6 +227,15 @@ bin/e2e test
 The E2E overlay sets the collector and observation consumer image together through
 `E2E_FI_COLLECTOR_VERSION`, so both run the same observation protocol.
 
+**The Insights hub build flag.** The E2E frontend is built with `VITE_INSIGHTS_HUB=on`: the
+ordinary legs of `e2e-ci.yml` (`docker-bake.hcl` passes it through), the ordinary suite of
+`e2e-stack-profile.yml`, `bin/e2e build frontend` and `bin/e2e build standalone`. So the
+`flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the ordinary suite. `e2e-cache.yml`
+warms a separate `frontend-insights-hub` layer cache for these builds. The Skills cohorts (which
+set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and production builds
+keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
+Insights and Ask pages, so the existing Observe flows keep their URLs.
+
 **Which one to use when.**
 
 - _Frontend iteration_: author and debug specs in **attach mode** against your dev stack — hot
@@ -369,7 +386,7 @@ one real envelope.
 ### The flow annotation is a contract
 
 `flowAnnotation({ id, area, userGoal, steps, backendChecks })` plus the `@flow` tag is what puts a
-spec in `FLOWS.md` — the file is _generated_ from these annotations, so an annotation that claims a
+spec in the flow catalog — the catalog is _generated_ from these annotations, so an annotation that claims a
 step the spec does not perform, or a backend check it does not assert, is a bug in the same way a
 wrong assertion is. Update the annotation in the same commit as the spec. `id` follows
 `<AREA>-E2E-<nnn>` (`AUTH-`, `OBS-`, `EVAL-`, …), must be unique, and `area` must equal the
@@ -467,6 +484,65 @@ An assertion that cannot fail is worse than no assertion, because it reads as co
   `status = 'completed'`, so a row that arrived and failed is distinguishable from a row the mirror
   has not delivered yet.
 
+### Skills v1.1 transport fixtures
+
+The managed overlays start `skills-fakes` on container port 8080 and host
+`127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}`. `lib/skills-fixtures.ts` registers an
+isolated synthetic-credential namespace, declarative OpenAI tool/answer rules and
+recorded synthetic GitHub metadata/ref/archive responses. Unknown credentials,
+unrecorded URLs and ambiguous rules fail closed; the service never proxies live
+GitHub or model providers. Dispose only the namespace your test created. Its
+bounded ledger records request/response hashes and synthetic protocol messages,
+never authorization headers. Do not send private inputs or real provider keys.
+
+Only the E2E settings module reads `E2E_SKILLS_FIXTURES=1`. Its app config wraps the
+transport at the last boundary, preserving the actual scoped connection resolver,
+LiteLLM protocol normalization, reservations, native `tasks_l` workflow, GitHub
+parser, shared rate budgets, rights checks and source/draft CAS. The fake endpoint
+is a fixed internal address, not a configurable production endpoint. The test
+settings' `gpt-4o-mini` entry qualifies this fixture protocol only; it does not add
+a model to the production verified list. API and workers must use the same E2E
+settings. Both overlays use the image's pinned local LiteLLM price map, rather
+than fetching a moving GitHub price catalog. Standalone uses read-only test-overlay mounts; Distributed copies these
+modules into its E2E backend image. Neither changes the normal backend image.
+
+Qualify this seam before writing dependent flows:
+
+```bash
+node --test e2e/scripts/skills-fakes.test.mjs
+PYTHONPATH="$PWD/futureagi" flock /tmp/ctxhub-pytest.lock \
+  futureagi/.venv/bin/python -m pytest e2e/stack/backend/test_skills_transport.py
+E2E_STACK=standalone bin/e2e test harness/skills-v11-transport.spec.ts --workers=1
+```
+
+`e2e/stack/backend/prove_skills_boundary.py` additionally runs in separately built
+normal and E2E backend containers, with networking disabled. Its `production`,
+`overlay-off` and `overlay-on` modes assert module absence/presence, switch
+inertness, unchanged real endpoint selection and preservation of no-retry flags.
+Mount only that probe file read-only, set `PYTHONPATH=/app/backend` and
+`NO_STARTUP_DB_MUTATIONS=true`, and invoke it with the container's Python. A fake
+run is not real-provider verification, GitHub conformance or native-agent evidence.
+The GitHub seam keeps the production **60-second ref/metadata freshness** and
+**3/org, 10/Skills, 50/global REST calls per hour** (including lower deployment
+limits). `SkillsFixtures.advanceGitHubTime(seconds)` advances only that scenario's
+GitHub cache/rate-policy time, by a positive integer up to seven days in total.
+Every operation reads a frozen clock from the owner of its recorded repository.
+Real Redis counters and single-flight leases remain in use, namespaced per scenario;
+no shared cache is cleared and no limit is raised. The clock starts at a fixed hour.
+Advancing 60 seconds expires freshness; advancing 3600 seconds also opens the next
+budget period. The real socket/job deadlines, preview expiry and all other scenarios
+are unaffected. Call the control only after prior work has settled; it is not a
+concurrent clock scheduler. Unknown/disposed fixture policies fail closed.
+
+Changing a recording alone must still return the cached SHA. The transport harness
+checks that behavior at 59 seconds, refusal of the fourth organization REST request
+at 60 seconds, then fresh resolution with the paired ETag after period rollover.
+The update flow advances one period before root continuation and the later update,
+so the continuation cannot pass merely by hitting a fresh ref cache. This models
+a later user check without sleeps, SQL changes or treating `unchanged_commit` as
+proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
+normal image and the disabled overlay retain the original clock and cache policy.
+
 ### Harness self-tests
 
 `harness/` holds the tests of the harness itself — provisioning, the probe, OTLP seeding, and the
@@ -479,17 +555,31 @@ bin/e2e test harness/
 
 Local runs use 3 workers (4 or more concurrent browsers overwhelm the stack's single-Granian-worker
 backend and the SPA never finishes booting); CI uses 2. Also available from `e2e/`: `yarn typecheck`
-and `yarn selftest` (unit tests for the catalog generator).
+and `yarn selftest` (unit tests for the catalog, harness scripts, and round-3 Skills primitives).
+The required CI `yarn catalog:check` step also runs `selftest`, discovering every
+`scripts/**/*.test.mjs` and `harness/skills-r3/**/*.test.mjs` suite except the separate docs gate.
+These are harness regressions, not complete product-journey or native qualification evidence.
+
+Run tests on the assigned temporary cloud VM, not on a shared local host. The documentation suite
+has a separate explicit gate because it requires the independently pinned docs repository:
+
+```bash
+CTXHUB_DOCS_ROOT=/absolute/pinned/docs-checkout yarn selftest:docs
+```
+
+Retain that checkout's commit/tree with the result. Missing docs fail this command; a passing
+`selftest` alone does not establish documentation qualification.
 
 ---
 
 ## The flow catalog
 
-`FLOWS.md` is the answer to "what is tested". It is generated — never edit it by hand:
+`FLOWS.md` is the answer to "what is tested". It is generated and not committed: every PR that
+added or moved a flow rewrote it, so any two flow PRs conflicted on it.
 
 ```bash
-yarn catalog          # regenerate FLOWS.md from the specs' annotations
-yarn catalog:check    # fail if the committed FLOWS.md is stale (CI gate)
+yarn catalog          # write FLOWS.md (gitignored) from the specs' annotations
+yarn catalog:check    # validate the annotations and render the catalog into the CI job summary
 ```
 
 `yarn catalog` lists the suite with a custom reporter, extracts every `@flow` test's annotation,
@@ -500,8 +590,9 @@ contains no flows at all.
 
 The listing runs with `E2E_INCLUDE_QUARANTINED=1` and `E2E_LIVE_LLM=1` on purpose: the catalog
 describes which flows _exist_, so quarantining a flow or gating it behind a live LLM must never
-delete it from `FLOWS.md`. CI runs `yarn catalog:check` before booting the stack, so a spec whose
-annotation changed without a regenerated catalog fails fast.
+delete it from the catalog. CI runs `yarn catalog:check` before booting the stack, so a bad
+annotation fails fast. The check also fails when a flow id is not a quoted string literal or an
+area is not an `area:` literal, because `yarn coverage` reads ids and areas from the spec text.
 
 ---
 
@@ -514,8 +605,8 @@ to product areas, checks whether any existing flow pins an endpoint, route, tabl
 touched, looks for new-surface signals (a new route, `paths.js` key, `urls.py` entry, views module,
 page, collector handler, a migration surfaced by a serializer, or a `feat` title in an area that has
 no flow yet), and tells you which line to write. Docs, CI, tests-only, and stack-shape changes are
-exempt without a line. A behaviour change with no line is `needs-marker`; a `new` id must appear in
-the `FLOWS.md` diff; a change that adds user-visible surface needs a new flow, so any other line on
+exempt without a line. A behaviour change with no line is `needs-marker`; a `new` id must be declared by a
+spec under `e2e/flows` and be absent at the merge base; a change that adds user-visible surface needs a new flow, so any other line on
 it needs a reviewer to accept it.
 
 `yarn coverage --pr <n>` reads the title, body and base from GitHub. Without a PR, supply the title
@@ -579,13 +670,23 @@ passing the live-LLM filter on the command line would silently un-quarantine eve
 ## CI
 
 `.github/workflows/e2e-ci.yml` runs on PRs to and pushes on `dev`/`main`, plus merge queue entries.
-The suite runs as six shards per stack (see [Shards](#shards) below). Each shard builds the images
+The suite runs as eight Distributed and six Standalone shards (see [Shards](#shards) below). Each shard builds the images
 from the PR's code (tagged `:e2e-ci`) with the registry layer cache, boots its own stack with
 `bin/e2e up` and runs its share of the spec files with `bin/e2e test`; on failure it dumps
 `bin/e2e ps` and the last 200 log lines and uploads its own Playwright report. A `report` job then
 merges every shard's results into the one Playwright HTML report (7-day retention) and proves that
 the shards together ran the whole suite. The `E2E Tests Pass` gate fails closed unless every
 dependency, the report job included, succeeded or was legitimately skipped.
+
+**Manual image handoff proof** ([workflow](../.github/workflows/e2e-image-handoff-proof.yml)).
+On a manual dispatch, one runner builds the final wrapped standard backend. Two clean runners
+independently download that same artifact by ID, verify the ZIP and OCI archive, and run a
+network-isolated one-shot from the verified tag. Compare both `handoff-receipt-*` files: the
+candidate, donor attempt, artifact ID, manifest, config and ordered diff IDs must match; each
+container's `container_image` must equal the donor config. The receipts record compressed and
+uncompressed bytes; use the Actions step timings for build, export/upload and download/import.
+The image expires after one day; receipts last 14 days. This proves transport, not application
+coverage or queue speed. No required workflow consumes it.
 
 After the Playwright suite, the last shard runs the SDK live suites from
 [futureagi-sdk](https://github.com/future-agi/futureagi-sdk) against the stack it booted, on every
@@ -597,14 +698,27 @@ name any ref with the `sdk-ref` input. The account comes from `sdkgen/local_api_
 (signup, token, user-info, keys — the same calls as `lib/provisioning.ts`). The suites take about a
 minute; they are skipped only when the stack never booted.
 
+The Python suite asserts each operation's route, status and, for refusals, the exact response
+body, including the Epoch, evidence-import and Debug failures operations (MCP group `epoch`). A PR
+that changes one of those, or removes an operation the SDK calls, fails here against SDK `dev`.
+Push an SDK branch with the same name as this PR's branch that updates the SDK to match; this job
+then runs that branch instead. The SDK branch's own CI pairs with this PR's branch by the same name
+and checks the SDK's contract and MCP descriptions against it.
+
 The same job runs the suite against the Standalone stack as a nightly schedule and on demand (run
 the workflow by hand with `stack: standalone`). A pull request that carries the `e2e-standalone`
-label runs it next to the Distributed leg, and `E2E Tests Pass` waits for both. Adding the label
-starts a new run with both legs; any other label starts a run with no jobs and no `E2E Tests Pass`
-check, like a title or body edit. A re-run keeps the labels of the run it repeats. The Standalone leg builds the four component images with the layer cache,
-assembles the app image with `bin/e2e build standalone-app`, and boots with `E2E_STACK=standalone`.
+label runs it next to the Distributed leg, and `E2E Tests Pass` waits for both. A pull request run
+reads the labels the PR carries when it starts, so a label added together with the PR
+(`gh pr create --label e2e-standalone`, which GitHub delivers after `opened`) counts. A label added
+later takes effect on the next push: adding a label starts no run, on purpose (see below). Only
+E2E CI reads `e2e-standalone` this way (Backend CI and Update CI pass the event's `e2e-standalone`
+to the planner, whose E2E fields they do not use); if the read fails, the labels the run's event
+carried stand, with a warning. The read can add the Standalone leg, never drop it. The
+Standalone leg builds the four component images with the layer cache, assembles the app image with
+`bin/e2e build standalone-app`, and boots with `E2E_STACK=standalone`.
 The `upgrade` job in `.github/workflows/standalone-ci.yml` runs weekly, on demand, and on a pull
-request labelled `upgrade-check` (the same rule: add the label, then push). It installs v1.41.1
+request labelled `upgrade-check` (read from the run's event only, unlike `e2e-standalone`: a label
+added with `gh pr create --label` does not count, so add the label, then push). It installs v1.41.1
 with its own `./bin/install` and sends a trace. Then it re-runs `./bin/install` at the head commit
 and checks four things: the install stays on the Distributed setup
 (`COMPOSE_FILE=docker-compose.distributed.yml` in `.env`), its backend, worker, frontend and gateway
@@ -614,7 +728,8 @@ there.
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix
-leg (`E2E_SHARDS` in the workflow, currently 6); it works locally too:
+leg (`E2E_SHARDS` in the workflow, currently 8 for Distributed; `E2E_STANDALONE_SHARDS`, currently 6
+for Standalone); it works locally too:
 
 ```bash
 E2E_SHARD=2/6 bin/e2e test     # the second of six shares
@@ -643,6 +758,10 @@ runners in November 2026:
   API does not return. A backend unit test pins the 30-minute default.
 - With six shards a shard takes about 20 to 30 minutes, 11 to 15 of them fixed cost (the boot
   alone varied from 7 to 11), and `E2E Tests Pass` reports a little over 30 minutes after the push.
+- On three queue runs (27 November) the six Distributed suite steps took 700 to 1,170 s, because
+  the durations file was 2,400 s short of the measured suite. With refreshed durations the plan puts
+  about 1,380 test-seconds on each of eight Distributed shards. Standalone legs finished 5 to 10
+  minutes before Distributed, so Standalone stays at six.
 
 **Parity is a gate, not an assumption.** The `report` job lists the suite without `E2E_SHARD` and
 compares that with the merged results (`scripts/shard-report.mjs parity`). It fails when a listed
@@ -657,9 +776,9 @@ the gate when the repository variable `E2E_ENFORCE_RUNTIME_SKIPS` is `true`, unl
 enough. An entry that is not by design names the ticket that removes it, an owner, and an expiry
 at most 45 days ahead; after that date it no longer allows the skip. Each listed skip gets a
 warning on the run, and an entry whose test ran and passed is reported as out of date. Expiry is
-judged on the run's date, so re-running only the report job cannot change its verdict. Today it
-lists OBS-E2E-031 and OBS-E2E-032 on both stacks (TH-10597, expiring 2027-01-06): their churn
-guard measures no DOM mutations in CI, so they skip themselves and their bodies never run.
+judged on the run's date, so re-running only the report job cannot change its verdict. Today the
+list is empty: OBS-E2E-031 and OBS-E2E-032 (TH-10597), whose churn guard once measured no DOM
+mutations in CI, now run and pass on both stacks.
 
 The backend has a stricter rule for its own skips in `futureagi/.ci/runtime-skips.json`
 (`BACKEND_ENFORCE_RUNTIME_SKIPS`). Each rule names the exact test files it covers, each with the
@@ -676,9 +795,9 @@ without the private package) or internal runs (`"runs": "internal"`).
 A skip that depends on data other tests leave behind cannot have an exact count. Its rule says why
 in `"varies"`, and each of its files maps to the number of tests the inventory collects there: an
 upper bound, checked against the inventory on every complete run, and matching nothing is no
-problem. Exact counts stay the default. Today one rule varies: `tracer/tests/test_hourly_aggregate_state_route_live_ch.py`
-(TH-10618, up to its 8 tests) skips when its shard's earlier tests left no spans in the shared
-ClickHouse table; 1 or 2 of its tests skipped in six runs on 22 Nov.
+problem. Exact counts stay the default, and no rule varies today. The last one, for
+`tracer/tests/test_hourly_aggregate_state_route_live_ch.py`, went once its tests ran against the
+CI ClickHouse sidecar, which they seed themselves.
 
 Work that needs to run once per stack runs on the **last** shard: the flow catalog check and the
 SDK live suites. The last shard, because the longest spec file always goes to shard 1. That shard
@@ -688,6 +807,36 @@ all of them passed, so they cannot be skipped on every shard unseen. A manual ru
 
 `E2E Tests Pass` passes in two cases only: every shard and the `report` job succeeded, or the
 `changes` job found nothing that needs the suite. A skipped `report` job does not pass.
+
+**Why edits and labels start no run.** Backend CI, Python lint and E2E CI start only on `opened`,
+`synchronize` and `reopened`. A run for any other activity type becomes the workflow's newest
+suite for the head commit. GitHub then ignores the required check of the older, real suite, so the
+merge queue refuses the PR, although the real run is green. Blacksmith edits every new PR's body
+about 4 s after it opens, which is how #4332 (green run 45070958943, then skipped run 45070969031)
+and #4001 were refused. This is not documented by GitHub, and `gh pr checks --required` cannot
+show it, because it still lists the older green runs. A retarget therefore starts no run of these
+workflows either. The merge queue re-tests every merge into dev. For a retarget, **Retarget proof**
+(`.github/workflows/retarget-proof.yml`) first checks that GitHub delivered the retarget with a
+merge of the head onto the new base's current tip. GitHub often sends a retarget, its automatic
+ones included, with the merge from before it; then that check fails and nothing else runs, and a
+push lets the pull request's own runs test the new base. Otherwise it calls
+Backend CI and E2E CI on that merge. Their jobs appear as `retarget-backend / …` and
+`retarget-e2e / …`, never under a required name, and they never share or cancel the pull request's
+own runs. Like a merge group, its backend leg runs without the private package: no secrets are
+forwarded. A Backend CI or E2E CI run on a pull request whose suite was selected, ran and passed
+records the merge candidate it tested (artifact `ci-candidate-<kind>-attempt-<n>`). The **"CI ran
+on this base"** check (`.github/workflows/ci-base-gate.yml`, not required) passes for a
+retargeted pull request into main only when both a Backend CI and an E2E CI run recorded this pull
+request, this head, this base and its current tip, and the tree of GitHub's current merge
+candidate. It re-reads all of that, and fails closed when anything is missing, skipped, from
+another pull request or stale. A green verdict is **proved against the base tip at its last run**,
+not at merge time: the base can move after it. A receipt is written by the producing run's own
+workflow, which for a pull request comes from that pull request's merge commit, so this check has
+the same trust as the required checks. If `CI_SCOPE_MODE` ever narrows the suites, a retargeted
+pull request whose suite was not selected records no receipt and stays red into main. Until the
+repository owner makes it required on main, push a commit after a retarget into main if it is
+red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
+Real rehearsals).
 
 To rebalance after flows were added or got slower, download the `e2e-merged-results-distributed`
 artifact of a green run and regenerate the recorded times:
@@ -858,7 +1007,7 @@ judge model to compose its own JSON — which is why `EVAL-E2E-001` authors its 
 
 ## Reference
 
-- Flow catalog (generated): [`FLOWS.md`](FLOWS.md)
+- Flow catalog (generated, not committed): `yarn catalog` writes `FLOWS.md`
 - Agent skills: `.agents/skills/writing-e2e-flows`, `.agents/skills/reviewing-prs` (Claude Code reads
   them through `.claude/skills/` symlinks). To use `reviewing-prs` in another repo, link it into your
   home skill directories — **run this from the future-agi repo root**, because `$PWD` is what makes
@@ -874,3 +1023,191 @@ judge model to compose its own JSON — which is why `EVAL-E2E-001` authors its 
 - Frontend test conventions: [`../frontend/TESTING.md`](../frontend/TESTING.md)
 - Architecture spec and decision record:
   [`../../internal-docs/e2e-testing-setup/02-architecture.md`](../../internal-docs/e2e-testing-setup/02-architecture.md)
+
+### Standalone native and managed-model qualifications
+
+Ordinary standalone E2E and F10 use the managed-mock topology. It retains the
+internal executor link required by the existing canary tests; the app has no
+interface on the Skills native network. Native drivers (not F6) require the
+explicit `native` topology and prepared native runtime inputs (including the
+retained-CI fixture); do not treat a managed-mock run as native evidence. On the
+isolated test VM, with `E2E_STACK=standalone` and `DOCKER_CONTEXT=default`:
+
+```sh
+E2E_STANDALONE_NETWORK=managed-mock bin/e2e up
+E2E_STANDALONE_NETWORK=managed-mock bin/e2e test flows/skills/skill-traces.spec.ts -g 'SKILLS-E2E-110'
+E2E_STANDALONE_NETWORK=native bin/e2e up  # only with the complete native fixture set
+```
+
+Run the two topologies sequentially. Neither mode grants native guests an external network.
+
+`stack/native-runtime/ci_dataset.json` is **synthetic test data**, not an export
+from customer CI. It supplies three order inputs (refund, dispute and shipping).
+The retained pipeline checks its expected actions against the separate business
+ledger; Hub's assertions are not generated by that pipeline. The native image
+copies the JSON, and its bytes participate in the measured image identity.
+To regenerate it, from `e2e/stack/native-runtime` run
+`python3 -I generate_ci_dataset.py > ci_dataset.json`.
+
+On a dedicated Linux CI worker with the source-built standalone images, harness
+and Chromium installed, provide the four pairing variables below, then run:
+
+```sh
+e2e/stack/run-skills-native-ci.sh "$PAIR_DIR" "$RUNNER_TEMP/native-venvs"
+```
+
+The script verifies the fixture and packages, builds the guest, boots the native
+stack and runs 021, 022 and 108 with one worker and zero retries. Mock Google uses the
+checkout's backend image tag. In 022 the repaired candidate must also pass the
+retained application's three independent ledger checks. In 108 a real SDK load
+before the job proves ingestion; a second load after both cells finish must be
+visible in ClickHouse before inspecting the bounded job window for native links. It leaves the stack up for diagnostics;
+clean up the isolated worker with `E2E_STACK=standalone E2E_STANDALONE_NETWORK=native bin/e2e down -v`.
+This is synthetic container evidence, not E2B qualification.
+
+### Skills packages in required CI
+
+`skill-packages` resolves branches **independently** in the public `futureagi-sdk`
+and `traceAI` repositories. It takes the first branch that exists, not the first
+one that builds:
+
+| Product event | Branches in priority order |
+| --- | --- |
+| Pull request | PR head name, PR base name, `dev`, `main` |
+| release-please pull request into `main` | `release/dev-<sha9>` only |
+| Merge queue | Target branch, `dev`, `main` |
+| Push, dispatch or schedule | Checked-out branch name, `dev`, `main` |
+
+Feature branches pair by **the same name** when it exists in a package repo. An
+unpaired product PR targeting `dev` tests against SDK `dev`, the version that
+ships with it: Skills cases on `dev` require Skills support merged into SDK
+`dev`. For a PR targeting `main`, SDK `main` takes precedence over `dev`.
+A missing branch in one package repo does not change the choice in the other.
+
+A `release-please--*` name is never a candidate: every package repo has its own
+pending release branch of that name. A release-please pull request into `main`
+pairs both package repos, and the SDK live suites, only with the release train's
+pointer `release/dev-<sha9>` for the release on main's tip
+(`.github/scripts/release-pointer.py`). It fails if main's tip is not a train
+merge (a hotfix or an earlier release-please merge) or if a repo lacks the pointer.
+A resolution or build failure fails the producer; it does not try an older SDK
+or skip cases. The dispatch input `sdk-ref` selects a separate live suite and
+does not override the Skills pair.
+
+**What gets built.** CI checks out both resolved full SHAs. The SDK's committed
+contract snapshot decides how it is synced against the tested product commit
+(including PR merge and merge-queue commits):
+
+- **Scoped sync (`x-contract-sources`):** `sdkgen/contracts/swagger.json`
+  records, per scope (SQL, Epoch, Skills), the product commit and the OpenAPI,
+  MCP manifest and `tools.yaml` hashes it was synced from, plus `other`: the
+  SDK baseline (`sdk_commit`, `slice_sha256`, `openapi_sha256`) for everything
+  outside those scopes. From the SDK checkout, CI reads `baseline` from the
+  committed `x-contract-sources.other.sdk_commit` (never a pin) and runs
+  `python3 -EBs sdkgen/sync_scoped_contract.py "$GITHUB_WORKSPACE" "$GITHUB_SHA" "$baseline"`,
+  then `sdkgen/generate.py --only python typescript`, the same with `--check`,
+  and `sdkgen/check_skills_baseline.py`. The recorded scopes must match the
+  product commit, the SQL tools must match the SDK catalog, and the baseline
+  slice must match its recorded digest. Partial or mixed (legacy plus scoped)
+  provenance fails the build.
+- **Legacy layouts** (`--backend-commit` and `--mcp-tools`): a scoped preview
+  whose `sdkgen/contracts/SOURCE.json` names the non-Skills baseline
+  (`non_skills_sdk_commit`, `non_skills_slice_sha256`, checked via
+  `--skills-baseline-sdk`), or a full commit-pinned or release sync (no
+  baseline fields, or no `SOURCE.json` with a `BACKEND_VERSION`). A
+  `SOURCE.json` with only one of the two baseline fields fails the build.
+
+Both modes regenerate and check the Python and TypeScript clients and reject
+changes outside the generator-owned files. Product CI checks the **shipped
+Skills subset**, as declared in `sdkgen/catalog/operations.yaml`: each SDK
+method must match the backend, including effective parameters and reachable
+models; each shipped MCP tool must match its backend binding, group, access
+and other declared settings (including page-size limits). Missing or changed
+shipped entries fail. Additional backend methods and tools do not: the pair
+receipt lists them under `contract.coverage.skills_operations.not_wrapped`
+(`METHOD /path`) and `contract.coverage.skills_mcp_tools.not_wrapped` (names).
+Full MCP inventory parity is the SDK repository's gate. On a backend release,
+`.github/workflows/sdk-sync.yml` opens the SDK sync PR.
+
+`application-wheels` builds the support application separately; 061 and 063 use
+that artifact and the same verified SDK wheel.
+
+**What to verify.** The schema-2 `pair.json` contains the three full commits in
+`sources` and the two resolved branch names in `branches`. `contract.sync_mode`
+is `full` or `scoped`. For the scoped sync, `contract.source` is the
+regenerated `x-contract-sources` and `contract.sha256` hashes `swagger.json`;
+for the legacy layouts, `contract.source` is the `SOURCE.json` metadata and
+`contract.sha256` hashes `swagger.json`, `mcp-tools.json` and `SOURCE.json`.
+`artifacts` records the
+filename and SHA-256 for each of `sdk_python`, `traceai_python`, `sdk_ts`,
+`traceai_ts`, and `semconv_ts`. The producer emits the pair receipt digest and
+SDK wheel digest separately from the artifact. Consumers verify the supplied
+bytes; they never resolve a branch or build a replacement SDK.
+
+On an isolated worker, set `CTXHUB_APP_COMMIT`, `SDK_COMMIT`, `TRACEAI_COMMIT`,
+and `SKILL_TRACE_PAIR_SHA256` from the independent producer outputs. Run
+`e2e/stack/prepare-skill-traces.sh packages <dist>` to stage the archives, or
+`interpreters <dist> <new-dir>` to prepare traced and plain Python installs.
+A checksum computed only from a downloaded package directory cannot authenticate it.
+
+Only the E2E frontend is built with `VITE_SKILL_TRACES=on`. Host cases receive
+`SKILL_TRACES_PYTHON` (SDK with telemetry) and `SKILL_TRACES_NO_OTEL_PYTHON`
+(plain SDK, OpenTelemetry explicitly absent). Inventory and rollout clients use
+`CTXHUB_J5_PYTHON`; `E2E_SKILLS_CAMPAIGNS_ENABLED` is false for inventory and
+true **before boot** on each campaign runner. The J6 application and guest
+consume the same two wheel bytes via `J6_WHEELS`; `J6_APP_PYTHON` points to a
+fresh host install. The venv is never transported to another runner.
+
+F6 runs with `E2E_STACK=standalone E2E_STANDALONE_NETWORK=typescript` for both
+stack boot and Playwright. Prepare with `prepare-skill-traces.sh typescript <dist>`;
+only the client image is built and joined to the app on the internal network.
+No native verification service or callback is configured. Run incompatible
+standalone topologies on different workers or take the first stack down first.
+
+`e2e/scripts/skills-coverage.json` lists the required (cohort, case) pairs for
+each numbered Skills case, the two Observe cases and three named harnesses. `run-skill-cohort.sh <cohort>` uses
+Playwright discovery with the normal quarantine/live policy, checks real JSON
+results for one pass (not a skip, expected failure or retry) and emits only
+the case identities, tested SHA and relevant package digests. The ordinary suite
+selects the complement without requiring a complete Skills inventory. Catalog
+validation runs separately; Skills discovery and pass reconciliation fail if a
+required identity is missing. The required **E2E Tests Pass** aggregate also
+checks job outcomes, downloads the same-run package pair and verifies it against
+the independent receipt digest and all three expected commits before reconciling
+passes against the verified SDK wheel. A skipped or cancelled applicable worker
+cannot pass.
+Private browser output, raw attachments and actor inputs are not uploaded. A failed
+cohort case with a captured page has a masked PNG in `skills-failure-screenshots-*`
+for three days. A passing case contributes no screenshot to that artifact.
+On the host, R7 executes and inspects each client's copied plan with the plain
+interpreter, then verifies the installed lock. Case 021 checks the disabled
+runtime UI on distributed and the enabled UI on native; an attached backend
+with no topology declared is checked against its own targets API.
+
+### Registered Skills journeys on Blacksmith runners
+
+`e2e-ci.yml` calls `skills-e2e-journeys.yml` **in the same Actions run**, after
+both package producers succeed. Each of the seven cases runs on its own
+ephemeral `blacksmith-8vcpu-ubuntu-2404` runner (8 vCPU, 32 GB, 160 GB disk), all
+seven in parallel. On a pull request, only the journeys the change can affect
+run (`journeys` in the `changes` job of `e2e-ci.yml`): a change to shared Skills
+code, the stack or these workflows runs all seven, a journey-only change runs
+that journey, and an unrelated change runs none. Fork PRs run none (no paid runners for untrusted code); the dev push after merge runs all seven. Pushes to dev and main, merge
+groups and nightly runs always run all seven. The runner verifies the pair against the producer digest and
+the exact tested SHA; 063 also verifies the application wheel instead of
+rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
+
+| Case | Stack | Evidence required |
+| --- | --- | --- |
+| SKILLS-E2E-056 | Standalone, campaigns on | Protected CLI refuses without Checkpoint P; no counts or campaign writes |
+| SKILLS-E2E-057, 058, 059 | Standalone, campaigns on, one runner per ID | Native Codex against loopback; cold adoption, recurring rollout and recovery each complete separately. No Checkpoint P or real-GitHub claim |
+| SKILLS-E2E-063 | Standalone | Registered recovery with the same SDK and support-application wheels in an isolated container guest; eight faults, not E2B |
+| J3 driver | Distributed | Provision three v1 parents over v7, one pinned; execute the configured registered driver with the paired SDK. Require exit zero, a completed report bound to its registration and checkout, complete observations and confirmed teardown |
+| J4 driver | Distributed | Both cold and configured registered journeys exit zero with distinct completed reports for their own registrations and running backend image |
+
+How it is kept safe and private:
+
+1. The jobs hold only `contents: read`. There is no cloud identity, SSH key, package credential or personal API key; each case creates its own synthetic actors. Fork PRs never enter the job and cannot satisfy coverage through a skip.
+2. The job log is public, so the worker sends all build, stack and Playwright output to a private file on the runner, which is discarded with it. Only fixed stage names, UTC timestamps, failure locations and the validated result JSON are uploaded as the seven `skills-journey-*` artifacts.
+3. Each result is provenance `environment: blacksmith` with the runner label and this Actions run ID. `skills-coverage.py reconcile --run-id` accepts only this run's results, so an earlier run, another commit or a differently labelled result does not count.
+4. The Blacksmith GitHub app must have access to this repository. Set the required branch/merge-queue check to **E2E Tests Pass**.

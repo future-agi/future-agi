@@ -1,15 +1,19 @@
 import { describe, it, expect } from "vitest";
 import {
+  CONNECTED_AGENT_FILTER_FIELDS,
   agentNames,
   deleteBlockedReason,
   deleteConfirmText,
   deleteResultMessage,
   filtersToRows,
+  isPlatformSource,
+  isProviderSource,
   modalityIcon,
   humanize,
   modalityLabel,
   rowsToFilters,
   sourceLabel,
+  tracingProjectLabel,
   usedInLabel,
   versionsParts,
 } from "../connectedAgentLabels";
@@ -65,6 +69,25 @@ describe("modalityIcon", () => {
   it("has no icon when the modality is unknown or missing", () => {
     expect(modalityIcon({ modality: null })).toBeNull();
     expect(modalityIcon({ modality: "video" })).toBeNull();
+  });
+});
+
+describe("isPlatformSource", () => {
+  it("covers agents whose setup the platform reads or keeps", () => {
+    ["vapi", "retell", "phone", "livekit"].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(true),
+    );
+  });
+
+  it("leaves code agents and unknown sources out", () => {
+    ["github", "archive", "bland", null, undefined].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(false),
+    );
+  });
+
+  it("keeps Sync's provider wording to Vapi and Retell", () => {
+    expect(isProviderSource("phone")).toBe(false);
+    expect(isProviderSource("livekit")).toBe(false);
   });
 });
 
@@ -197,6 +220,25 @@ describe("agentNames", () => {
       "Clinic and Billing are still used in environments. Delete those environments first.",
     );
   });
+
+  it("asks for no deletes when the page lists none of what holds an agent", () => {
+    const held = {
+      name: "Clinic",
+      environmentCount: 0,
+      testedByEnvironment: true,
+    };
+    expect(deleteBlockedReason([held])).toBe(
+      "Clinic is still used in an environment, so it can't be deleted.",
+    );
+    expect(
+      deleteBlockedReason([held, { name: "Billing", environmentCount: 2 }]),
+    ).toBe(
+      "Clinic and Billing are still used in environments, so they can't be deleted.",
+    );
+    expect(deleteConfirmText([{ name: "Billing" }], [held])).toBe(
+      "This deletes Billing with all its versions. Clinic is still used in an environment and stays.",
+    );
+  });
 });
 
 describe("filter panel rows", () => {
@@ -235,5 +277,37 @@ describe("filter panel rows", () => {
       },
     ]);
     expect(filtersToRows(null)).toEqual([]);
+  });
+});
+
+describe("tracingProjectLabel", () => {
+  it("shows the linked project name and id when linked", () => {
+    expect(
+      tracingProjectLabel({
+        observeProject: { id: "proj-1", name: "billing-prod" },
+      }),
+    ).toEqual({ text: "billing-prod", id: "proj-1", empty: false });
+  });
+
+  it("shows Not linked for legacy agents with no tracing project or missing id", () => {
+    expect(tracingProjectLabel({ observeProject: null })).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+    expect(
+      tracingProjectLabel({ observeProject: { id: null, name: "orphan" } }),
+    ).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+  });
+
+  it("labels the observe filter field as Tracing project", () => {
+    const observeField = CONNECTED_AGENT_FILTER_FIELDS.find(
+      (f) => f.id === "observe",
+    );
+    expect(observeField?.label).toBe("Tracing project");
   });
 });

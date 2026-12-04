@@ -6,7 +6,7 @@ import {
   Avatar,
   Divider,
 } from "@mui/material";
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import SVGColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import SelectWorkspace from "./SelectWorkspace";
@@ -24,8 +24,13 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useLocation, useNavigate } from "react-router";
-import AllActionForm from "src/pages/dashboard/settings/UserManagementV2/AllActionForm";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The invite dialog loads the first time it is opened.
+const AllActionForm = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/UserManagementV2/AllActionForm"),
+);
 
 // --- Section header with optional + button -----------------------------------
 
@@ -213,6 +218,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   const [themePopperAnchorEl, setThemePopperAnchorEl] = useState(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [inviteUser, setInviteUser] = useState(false);
+  const [inviteFormMounted, setInviteFormMounted] = useState(false);
   const anchorEl = useRef(null);
   const wsPopperTimeoutRef = useRef(null);
   const orgPopperTimeoutRef = useRef(null);
@@ -269,6 +275,11 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         clearTimeout(themePopperTimeoutRef.current);
     };
   }, []);
+
+  // Fetch the invite dialog while the menu is open, so it opens at once.
+  useEffect(() => {
+    if (open && canInvite) AllActionForm.preload();
+  }, [open, canInvite]);
 
   return (
     <Box sx={{ px: 0.5, width: collapsed ? "48px" : "auto" }}>
@@ -410,6 +421,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
               trackEvent(Events.workspaceInviteMembersClicked, {
                 [PropertyName.click]: "click",
               });
+              setInviteFormMounted(true);
               setInviteUser(true);
               setOpen(false);
             }}
@@ -652,12 +664,16 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           </Button>
         }
       />
-      <AllActionForm
-        openActionForm={inviteUser ? { action: "invite-user" } : null}
-        onClose={() => setInviteUser(false)}
-        requiredKeys={{ email: true, role: true }}
-        showInviteLinks
-      />
+      {inviteFormMounted && (
+        <Suspense fallback={null}>
+          <AllActionForm
+            openActionForm={inviteUser ? { action: "invite-user" } : null}
+            onClose={() => setInviteUser(false)}
+            requiredKeys={{ email: true, role: true }}
+            showInviteLinks
+          />
+        </Suspense>
+      )}
       <CreateOrganizationModal />
     </Box>
   );

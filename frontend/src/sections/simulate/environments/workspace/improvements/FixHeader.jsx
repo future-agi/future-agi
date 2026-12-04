@@ -1,11 +1,16 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import {
   Box,
   Button,
+  Chip,
+  FormControlLabel,
   IconButton,
   Link,
   Stack,
+  Switch,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
@@ -15,12 +20,28 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
+  FIX_LIVE_STATES,
   fixErrorOf,
   useStopFixRun,
+  useToggleNotifyFixRun,
 } from "src/api/simulate-environments/fixRuns";
 
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
+
+import EpochMoreMenu from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
-import { STEP_LABEL, fixName, formatCredits, identityLine } from "./fixRunView";
+import {
+  displayState,
+  dispositionLabel,
+  epochsBackHref,
+  fixName,
+  formatCredits,
+  identityLine,
+  originOf,
+  stageLabel,
+} from "./fixRunView";
 
 const STOPPABLE = new Set(["queued", "running"]);
 
@@ -95,13 +116,92 @@ function StopControl({ fix }) {
 }
 StopControl.propTypes = { fix: PropTypes.object.isRequired };
 
-// An epoch run from an Error Feed issue starts its breadcrumb at the issue, from the
-// link the epoch stores, so a reload or a shared link keeps it.
-export default function FixHeader({ fix, envId, actions }) {
+function NotifyControl({ fix }) {
+  const { canRun } = useSimulationAccess();
+  const notify = useToggleNotifyFixRun(fix);
+  if (!FIX_LIVE_STATES.has(fix.state)) return null;
+  const checked = Boolean(fix.notify_me);
+  return (
+    <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+      <FormControlLabel
+        data-testid="notify-when-done-toggle"
+        sx={{ mr: 0, ml: 0 }}
+        control={
+          <Switch
+            size="small"
+            checked={checked}
+            disabled={!canRun || notify.isPending}
+            inputProps={{ "aria-label": "Notify when done" }}
+            onChange={(_, next) => {
+              notify.mutate(next, {
+                onSuccess: (res) =>
+                  enqueueSnackbar(
+                    res?.notify_me
+                      ? "We'll email you when this epoch finishes."
+                      : "Completion email turned off.",
+                    { variant: "info" },
+                  ),
+                onError: (e) =>
+                  enqueueSnackbar(
+                    fixErrorOf(e).message ||
+                      "Could not update notification preference",
+                    { variant: "error" },
+                  ),
+              });
+            }}
+          />
+        }
+        label={
+          <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
+            Notify when done
+          </Typography>
+        }
+      />
+    </ViewerLock>
+  );
+}
+NotifyControl.propTypes = { fix: PropTypes.object.isRequired };
+
+// Where the origin line links: the Error Feed issue, the earlier epoch (for a re-check),
+// or the run the epoch started from.
+function originHref(fix, origin, envId, runTestId) {
+  if (origin.kind === "issue")
+    return paths.dashboard.errorFeed.detail(fix.issue.cluster_id);
+  if (origin.kind === "epoch" && origin.epochId)
+    return paths.dashboard.simulate.environments.improvement(
+      envId,
+      origin.epochId,
+    );
+  if (origin.kind === "run" && runTestId)
+    return paths.dashboard.simulate.environments.execution(
+      envId,
+      runTestId,
+      fix.source_run_id,
+    );
+  return null;
+}
+
+// The design's epoch header (ImprovementRunsView): the environment, then the epoch,
+// and below it the versions and where it came from, in words. Everything comes from
+// the epoch's own read, so a reload or a shared link keeps it.
+export default function FixHeader({ fix, runTestId, actions }) {
+  // The epoch's own environment, so the crumbs and the name it shows agree.
+  const envId = fix.environment_id;
+  const location = useLocation();
   const { issue } = fix;
   const issueHref = issue
     ? paths.dashboard.errorFeed.detail(issue.cluster_id)
     : null;
+  // Back to where the epoch was opened from: the workspace Epochs page, as it was
+  // left; else the environment's Epochs tab.
+  const openedFrom = epochsBackHref(location.state);
+  const epochsHref =
+    openedFrom ||
+    paths.dashboard.simulate.environments.workspaceTab(envId, "improvements");
+  const origin = originOf(fix);
+  const originLink = originHref(fix, origin, envId, runTestId);
+  const disposition = dispositionLabel(fix);
+  const quiet = { typography: "s3", color: "text.subtitle" };
   return (
     <Stack
       direction="row"
@@ -118,14 +218,10 @@ export default function FixHeader({ fix, envId, actions }) {
       <IconButton
         size="small"
         component={RouterLink}
-        href={
-          issueHref ||
-          paths.dashboard.simulate.environments.workspaceTab(
-            envId,
-            "improvements",
-          )
+        href={openedFrom || issueHref || epochsHref}
+        aria-label={
+          issue && !openedFrom ? "Back to the issue" : "Back to epochs"
         }
-        aria-label={issue ? `Back to ${issue.cluster_id}` : "Back to epochs"}
       >
         <Iconify
           icon="solar:alt-arrow-left-linear"
@@ -135,42 +231,91 @@ export default function FixHeader({ fix, envId, actions }) {
       </IconButton>
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={1}>
-          {issue && (
+          {/* The design's crumbs: the environment, then its Epochs tab. */}
+          {fix.environment?.name && (
             <Typography
               noWrap
-              sx={{ typography: "m3", color: "text.secondary", flexShrink: 0 }}
+              sx={{ typography: "m3", color: "text.secondary", minWidth: 0 }}
             >
               <Link
                 component={RouterLink}
-                href={issueHref}
+                href={paths.dashboard.simulate.environments.detail(envId)}
                 color="inherit"
                 underline="hover"
-                data-testid="epoch-issue-crumb"
+                data-testid="epoch-environment-crumb"
               >
-                {issue.cluster_id}
+                {fix.environment.name}
               </Link>
               {" /"}
             </Typography>
           )}
-          <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
+          <Typography
+            noWrap
+            sx={{ typography: "m3", color: "text.secondary", flexShrink: 0 }}
+          >
+            <Link
+              component={RouterLink}
+              href={epochsHref}
+              color="inherit"
+              underline="hover"
+              data-testid="epoch-epochs-crumb"
+            >
+              Epochs
+            </Link>
+            {" /"}
+          </Typography>
+          <Typography
+            noWrap
+            sx={{ typography: "m3", fontWeight: 600, flexShrink: 0 }}
+          >
             {fixName(fix)}
           </Typography>
-          <FixStatusChip state={fix.state} />
-          {STEP_LABEL[fix.step] && STOPPABLE.has(fix.state) && (
+          <FixStatusChip state={displayState(fix)} />
+          {disposition && (
+            <Chip
+              size="small"
+              variant="outlined"
+              label={disposition}
+              data-testid="epoch-disposition-chip"
+            />
+          )}
+          {/* Queued and Stopping are the status itself; a running epoch says its stage. */}
+          {fix.state === "running" && stageLabel(fix) && (
             <Typography
               noWrap
+              data-testid="epoch-stage"
               sx={{ typography: "s3", color: "text.tertiary" }}
             >
-              {STEP_LABEL[fix.step]}
+              {stageLabel(fix)}
             </Typography>
           )}
         </Stack>
-        <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
-          {identityLine(fix)}
+        <Typography noWrap sx={quiet}>
+          {`${identityLine(fix)} · `}
+          {originLink ? (
+            <Tooltip arrow describeChild title={origin.label}>
+              <Link
+                component={RouterLink}
+                href={originLink}
+                state={{ backTo: location.pathname }}
+                color="inherit"
+                underline="hover"
+                data-testid="epoch-origin"
+              >
+                {origin.label}
+              </Link>
+            </Tooltip>
+          ) : (
+            <Box component="span" data-testid="epoch-origin">
+              {origin.label}
+            </Box>
+          )}
         </Typography>
       </Box>
       <Stack direction="row" spacing={1} alignItems="center">
+        <NotifyControl fix={fix} />
         <StopControl fix={fix} />
+        <EpochMoreMenu fix={fix} />
         {actions}
       </Stack>
     </Stack>
@@ -179,6 +324,7 @@ export default function FixHeader({ fix, envId, actions }) {
 
 FixHeader.propTypes = {
   fix: PropTypes.object.isRequired,
-  envId: PropTypes.string.isRequired,
+  // The environment's run list id: a run's page needs it.
+  runTestId: PropTypes.string,
   actions: PropTypes.node,
 };

@@ -143,6 +143,14 @@ const PROVIDER_PRESETS = {
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
   },
+  // OpenAI-compatible. Public base URL: https://www.api-route.com/integrations
+  "api-route": {
+    label: "API Route",
+    baseUrl: "https://global.api-route.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your API Route API key",
+    supportedFormats: ["openai"],
+  },
   custom: {
     label: "Custom / Self-hosted",
     baseUrl: "",
@@ -260,9 +268,12 @@ const API_FORMATS = [
   SYSTEMONE_API_FORMAT,
 ];
 
+// Reads project and location back from the endpoint the backend built: the
+// global or a regional host, or the eu/us multi-region host
+// aiplatform.{eu|us}.rep.googleapis.com.
 const vertexSettingsFromUrl = (url) => {
   const match = String(url || "").match(
-    /^https:\/\/(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com\/v1beta1\/projects\/([^/]+)\/locations\/([^/]+)\/?$/,
+    /^https:\/\/(?:(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com|aiplatform\.[a-z0-9-]+\.rep\.googleapis\.com)\/v1beta1\/projects\/([^/]+)\/locations\/([^/]+)\/?$/,
   );
   return { project: match?.[1] || "", location: match?.[2] || "us-central1" };
 };
@@ -471,11 +482,9 @@ const AddProviderDialog = ({
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
       setTimeoutVal(timeoutRaw != null ? String(timeoutRaw) : "");
-      setMaxConcurrent(
-        c.max_concurrent != null
-          ? String(c.max_concurrent ?? c.maxConcurrent ?? "")
-          : "",
-      );
+      // Stored negative concurrency already inherits the gateway's base limit.
+      const storedLimit = c.max_concurrent;
+      setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -1067,7 +1076,10 @@ const AddProviderDialog = ({
                   setErrors((prev) => ({ ...prev, gcpLocation: undefined }));
                 }}
                 error={!!errors.gcpLocation}
-                helperText={errors.gcpLocation || "For example, us-central1"}
+                helperText={
+                  errors.gcpLocation ||
+                  "A region such as us-central1, global, or the eu or us multi-region"
+                }
               />
               <TextField
                 label="Service-account JSON"

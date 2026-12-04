@@ -39,11 +39,11 @@ TOOL_GROUPS = {
     },
     "agents": {
         "name": "Agents & Simulation",
-        "description": "Browse agents, scenarios and test executions, and run saved simulation tests",
+        "description": "Browse agents and their runs (test executions)",
     },
     "simulation": {
         "name": "Simulation",
-        "description": "Agent definitions, versions, personas, scenarios, simulator agents, test runs, and call analysis",
+        "description": "Agents and their versions, environments, scenarios, runs, and call analysis",
     },
     "epoch": {
         "name": "Epoch",
@@ -52,6 +52,10 @@ TOOL_GROUPS = {
     "prompts": {
         "name": "Prompt Workbench",
         "description": "Manage prompt templates, versions, labels, folders, simulations, and evaluations",
+    },
+    "skills": {
+        "name": "Skills",
+        "description": "Discover, publish, promote and read versioned agent skills",
     },
     "usage": {
         "name": "Usage & Costs",
@@ -80,6 +84,7 @@ DEFAULT_TOOL_GROUPS = [
     "simulation",
     "epoch",
     "prompts",
+    "skills",
     "usage",
     "gateway",
     "dashboards",

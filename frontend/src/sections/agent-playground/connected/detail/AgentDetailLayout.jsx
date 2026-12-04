@@ -1,4 +1,4 @@
-import React, { Suspense } from "react";
+import React, { Suspense, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { Box, IconButton, Tab } from "@mui/material";
@@ -30,6 +30,10 @@ export default function AgentDetailLayout() {
   const { agentId, agent, query, versionId, selectVersion } = useAgentRoute();
   const match = useMatch(`${CONNECTED_AGENTS_PATH}/:agentId/:tab/*`);
   const tab = match?.params.tab;
+
+  // Outlives a change of tab, and no longer: it holds values typed on Values.
+  const valuesDraft = useState(null);
+  const tabContext = useMemo(() => ({ valuesDraft }), [valuesDraft]);
 
   const back = () => navigate(CONNECTED_AGENTS_PATH);
 
@@ -143,7 +147,7 @@ export default function AgentDetailLayout() {
               still scrolls the page. The bottom gap lives on the tab itself,
               so it shows after content that overflows. */}
           <Box sx={{ flex: "1 1 0", minHeight: 0, "& > *": { pb: 2 } }}>
-            <Outlet />
+            <Outlet context={tabContext} />
           </Box>
         </Suspense>
       </Box>

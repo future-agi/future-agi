@@ -122,12 +122,16 @@ test('cold benchmarks disable all external BuildKit imports, without changing th
       assert.match(line, /^\$\{\{ env\.E2E_COLD_BUILD != 'true' && .* \|\| '' \}\}$/);
     }
   }
+  // The profiled ordinary suite builds the frontend as E2E CI's ordinary legs do (docker-bake.hcl).
+  const frontend = builds.find(step => step.id === 'build-frontend');
+  assert.equal(frontend.with['build-args'], 'VITE_INSIGHTS_HUB=on');
+  assert.match(frontend.with['cache-from'], /:frontend-insights-hub'/);
 });
 
 test('profiling is a separate dispatch, not an alternative required check', () => {
   assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
   assert.notEqual(workflow.jobs['e2e-tests'].name, baseline.jobs['e2e-tests'].name);
-  assert.match(baseline.jobs['e2e-tests'].name, /&& 'E2E metadata edit' \|\| 'E2E Tests Pass' \}\}$/);
+  assert.equal(baseline.jobs['e2e-tests'].name, 'E2E Tests Pass');
   assert.equal(workflow.jobs['e2e-tests'].name, 'E2E profile parity');
   assert.equal(workflow.jobs.e2e.name, baseline.jobs.e2e.name); // receipt producer lookup
   const harness = loadWorkflow('e2e-harness-selftest.yml');
@@ -144,7 +148,12 @@ test('profiling is a separate dispatch, not an alternative required check', () =
   // The dispatch copy must still run the ordinary suite, fallibility proof,
   // SDK tests and parity checks. A new gate must enter the comparison too.
   assert.deepEqual(workflow.jobs.report.steps, baseline.jobs.report.steps);
-  assert.deepEqual(workflow.jobs['e2e-tests'].steps, baseline.jobs['e2e-tests'].steps);
+  // The dispatch measures only the ordinary suite, not the Skills or entitled
+  // Error Feed jobs. Every gate step for that ordinary suite must still match.
+  assert.deepEqual(workflow.jobs['e2e-tests'].steps,
+    baseline.jobs['e2e-tests'].steps.filter(step => !step.env?.SKILLS && !step.env?.ERROR_FEED));
+  assert.equal(baseline.jobs['e2e-tests'].steps.filter(step => step.env?.SKILLS).length, 1);
+  assert.equal(baseline.jobs['e2e-tests'].steps.filter(step => step.env?.ERROR_FEED).length, 1);
   const baseSteps = baseline.jobs.e2e.steps;
   const baseSuite = baseSteps.findIndex(step => step.id === 'suite');
   const suite = steps.findIndex(step => step.id === 'suite');

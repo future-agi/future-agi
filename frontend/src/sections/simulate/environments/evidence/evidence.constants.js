@@ -1,8 +1,8 @@
 import {
   MAX_EVIDENCE_SOURCES,
   MAX_IMPORT_KEPT_CHARS,
-  MAX_LABEL_COLUMNS,
   MAX_TRANSCRIPT_CHARS,
+  MAX_TRANSCRIPTS,
 } from "src/api/simulate-environments/evidenceImports";
 import { sessionTracesLink } from "src/sections/projects/Insights/insightsLinks";
 
@@ -41,24 +41,9 @@ export const EVIDENCE_COPY = {
   dialogTitle: "Create environment test",
   dialogBody: (count, kind) =>
     `${count} ${kind}${count === 1 ? "" : "s"} from this project become a draft import. Nothing runs, and nothing joins the suite until you add it.`,
-  datasetDialogBody: (count) =>
-    `${count} row${count === 1 ? "" : "s"} from this dataset become a draft import, read again at each review. Nothing joins the suite until you add it.`,
-  conversationColumn: "Conversation column",
-  conversationHelp:
-    'Chat messages as JSON, or lines that start "User:" or "Agent:". Audio-only rows are not supported yet.',
-  labelColumns: "Label columns (optional)",
-  labelColumnsHelp: `Read as context for the builder, such as intent. Up to ${MAX_LABEL_COLUMNS}.`,
-  expectedColumn: "Expected outcome column (optional)",
-  expectedHelp:
-    "What should happen. The scenario's expected behaviour is written from it; the environment's rules win a conflict.",
-  noColumn: "None",
-  columnsLoading: "Loading this dataset's columns…",
-  columnsError: "Couldn't load this dataset's columns.",
-  noTextColumn:
-    "This dataset has no text or JSON column to read a conversation from. Audio-only rows are not supported yet.",
-  rowsProduction: "These rows come from production",
-  rowsProductionHelp:
-    "Ticked, they make regression tests; leave it off for rows you wrote or tested with. It can't change after import.",
+  datasetDialogBody:
+    "Pick the environment these rows test. You set what each column becomes there.",
+  continue: "Continue",
   environmentLabel: "Environment",
   noEnvironments: "No environment to import into yet. Create one first.",
   environmentsLoading: "Loading your environments…",
@@ -66,15 +51,15 @@ export const EVIDENCE_COPY = {
   // The action and the button that confirms it share one name.
   create: "Create environment test",
   creating: "Creating…",
-  importButton: "Import evidence",
-  importHintTitle: "Import evidence",
-  importHint:
-    "Pick sessions or calls in Observe, or rows in a dataset, then choose Create environment test. Or add a transcript you have.",
-  openObserve: "Open Observe",
-  openDataset: "Open a dataset",
-  addTranscript: "Add a transcript",
-  transcriptTitle: "Add a transcript",
-  transcriptBody: `Paste a transcript or upload files. Emails, phone, card and ID numbers become placeholders; an import keeps ${MAX_IMPORT_KEPT_CHARS.toLocaleString("en-US")} characters, shared by its files.`,
+  transcriptPrivacy: `Emails, phone and card numbers, SSNs and API keys become placeholders. Up to ${MAX_IMPORT_KEPT_CHARS.toLocaleString("en-US")} characters per import.`,
+  dropHeading: "Choose files or drag & drop them here",
+  dropFormats:
+    "JSON messages (.json), User: / Agent: lines (.txt) or CSV with role and text (.csv)",
+  dropLimits: `Up to ${MAX_TRANSCRIPTS} files, ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters each`,
+  browseFiles: "Browse files",
+  or: "or",
+  removeFile: (name) => `Remove ${name}`,
+  wrongType: (name) => `${name} isn't a .json, .txt or .csv file.`,
   pasteLabel: "Transcript",
   nameLabel: "Name",
   pastedName: "Pasted transcript",
@@ -84,14 +69,12 @@ export const EVIDENCE_COPY = {
     text: "User: / Agent: lines",
     csv: "CSV with role and text",
   },
-  uploadFiles: "Upload files",
   usePaste: "Paste instead",
-  production: "These transcripts come from production",
-  productionHelp:
-    "Ticked, they make regression tests; leave it off for a transcript you wrote or tested with. It can't change after import.",
+  production: "From production",
+  productionHelp: "Makes them regression tests. Can't be changed later.",
   transcriptTooLong: (name) =>
     `${name} is longer than ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters.`,
-  transcriptsTooMany: `Pick at most ${MAX_EVIDENCE_SOURCES} files.`,
+  transcriptsTooMany: `Pick at most ${MAX_TRANSCRIPTS} files.`,
   title: "Review imported evidence",
   subtitle: (count, kind) => {
     const plural = count === 1 ? "" : "s";

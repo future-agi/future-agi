@@ -391,36 +391,80 @@ def test_fast_http_success_needs_no_recovery(managed, live_gateway):
     assert managed.sleeps == []
 
 
-# A per-request delay stands in for a loaded CI runner: it adds wall-clock time
-# that SCALE does not shrink.
+@pytest.fixture
+def exhaustion_deadlines(monkeypatch):
+    """Record caller or worker deadlines without scaling them or opening a socket."""
+    deadlines = []
+    original_result = concurrent.futures.Future.result
+    original_wait_for = asyncio.wait_for
+
+    def result(future, timeout=None):
+        if timeout is not None:
+            deadlines.append(timeout)
+        return original_result(future, timeout=timeout)
+
+    async def wait_for(awaitable, timeout):
+        deadlines.append(timeout)
+        return await original_wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(concurrent.futures.Future, "result", result)
+    proxy = SimpleNamespace(**vars(asyncio))
+    proxy.wait_for = wait_for
+    monkeypatch.setattr(evaluator_module, "asyncio", proxy)
+    return deadlines
+
+
 @pytest.mark.parametrize("send_overhead", [0.0, 0.1])
 def test_elapsed_http_timeout_exhaustion_is_ungraded(
-    managed, live_gateway, monkeypatch, send_overhead
+    managed, exhaustion_deadlines, monkeypatch, send_overhead
 ):
-    scaled_client = httpx.AsyncClient
+    from ee.licensing.activation_client import ManagedServiceError
 
-    class LoadedRunnerClient(scaled_client):
-        async def send(self, *args, **kwargs):
-            await asyncio.sleep(send_overhead)
-            return await super().send(*args, **kwargs)
+    default_transport_attempts = 0
 
-    monkeypatch.setattr(httpx, "AsyncClient", LoadedRunnerClient)
-    live_gateway.hold_requests = 2
+    async def refuse_default_transport(self, request):
+        nonlocal default_transport_attempts
+        default_transport_attempts += 1
+        raise AssertionError("unexpected default HTTP transport")
+
+    monkeypatch.setattr(
+        httpx.AsyncHTTPTransport, "handle_async_request", refuse_default_transport
+    )
+    read_timeouts, send_overheads = [], []
+
+    original_send = managed.original_client.send
+
+    async def send(client, *args, **kwargs):
+        send_overheads.append(send_overhead)
+        managed.clock += send_overhead
+        return await original_send(client, *args, **kwargs)
+
+    monkeypatch.setattr(managed.original_client, "send", send)
+
+    async def timeout(request):
+        assert (request.method, request.url.path) == ("POST", "/v1/chat/completions")
+        read_timeouts.append(request.extensions["timeout"]["read"])
+        managed.clock += read_timeouts[-1]
+        raise httpx.ReadTimeout("synthetic read timeout", request=request)
+
+    managed.upstream(timeout)
     with pytest.raises(GradingError) as exc:
         managed.evaluator.run()
+    assert default_transport_attempts == 0
     assert exc.value.code == "upstream_unavailable"
+    assert isinstance(exc.value.__cause__, ManagedServiceError)
+    assert exc.value.__cause__.code == "GATEWAY_TIMEOUT"
     assert len(managed.calls) == 2
-    assert len(live_gateway.read_errors) == 2
-    assert live_gateway.completions == []
     assert managed.evaluator.token_usage["total_tokens"] == 0
-    # Production budget: two full request timeouts plus the longest backoff
-    # the client accepts fit inside the run deadline the worker asked for.
-    assert live_gateway.deadlines == [AGENT_RUN_TIMEOUT_SECONDS]
-    assert live_gateway.http_timeouts == [MANAGED_STREAM_TIMEOUT_SECONDS] * 2
-    assert sum(managed.sleeps) <= MAX_RETRY_AFTER_SECONDS
-    assert AGENT_RUN_TIMEOUT_SECONDS >= (
-        sum(live_gateway.http_timeouts) + MAX_RETRY_AFTER_SECONDS
+    assert exhaustion_deadlines == [AGENT_RUN_TIMEOUT_SECONDS]
+    assert read_timeouts == [MANAGED_STREAM_TIMEOUT_SECONDS] * 2
+    assert send_overheads == [send_overhead] * 2
+    assert len(managed.sleeps) == 1
+    assert 0 <= managed.sleeps[0] <= MAX_RETRY_AFTER_SECONDS
+    assert managed.clock == pytest.approx(
+        sum(read_timeouts + send_overheads + managed.sleeps)
     )
+    assert AGENT_RUN_TIMEOUT_SECONDS >= sum(read_timeouts) + MAX_RETRY_AFTER_SECONDS
 
 
 def test_deadline_cancels_rate_limit_backoff(managed, live_gateway, monkeypatch):

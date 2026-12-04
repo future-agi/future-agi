@@ -1,6 +1,7 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
   Alert,
@@ -34,6 +35,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import Field from "src/sections/simulate/environments/components/Field";
+import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
 import { CONNECT_AGENT_PATH, CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { GITHUB_SOURCE } from "./connectSources";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
@@ -48,14 +50,19 @@ import {
   shownEnvValues,
 } from "./connectDraft";
 import { LogoTile, OptionCard, TextLink } from "./connectBits";
-import { MONO } from "./connectStyles";
+import { ACTION_SX, MONO } from "./connectStyles";
+import useConnectPreflight from "./useConnectPreflight";
+import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
+import {
+  parseProjectLinkConflict,
+  tracingProjectRequestFields,
+} from "../connected/detail/autoTracerCatalog";
 
-const INSTALL_PATH = `${paths.dashboard.settings.integrations}?${new URLSearchParams(
-  {
+const installPath = (returnTo) =>
+  `${paths.dashboard.settings.integrations}?${new URLSearchParams({
     platform: GITHUB_SOURCE,
-    return_to: `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
-  },
-)}`;
+    return_to: returnTo,
+  })}`;
 
 const keepAll = (options) => options;
 
@@ -329,12 +336,27 @@ const defaultName = (picked, source) =>
  * find the agents in it, pick one, give it a name and its values, connect. The
  * agent page then shows it being read.
  */
-export default function GitHubConnectFlow({ outcome }) {
+export default function GitHubConnectFlow({
+  outcome,
+  onComplete,
+  draftKey,
+  returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
+  prefillProjectId: prefillProjectIdProp = null,
+  prefillProjectName: prefillProjectNameProp = null,
+}) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const prefillProjectId =
+    prefillProjectIdProp || searchParams.get("projectId") || null;
+  const prefillProjectName =
+    prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
   const github = useGitHubConnection({ refetchOnWindowFocus: true });
   const connection = github.data;
-  const [draft] = useState(() => readConnectDraft() || {});
+  const keepsDraft = !onComplete || !!draftKey;
+  const [draft] = useState(
+    () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
+  );
   const [mode, setMode] = useState(draft.mode || "app");
   const [repository, setRepository] = useState(draft.repository || null);
   const [branch, setBranch] = useState(draft.branch || "");
@@ -356,6 +378,16 @@ export default function GitHubConnectFlow({ outcome }) {
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
+  const [tracingProject, setTracingProject] = useState(() =>
+    prefillProjectId
+      ? {
+          mode: "existing",
+          projectId: prefillProjectId,
+          existingName: prefillProjectName || undefined,
+        }
+      : draft.tracingProject || { mode: "create", projectName: "" },
+  );
+  const [projectConflict, setProjectConflict] = useState(null);
 
   useEffect(() => {
     const next = {
@@ -372,13 +404,17 @@ export default function GitHubConnectFlow({ outcome }) {
       subfolder,
       name,
       named,
+      tracingProject,
     };
+    if (!keepsDraft) return;
     if (draftHasProgress(next)) {
-      saveConnectDraft(next);
+      saveConnectDraft(next, undefined, draftKey);
     } else {
-      clearConnectDraft();
+      clearConnectDraft(undefined, draftKey);
     }
   }, [
+    keepsDraft,
+    draftKey,
     mode,
     repository,
     branch,
@@ -392,16 +428,19 @@ export default function GitHubConnectFlow({ outcome }) {
     subfolder,
     name,
     named,
+    tracingProject,
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  const connecting = useRef(false);
+  const check = useConnectPreflight();
   const message = GITHUB_INSTALL_OUTCOMES[outcome];
   const { role } = useAuthContext();
   const canInstall =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
   const canConnect = canInstall;
-  const install = () => navigate(INSTALL_PATH);
+  const install = () => navigate(installPath(returnTo));
 
   const pickRepository = (next) => {
     setRepository(next);
@@ -448,8 +487,53 @@ export default function GitHubConnectFlow({ outcome }) {
     manual,
   );
   const credentials = credentialsOf(held, selection);
+  const checkedInputs = JSON.stringify([
+    selection,
+    name,
+    credentials.values,
+    credentials.extra,
+  ]);
+  const resetCheck = check.reset;
+  useEffect(() => {
+    resetCheck();
+  }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(
+    scan.data,
+    manual ? null : picked,
+    "github",
+  );
+  const checkSource = () => ({
+    kind: "repo",
+    provider: "github",
+    value: scanSource?.repository,
+    ref: scanSource?.ref || "",
+    subfolder: chosenFolder,
+    commitSha: scan.data?.commitSha || "",
+    entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
+    visibility: scanSource?.visibility || "public",
+    installationId: scanSource?.installation_id || null,
+    displayName: name.trim(),
+    envValues: shownEnvValues(credentials, envNames),
+  });
 
   const toDetails = () => {
+    if (onComplete) {
+      onComplete({
+        source: {
+          ...scanSource,
+          ...(chosenFolder ? { subfolder: chosenFolder } : {}),
+          ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
+        },
+        entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
+        envNames,
+        connectedAgentId: manual ? null : picked?.connectedAgentId || null,
+        name: defaultName(manual ? null : picked, scanSource),
+      });
+      return;
+    }
     if (named !== selection) {
       const chosen = manual
         ? { name: "", subfolder: chosenFolder, envNames: [] }
@@ -460,7 +544,13 @@ export default function GitHubConnectFlow({ outcome }) {
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const projectMissing =
+    tracingProject?.mode === "existing" && !tracingProject.projectId;
+
+  const connectAgent = (confirmMove = false) => {
+    if (connecting.current) return;
+    connecting.current = true;
+    setProjectConflict(null);
     connect.mutate(
       {
         ...scanSource,
@@ -469,6 +559,7 @@ export default function GitHubConnectFlow({ outcome }) {
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, envNames),
+        ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
         onSuccess: (data) => {
@@ -481,9 +572,20 @@ export default function GitHubConnectFlow({ outcome }) {
           );
           navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
-        onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onError: (e) => {
+          const conflict = parseProjectLinkConflict(e);
+          if (conflict) {
+            setProjectConflict(conflict);
+            return;
+          }
+          enqueueSnackbar(errorMessage(e), { variant: "error" });
+        },
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   let appBody;
   if (github.isLoading) {
@@ -590,7 +692,7 @@ export default function GitHubConnectFlow({ outcome }) {
         disabled={!source || !canConnect || startScan.isPending}
         onClick={findAgents}
         endIcon={<Iconify icon="solar:magnifer-linear" width={14} />}
-        sx={{ flexShrink: 0 }}
+        sx={ACTION_SX}
       >
         Find agents
       </Button>
@@ -641,7 +743,7 @@ export default function GitHubConnectFlow({ outcome }) {
         disabled={!ready}
         onClick={toDetails}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={{ flexShrink: 0 }}
+        sx={ACTION_SX}
       >
         Next
       </Button>
@@ -682,19 +784,55 @@ export default function GitHubConnectFlow({ outcome }) {
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
           }
         />
+        <ConnectTracingProjectLine
+          agentName={name}
+          agentKind="code"
+          value={tracingProject}
+          onChange={(next) => {
+            setTracingProject(next);
+            setProjectConflict(null);
+          }}
+          prefillProjectId={prefillProjectId}
+          prefillProjectName={prefillProjectName}
+          disabled={connect.isPending}
+          conflict={projectConflict}
+          busy={connect.isPending}
+          onConfirmMove={() => connectAgent(true)}
+        />
+        <RuntimePreflight
+          status={check.status}
+          canRun={!!name.trim() && canConnect}
+          blockedReason={name.trim() ? null : "Name the agent first."}
+          onRun={() => check.run(checkSource())}
+          result={check.result}
+          error={check.error}
+        />
       </>
     );
-    hint = name.trim()
-      ? "We read the agent once it's connected"
-      : "Name the agent";
+    hint = !name.trim()
+      ? "Name the agent"
+      : projectMissing
+        ? "Pick a tracing project"
+        : !check.ready
+          ? check.status === "done" || check.status === "error"
+            ? "Fix what preflight found, then run it again"
+            : "Run preflight first"
+          : "We read the agent once it's connected";
     action = (
       <Button
         variant="contained"
         color="primary"
-        disabled={!name.trim() || !canConnect || connect.isPending}
-        onClick={connectAgent}
+        disabled={
+          !name.trim() ||
+          projectMissing ||
+          !check.ready ||
+          !canConnect ||
+          connect.isPending ||
+          Boolean(projectConflict?.activePoller)
+        }
+        onClick={() => connectAgent(false)}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={{ flexShrink: 0 }}
+        sx={ACTION_SX}
       >
         Connect agent
       </Button>
@@ -744,4 +882,11 @@ export default function GitHubConnectFlow({ outcome }) {
     </Box>
   );
 }
-GitHubConnectFlow.propTypes = { outcome: PropTypes.string };
+GitHubConnectFlow.propTypes = {
+  outcome: PropTypes.string,
+  onComplete: PropTypes.func,
+  draftKey: PropTypes.string,
+  returnTo: PropTypes.string,
+  prefillProjectId: PropTypes.string,
+  prefillProjectName: PropTypes.string,
+};

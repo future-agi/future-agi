@@ -44,6 +44,7 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
       orgSettings: `${ROOTS.DASHBOARD}/settings/org-settings`,
@@ -69,6 +70,22 @@ export const paths = {
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
+    skills: {
+      root: `${ROOTS.DASHBOARD}/skills`,
+      detail: (id) => `${ROOTS.DASHBOARD}/skills/${id}`,
+      edit: (id) => `${ROOTS.DASHBOARD}/skills/${id}/edit`,
+      compare: (id) => `${ROOTS.DASHBOARD}/skills/${id}/compare`,
+      contexts: `${ROOTS.DASHBOARD}/skills/contexts`,
+      contextDetail: (id) => `${ROOTS.DASHBOARD}/skills/contexts/${id}`,
+      contextEdit: (id) => `${ROOTS.DASHBOARD}/skills/contexts/${id}/edit`,
+      contextReview: (id) => `${ROOTS.DASHBOARD}/skills/contexts/${id}/review`,
+      reviews: `${ROOTS.DASHBOARD}/skills/reviews`,
+      archived: `${ROOTS.DASHBOARD}/skills/archived`,
+      allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
+      contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
+      contextRollout: (id) =>
+        `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
+    },
     workbench: `${ROOTS.DASHBOARD}/workbench`,
     getstarted: `${ROOTS.DASHBOARD}/get-started`,
     // projects: `${ROOTS.DASHBOARD}/projects/experiment`,
@@ -98,21 +115,38 @@ export const paths = {
       environments: {
         root: `${ROOTS.DASHBOARD}/simulate/environments`,
         templates: `${ROOTS.DASHBOARD}/simulate/environments/templates`,
-        useTemplate: (templateId) =>
-          `${ROOTS.DASHBOARD}/simulate/environments/templates/${templateId}`,
         detail: (envId) => `${ROOTS.DASHBOARD}/simulate/environments/${envId}`,
+        design: (draftId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
         execution: (envId, testId, executionId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/improvements/${fixId}`,
+        // The first run is the baseline.
+        compare: (envId, runIds) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${envId}/compare?runs=${runIds.map(encodeURIComponent).join(",")}`,
       },
+      // Every Epoch across the workspace's environments.
+      epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {
       root: `${ROOTS.DASHBOARD}/error-feed`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
+    },
+    // The Insights hub (behind the insightsHub flag). Not the Observe
+    // project's Insights tab, which stays at observe/:observeId/insights.
+    insightsHub: {
+      root: `${ROOTS.DASHBOARD}/insights`,
+      // A tab of one project, or the tab's "pick a project" page without one.
+      tab: (id, t) =>
+        id
+          ? `${ROOTS.DASHBOARD}/insights/${id}/${t}`
+          : `${ROOTS.DASHBOARD}/insights/${t}`,
+      topic: (id, lens, topicId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {

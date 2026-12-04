@@ -608,6 +608,7 @@ def start_hosted_harness_gateway_workflow(
     max_infrastructure_attempts: int,
     initial_backoff_seconds: float,
     max_backoff_seconds: float,
+    allow_completed_replay: bool = True,
 ) -> str:
     return async_to_sync(_start_hosted_harness_gateway_workflow_async)(
         job_id,
@@ -615,6 +616,7 @@ def start_hosted_harness_gateway_workflow(
         max_infrastructure_attempts,
         initial_backoff_seconds,
         max_backoff_seconds,
+        allow_completed_replay,
     )
 
 
@@ -624,6 +626,7 @@ async def _start_hosted_harness_gateway_workflow_async(
     max_infrastructure_attempts: int,
     initial_backoff_seconds: float,
     max_backoff_seconds: float,
+    allow_completed_replay: bool = True,
 ) -> str:
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
@@ -648,7 +651,9 @@ async def _start_hosted_harness_gateway_workflow_async(
         ),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
-        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE
+        if allow_completed_replay
+        else WorkflowIDReusePolicy.REJECT_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
     return workflow_id
@@ -710,6 +715,45 @@ async def _start_agent_fix_workflow_async(fix_run_id: str) -> str:
         AgentFixInput(fix_run_id=fix_run_id),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def start_agent_fix_verify_workflow(
+    fix_run_id: str, *, needs_recheck_prepare: bool = False
+) -> str:
+    return async_to_sync(_start_agent_fix_verify_workflow_async)(
+        fix_run_id, needs_recheck_prepare=needs_recheck_prepare
+    )
+
+
+async def _start_agent_fix_verify_workflow_async(
+    fix_run_id: str, *, needs_recheck_prepare: bool = False
+) -> str:
+    from datetime import timedelta
+
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.agent_fix import AgentFixVerifyInput
+    from simulate.temporal.workflows.agent_fix_verify_workflow import (
+        AgentFixVerifyWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    # Shares the agent-fix-<id> prefix so cancel_agent_fix_workflow signals it automatically.
+    workflow_id = f"agent-fix-{fix_run_id}"
+    await client.start_workflow(
+        AgentFixVerifyWorkflow.run,
+        AgentFixVerifyInput(
+            fix_run_id=fix_run_id,
+            needs_recheck_prepare=needs_recheck_prepare,
+        ),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        execution_timeout=timedelta(hours=12),
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )

@@ -11,6 +11,13 @@ from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion, RunTest
 from simulate.services.agent_definition import sync_provider_credentials
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.tests.test_harness_locked_versions import (
+    _environment,
+    _scenarios,
+    _suite,
+)
+from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
+from tfc.utils import storage_client
 
 # Fixed, not uuid4(): these values are part of the pytest ids. Every CI shard
 # collects the tests in its own process, and pytest-split runs each case
@@ -28,17 +35,118 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/runs/", "start a paid run"),
     ("post", f"/simulate/run-tests/{ID}/execute/", "start a paid run"),
     ("post", f"/simulate/test-executions/{ID}/cancel/", "cancel a run"),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/asks/check/",
+        "check a question about calls",
+    ),
+    ("post", f"/simulate/v3/test-executions/{ID}/asks/", "ask a question about calls"),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/asks/{OTHER}/stop/",
+        "stop a question about calls",
+    ),
     ("post", f"{JOBS}secret-values/", "add or change secrets"),
     ("post", f"{JOBS}secret-files/", "add or change secrets"),
     ("post", JOBS, "create an environment"),
+    ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
+    (
+        "post",
+        "/simulate/api/harness-environment-designs/documents/",
+        "upload environment design documents",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-environment-designs/{ID}/continue/",
+        "continue environment design",
+    ),
+    ("post", "/simulate/api/harness-source-reviews/", "prepare environment sources"),
+    (
+        "post",
+        f"/simulate/api/harness-source-reviews/{ID}/accept/",
+        "accept environment sources",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-source-reviews/{ID}/cancel/",
+        "cancel environment source review",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-source-reviews/{ID}/reprepare/",
+        "repair environment source review",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-source-reviews/{ID}/scenario-generation/",
+        "retry environment source scenario generation",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}sources/uploads/prepare/",
+        "prepare environment source uploads",
+    ),
     ("post", f"{JOBS}{ID}/cancel/", "cancel a build"),
     ("post", f"{JOBS}{ID}/conversation/messages/", "send messages to the builder"),
     ("patch", ENVIRONMENT, "edit an environment"),
     ("delete", ENVIRONMENT, "delete an environment"),
     ("post", f"{ENVIRONMENT}versions/agent/", "create an agent version"),
+    ("post", f"{ENVIRONMENT}versions/lock/", "lock versions"),
+    ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),
     ("post", f"{ENVIRONMENT}nudges/{OTHER}/answer/", "answer a rebuild prompt"),
+    ("post", f"{ENVIRONMENT}design-review/edits/", "change the environment's design"),
+    (
+        "delete",
+        f"{ENVIRONMENT}design-review/edits/{OTHER.hex}/",
+        "change the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/approve/",
+        "approve the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/discard/",
+        "discard the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/sources/retry/",
+        "change the environment's sources",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/sources/remove/",
+        "change the environment's sources",
+    ),
+    ("post", f"{ENVIRONMENT}design-edits/edits/", "change the environment's design"),
+    (
+        "delete",
+        f"{ENVIRONMENT}design-edits/edits/{OTHER.hex}/",
+        "change the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-edits/approve/",
+        "approve the environment's design",
+    ),
     ("delete", f"{ENVIRONMENT}evaluations/{OTHER}/", "remove evaluations"),
     ("patch", f"{ENVIRONMENT}evaluations/{OTHER}/", "edit evaluations"),
+    (
+        "patch",
+        f"{ENVIRONMENT}evaluations/{OTHER}/requirement/",
+        "edit evaluations",
+    ),
+    ("post", f"{ENVIRONMENT}build/retry/", "start the build again"),
+    ("post", f"{ENVIRONMENT}actors/", "change actors"),
+    ("put", f"{ENVIRONMENT}actors/caller/", "change actors"),
+    ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
+    ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
+    ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
+    ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
+    ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),
+    ("post", f"{ENVIRONMENT}scenario-tags/change/", "change scenario tags"),
     ("post", "/simulate/agent-definitions/create/", "create an agent"),
     ("put", f"{AGENT}edit/", "edit an agent"),
     ("post", f"{AGENT}versions/create/", "create an agent version"),
@@ -48,14 +156,41 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}versions/{OTHER}/retry/", "retry an agent version check"),
     ("post", f"{AGENT}versions/{OTHER}/discard/", "discard an agent version"),
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
+    ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
+    (
+        "post",
+        "/simulate/api/harness-releases/fit/",
+        "check how an agent fits an environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/customize/",
+        "customize a ready environment",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-releases/customize/{ID}/continue/",
+        "continue a copy",
+    ),
+    ("post", "/simulate/api/harness-adaptations/", "adapt an agent"),
+    (
+        "post",
+        f"/simulate/api/harness-adaptations/{ID}/approve/",
+        "approve an adaptation",
+    ),
+    ("post", "/simulate/api/harness-hosted-agents/", "create an environment"),
     (
         "post",
         f"{ENVIRONMENT}agent-policy/",
         "change whether an environment follows production",
     ),
 ]
+
+# A Member can't take these either, so the refusal names who can.
+ADVICE = {"unlock versions": "Ask a workspace admin or owner."}
+MEMBER_ROLE_ADVICE = "Ask a workspace admin for the Member role."
 
 LABELS_WITHOUT_A_ROUTE_CASE = {
     "add evaluations",
@@ -125,7 +260,7 @@ def test_a_viewer_is_told_which_action_needs_the_member_role(
     assert response.data["code"] == "viewer_read_only"
     assert response.data["action"] == action
     assert response.data["detail"] == (
-        f"Viewers can't {action}. Ask a workspace admin for the Member role."
+        f"Viewers can't {action}. {ADVICE.get(action, MEMBER_ROLE_ADVICE)}"
     )
 
 
@@ -142,6 +277,27 @@ def test_an_unlabelled_write_still_gets_the_viewer_message(organization, workspa
         "Viewers can't make changes in this workspace. "
         "Ask a workspace admin for the Member role."
     )
+
+
+@pytest.mark.django_db
+def test_a_viewer_reads_the_lock_preview(
+    organization, workspace, user, settings, monkeypatch
+):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    storage = _RealisticStorage()
+    monkeypatch.setattr(storage_client, "_client", storage)
+    environment = _environment(user, workspace, storage)
+    _suite(environment, _scenarios(20))
+    viewer = _viewer_client(organization, workspace)
+
+    response = viewer.get(
+        f"/simulate/api/harness-environments/{environment.id}/versions/lock-preview/"
+    )
+
+    # A read: a viewer sees what a lock would give, though only a member may lock.
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert response.data["can_lock"] is True
+    assert (response.data["train"], response.data["test"]) == (14, 6)
 
 
 def test_a_write_outside_simulation_keeps_its_original_refusal():
@@ -161,21 +317,39 @@ def test_every_labelled_simulation_write_declares_the_viewer_refusal():
         f"{method.upper()} {route}"
         for route, method, _view_cls, handler in _simulation_write_handlers()
         if getattr(handler, "_viewer_denied_action", None)
-        and _declared_responses(handler, method).get(403)
-        is not ViewerReadOnlyErrorSerializer
+        # A subclass also describes the route's own 403, as unlock's does.
+        and not (
+            isinstance(_declared_responses(handler, method).get(403), type)
+            and issubclass(
+                _declared_responses(handler, method)[403],
+                ViewerReadOnlyErrorSerializer,
+            )
+        )
     ]
 
     assert undeclared == []
 
 
 def test_no_simulation_write_skips_the_viewer_check():
+    from simulate.views.harness_environment import HarnessEnvironmentViewSet
+
+    # The selection report accepts read filters in a POST body. Both router
+    # forms (with and without a format suffix) resolve to this same action.
+    read_only_selection = (
+        "post",
+        HarnessEnvironmentViewSet,
+        HarnessEnvironmentViewSet.select_capabilities,
+    )
     skipped = [
         f"{method.upper()} {route}"
         for route, method, view_cls, handler in _simulation_write_handlers()
         if not _signs_in_without_a_workspace(view_cls)
         and (
             getattr(view_cls, "workspace_write_exempt", False)
-            or getattr(handler, "_read_query_post", False)
+            or (
+                getattr(handler, "_read_query_post", False)
+                and (method, view_cls, handler) != read_only_selection
+            )
         )
     ]
 
@@ -289,6 +463,86 @@ def test_a_member_reads_an_agent_with_its_masked_key(
     assert version_response.data["api_key"] == mask_key(RAW_KEY)
     assert RAW_KEY not in str(agent_response.data)
     assert RAW_KEY not in str(version_response.data)
+
+
+LIVEKIT_KEY = "lk-viewer-role-check-123456"
+LIVEKIT_SECRET = "lk-secret-viewer-role-check"
+
+
+@pytest.fixture
+def livekit_agent(organization, workspace):
+    agent = AgentDefinition.objects.create(
+        agent_name="LiveKit agent",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        contact_number="+12345678901",
+        inbound=True,
+        provider="livekit",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(
+        description="v1",
+        commit_message="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    sync_provider_credentials(
+        version,
+        ProviderCredentialsInput(
+            provider="livekit",
+            livekit_api_key=LIVEKIT_KEY,
+            livekit_api_secret=LIVEKIT_SECRET,
+            livekit_url="wss://livekit.example.test",
+            livekit_agent_name="viewer-role-check",
+            provider_was_provided=True,
+        ),
+    )
+    return agent, version
+
+
+def _livekit_reads(client, agent, version):
+    agent_response = client.get(f"/simulate/agent-definitions/{agent.id}/")
+    version_response = client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{version.id}/"
+    )
+    assert agent_response.status_code == status.HTTP_200_OK, agent_response.data
+    assert version_response.status_code == status.HTTP_200_OK, version_response.data
+    return agent_response.data, version_response.data["configuration_snapshot"]
+
+
+@pytest.mark.django_db
+def test_a_viewer_reads_a_livekit_agent_without_its_keys(
+    organization, workspace, livekit_agent
+):
+    agent, version = livekit_agent
+    viewer = _viewer_client(organization, workspace)
+
+    agent_data, snapshot = _livekit_reads(viewer, agent, version)
+
+    assert agent_data["livekit_api_key"] == ""
+    assert agent_data["api_key"] == ""
+    assert snapshot.get("livekit_api_key", "") == ""
+    assert snapshot.get("livekit_api_secret", "") == ""
+    for raw in (LIVEKIT_KEY[:6], LIVEKIT_SECRET[:6]):
+        assert raw not in str(agent_data)
+        assert raw not in str(snapshot)
+
+
+@pytest.mark.django_db
+def test_a_member_reads_a_livekit_agent_with_its_masked_keys(
+    organization, workspace, livekit_agent
+):
+    agent, version = livekit_agent
+    member = _member_client(organization, workspace)
+
+    agent_data, snapshot = _livekit_reads(member, agent, version)
+
+    assert agent_data["livekit_api_key"] == mask_key(LIVEKIT_KEY)
+    assert snapshot["livekit_api_key"] == mask_key(LIVEKIT_KEY)
+    assert snapshot["livekit_api_secret"] == "********"
+    for raw in (LIVEKIT_KEY, LIVEKIT_SECRET):
+        assert raw not in str(agent_data)
+        assert raw not in str(snapshot)
 
 
 @pytest.fixture(params=["pinned", "latest"])

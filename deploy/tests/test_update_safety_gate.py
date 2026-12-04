@@ -672,6 +672,14 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.source_registry({**self.sources, 'unknown': True})
 
+    def test_placeholder_reviewer_in_review_row_refuses(self):
+        self.write('DROP TABLE spans')
+        self.review()
+        gate.review_rows(self.reviews, registry(), 'reviews.json')
+        self.reviews['changes'][0]['declaration']['reviewer'] = 'PENDING-OWNER'
+        with self.assertRaisesRegex(gate.GateError, 'placeholder'):
+            gate.review_rows(self.reviews, registry(), 'reviews.json')
+
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
         covered = gate.check_source_coverage(ROOT, sources)
@@ -703,12 +711,14 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
     """
 
     pins = {
+        'fi-collector/pkg/auth/billingmode_pg_test.go':
+            ('9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1', 'CREATE VIEW', 14),
         'fi-collector/pkg/ingestbench/bench_test.go':
             ('2863c35e9934d5fe3cf3f0403fff2fac077a821ca5f94ad40fc43cc63bb445b0', 'DROP TABLE', 51),
         'fi-collector/pkg/ingestbench/integration_test.go':
-            ('3cbb292f8fdadcd6fa35039c97953ebe204a40d1035a642c95405f1438058ae9', 'CREATE TABLE', 159),
+            ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('b74ce57a9a4cefeb8010898f4d26e925d9e0f89902eb5be1570c593d8fd6147e', 'CREATE USER', 357),
+            ('89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a', 'CREATE USER', 360),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
     }
@@ -1078,6 +1088,86 @@ class GitComparisonTests(unittest.TestCase):
         self.assertIn("merge-base", command.call_args_list[2].args)
 
 
+class ShippedReleaseRestoreTests(unittest.TestCase):
+    """Release-tag restoration: a changed migration may only carry the latest release's exact text."""
+
+    path = "futureagi/example/migrations/0001_seed.py"
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="gate-shipped-restore-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.run_git("init", "-q", "-b", "main")
+        self.commit("v1 text\n", tag="v1.0.0")
+        self.commit("v1.1 text\n", tag="v1.1.0")
+        self.commit("release candidate text\n", tag="v1.2.0-rc1")
+        self.run_git("checkout", "-q", "-b", "side")
+        self.commit("unreachable text\n", tag="v9.0.0")
+        self.run_git("checkout", "-q", "main")
+        self.commit("developer edit\n")
+
+    def run_git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+                        "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args], check=True, capture_output=True)
+
+    def commit(self, text, tag=None):
+        target = self.root / self.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        self.run_git("add", "-A")
+        self.run_git("commit", "-q", "-m", text.strip())
+        if tag:
+            self.run_git("tag", tag)
+
+    def restore(self, text):
+        (self.root / self.path).write_text(text)
+        return gate.shipped_release_restore(self.root, self.path)
+
+    def test_latest_reachable_plain_release_is_the_baseline(self):
+        self.assertEqual(gate.latest_release_tag(self.root), "v1.1.0")
+
+    def test_restoring_the_latest_release_text_is_allowed_and_named(self):
+        tag, blob = self.restore("v1.1 text\n")
+        self.assertEqual(tag, "v1.1.0")
+        self.assertRegex(blob, r"^[0-9a-f]{40}$")
+
+    def test_other_texts_are_refused(self):
+        for text in ("developer edit, changed again\n", "v1 text\n", "release candidate text\n",
+                     "unreachable text\n", "v1.1 text"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.restore(text))
+
+    def test_versions_order_numerically_not_lexically(self):
+        for tag in ("v1.2.0", "v1.10.0", "v1.9.0"):
+            self.commit(f"{tag} text\n", tag=tag)
+        self.assertEqual(gate.latest_release_tag(self.root), "v1.10.0")
+        self.assertEqual(self.restore("v1.10.0 text\n")[0], "v1.10.0")
+        self.assertIsNone(self.restore("v1.9.0 text\n"))
+
+    def test_the_gate_module_binds_each_top_level_name_once(self):
+        import ast
+        import collections
+        tree = ast.parse((ROOT / "scripts/check_update_safety.py").read_text())
+        names = collections.Counter()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names[node.name] += 1
+            elif isinstance(node, ast.Assign):
+                names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names[node.target.id] += 1
+        self.assertEqual([name for name, count in names.items() if count > 1], [])
+
+    def test_a_tree_git_cannot_read_has_no_release(self):
+        with tempfile.TemporaryDirectory(prefix="gate-not-a-repo-") as other:
+            self.assertIsNone(gate.latest_release_tag(Path(other)))
+
+    def test_no_reachable_release_fails_closed(self):
+        for tag in ("v1.0.0", "v1.1.0"):
+            self.run_git("tag", "-d", tag)
+        self.assertIsNone(self.restore("v1.1 text\n"))
+
+
 class DeclarationTests(unittest.TestCase):
     def setUp(self):
         self.risks = [{"table": "postgres:hot_events", "risk_class": "data_migration"}]
@@ -1123,6 +1213,21 @@ class DeclarationTests(unittest.TestCase):
                            ('large_volume_rehearsal', 1), ('tables', ['unknown:table'])):
             with self.subTest(key=key, value=value), self.assertRaises(gate.GateError):
                 gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
+
+    def test_placeholder_reviewer_fails(self):
+        for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
+                     "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
+                     "placeholder", "xxx", "someone", "reviewer-login"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
+    def test_real_looking_reviewer_passes(self):
+        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
+                     "tbd-team"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
 
     def test_duplicate_and_unknown_registry_fail(self):
         duplicate = registry()

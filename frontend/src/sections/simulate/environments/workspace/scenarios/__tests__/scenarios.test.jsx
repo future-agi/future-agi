@@ -28,7 +28,8 @@ import {
 const { mockSnack } = vi.hoisted(() => ({
   mockSnack: { calls: [], close: () => {} },
 }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({
     enqueueSnackbar: (message, options) => {
       mockSnack.calls.push({ message, options });
@@ -56,6 +57,11 @@ vi.mock("src/api/simulate-environments/scenarios", async () => {
       columns: [],
       cells: [],
     })),
+    // The Validate buttons read the running validation on a versioned suite.
+    getRunningScenarioValidation: vi.fn(async () => ({
+      job_id: null,
+      to_prove: 0,
+    })),
   };
 });
 const { listScenarios, amendScenarios } = await import(
@@ -71,13 +77,10 @@ const { queryScenarioFixture, resetScenarioFixture } = await import(
 const defaultView = () => queryScenarioFixture({ limit: 25 });
 const firstRowId = () => defaultView().results[0].id;
 
-const renderStep = (rows = SERVER_ROWS) => {
-  const patch = vi.fn();
+const renderStep = (rows = SERVER_ROWS) =>
   renderWithClient(
-    <ScenariosStep env={TEST_ENV} envState={envStateFor(rows)} patch={patch} />,
+    <ScenariosStep env={TEST_ENV} envState={envStateFor(rows)} />,
   );
-  return { patch };
-};
 
 const pickUseCaseFilter = (useCase) => {
   fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
@@ -119,7 +122,6 @@ describe("ScenariosStep actor names", () => {
       <ScenariosStep
         env={{ ...TEST_ENV, versioning: { enabled: true } }}
         envState={envStateFor(rows)}
-        patch={vi.fn()}
       />,
     );
     expect(await screen.findByText("With Draft name, Pat")).toBeInTheDocument();
@@ -173,11 +175,23 @@ describe("ScenariosStep", () => {
       within(panel).getByRole("combobox", { name: "Group by" }),
     ).toBeInTheDocument();
     expect(within(panel).queryByRole("option")).toBeNull();
-    fireEvent.click(within(panel).getByRole("tab", { name: "Large" }));
-    expect(within(panel).getByRole("tab", { name: "Large" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    // Every setting changes the row, however short its texts are.
+    const rowHeight = () =>
+      getComputedStyle(document.querySelector("tbody tr[aria-label^='Open ']"))
+        .height;
+    expect(rowHeight()).toBe("48px");
+    for (const [name, height] of [
+      ["Medium", "80px"],
+      ["Large", "100px"],
+      ["Extra large", "150px"],
+    ]) {
+      fireEvent.click(within(panel).getByRole("tab", { name }));
+      expect(within(panel).getByRole("tab", { name })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(rowHeight()).toBe(height);
+    }
     closeDisplay();
   });
 
@@ -279,7 +293,7 @@ describe("ScenariosStep", () => {
     await screen.findByRole("table");
     const firstName = defaultView().results[0].name;
     const removes = screen.getAllByRole("button", {
-      name: "Remove from this environment",
+      name: /^Remove .* from this environment$/,
     });
     fireEvent.click(removes[0]);
 
@@ -294,7 +308,7 @@ describe("ScenariosStep", () => {
     });
   });
 
-  it("shows the empty placeholder with a disabled (coming-soon) Add when there are no scenarios", async () => {
+  it("opens the Add scenarios panel from the empty placeholder when there are no scenarios", async () => {
     // The empty-state gate reads the server's unfiltered suite total now, so the
     // list source must report an empty suite (not just an empty envState).
     listScenarios.mockImplementation((jobId, params) =>
@@ -302,15 +316,16 @@ describe("ScenariosStep", () => {
     );
     renderStep([]);
     expect(await screen.findByText("No scenarios yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add scenarios" }));
     expect(
-      screen.getByRole("button", { name: "Add scenarios" }),
-    ).toBeDisabled();
+      await screen.findByText(/Add the ones it couldn't work out/),
+    ).toBeInTheDocument();
   });
 
   it("enables the edit pencil", async () => {
     renderStep();
     await screen.findByRole("table");
-    const pencils = screen.getAllByRole("button", { name: "Edit scenario" });
+    const pencils = screen.getAllByRole("button", { name: /^Edit (?!tags$)/ });
     expect(pencils[0]).toBeEnabled();
   });
 });
@@ -366,18 +381,10 @@ describe("ScenariosStep — bulk selection", () => {
 describe("ScenariosStep — locked template", () => {
   const LOCK_TOOLTIP = "Fork this environment to edit.";
 
-  const renderLocked = (locked) => {
-    const patch = vi.fn();
+  const renderLocked = (locked) =>
     renderWithClient(
-      <ScenariosStep
-        env={TEST_ENV}
-        envState={envStateFor()}
-        patch={patch}
-        locked={locked}
-      />,
+      <ScenariosStep env={TEST_ENV} envState={envStateFor()} locked={locked} />,
     );
-    return { patch };
-  };
 
   it("locks the Add scenarios CTA behind the fork tooltip", () => {
     renderLocked(true);
@@ -391,11 +398,11 @@ describe("ScenariosStep — locked template", () => {
     renderLocked(true);
     await screen.findByRole("table");
     expect(
-      screen.getAllByRole("button", { name: "Edit scenario" })[0],
+      screen.getAllByRole("button", { name: /^Edit (?!tags$)/ })[0],
     ).toBeDisabled();
     expect(
       screen.getAllByRole("button", {
-        name: "Remove from this environment",
+        name: /^Remove .* from this environment$/,
       })[0],
     ).toBeDisabled();
     expect(screen.getAllByLabelText(LOCK_TOOLTIP).length).toBeGreaterThan(0);
@@ -412,11 +419,11 @@ describe("ScenariosStep — locked template", () => {
     await screen.findByRole("table");
     pickView("List");
     expect(
-      screen.getAllByRole("button", { name: "Edit scenario" })[0],
+      screen.getAllByRole("button", { name: /^Edit (?!tags$)/ })[0],
     ).toBeDisabled();
     expect(
       screen.getAllByRole("button", {
-        name: "Remove from this environment",
+        name: /^Remove .* from this environment$/,
       })[0],
     ).toBeDisabled();
   });
@@ -437,15 +444,34 @@ describe("ScenariosStep — locked template", () => {
     renderLocked(false);
     await screen.findByRole("table");
     expect(
-      screen.getAllByRole("button", { name: "Edit scenario" })[0],
+      screen.getAllByRole("button", { name: /^Edit (?!tags$)/ })[0],
     ).toBeEnabled();
     expect(
       screen.getAllByRole("button", {
-        name: "Remove from this environment",
+        name: /^Remove .* from this environment$/,
       })[0],
     ).toBeEnabled();
     expect(screen.queryAllByRole("checkbox").length).toBeGreaterThan(0);
     expect(screen.queryByLabelText(LOCK_TOOLTIP)).toBeNull();
+  });
+});
+
+describe("ScenariosStep — adapted environment", () => {
+  it("lets scenarios be selected to run, and leaves changing them to the chat", async () => {
+    renderWithClient(
+      <ScenariosStep
+        env={{ ...TEST_ENV, composition: { suite: { digest: "sha256:ab" } } }}
+        envState={envStateFor()}
+      />,
+    );
+    await screen.findByRole("table");
+    expect(screen.queryAllByRole("checkbox").length).toBeGreaterThan(0);
+    for (const name of [
+      "Add scenarios",
+      /^Edit (?!tags$)/,
+      /^Remove .* from this environment$/,
+    ])
+      expect(screen.getAllByRole("button", { name })[0]).toBeDisabled();
   });
 });
 
@@ -654,5 +680,107 @@ describe("groupKeyOf fallbacks", () => {
       id: "subgoal:none",
       label: "No sub-goals",
     });
+  });
+});
+
+describe("ScenariosStep lifecycle", () => {
+  const COUNTS = {
+    draft: 4,
+    validated: 0,
+    active: 6,
+    kept_as_written: 0,
+    archived: 0,
+    proved: 6,
+    not_proved: 4,
+    legacy_without_control: 0,
+  };
+
+  it("reaches archived scenarios from the counts line, even when every one is archived, and back", async () => {
+    listScenarios.mockImplementation((jobId, params) => ({
+      ...queryScenarioFixture(
+        params.lifecycle === "archived"
+          ? { limit: params.limit, page: 1 }
+          : { ...params, search: "no-such-scenario" },
+        SERVER_ROWS,
+      ),
+      lifecycle_counts: { ...COUNTS, active: 0, draft: 0, archived: 10 },
+    }));
+    renderStep();
+    const archived = await screen.findByRole("button", { name: "10 archived" });
+    expect(archived).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(archived);
+    await waitFor(() =>
+      expect(listScenarios).toHaveBeenCalledWith(
+        "job-test",
+        expect.objectContaining({ lifecycle: "archived" }),
+      ),
+    );
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(archived).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "Filter (1)" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    fireEvent.click(archived);
+    expect(archived).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the counts line and asks the list for one state, empty when none match", async () => {
+    listScenarios.mockImplementation((jobId, params) => {
+      if (params.lifecycle === "source_changed") {
+        return {
+          ...queryScenarioFixture(
+            { ...params, search: "no-such-scenario" },
+            SERVER_ROWS,
+          ),
+          lifecycle_counts: COUNTS,
+        };
+      }
+      return {
+        ...queryScenarioFixture(params, SERVER_ROWS),
+        lifecycle_counts: COUNTS,
+      };
+    });
+    renderStep();
+    expect(
+      await screen.findByText("6 proved · 0 kept as written · 4 not proved"),
+    ).toBeInTheDocument();
+
+    // State sits inside Filter: one pick, "Is" only, as the list takes it.
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+    fireEvent.click(screen.getByRole("option", { name: "State" }));
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[1]);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Is",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: "Is" }));
+    fireEvent.click(screen.getByText(/^Select value/));
+    fireEvent.click(screen.getByText("Source changed"));
+
+    await waitFor(() =>
+      expect(listScenarios).toHaveBeenLastCalledWith(
+        "job-test",
+        expect.objectContaining({ lifecycle: "source_changed" }),
+      ),
+    );
+    expect(
+      await screen.findByText("No scenarios match your filters."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the Must-pass N · of M scenarios banner computed from lifecycle.must_pass (X4)", async () => {
+    const withMustPass = SERVER_ROWS.map((row, idx) => ({
+      ...row,
+      lifecycle: { state: "active", must_pass: idx < 2 },
+    }));
+    listScenarios.mockImplementation(async (_jobId, params) =>
+      queryScenarioFixture(params, withMustPass),
+    );
+    renderStep();
+    expect(
+      await screen.findByTestId("scenarios-must-pass-banner"),
+    ).toHaveTextContent(`Must-pass 2 · of ${withMustPass.length} scenarios`);
   });
 });

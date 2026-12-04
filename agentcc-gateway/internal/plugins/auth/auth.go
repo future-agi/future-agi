@@ -152,7 +152,6 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata["auth_key_id"] = apiKey.ID
 	rc.Metadata["auth_key_name"] = apiKey.Name
 	rc.Metadata["auth_key_owner"] = apiKey.Owner
-	rc.Metadata["key_type"] = apiKey.KeyType
 
 	// Copy key metadata to request context.
 	slog.Debug("auth plugin: key metadata",
@@ -161,8 +160,16 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		"metadata_len", len(apiKey.Metadata),
 	)
 	for k, v := range apiKey.Metadata {
+		// The key's own type is authoritative: a stored metadata entry named
+		// "type" must never become key_type, which decides the providers a
+		// key may use, failover, fallback, mirroring and credits.
+		if k == "type" {
+			continue
+		}
 		rc.Metadata["key_"+k] = v
 	}
+	// Written after the metadata copy so no stored entry can replace it.
+	rc.Metadata["key_type"] = apiKey.KeyType
 
 	// Set user ID from key owner if not already set.
 	if rc.UserID == "" {

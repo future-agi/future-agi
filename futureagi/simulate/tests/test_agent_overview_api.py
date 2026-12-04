@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -25,9 +26,11 @@ from simulate.models import (
     HostedHarnessScenario,
     RunTest,
     Scenarios,
+    SimulateEvalConfig,
     TestExecution,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.selectors.agent_environments import OWNER, environment_jobs, owned_by
 from simulate.services.agent_setup import store_agent
 from simulate.services.hosted_harness import (
     create_hosted_job,
@@ -125,6 +128,7 @@ def _execution(run_test, minutes, **fields):
 
 
 def _receipts(job, *statuses):
+    """A receipt and its graded call per status."""
     attempt = HostedHarnessAttempt.objects.create(
         job=job,
         attempt_number=1,
@@ -132,12 +136,27 @@ def _receipts(job, *statuses):
         fence_hash="f" * 64,
         expires_at=timezone.now() + timedelta(hours=1),
     )
+    scenario = Scenarios.objects.create(
+        name="Graded",
+        source="seed",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=job.organization,
+        workspace=job.workspace,
+    )
     for index, receipt_status in enumerate(statuses):
         HostedHarnessReceipt.objects.create(
             job=job,
             attempt=attempt,
             scenario=HostedHarnessScenario.objects.create(
-                job=job, scenario_key=f"scenario-{index}"
+                job=job,
+                scenario_key=f"scenario-{index}",
+                call_execution=CallExecution.objects.create(
+                    test_execution=job.test_execution,
+                    scenario=scenario,
+                    status=CallExecution.CallStatus.COMPLETED,
+                    simulation_call_type=CallExecution.SimulationCallType.TEXT,
+                    call_metadata={"harness_outcome_status": receipt_status},
+                ),
             ),
             attempt_number=1,
             digest="sha256:" + str(index).zfill(64),
@@ -260,7 +279,7 @@ def test_list_counts_every_environment_and_lists_the_five_oldest(
     ]
 
 
-def _observed(agent, user, *, enabled=True):
+def _observed(agent, user, *, enabled=True, link_production=False):
     project = Project.objects.create(
         name=f"{agent.agent_name} observe",
         organization=agent.organization,
@@ -276,7 +295,10 @@ def _observed(agent, user, *, enabled=True):
         organization=agent.organization,
         workspace=agent.workspace,
     )
-    AgentDefinition.objects.filter(id=agent.id).update(observability_provider=row)
+    fields = {"observability_provider": row}
+    if link_production:
+        fields["production_project"] = project
+    AgentDefinition.objects.filter(id=agent.id).update(**fields)
     return project
 
 
@@ -300,11 +322,11 @@ def test_list_filters_by_type_source_environments_and_observe_project(
     store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
     _environment(code, 1, kind="archive")
     observed = _agent(organization, workspace, "Observed", provider="bland")
-    _observed(observed, user)
+    _observed(observed, user, link_production=True)
     switched_off = _agent(organization, workspace, "Switched Off", provider="bland")
     _observed(switched_off, user, enabled=False)
     project_gone = _agent(organization, workspace, "Project Gone", provider="bland")
-    project = _observed(project_gone, user)
+    project = _observed(project_gone, user, link_production=True)
     Project.objects.filter(id=project.id).update(deleted=True)
     everyone = sorted(
         [
@@ -357,23 +379,23 @@ def test_the_observe_filter_reads_each_agent_the_way_its_column_does(
     unlinked_code = _code_agent(organization, workspace, "Code Switched On")
     _observed(unlinked_code, user)
     hosted = _agent(organization, workspace, "Hosted Live", provider="bland")
-    _observed(hosted, user)
-    removed = _agent(organization, workspace, "Hosted Row Deleted", provider="bland")
-    _observed(removed, user)
-    ObservabilityProvider.objects.filter(
-        id=AgentDefinition.objects.get(id=removed.id).observability_provider_id
-    ).update(deleted=True)
+    _observed(hosted, user, link_production=True)
+    removed = _agent(
+        organization, workspace, "Hosted Project Deleted", provider="bland"
+    )
+    removed_project = _observed(removed, user, link_production=True)
+    Project.all_objects.filter(id=removed_project.id).update(deleted=True)
 
     assert _names(auth_client, observe="linked") == ["Code Linked", "Hosted Live"]
     assert _names(auth_client, observe="not_linked") == [
         "Code Switched On",
-        "Hosted Row Deleted",
+        "Hosted Project Deleted",
     ]
     rows = _rows(auth_client)
     assert rows["Code Linked"]["observe_project"]["name"] == "Production"
     assert rows["Code Switched On"]["observe_project"] is None
     assert rows["Hosted Live"]["observe_project"] is not None
-    assert rows["Hosted Row Deleted"]["observe_project"] is None
+    assert rows["Hosted Project Deleted"]["observe_project"] is None
 
 
 @pytest.mark.django_db
@@ -634,6 +656,10 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "trials_inconclusive": 0,
         "trials_excluded_not_comparable": 0,
         "trial_pass_rate": None,
+        # Its pass rate as the run's own page and compare read it: no call passed or failed yet.
+        "graded_passed": 0,
+        "graded_measured": 0,
+        "graded_pass_rate": None,
         "started_at": None,
         "completed_at": None,
     }
@@ -642,18 +668,18 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         2,
         {"id": str(environment.id), "name": "env-1"},
     )
-    # outcome_failed counts failed plus errored receipts, as on dev; outcome_errored says how many errored.
+    # Infrastructure errors are reported separately from genuine failures and excluded from scoring.
     assert (
         runs[1]["outcome_passed"],
         runs[1]["outcome_failed"],
         runs[1]["outcome_errored"],
         runs[1]["outcome_skipped"],
-    ) == (2, 2, 1, 1)
-    # The verdict and rate come with the run: anything errored fails it, and the rate is 2 of 5, as on dev.
+    ) == (2, 1, 1, 1)
+    # The failed receipt makes the verdict failed; the skipped receipt remains in the base.
     assert (runs[1]["outcome_status"], runs[1]["pass_rate"], runs[1]["scored"]) == (
         "failed",
-        40,
-        5,
+        50,
+        4,
     )
     assert (runs[2]["run_number"], runs[2]["agent_version"]) == (
         1,
@@ -778,6 +804,9 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
         2,
     )
     assert (last_run["outcome_passed"], last_run["outcome_failed"]) == (1, 1)
+    assert (last_run["trial_pass_rate"], last_run["trials_evaluated"]) == (50.0, 2)
+    # The pass rate the agent's pages show: the run page's, over the calls that passed or failed.
+    assert (last_run["graded_pass_rate"], last_run["graded_measured"]) == (50.0, 2)
     assert rows[str(untested.id)]["last_run"] is None
     everything = auth_client.get(ENVIRONMENTS, **headers).json()["results"]
     assert {row["id"] for row in everything} == {
@@ -786,6 +815,118 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
         str(other.id),
     }
     assert all("last_run" in row for row in everything)
+
+
+def _tested_environment(agent, minutes):
+    """An environment whose last run made one call, as the list's last-run column reads it."""
+    environment = _environment(agent, minutes)
+    execution = _execution(environment.run_test, minutes + 10)
+    rerun = _job(
+        environment.run_test,
+        minutes=minutes + 10,
+        environment=environment,
+        execution=execution,
+    )
+    _receipts(rerun, "passed")
+    return environment
+
+
+@pytest.mark.django_db
+def test_the_environments_list_reads_last_runs_in_the_same_queries_however_many_rows(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    for minutes in (1, 2):
+        _tested_environment(agent, minutes * 100)
+    with CaptureQueriesContext(connection) as two:
+        auth_client.get(ENVIRONMENTS, **headers)
+    for minutes in range(3, 9):
+        _tested_environment(agent, minutes * 100)
+
+    with CaptureQueriesContext(connection) as eight:
+        response = auth_client.get(ENVIRONMENTS, **headers)
+
+    rows = response.json()["results"]
+    assert len(rows) == 8
+    assert all(row["last_run"]["trials_passed"] == 1 for row in rows)
+    assert len(eight.captured_queries) == len(two.captured_queries)
+
+
+def _graded_environment(agent, minutes, eval_outputs):
+    """An environment whose finished last run holds one call and one eval."""
+    environment = _environment(agent, minutes)
+    template = EvalTemplate.objects.create(
+        name=f"graded-{uuid.uuid4().hex[:8]}",
+        organization=agent.organization,
+        workspace=agent.workspace,
+        config={"output": "score"},
+        output_type_normalized="percentage",
+        pass_threshold=0.5,
+    )
+    config = SimulateEvalConfig.objects.create(
+        name="Graded eval",
+        eval_template=template,
+        run_test=environment.run_test,
+        mapping={},
+    )
+    execution = _execution(environment.run_test, minutes, completed_at=timezone.now())
+    _job(
+        environment.run_test,
+        minutes=minutes,
+        environment=environment,
+        execution=execution,
+    )
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=Scenarios.objects.create(
+            name="Graded",
+            source="seed",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=agent.organization,
+            workspace=agent.workspace,
+        ),
+        status=CallExecution.CallStatus.COMPLETED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        call_metadata={"harness_outcome_status": "passed"},
+        eval_outputs=eval_outputs(str(config.id)),
+    )
+    return environment, str(config.id)
+
+
+@pytest.mark.django_db
+def test_an_environments_last_run_is_graded_by_its_own_evals_only(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    passing, passing_eval = _graded_environment(
+        agent, 1, lambda eval_id: {eval_id: {"status": "completed", "output": 0.9}}
+    )
+    failing, failing_eval = _graded_environment(
+        agent, 2, lambda eval_id: {eval_id: {"status": "completed", "output": 0.1}}
+    )
+    # The passing run also stores a failing score under the other run test's eval.
+    call = CallExecution.objects.get(test_execution__run_test=passing.run_test)
+    call.eval_outputs[failing_eval] = {"status": "completed", "output": 0.1}
+    call.save(update_fields=["eval_outputs"])
+
+    response = auth_client.get(
+        ENVIRONMENTS,
+        {"agent_definition_id": agent.id},
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    rows = {row["id"]: row["last_run"] for row in response.json()["results"]}
+    passing_run, failing_run = rows[str(passing.id)], rows[str(failing.id)]
+    assert (passing_run["trial_pass_rate"], passing_run["trials_evaluated"]) == (
+        100.0,
+        1,
+    )
+    assert (failing_run["trial_pass_rate"], failing_run["trials_evaluated"]) == (
+        0.0,
+        1,
+    )
 
 
 @pytest.mark.django_db
@@ -1177,7 +1318,10 @@ def test_run_summaries_read_every_environment_s_scenarios_in_one_query(
         response = auth_client.get(url, {"limit": 3})
 
     assert len(response.json()["results"]) == 3
-    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 1
+    # The environments' scenarios are read once, and the runs' graded summary
+    # (one aggregate query for the whole page) names the table in a subquery:
+    # neither grows with the page.
+    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 2
 
 
 @pytest.mark.django_db
@@ -1238,7 +1382,7 @@ def test_an_agent_with_environments_cannot_be_deleted_one_at_a_time(
     assert single.status_code == status.HTTP_409_CONFLICT, single.content
     assert single.json()["code"] == "agent_in_use"
     assert single.json()["detail"] == (
-        "Northwind is tested by 2 environments. Delete those environments first."
+        "Northwind is still tested by an environment, so it can't be deleted."
     )
     operations = auth_client.delete(
         f"/simulate/api/agent-definition-operations/{tested.id}/"
@@ -1254,6 +1398,170 @@ def test_an_agent_with_environments_cannot_be_deleted_one_at_a_time(
     )
     free.refresh_from_db()
     assert free.deleted is True
+
+
+@pytest.mark.django_db
+def test_an_agent_its_tab_shows_no_environment_for_is_still_kept_while_one_tests_it(
+    auth_client, organization, workspace, user
+):
+    # Deleting asks whether anything tests the agent, not what its tab lists: an adaptation
+    # the list hides, or a build the viewer's list doesn't show, still holds it.
+    adapted = _agent(organization, workspace, "Adapted only")
+    adaptation = _environment(adapted, 1)
+    HostedHarnessJob.all_objects.filter(id=adaptation.id).update(
+        payload={**adaptation.payload, "metadata": {"adaptation": {"mode": "run"}}}
+    )
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, is_active=True, created_by=user
+    )
+    elsewhere = _agent(organization, workspace, "Built elsewhere")
+    HostedHarnessJob.all_objects.filter(id=_environment(elsewhere, 2).id).update(
+        workspace=sibling
+    )
+
+    rows = _rows(auth_client)
+    for agent in (adapted, elsewhere):
+        assert _list(auth_client, agent) == []
+        assert rows[agent.agent_name]["environment_count"] == 0
+        refused = auth_client.delete(f"{AGENTS}{agent.id}/delete/")
+        assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+        assert refused.json()["code"] == "agent_in_use"
+        # The tab lists none of what tests it, so the refusal names no count and asks
+        # for nothing the page shows.
+        assert refused.json()["detail"] == (
+            f"{agent.agent_name} is still tested by an environment, so it can't be deleted."
+        )
+        operations = auth_client.delete(
+            f"/simulate/api/agent-definition-operations/{agent.id}/"
+        )
+        assert operations.status_code == status.HTTP_409_CONFLICT, operations.content
+        agent.refresh_from_db()
+        assert agent.deleted is False
+
+
+@pytest.mark.django_db
+def test_an_agent_reads_as_tested_wherever_the_server_keeps_it(
+    auth_client, organization, workspace, user
+):
+    # The page offers Delete only where the server would delete: the rows and the detail
+    # say whether anything still tests the agent, even what its tab doesn't list.
+    adapted = _agent(organization, workspace, "Adapted only")
+    adaptation = _environment(adapted, 1)
+    HostedHarnessJob.all_objects.filter(id=adaptation.id).update(
+        payload={**adaptation.payload, "metadata": {"adaptation": {"mode": "run"}}}
+    )
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, is_active=True, created_by=user
+    )
+    elsewhere = _agent(organization, workspace, "Built elsewhere")
+    HostedHarnessJob.all_objects.filter(id=_environment(elsewhere, 2).id).update(
+        workspace=sibling
+    )
+    listed = _agent(organization, workspace, "Listed")
+    _environment(listed, 3)
+    untested = _agent(organization, workspace, "Untested")
+
+    rows = _rows(auth_client)
+    for agent, tested in (
+        (adapted, True),
+        (elsewhere, True),
+        (listed, True),
+        (untested, False),
+    ):
+        assert rows[agent.agent_name]["tested_by_environment"] is tested
+        detail = auth_client.get(f"{AGENTS}{agent.id}/")
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        assert detail.json()["tested_by_environment"] is tested
+        deleted = auth_client.delete(f"{AGENTS}{agent.id}/delete/")
+        assert (deleted.status_code == status.HTTP_409_CONFLICT) is tested
+
+
+@pytest.mark.django_db
+def test_a_request_sees_exactly_its_workspace_or_only_jobs_with_none(
+    organization, workspace, user
+):
+    # scope_jobs guards many views: a request with a workspace sees only that workspace's
+    # jobs, and one with none sees only jobs that have no workspace.
+    from types import SimpleNamespace
+
+    from simulate.services.harness_provider import scope_jobs
+
+    agent = _agent(organization, workspace, "Scoped jobs")
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, is_active=True, created_by=user
+    )
+    here, there, nowhere = (_environment(agent, minutes) for minutes in (1, 2, 3))
+    HostedHarnessJob.all_objects.filter(id=there.id).update(workspace=sibling)
+    HostedHarnessJob.all_objects.filter(id=nowhere.id).update(workspace=None)
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[here.id, there.id, nowhere.id]
+    )
+
+    def seen(scope):
+        request = SimpleNamespace(workspace=scope, headers={})
+        return set(scope_jobs(jobs, request).values_list("id", flat=True))
+
+    assert seen(workspace) == {here.id}
+    assert seen(sibling) == {there.id}
+    assert seen(None) == {nowhere.id}
+
+
+@pytest.mark.django_db
+def test_the_owner_rule_reads_the_same_as_a_count_and_as_a_filter(
+    organization, workspace
+):
+    agent = _agent(organization, workspace, "Owned")
+    version = agent.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+    unlinked = _environment(agent, 1)
+    HostedHarnessJob.all_objects.filter(id=unlinked.id).update(
+        run_test=None, agent_version=version
+    )
+    linked = _environment(agent, 2)
+    gone = _environment(agent, 3)
+    RunTest.all_objects.filter(id=gone.run_test_id).update(deleted=True)
+    orphan = _environment(agent, 4)
+    HostedHarnessJob.all_objects.filter(id=orphan.id).update(
+        run_test=None, agent_version=None
+    )
+    _environment(_agent(organization, workspace, "Someone else"), 5)
+
+    as_count = {
+        job.id
+        for job in environment_jobs().annotate(_owner=OWNER).filter(_owner=agent.id)
+    }
+    as_filter = {job.id for job in environment_jobs().filter(owned_by(agent.id))}
+
+    assert as_count == as_filter == {unlinked.id, linked.id}
+
+
+@pytest.mark.django_db
+def test_the_count_and_the_list_use_the_same_scope(
+    auth_client, organization, workspace, user
+):
+    agent = _agent(organization, workspace, "Scoped")
+    version = agent.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+    here = _environment(agent, 1)
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, is_active=True, created_by=user
+    )
+    for minutes, linked in ((2, True), (3, False)):
+        job = _environment(agent, minutes)
+        fields = {"workspace": sibling}
+        if not linked:
+            fields.update(run_test=None, agent_version=version)
+        HostedHarnessJob.all_objects.filter(id=job.id).update(**fields)
+
+    listed = [row["id"] for row in _list(auth_client, agent)]
+    row = _rows(auth_client)["Scoped"]
+
+    assert listed == [str(here.id)]
+    assert _detail(auth_client, agent)["environment_count"] == len(listed)
+    assert row["environment_count"] == len(listed)
+    assert [entry["id"] for entry in row["environments"]] == listed
 
 
 @pytest.mark.django_db
@@ -1336,10 +1644,10 @@ def test_a_code_agent_links_and_unlinks_its_production_project(
 
     linked = _link(auth_client, agent, str(chosen.id))
     assert linked.status_code == status.HTTP_200_OK, linked.content
-    assert _detail(auth_client, agent)["observe_project"] == {
-        "id": str(chosen.id),
-        "name": "Harbor production",
-    }
+    detail_project = _detail(auth_client, agent)["observe_project"]
+    assert detail_project["id"] == str(chosen.id)
+    assert detail_project["name"] == "Harbor production"
+    assert "has_traces" in detail_project
 
     moved = _link(auth_client, agent, str(other.id))
     assert moved.status_code == status.HTTP_200_OK, moved.content
@@ -1384,10 +1692,9 @@ def test_turning_simulation_export_off_keeps_the_production_project(
     assert saved.status_code == status.HTTP_200_OK, saved.content
     body = _detail(auth_client, agent)
     assert body["observability_enabled"] is False
-    assert body["observe_project"] == {
-        "id": str(chosen.id),
-        "name": "Harbor production",
-    }
+    assert body["observe_project"]["id"] == str(chosen.id)
+    assert body["observe_project"]["name"] == "Harbor production"
+    assert "has_traces" in body["observe_project"]
 
 
 @pytest.mark.django_db
@@ -1419,20 +1726,24 @@ def test_a_deleted_production_project_reads_as_not_linked(
 
 
 @pytest.mark.django_db
-def test_a_hosted_agent_shows_its_pulled_project_and_cannot_link(
+def test_a_hosted_agent_links_its_production_project_and_syncs_provider(
     auth_client, organization, workspace
 ):
     hosted = _agent(organization, workspace, "Northwind")
-    project = _observe_project(organization, workspace, "Northwind production")
+    original = _observe_project(organization, workspace, "Northwind initial")
+    _pulling(hosted, original, enabled=True, link_production=True)
+    replacement = _observe_project(organization, workspace, "Northwind production")
 
-    refused = _link(auth_client, hosted, str(project.id), agent_name="Renamed")
+    linked = _link(auth_client, hosted, str(replacement.id), agent_name="Renamed")
 
-    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
-    assert "Only a code agent" in refused.json()["detail"]
+    assert linked.status_code == status.HTTP_200_OK, linked.content
     hosted.refresh_from_db()
-    # The rest of the edit was refused with it.
-    assert hosted.agent_name == "Northwind"
-    assert hosted.production_project_id is None
+    assert hosted.agent_name == "Renamed"
+    assert hosted.production_project_id == replacement.id
+    assert hosted.observability_provider.project_id == replacement.id
+    detail_project = _detail(auth_client, hosted)["observe_project"]
+    assert detail_project["id"] == str(replacement.id)
+    assert detail_project["name"] == "Northwind production"
 
 
 @pytest.mark.django_db
@@ -1458,7 +1769,7 @@ def test_linking_refuses_a_project_outside_the_agent_s_workspace(
     assert code.production_project_id is None
 
 
-def _pulling(agent, project, *, enabled=True):
+def _pulling(agent, project, *, enabled=True, link_production=False):
     row = ObservabilityProvider.objects.create(
         project=project,
         provider=ProviderChoices.VAPI,
@@ -1466,7 +1777,10 @@ def _pulling(agent, project, *, enabled=True):
         organization=agent.organization,
         workspace=agent.workspace,
     )
-    AgentDefinition.objects.filter(id=agent.id).update(observability_provider=row)
+    fields = {"observability_provider": row}
+    if link_production:
+        fields["production_project"] = project
+    AgentDefinition.objects.filter(id=agent.id).update(**fields)
 
 
 @pytest.mark.django_db
@@ -1481,13 +1795,11 @@ def test_the_list_names_each_agent_s_observe_project_by_kind(
     unlinked = _code_agent(organization, workspace, "Page Turner Books")
     hosted = _agent(organization, workspace, "Northwind")
     pulled = _observe_project(organization, workspace, "Northwind calls")
-    _pulling(hosted, pulled)
+    _pulling(hosted, pulled, link_production=True)
     switched_off = _agent(organization, workspace, "Clinic")
-    _pulling(
-        switched_off,
-        _observe_project(organization, workspace, "Clinic calls"),
-        enabled=False,
-    )
+    clinic_calls = _observe_project(organization, workspace, "Clinic calls")
+    _pulling(switched_off, clinic_calls, enabled=False, link_production=True)
+    legacy_unlinked = _agent(organization, workspace, "Legacy")
 
     rows = _rows(auth_client)
 
@@ -1500,8 +1812,13 @@ def test_the_list_names_each_agent_s_observe_project_by_kind(
         "id": str(pulled.id),
         "name": "Northwind calls",
     }
-    assert rows["Clinic"]["observe_project"] is None
+    assert rows["Clinic"]["observe_project"] == {
+        "id": str(clinic_calls.id),
+        "name": "Clinic calls",
+    }
+    assert rows["Legacy"]["observe_project"] is None
     assert unlinked.production_project_id is None
+    assert legacy_unlinked.production_project_id is None
 
 
 @pytest.mark.django_db
@@ -1510,14 +1827,52 @@ def test_the_list_reads_observe_projects_without_a_query_per_agent(
 ):
     for index in range(3):
         agent = _agent(organization, workspace, f"Hosted {index}")
-        _pulling(agent, _observe_project(organization, workspace, f"Calls {index}"))
+        _pulling(
+            agent,
+            _observe_project(organization, workspace, f"Calls {index}"),
+            link_production=True,
+        )
     with CaptureQueriesContext(connection) as one_more:
         _rows(auth_client)
     agent = _agent(organization, workspace, "Hosted 3")
-    _pulling(agent, _observe_project(organization, workspace, "Calls 3"))
+    _pulling(
+        agent,
+        _observe_project(organization, workspace, "Calls 3"),
+        link_production=True,
+    )
 
     with django_assert_max_num_queries(len(one_more.captured_queries)):
         assert len(_rows(auth_client)) == 4
+
+
+@pytest.mark.django_db
+def test_the_list_says_which_environments_epoch_can_pick_without_a_query_per_row(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Epoch picks")
+    # Uploaded and GitHub, with no agent version yet; a hosted agent never.
+    for minutes, kind in enumerate(("github", "archive", "provider", "remote"), 1):
+        _environment(agent, minutes, kind=kind)
+
+    # The list reads the annotation; a read per row would call this.
+    with patch(
+        "simulate.services.agent_fix_agents.pickable_kind",
+        side_effect=AssertionError("read per row"),
+    ):
+        rows = _list(auth_client, agent)
+
+    assert {row["name"]: row["epoch_pickable"] for row in rows} == {
+        "env-1": True,
+        "env-2": True,
+        "env-3": False,
+        "env-4": False,
+    }
+
+
+def _list(client, agent):
+    response = client.get(ENVIRONMENTS, {"agent_definition_id": str(agent.id)})
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return response.json()["results"]
 
 
 def test_an_agent_version_cannot_be_deleted(auth_client, organization, workspace):
@@ -1606,6 +1961,116 @@ def test_a_queued_build_without_a_test_yet_still_holds_its_agent(
     for row in (queued, version):
         row.refresh_from_db()
         assert row.deleted is False
+
+
+@pytest.mark.django_db
+def test_the_agent_tab_lists_every_build_of_the_agent_and_its_count_agrees(
+    auth_client, organization, workspace
+):
+    # A build is linked to a test only once its scenarios are submitted. One that fails, is
+    # cancelled or is still running before that holds its agent through the version it was built
+    # from, and the agent's tab lists it, as the agent's count already counts it.
+    agent = _agent(organization, workspace, "Tabbed")
+    version = agent.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+    early = {}
+    for minutes, state in enumerate(
+        (
+            HostedHarnessJob.State.FAILED,
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.RUNNING,
+        ),
+        1,
+    ):
+        job = _environment(agent, minutes)
+        HostedHarnessJob.all_objects.filter(id=job.id).update(
+            run_test=None, agent_version=version, state=state
+        )
+        early[state] = job
+    linked = _environment(agent, 4)
+    gone = _environment(agent, 5)
+    RunTest.all_objects.filter(id=gone.run_test_id).update(deleted=True)
+    # Another agent's builds, linked or not, and a build with neither a test nor a version.
+    other = _agent(organization, workspace, "Elsewhere")
+    others = _environment(other, 6)
+    others_early = _environment(other, 7)
+    HostedHarnessJob.all_objects.filter(id=others_early.id).update(
+        run_test=None,
+        agent_version=other.create_version(
+            description="p", commit_message="v1", status="active"
+        ),
+    )
+    orphan = _environment(agent, 8)
+    HostedHarnessJob.all_objects.filter(id=orphan.id).update(
+        run_test=None, agent_version=None
+    )
+    # Deleted builds, linked or not, are neither listed nor counted.
+    removed = _environment(agent, 9)
+    removed_early = _environment(agent, 10)
+    HostedHarnessJob.all_objects.filter(id=removed.id).update(deleted=True)
+    HostedHarnessJob.all_objects.filter(id=removed_early.id).update(
+        run_test=None, agent_version=version, deleted=True
+    )
+
+    listed = {row["id"] for row in _list(auth_client, agent)}
+    detail = auth_client.get(f"{AGENTS}{agent.id}/").json()
+    rows = _rows(auth_client)
+
+    assert listed == {str(job.id) for job in (*early.values(), linked)}
+    assert detail["environment_count"] == len(listed)
+    assert rows["Tabbed"]["environment_count"] == len(listed)
+    listed_other = {row["id"] for row in _list(auth_client, other)}
+    assert listed_other == {str(others.id), str(others_early.id)}
+    assert rows["Elsewhere"]["environment_count"] == len(listed_other)
+    # The main Environments page, with no agent asked for, is unchanged: every build.
+    everything = {
+        row["id"]
+        for row in auth_client.get(ENVIRONMENTS, {"limit": 50}).json()["results"]
+    }
+    assert listed | {str(others.id), str(others_early.id), str(gone.id)} <= everything
+    assert str(orphan.id) in everything
+
+
+@pytest.mark.django_db
+def test_an_adaptation_the_list_hides_is_not_counted_either(
+    auth_client, organization, workspace
+):
+    # An adaptation is followed as a job: only one in review and not yet done is listed. The
+    # agent's count follows the same rule, whether the adaptation holds the agent through a
+    # test or through its version.
+    agent = _agent(organization, workspace, "Adapted")
+    version = agent.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+
+    def adaptation(minutes, adaptation, state, *, linked):
+        job = _environment(agent, minutes)
+        fields = {
+            "payload": {**job.payload, "metadata": {"adaptation": adaptation}},
+            "state": state,
+        }
+        if not linked:
+            fields.update(run_test=None, agent_version=version)
+        HostedHarnessJob.all_objects.filter(id=job.id).update(**fields)
+        return job
+
+    State = HostedHarnessJob.State
+    shown = [
+        _environment(agent, 1),
+        adaptation(2, {"mode": "review"}, State.RUNNING, linked=True),
+        adaptation(3, {"mode": "review"}, State.FAILED, linked=False),
+    ]
+    for minutes, linked in ((4, True), (5, False)):
+        adaptation(minutes, {"mode": "run"}, State.RUNNING, linked=linked)
+        adaptation(minutes + 2, {}, State.RUNNING, linked=linked)
+        adaptation(minutes + 4, {"mode": "review"}, State.COMPLETED, linked=linked)
+
+    listed = {row["id"] for row in _list(auth_client, agent)}
+
+    assert listed == {str(job.id) for job in shown}
+    assert _detail(auth_client, agent)["environment_count"] == len(listed)
+    assert _rows(auth_client)["Adapted"]["environment_count"] == len(listed)
 
 
 @pytest.mark.django_db
