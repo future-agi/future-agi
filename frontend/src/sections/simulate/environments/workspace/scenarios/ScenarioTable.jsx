@@ -280,11 +280,8 @@ export default function ScenarioTable({
   const widthOf = (h) => widths[h] ?? FIXED_WIDTHS[h] ?? 0;
   const tableWidth = columns.reduce((sum, h) => sum + widthOf(h), 0);
   const numberLeft = locked ? 0 : FIXED_WIDTHS.select;
-  const pinnedLeft = {
-    "#": numberLeft,
-    Scenario: numberLeft + FIXED_WIDTHS["#"],
-  };
-  const scenarioEdgeSx = {
+  const pinnedLeft = { "#": numberLeft };
+  const pinnedEdgeSx = {
     boxShadow: (t) => `1px 0 0 ${t.palette.divider}`,
   };
 
@@ -433,7 +430,14 @@ export default function ScenarioTable({
                     px: 1.5,
                   }}
                 >
-                  <Stack direction="row" alignItems="center" spacing={1.25}>
+                  {/* Pinned to the left edge so the heading stays put while the
+                      table scrolls sideways under it. */}
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1.25}
+                    sx={{ position: "sticky", left: 12, width: "fit-content" }}
+                  >
                     <Typography
                       sx={{
                         typography: "m3",
@@ -546,6 +550,7 @@ export default function ScenarioTable({
                   <TableCell
                     sx={{
                       ...pinnedBodyCellSx("left", pinnedLeft["#"]),
+                      ...pinnedEdgeSx,
                       typography: "s1",
                       color: "text.subtitle",
                       fontVariantNumeric: "tabular-nums",
@@ -557,8 +562,6 @@ export default function ScenarioTable({
 
                   <TableCell
                     sx={{
-                      ...pinnedBodyCellSx("left", pinnedLeft.Scenario),
-                      ...scenarioEdgeSx,
                       overflow: "hidden",
                       verticalAlign: "top",
                     }}
@@ -671,7 +674,9 @@ export default function ScenarioTable({
                   >
                     <Tooltip
                       arrow
-                      title={editLocked ? lockTooltip : SCENARIOS_COPY.editLabel}
+                      title={
+                        editLocked ? lockTooltip : SCENARIOS_COPY.editLabel
+                      }
                     >
                       <Box component="span" sx={{ display: "inline-flex" }}>
                         <IconButton
