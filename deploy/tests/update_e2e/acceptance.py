@@ -308,9 +308,16 @@ def plan(mode):
         wall_clock_seconds=JOB_SECONDS, known_blockers=[])
 
 
+SCENARIOS = ('forward','restore')
+
+
 class NativeAcceptance:
-    def __init__(self,out):
+    def __init__(self,out,scenario=None):
+        if scenario is not None and scenario not in SCENARIOS:
+            raise ValueError('unknown upgrade scenario')
         self.out = home_path(out)
+        # One upgrade scenario for this run, or None for every scenario of the mode.
+        self.scenario = scenario
         self.commands=[]
         self.diagnostics=[]
         self._secret_values = {value for key, value in os.environ.items()
@@ -758,6 +765,8 @@ class NativeAcceptance:
                 continue
 
     def run_tests(self,mode,registry):
+        if self.scenario is not None and mode != 'upgrade':
+            raise ValueError('a scenario can only be chosen in upgrade mode')
         versions=['v1.53.0','v1.54.0','v1.55.0']
         if mode == 'upgrade':
             source=os.environ.get(UPGRADE_SOURCE_ENV,'')
@@ -779,9 +788,12 @@ class NativeAcceptance:
             versions.append(target['version']); candidates[target['version']]=target
             deployments[target['version']]=str(ROOT)
         config=self.out/'inputs.json'
+        # `scenarios` is written only when one was chosen, so a run without
+        # --scenario writes the same inputs as before and runs every scenario.
         config.write_bytes(canonical_json(dict(mode=mode,versions=versions,candidates=candidates,deployment_dirs=deployments,
             base=str(self.out/'acceptance'),run_id=int(os.environ['GITHUB_RUN_ID']),
-            deadline_monotonic=self.deadline,collector_binary=self.collector_binary)))
+            deadline_monotonic=self.deadline,collector_binary=self.collector_binary,
+            **({'scenarios':[self.scenario]} if self.scenario is not None else {}))))
         config.chmod(0o600)
         env=dict(command_environment(),FUTURE_AGI_UPDATE_E2E='1',FAGI_UPDATE_ACCEPTANCE_INPUTS=str(config))
         progress('acceptance start mode=%s' % (mode if mode in ('a-b-c','upgrade') else 'other'))
@@ -841,7 +853,12 @@ def main(argv=None):
     parser.add_argument('--mode',choices=('a-b-c','upgrade'),required=True)
     parser.add_argument('--out',type=Path)
     parser.add_argument('--plan',action='store_true')
+    # One upgrade scenario per run, so CI can run each on its own runner.
+    # Without it, upgrade mode runs forward and then restore, as before.
+    parser.add_argument('--scenario',choices=SCENARIOS)
     args=parser.parse_args(argv)
+    if args.scenario is not None and args.mode != 'upgrade':
+        parser.error('--scenario applies only to --mode upgrade')
     if args.plan:
         print(json.dumps(plan(args.mode),indent=2)); return 0
     if not native_ci() or args.out is None:
@@ -851,7 +868,7 @@ def main(argv=None):
     os.umask(0o077)
     status=1
     try:
-        run=NativeAcceptance(out)
+        run=NativeAcceptance(out,scenario=args.scenario)
         if run.command(['docker','--context',CONTEXT,'info','--format','{{.Architecture}}']).decode().strip() not in ('x86_64','amd64'):
             raise ValueError('native amd64 Docker required')
         run.command(['systemctl','is-active','--quiet','cron.service'])
@@ -869,7 +886,7 @@ def main(argv=None):
     finally:
         (out/'summary.json').write_bytes(canonical_json(dict(schema_version=1,mode=args.mode,
             status='passed' if status == 0 else 'failed',product_acceptance_passed=status == 0,
-            phase_1_complete=False)))
+            phase_1_complete=False,**({'scenario':args.scenario} if args.scenario is not None else {}))))
     return status
 
 

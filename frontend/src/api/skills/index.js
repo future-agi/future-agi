@@ -6,7 +6,7 @@ import { endpoints } from './endpoints';
 import { skillsKeys } from './keys';
 import { useSkillV11Scope, useSkillV11Query, useSkillV11Mutation, idempotencyHeaders } from './testing';
 import {
-  mapSkill, mapPage, mapTemplate, mapVersion, mapCompare, mapLabel,
+  mapSkill, mapPage, mapTemplate, mapSkillLimits, mapVersion, mapCompare, mapLabel,
   mapLabelEvent, mapDraft, mapUsage, mapPublish, mapChecks,
   mapImportPreview, mapImportResult,
 } from './mappers';
@@ -54,6 +54,11 @@ export function useSkill(id) {
 }
 export function useSkillTemplates() {
   return useSkillsQuery(skillsKeys.templates(), endpoints.templates, (data) => data.map(mapTemplate));
+}
+// The server's configured SKILLS_MAX_* bounds. Off until the generated contract has the route,
+// so a server without it leaves every screen on the LIMITS defaults.
+export function useSkillsLimits() {
+  return useSkillsQuery(skillsKeys.limits(), endpoints.limits, mapSkillLimits, undefined, isContractedApiPath('/model-hub/skills/limits/'));
 }
 export function useSkillVersions(id, params = {}) {
   return useSkillsQuery(skillsKeys.versions(id, params), () => endpoints.versions(id), (data) => mapPage(data, mapVersion), pageParams(params), Boolean(id));

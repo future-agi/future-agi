@@ -1157,13 +1157,20 @@ class ProducerIdentityTest(unittest.TestCase):
     def test_raw_archive_digest_is_mandatory(self):
         wrong = subprocess.CompletedProcess([], 0, stdout=b"wrong bytes", stderr=b"")
         with (
-            patch.object(checker.subprocess, "run", return_value=wrong),
+            patch.object(checker.subprocess, "run", return_value=wrong) as ran,
             patch.object(checker.time, "sleep") as slept,
-            self.assertRaisesRegex(ValueError, "digest mismatch .* after 4 downloads"),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(
+                ValueError, "digest mismatch for artifact 1, after 14 tries in 300 s"
+            ),
         ):
             checker.verify_artifact({"id": 1, "digest": "sha256:other"}, "fixture/repo")
-        # A wrong digest is fetched again from scratch before failing closed.
-        self.assertEqual([c.args[0] for c in slept.call_args_list], [2, 4, 8])
+        # A wrong digest is fetched again from scratch, in the one retry budget
+        # (a sleep that does not sleep still ends it), before failing closed.
+        self.assertEqual(
+            [c.args[0] for c in slept.call_args_list], [2, 4, 8, 16] + [30] * 9
+        )
+        self.assertEqual(ran.call_count, 14)
 
     def test_a_full_rerun_reads_each_shard_s_artifact_from_its_attempt(self):
         """Run 45532046719, attempt 2 (a full re-run), listed
@@ -1383,6 +1390,24 @@ class ListingSettleTest(unittest.TestCase):
             )
         return jobs, artifacts, missing, pauses, reads, out.getvalue()
 
+    def test_the_jobs_listing_is_read_thirty_to_a_page(self):
+        # GitHub answered per_page=100 with HTTP 502 on large runs while
+        # per_page=30 returned every job, so every round asks for 30.
+        endpoints = []
+
+        def pages(endpoint, field):
+            endpoints.append(endpoint)
+            return []
+
+        with (
+            patch.object(checker, "pages", pages),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.listings("runs/1", self.LEGS, self.PREFIX, 1, pause=[].append)
+        self.assertEqual(checker.JOBS_PAGE_SIZE, 30)
+        jobs = {endpoint for endpoint in endpoints if "/jobs?" in endpoint}
+        self.assertEqual(jobs, {"runs/1/jobs?filter=all&per_page=30"})
+
     def test_a_run_listed_in_full_is_read_once_and_waits_for_nothing(self):
         full = ([self.job(3), self.job(4)], [self.artifact(3), self.artifact(4)])
         _, artifacts, missing, pauses, reads, out = self.settle(full)
@@ -1488,78 +1513,219 @@ class ListingSettleTest(unittest.TestCase):
         self.assertIsNone(checker.run_attempt({"GITHUB_RUN_ATTEMPT": "x"}))
 
 
+class FakeClock:
+    """time.monotonic for gh_api: it moves only when paused or when a try runs."""
+
+    def __init__(self, now=0.0):
+        self.now = now
+        self.pauses = []
+
+    def __call__(self):
+        return self.now
+
+    def pause(self, seconds):
+        self.pauses.append(seconds)
+        self.now += seconds
+
+
 class GhApiRetryTest(unittest.TestCase):
-    """Transient GitHub API failures, as in run 45334240608, are read again."""
+    """Transient GitHub API failures, as in run 45334240608 and the 4 Dec 2026
+    merge queue (HTTP 502 for minutes), are read again within a time budget."""
 
     CUT = b"unexpected end of JSON input"
+    BAD_GATEWAY = (1, b"", b"gh: HTTP 502: Bad Gateway")
+    HANG = "hang"
+    # Every pause of one read whose tries all fail at once: 300 s in all.
+    FULL = [2, 4, 8, 16] + [30] * 9
 
-    def runner(self, *results):
+    def runner(self, *results, clock=None, took=0):
+        """subprocess.run over these (code, stdout, stderr) results; HANG times
+        out. Each try moves the clock by took seconds (by the timeout on HANG).
+        A try past the results raises IndexError: the retries must have ended."""
         calls = []
         queue = list(results)
 
-        def run(cmd, capture_output):
+        def run(cmd, capture_output, timeout):
             calls.append(cmd)
-            code, out, err = queue.pop(0)
+            self.assertEqual((capture_output, timeout), (True, 60))
+            result = queue.pop(0)
+            if result == self.HANG:
+                if clock:
+                    clock.now += timeout
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            if clock:
+                clock.now += took
+            code, out, err = result
             return subprocess.CompletedProcess(cmd, code, stdout=out, stderr=err)
 
         return run, calls
 
+    def gh(self, run, clock, args=("x",)):
+        """gh_api(args) under the fake clock: (its result, what it printed)."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            value = checker.gh_api(list(args), run=run, pause=clock.pause, clock=clock)
+        return value, out.getvalue()
+
     def test_a_transient_failure_is_read_again_from_scratch(self):
+        clock = FakeClock()
         run, calls = self.runner((1, b"", self.CUT), (0, b'[{"jobs": [1, 2]}]', b""))
-        pauses = []
-        self.assertEqual(
-            checker.gh_api(
-                ["--paginate", "--slurp", "x"], run=run, pause=pauses.append
-            ),
-            [{"jobs": [1, 2]}],
-        )
+        value, out = self.gh(run, clock, ["--paginate", "--slurp", "x"])
+        self.assertEqual(value, [{"jobs": [1, 2]}])
         self.assertEqual(calls, [["gh", "api", "--paginate", "--slurp", "x"]] * 2)
-        self.assertEqual(pauses, [2])
+        self.assertEqual(clock.pauses, [2])
+        # Each retry is announced, naming the read, the error and the pause.
+        self.assertEqual(
+            out,
+            "::warning title=GitHub API read retried::gh api --paginate --slurp x:"
+            " unexpected end of JSON input; try 2 in 2 s\n",
+        )
 
     def test_an_http2_stream_reset_is_read_again(self):
         reset = (
             b"gh api --paginate --slurp repos/o/r/actions/runs/1/jobs failed: "
             b"stream error: stream ID 1; CANCEL; received from peer"
         )
+        clock = FakeClock()
         run, calls = self.runner((1, b"", reset), (0, b'[{"jobs": [1]}]', b""))
-        pauses = []
-        self.assertEqual(
-            checker.gh_api(["x"], run=run, pause=pauses.append), [{"jobs": [1]}]
-        )
+        self.assertEqual(self.gh(run, clock)[0], [{"jobs": [1]}])
         self.assertEqual(len(calls), 2)
-        self.assertEqual(pauses, [2])
+        self.assertEqual(clock.pauses, [2])
+
+    def test_gh_s_deadline_and_connection_errors_are_read_again(self):
+        for error in (
+            b'Get "https://api.github.com/x": context deadline exceeded',
+            b"stream error: stream ID 5; INTERNAL_ERROR; received from peer",
+            b"error connecting to api.github.com",
+        ):
+            with self.subTest(error=error):
+                clock = FakeClock()
+                run, calls = self.runner((1, b"", error), (0, b"[]", b""))
+                self.assertEqual(self.gh(run, clock)[0], [])
+                self.assertEqual((len(calls), clock.pauses), (2, [2]))
 
     def test_a_cut_short_body_is_never_used(self):
+        clock = FakeClock()
         run, _ = self.runner((0, b'[{"jobs": [1,', b""), (0, b'[{"jobs": [1]}]', b""))
-        self.assertEqual(
-            checker.gh_api(["x"], run=run, pause=lambda s: None), [{"jobs": [1]}]
-        )
+        self.assertEqual(self.gh(run, clock)[0], [{"jobs": [1]}])
+        self.assertEqual(clock.pauses, [2])
 
     def test_other_failures_fail_at_once_with_gh_s_error(self):
-        run, calls = self.runner((1, b"", b"gh: Not Found (HTTP 404)"))
-        with self.assertRaisesRegex(
-            subprocess.CalledProcessError, r"after 1 tries: gh: Not Found"
+        for error in (
+            b"gh: Not Found (HTTP 404)",
+            b"gh: Bad credentials (HTTP 401)",
+            b"gh: Resource not accessible by integration (HTTP 403)",
         ):
-            checker.gh_api(["x"], run=run, pause=lambda s: None)
-        self.assertEqual(len(calls), 1)
+            with self.subTest(error=error):
+                clock = FakeClock()
+                run, calls = self.runner((1, b"", error))
+                with self.assertRaisesRegex(
+                    subprocess.CalledProcessError, r"after 1 tries in 0 s: gh: "
+                ):
+                    self.gh(run, clock)
+                self.assertEqual((len(calls), clock.pauses), (1, []))
 
-    def test_retries_are_bounded_and_fail_closed(self):
+    def test_a_5xx_streak_shorter_than_the_budget_succeeds(self):
+        # The jobs listing answered HTTP 502 for minutes on 4 Dec 2026; four
+        # tries (14 s) ejected the merge group. A 300 s streak is now read out.
+        clock = FakeClock()
+        run, calls = self.runner(*[self.BAD_GATEWAY] * 13, (0, b"[{}]", b""))
+        value, out = self.gh(run, clock)
+        self.assertEqual(value, [{}])
+        self.assertEqual(len(calls), 14)
+        self.assertEqual(clock.pauses, self.FULL)
+        self.assertEqual(out.count("::warning title=GitHub API read retried::"), 13)
+        self.assertIn("HTTP 502: Bad Gateway; try 14 in 30 s\n", out)
+
+    def test_a_streak_longer_than_the_budget_fails_closed(self):
         for bad in (
             (1, b"", self.CUT),
-            (1, b"", b"HTTP 502: Bad Gateway"),
+            self.BAD_GATEWAY,
             (1, b"", b"stream error: stream ID 3; REFUSED_STREAM; received from peer"),
             (0, b"[{", b""),
         ):
             with self.subTest(bad=bad):
-                run, calls = self.runner(*[bad] * checker.API_TRIES)
-                pauses = []
+                clock = FakeClock()
+                run, calls = self.runner(*[bad] * 14)
                 with self.assertRaisesRegex(
                     (subprocess.CalledProcessError, ValueError),
-                    f"after {checker.API_TRIES} tries",
+                    r"after 14 tries in 300 s",
                 ):
-                    checker.gh_api(["x"], run=run, pause=pauses.append)
-                self.assertEqual(len(calls), checker.API_TRIES)
-                self.assertEqual(pauses, [2, 4, 8])
+                    self.gh(run, clock)
+                self.assertEqual(len(calls), 14)
+                self.assertEqual(clock.pauses, self.FULL)
+
+    def test_the_backoff_doubles_up_to_its_cap(self):
+        self.assertEqual(
+            [checker.api_backoff(n) for n in range(1, 10)],
+            [2, 4, 8, 16, 30, 30, 30, 30, 30],
+        )
+        self.assertEqual(checker.API_BACKOFF_CAP_SECONDS, 30)
+        self.assertEqual(sum(self.FULL), checker.API_RETRY_BUDGET_SECONDS)
+
+    def test_slow_tries_count_against_the_budget(self):
+        clock = FakeClock()
+        bad = (1, b"", b"gh: HTTP 503: Service Unavailable")
+        run, calls = self.runner(*[bad] * 5, clock=clock, took=50)
+        with self.assertRaisesRegex(checker.GhApiError, "after 5 tries in 280 s"):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [2, 4, 8, 16])
+
+    def test_a_hung_try_is_killed_and_read_again(self):
+        clock = FakeClock()
+        run, calls = self.runner(self.HANG, (0, b"[]", b""), clock=clock)
+        self.assertEqual(self.gh(run, clock)[0], [])
+        self.assertEqual(clock.pauses, [2])
+        # Hung every time: it fails closed as a failed gh (exit 124, as
+        # timeout(1) exits), which the verdict's handlers catch like any other.
+        clock = FakeClock()
+        run, calls = self.runner(*[self.HANG] * 5, clock=clock)
+        with self.assertRaisesRegex(
+            subprocess.CalledProcessError,
+            r"after 5 tries in 330 s: no answer within 60 s",
+        ) as caught:
+            self.gh(run, clock)
+        self.assertEqual(caught.exception.returncode, 124)
+        self.assertEqual(clock.pauses, [2, 4, 8, 16])
+
+    def test_the_verdict_s_cutoff_ends_every_read_s_retries(self):
+        # Only the --terminal entry point sets the cutoff, from its own start.
+        self.assertIsNone(checker.retry_deadline)
+        source = (CI / "check_collected_ids.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "        retry_deadline = time.monotonic() + API_RETRY_CUTOFF_SECONDS\n"
+            "        verify_run()\n",
+            source.split('if __name__ == "__main__":\n', 1)[1],
+        )
+        self.assertEqual(checker.API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150)
+        clock = FakeClock()
+        run, calls = self.runner(*[self.BAD_GATEWAY] * 4)
+        with (
+            patch.object(checker, "retry_deadline", 20),
+            self.assertRaisesRegex(checker.GhApiError, "after 4 tries in 14 s"),
+        ):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [2, 4, 8])
+        # Past the cutoff, a transient failure fails at once.
+        clock = FakeClock(now=25)
+        run, calls = self.runner(self.BAD_GATEWAY)
+        with (
+            patch.object(checker, "retry_deadline", 20),
+            self.assertRaisesRegex(checker.GhApiError, "after 1 tries in 0 s"),
+        ):
+            self.gh(run, clock)
+        self.assertEqual(clock.pauses, [])
+
+    def test_the_qualification_job_outlasts_the_retry_cutoff(self):
+        match = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)
+        job = match.group(1)
+        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
+        self.assertEqual(minutes, 15)
+        # The last pause ends by the cutoff, one try may then run its 60 s, the
+        # downloads and checks after recovery take about 60 s and the job's
+        # other steps about 60 s: 12 minutes, 3 short of the timeout.
+        cutoff = checker.API_RETRY_CUTOFF_SECONDS
+        worst = cutoff + checker.API_ATTEMPT_TIMEOUT_SECONDS + 60 + 60
+        self.assertLessEqual(worst + 180, minutes * 60)
 
     def test_the_verdict_s_reads_go_through_the_retry(self):
         run, calls = self.runner(
@@ -1570,6 +1736,7 @@ class GhApiRetryTest(unittest.TestCase):
         with (
             patch.object(checker.subprocess, "run", run),
             patch.object(checker.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(
                 [job["name"] for job in checker.pages("runs/1/jobs", "jobs")],
@@ -1578,16 +1745,34 @@ class GhApiRetryTest(unittest.TestCase):
             self.assertEqual(checker.run_date("runs/1"), datetime.date(2026, 11, 24))
         self.assertEqual(len(calls), 3)
 
-    def test_a_download_cut_short_is_fetched_again(self):
+    def test_a_download_cut_short_is_fetched_again_in_the_same_budget(self):
         good = b"whole archive"
         artifact = {"id": 7, "digest": "sha256:" + hashlib.sha256(good).hexdigest()}
-        fetched = iter([b"whole arch", good])
+        short = (0, b"whole arch", b"")
+        clock = FakeClock()
+        run, calls = self.runner(short, self.BAD_GATEWAY, (0, good, b""))
+        with contextlib.redirect_stdout(io.StringIO()):
+            raw = checker.download_artifact(
+                artifact, "repo", run=run, pause=clock.pause, clock=clock
+            )
+        self.assertEqual(raw, good)
         self.assertEqual(
-            checker.download_artifact(
-                artifact, "repo", fetch=lambda: next(fetched), pause=lambda s: None
-            ),
-            good,
+            calls, [["gh", "api", "repos/repo/actions/artifacts/7/zip"]] * 3
         )
+        self.assertEqual(clock.pauses, [2, 4])
+        # One budget for mismatches and failures alike, never a loop in a loop.
+        clock = FakeClock()
+        run, calls = self.runner(*[short, self.BAD_GATEWAY] * 7)
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(
+                subprocess.CalledProcessError, "after 14 tries in 300 s"
+            ),
+        ):
+            checker.download_artifact(
+                artifact, "repo", run=run, pause=clock.pause, clock=clock
+            )
+        self.assertEqual((len(calls), clock.pauses), (14, self.FULL))
 
 
 class TimeoutOverridesFileTest(unittest.TestCase):
@@ -1630,6 +1815,57 @@ class PluginProtocolTest(unittest.TestCase):
             text=True,
             timeout=timeout,
         )
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_marker_only_selects_tests_in_its_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            for path in (suite / "test_inside.py", root / "test_outside.py"):
+                path.write_text("def test_example(): pass")
+            for marker, selected in (
+                ("agentic_eval", "agentic_eval/test_inside.py"),
+                ("not metrics and not agentic_eval", "test_outside.py"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "::test_example" in line
+                ]
+                self.assertEqual(nodes, [f"{selected}::test_example"])
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_live_tests_are_marked_live_llm(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            (suite / "test_probe.py").write_text(
+                "def test_example(): pass\n\ndef test_live_provider_call(): pass\n"
+            )
+            for marker, selected in (
+                ("(not live_llm) and agentic_eval", "test_example"),
+                ("live_llm", "test_live_provider_call"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "test_probe.py::" in line
+                ]
+                self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
 
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1929,6 +2165,11 @@ class PluginProtocolTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_agentic_eval_is_a_disjoint_suite(self):
+        self.assertIn("not metrics and not agentic_eval", WORKFLOW)
+        self.assertIn('legs agentic_eval "agentic eval" agentic_eval', WORKFLOW)
+        self.assertIn("AGENTIC_EVAL_SPLITS", WORKFLOW)
+
     def test_every_shard_records_its_collection(self):
         shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
             "  saml-multiworker:\n", 1

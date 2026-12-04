@@ -20,6 +20,10 @@ from model_hub.services.skills_hub.limits import (
     MAX_PATH,
     MAX_PATH_SEGMENTS,
     MAX_VERSION_BYTES,
+    STORED_MAX_FILE_BYTES,
+    STORED_MAX_FILES,
+    STORED_MAX_VERSION_BYTES,
+    format_bytes,
 )
 from model_hub.services.skills_hub.types import MISSING, Actor, FileInput, PublishResult
 from model_hub.services.skills_hub.v11.governance import principal_for_actor
@@ -30,12 +34,23 @@ from model_hub.services.skills_hub.v11.principals import (
 from model_hub.services.skills_hub.versions import publish_files
 
 
-def _validate_payload(files: list[FileInput], note: str) -> None:
-    """Bound storage without requiring a publishable SKILL.md or frontmatter."""
-    if len(files) > MAX_FILES or len(note) > MAX_NOTE:
+def _validate_payload(
+    files: list[FileInput], note: str, *, stored: bool = False
+) -> None:
+    """Bound storage without requiring a publishable SKILL.md or frontmatter.
+
+    ``stored`` checks a draft already saved against the STORED_MAX_* bounds, so
+    a lowered setting does not block checkpointing it while it is shrunk.
+    """
+    max_files, max_file_bytes, max_version_bytes = (
+        (STORED_MAX_FILES, STORED_MAX_FILE_BYTES, STORED_MAX_VERSION_BYTES)
+        if stored
+        else (MAX_FILES, MAX_FILE_BYTES, MAX_VERSION_BYTES)
+    )
+    if len(files) > max_files or len(note) > MAX_NOTE:
         raise SkillsHubError(
             "payload_too_large",
-            "Use at most 200 files and a note of 2000 characters.",
+            f"Use at most {max_files} files and a note of {MAX_NOTE} characters.",
             status=413,
         )
     if path_directory_collisions([file["path"] for file in files]):
@@ -98,10 +113,11 @@ def _validate_payload(files: list[FileInput], note: str) -> None:
                         status=413,
                     )
         total += size
-        if size > MAX_FILE_BYTES or total > MAX_VERSION_BYTES:
+        if size > max_file_bytes or total > max_version_bytes:
             raise SkillsHubError(
                 "payload_too_large",
-                "Use files up to 512 KiB and a draft up to 2 MiB.",
+                f"Use files up to {format_bytes(max_file_bytes)} and a draft up to "
+                f"{format_bytes(max_version_bytes)}.",
                 status=413,
             )
 
