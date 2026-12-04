@@ -59,6 +59,7 @@ from simulate.services.hosted_harness import (
     create_selected_harness_run,
     current_receipt_filter,
     fail_unscheduled_run,
+    run_idempotency_key,
 )
 from simulate.services.hosted_harness_ingress import _public_base_url
 from simulate.services.run_compare import trial_passed
@@ -67,8 +68,16 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_HARNESS_STATUSES,
 )
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from tfc.utils.distributed_locks import (
+    LockAcquisitionError,
+    RedisUnavailableError,
+    distributed_lock_manager,
+)
 
 logger = structlog.get_logger(__name__)
+
+_MEMBER_LOCK_TIMEOUT_SECONDS = 120
+_MEMBER_LOCK_BLOCKING_TIMEOUT_SECONDS = 30
 
 _INTERRUPTED_FAILURE_DOMAINS = frozenset(
     {
@@ -314,130 +323,26 @@ def _reset_unscheduled_child_if_needed(child: HostedHarnessJob) -> bool:
         return True
 
 
-def _launch_group_member(
+def _find_existing_member_child(
     *,
+    organization: Organization,
     environment: HostedHarnessJob,
-    position: int,
     member_idempotency_key: str,
-    trials: int,
-    scenario_ids: list[str] | None,
-    split: str | None,
-    seed: int | None,
-    picks: VersionPicks,
-    public_base_url: str,
     coding_agent_key: Any,
-) -> _MemberLaunchOutcome:
-    child: HostedHarnessJob | None = None
-    created = False
-    retry_dispatch = False
-    try:
-        try:
-            require_harness_call_usage(environment)
-        except Exception as exc:
-            limit_error = usage_limit_error(exc)
-            if limit_error is not None:
-                raise limit_error from exc
-            raise
-
-        if coding_agent_key is not None:
-            require_default_suite(environment, picks.suite_version_id)
-
-        if scenario_ids is not None:
-            scenario_keys = list(scenario_ids)
-        elif split is not None:
-            scenario_keys = []
-        else:
-            chosen = held_back(environment) if coding_agent_key is not None else None
-            scenario_keys = all_run_keys(
-                environment,
-                picks=picks,
-                hidden=chosen.scenario_keys if chosen is not None else (),
-            )
-
-        child, created = create_selected_harness_run(
-            environment,
-            scenario_keys=scenario_keys,
-            split=split,
-            trials=trials,
-            idempotency_key=member_idempotency_key,
-            seed=seed,
-            picks=picks,
-            coding_agent_key_id=(
-                str(coding_agent_key.id) if coding_agent_key is not None else None
-            ),
-        )
-        if not created:
-            retry_dispatch = _reset_unscheduled_child_if_needed(child)
-            if retry_dispatch:
-                child.refresh_from_db()
-    except HostedHarnessError as exc:
-        return _failed_outcome(environment, position, exc.code, exc.message)
-    except Exception:
-        logger.exception(
-            "run group member creation failed environment=%s", environment.id
-        )
-        return _failed_outcome(
-            environment,
-            position,
-            "run_launch_failed",
-            "Could not start a run for this environment.",
-        )
-
-    if created or retry_dispatch:
-        retry_config = child.payload["retry"]
-        try:
-            start_hosted_harness_gateway_workflow(
-                str(child.id),
-                public_base_url,
-                retry_config["max_infrastructure_attempts"],
-                retry_config["initial_backoff_seconds"],
-                retry_config["max_backoff_seconds"],
-            )
-        except Exception as exc:
-            logger.exception(
-                "run group member workflow dispatch failed environment=%s job=%s",
-                environment.id,
-                child.id,
-            )
-            outcome = classify_dispatch_error(exc)
-            if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
-                if created:
-                    if delete_unstarted_run(child):
-                        return _failed_outcome(
-                            environment,
-                            position,
-                            RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                            RUN_NOT_CREATED_DETAIL,
-                        )
-                else:
-                    if fail_unscheduled_run(child):
-                        return _failed_outcome(
-                            environment,
-                            position,
-                            RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                            RUN_NOT_CREATED_DETAIL,
-                        )
-                    child.refresh_from_db()
-                    if (
-                        child.state == HostedHarnessJob.State.FAILED
-                        and (child.failure or {}).get("code") == "scheduler_unavailable"
-                    ):
-                        return _failed_outcome(
-                            environment,
-                            position,
-                            RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                            RUN_NOT_CREATED_DETAIL,
-                        )
-            # Uncertain dispatch (e.g. ack timeout): keep the committed child run
-            # visible in the group so replays stay consistent and the queued-run
-            # sweeper reconciles dispatch if Temporal did not accept it.
-
-    return _MemberLaunchOutcome(
-        position=position,
-        environment=environment,
-        job=child,
-        launch_status=RunGroupMemberStatus.QUEUED.value,
+) -> HostedHarnessJob | None:
+    """Recover an already-created member child before evaluating mutable prerequisites."""
+    effective_key = (
+        f"coding-agent:{coding_agent_key.id}:{member_idempotency_key}"
+        if coding_agent_key is not None
+        else member_idempotency_key
     )
+    child_key = run_idempotency_key(environment, effective_key)
+    return HostedHarnessJob.no_workspace_objects.filter(
+        organization=organization,
+        environment=environment,
+        idempotency_key=child_key,
+        deleted=False,
+    ).first()
 
 
 def _persist_group_member(
@@ -469,6 +374,247 @@ def _persist_group_member(
                 updated_at=timezone.now(),
             )
         return member
+
+
+def _cleanup_refused_and_persist_member(
+    *,
+    group: SimulationRunGroup,
+    environment: HostedHarnessJob,
+    position: int,
+    child: HostedHarnessJob,
+    created: bool,
+) -> SimulationRunGroupMember:
+    """Atomically remove an unstarted refused child and persist its failure outcome.
+
+    Guards against deleting a child that another owner already attached to a member.
+    """
+    with transaction.atomic():
+        advisory_xact_lock(f"run-group-member:{group.id}:{position}")
+        existing = SimulationRunGroupMember.no_workspace_objects.filter(
+            group=group, position=position
+        ).first()
+        if existing is not None:
+            return existing
+        if SimulationRunGroupMember._base_manager.filter(job_id=child.id).exists():
+            return SimulationRunGroupMember._base_manager.get(job_id=child.id)
+
+        cleaned = False
+        if created:
+            cleaned = delete_unstarted_run(child)
+        else:
+            if fail_unscheduled_run(child):
+                cleaned = True
+            else:
+                child.refresh_from_db()
+                cleaned = (
+                    child.state == HostedHarnessJob.State.FAILED
+                    and (child.failure or {}).get("code") == "scheduler_unavailable"
+                )
+
+        if cleaned:
+            return SimulationRunGroupMember.no_workspace_objects.create(
+                group=group,
+                position=position,
+                requested_environment_id=environment.id,
+                environment=environment,
+                environment_name=environment_name(environment),
+                job=None,
+                launch_status=RunGroupMemberStatus.FAILED.value,
+                error_code=RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                error_message=RUN_NOT_CREATED_DETAIL[:500],
+            )
+
+        member = SimulationRunGroupMember.no_workspace_objects.create(
+            group=group,
+            position=position,
+            requested_environment_id=environment.id,
+            environment=environment,
+            environment_name=environment_name(environment),
+            job=child,
+            launch_status=RunGroupMemberStatus.QUEUED.value,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=child.id).update(
+            run_group=group,
+            run_group_position=position,
+            updated_at=timezone.now(),
+        )
+        return member
+
+
+def _launch_and_persist_group_member(
+    *,
+    group: SimulationRunGroup,
+    organization: Organization,
+    environment: HostedHarnessJob,
+    position: int,
+    trials: int,
+    scenario_ids: list[str] | None,
+    split: str | None,
+    seed: int | None,
+    picks: VersionPicks,
+    public_base_url: str,
+    coding_agent_key: Any,
+) -> SimulationRunGroupMember:
+    """Serialize ownership of one member across creation, dispatch, cleanup, and persist."""
+    lock_name = f"run-group-member:{group.id}:{position}"
+    try:
+        lock_context = distributed_lock_manager.lock(
+            lock_name,
+            timeout=_MEMBER_LOCK_TIMEOUT_SECONDS,
+            blocking_timeout=_MEMBER_LOCK_BLOCKING_TIMEOUT_SECONDS,
+        )
+        with lock_context:
+            existing_member = SimulationRunGroupMember.no_workspace_objects.filter(
+                group=group, position=position, deleted=False
+            ).first()
+            if existing_member is not None:
+                return existing_member
+
+            member_idempotency_key = f"run-group:{group.id}:{environment.id}"
+            child = _find_existing_member_child(
+                organization=organization,
+                environment=environment,
+                member_idempotency_key=member_idempotency_key,
+                coding_agent_key=coding_agent_key,
+            )
+            created = False
+            retry_dispatch = False
+
+            if child is not None:
+                # Existing child recovered from a prior crash/dispatch: preserve its
+                # identity without re-running mutable readiness or quota checks.
+                retry_dispatch = _reset_unscheduled_child_if_needed(child)
+                if retry_dispatch:
+                    child.refresh_from_db()
+            else:
+                if environment.deleted:
+                    return _persist_group_member(
+                        group,
+                        _failed_outcome(
+                            environment,
+                            position,
+                            "environment_not_found",
+                            "Environment was removed before this run started.",
+                        ),
+                    )
+                try:
+                    try:
+                        require_harness_call_usage(environment)
+                    except Exception as exc:
+                        limit_error = usage_limit_error(exc)
+                        if limit_error is not None:
+                            raise limit_error from exc
+                        raise
+
+                    if coding_agent_key is not None:
+                        require_default_suite(environment, picks.suite_version_id)
+
+                    if scenario_ids is not None:
+                        scenario_keys = list(scenario_ids)
+                    elif split is not None:
+                        scenario_keys = []
+                    else:
+                        chosen = (
+                            held_back(environment)
+                            if coding_agent_key is not None
+                            else None
+                        )
+                        scenario_keys = all_run_keys(
+                            environment,
+                            picks=picks,
+                            hidden=(chosen.scenario_keys if chosen is not None else ()),
+                        )
+
+                    child, created = create_selected_harness_run(
+                        environment,
+                        scenario_keys=scenario_keys,
+                        split=split,
+                        trials=trials,
+                        idempotency_key=member_idempotency_key,
+                        seed=seed,
+                        picks=picks,
+                        coding_agent_key_id=(
+                            str(coding_agent_key.id)
+                            if coding_agent_key is not None
+                            else None
+                        ),
+                    )
+                    if not created:
+                        retry_dispatch = _reset_unscheduled_child_if_needed(child)
+                        if retry_dispatch:
+                            child.refresh_from_db()
+                except HostedHarnessError as exc:
+                    return _persist_group_member(
+                        group,
+                        _failed_outcome(environment, position, exc.code, exc.message),
+                    )
+                except Exception:
+                    logger.exception(
+                        "run group member creation failed environment=%s",
+                        environment.id,
+                    )
+                    return _persist_group_member(
+                        group,
+                        _failed_outcome(
+                            environment,
+                            position,
+                            "run_launch_failed",
+                            "Could not start a run for this environment.",
+                        ),
+                    )
+
+            if created or retry_dispatch:
+                retry_config = child.payload["retry"]
+                try:
+                    start_hosted_harness_gateway_workflow(
+                        str(child.id),
+                        public_base_url,
+                        retry_config["max_infrastructure_attempts"],
+                        retry_config["initial_backoff_seconds"],
+                        retry_config["max_backoff_seconds"],
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "run group member workflow dispatch failed environment=%s job=%s",
+                        environment.id,
+                        child.id,
+                    )
+                    if (
+                        classify_dispatch_error(exc)
+                        == RunSubmitOutcomeCode.RUN_NOT_CREATED
+                    ):
+                        return _cleanup_refused_and_persist_member(
+                            group=group,
+                            environment=environment,
+                            position=position,
+                            child=child,
+                            created=created,
+                        )
+                    # Uncertain dispatch (e.g. ack timeout): keep the committed child
+                    # visible so replays stay consistent and the queued-run sweeper
+                    # reconciles dispatch if Temporal did not accept it.
+
+            return _persist_group_member(
+                group,
+                _MemberLaunchOutcome(
+                    position=position,
+                    environment=environment,
+                    job=child,
+                    launch_status=RunGroupMemberStatus.QUEUED.value,
+                ),
+            )
+    except (LockAcquisitionError, RedisUnavailableError) as exc:
+        logger.warning(
+            "run group member ownership lock unavailable group=%s position=%s",
+            group.id,
+            position,
+        )
+        raise HostedHarnessError(
+            "run_group_in_progress",
+            "This run group is currently being submitted. Retry shortly with the same Idempotency-Key.",
+            status_code=409,
+            retryable=True,
+        ) from exc
 
 
 def create_run_group(
@@ -549,7 +695,7 @@ def create_run_group(
     # Atomically reserve (organization, idempotency_key, workspace, request_digest)
     # BEFORE any member launch so concurrent conflicting payloads fail with 409
     # without launching orphaned runs.
-    ordered_environments: list[HostedHarnessJob] | None = None
+    environments_by_id: dict[uuid.UUID, HostedHarnessJob] | None = None
     resolved_base_url: str | None = None
     with transaction.atomic():
         advisory_xact_lock(f"run-group:{organization.id}:{stored_key}")
@@ -590,32 +736,30 @@ def create_run_group(
                 if public_base_url is not None
                 else _public_base_url(None)
             )
-            ordered_environments = [
-                environments_by_id[env_id] for env_id in environment_ids
-            ]
             group = SimulationRunGroup.no_workspace_objects.create(
                 organization=organization,
                 workspace=workspace,
                 created_by=user if getattr(user, "is_authenticated", False) else None,
                 idempotency_key=stored_key,
                 request_digest=request_digest,
-                member_count=len(ordered_environments),
+                member_count=len(environment_ids),
             )
             existing_positions = set()
 
-    if ordered_environments is None:
+    if environments_by_id is None:
         missing_env_ids = [
             env_id
             for pos, env_id in enumerate(environment_ids, start=1)
             if pos not in existing_positions
         ]
+        # Use _base_manager on recovery so an existing child can still be recovered
+        # even if its environment was soft-deleted after dispatch.
         environments_by_id = {
             environment.id: environment
-            for environment in HostedHarnessJob.no_workspace_objects.filter(
+            for environment in HostedHarnessJob._base_manager.filter(
                 in_scope(workspace),
                 id__in=missing_env_ids,
                 organization=organization,
-                deleted=False,
             )
         }
         if any(env_id not in environments_by_id for env_id in missing_env_ids):
@@ -624,9 +768,6 @@ def create_run_group(
                 "One or more environments were not found in this workspace.",
                 status_code=404,
             )
-        ordered_environments = [
-            environments_by_id[env_id] for env_id in missing_env_ids
-        ]
     if resolved_base_url is None:
         resolved_base_url = (
             public_base_url if public_base_url is not None else _public_base_url(None)
@@ -637,22 +778,15 @@ def create_run_group(
         environment_version_id=environment_version_id,
         suite_version_id=suite_version_id,
     )
-    environments_by_id_map = {env.id: env for env in ordered_environments}
 
     for position, env_id in enumerate(environment_ids, start=1):
         if position in existing_positions:
             continue
-        if SimulationRunGroupMember.no_workspace_objects.filter(
-            group=group, position=position, deleted=False
-        ).exists():
-            continue
-        environment = environments_by_id_map.get(env_id)
-        if environment is None:
-            continue
-        outcome = _launch_group_member(
-            environment=environment,
+        _launch_and_persist_group_member(
+            group=group,
+            organization=organization,
+            environment=environments_by_id[env_id],
             position=position,
-            member_idempotency_key=f"run-group:{group.id}:{environment.id}",
             trials=trials,
             scenario_ids=scenario_ids,
             split=split,
@@ -661,7 +795,6 @@ def create_run_group(
             public_base_url=resolved_base_url,
             coding_agent_key=coding_agent_key,
         )
-        _persist_group_member(group, outcome)
 
     return _serialize_created_group(group)
 

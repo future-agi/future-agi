@@ -1428,3 +1428,217 @@ def test_real_in_place_rerun_excludes_superseded_receipt_until_replacement_lands
         "not_started": 0,
     }
     _assert_counts_invariants(finished_member["counts"])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_identical_payload_serializes_confirmed_refusal_without_returning_deleted_run(
+    user, organization, workspace
+):
+    refused_env = _make_environment(
+        organization, workspace, key="same-race-refused", name="Refused Env"
+    )
+    healthy_env = _make_environment(
+        organization, workspace, key="same-race-healthy", name="Healthy Env"
+    )
+
+    first_dispatch_entered = threading.Event()
+    second_request_entered_lock = threading.Event()
+    results: dict[str, object] = {}
+
+    from simulate.services import run_groups as run_groups_module
+
+    original_lock = run_groups_module.distributed_lock_manager.lock
+    lock_attempts = 0
+    lock_attempts_guard = threading.Lock()
+
+    def tracking_lock(name, *args, **kwargs):
+        nonlocal lock_attempts
+        if name.endswith(":1"):
+            with lock_attempts_guard:
+                lock_attempts += 1
+                attempt = lock_attempts
+            if attempt == 2:
+                second_request_entered_lock.set()
+        return original_lock(name, *args, **kwargs)
+
+    dispatched_envs: list[str] = []
+    dispatched_guard = threading.Lock()
+
+    def dispatch_side_effect(job_id, *args, **kwargs):
+        child = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+        with dispatched_guard:
+            dispatched_envs.append(str(child.environment_id))
+        if child.environment_id == refused_env.id:
+            first_dispatch_entered.set()
+            # Wait until request B is actively contending on position 1's lock
+            # while child_1 exists in DB, then fail with a confirmed refusal.
+            assert second_request_entered_lock.wait(timeout=10)
+            raise ConnectionRefusedError("temporal connection refused")
+
+    def run_request(slot: str):
+        try:
+            results[slot] = create_run_group(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                idempotency_key="idem-same-payload-refusal-race",
+                environment_ids=[refused_env.id, healthy_env.id],
+                trials=1,
+            )
+        except Exception as exc:
+            results[f"{slot}_error"] = exc
+        finally:
+            connection.close()
+
+    with (
+        patch.object(
+            run_groups_module.distributed_lock_manager,
+            "lock",
+            side_effect=tracking_lock,
+        ),
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+            side_effect=dispatch_side_effect,
+        ),
+    ):
+        thread_a = threading.Thread(target=run_request, args=("a",))
+        thread_b = threading.Thread(target=run_request, args=("b",))
+        thread_a.start()
+        assert first_dispatch_entered.wait(timeout=10)
+        thread_b.start()
+        thread_a.join(timeout=15)
+        thread_b.join(timeout=15)
+        assert not thread_a.is_alive()
+        assert not thread_b.is_alive()
+
+    assert "a_error" not in results, results.get("a_error")
+    assert "b_error" not in results, results.get("b_error")
+    result_a = results["a"]
+    result_b = results["b"]
+    assert result_a == result_b
+
+    # Position 1 failed with confirmed run_not_created (neither caller received a deleted run).
+    assert result_a["runs"][0]["status"] == RunGroupMemberStatus.FAILED
+    assert result_a["runs"][0]["run_test_id"] is None
+    assert result_a["runs"][0]["test_execution_id"] is None
+    assert result_a["runs"][0]["error"]["code"] == RunSubmitOutcomeCode.RUN_NOT_CREATED
+    assert (
+        HostedHarnessJob.no_workspace_objects.filter(environment=refused_env).count()
+        == 0
+    )
+
+    # Position 2 launched once and both callers received the exact same run IDs.
+    assert result_a["runs"][1]["status"] == RunGroupMemberStatus.QUEUED
+    assert result_a["runs"][1]["run_test_id"] is not None
+    assert result_a["runs"][1]["test_execution_id"] is not None
+    assert dispatched_envs.count(str(refused_env.id)) == 1
+    assert dispatched_envs.count(str(healthy_env.id)) == 1
+
+    # Subsequent replay preserves the exact same confirmed refusal and launched sibling.
+    replay = create_run_group(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        idempotency_key="idem-same-payload-refusal-race",
+        environment_ids=[refused_env.id, healthy_env.id],
+        trials=1,
+    )
+    assert replay == result_a
+
+
+def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_quota_flip(
+    auth_client, organization, workspace
+):
+    first_env = _make_environment(
+        organization, workspace, key="crash-env-1", name="Crash Env 1"
+    )
+    second_env = _make_environment(
+        organization, workspace, key="crash-env-2", name="Crash Env 2"
+    )
+    body = {"environment_ids": [str(first_env.id), str(second_env.id)], "trials": 1}
+
+    from simulate.services import run_groups as run_groups_module
+
+    original_persist = run_groups_module._persist_group_member
+
+    def crash_before_second_persist(group, outcome):
+        if outcome.position == 2:
+            raise RuntimeError("simulated worker crash before member persist")
+        return original_persist(group, outcome)
+
+    with (
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+        ) as start_workflow,
+        patch(
+            "simulate.services.run_groups._persist_group_member",
+            side_effect=crash_before_second_persist,
+        ),
+        pytest.raises(RuntimeError, match="simulated worker crash"),
+    ):
+        auth_client.post(
+            RUN_GROUPS_URL,
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-crash-after-dispatch",
+        )
+
+    assert start_workflow.call_count == 2
+    group = SimulationRunGroup.no_workspace_objects.get(
+        idempotency_key="idem-crash-after-dispatch"
+    )
+    assert (
+        SimulationRunGroupMember.no_workspace_objects.filter(
+            group=group, position=2
+        ).count()
+        == 0
+    )
+    # Child for second_env was committed and dispatched before the crash.
+    original_second_child = HostedHarnessJob.no_workspace_objects.get(
+        environment=second_env
+    )
+
+    # Flip mutable prerequisites before replay: second_env becomes unready AND quota refuses.
+    second_env.state = HostedHarnessJob.State.PROVISIONING
+    second_env.save(update_fields=["state", "updated_at"])
+
+    with (
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+        ) as replay_workflow,
+        patch(
+            "simulate.services.run_groups.require_harness_call_usage",
+            side_effect=HostedHarnessError(
+                "usage_limit", "organization usage limit reached", status_code=402
+            ),
+        ) as usage_check,
+    ):
+        replay = auth_client.post(
+            RUN_GROUPS_URL,
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-crash-after-dispatch",
+        )
+
+    assert replay.status_code == status.HTTP_202_ACCEPTED
+    payload = replay.json()
+    assert payload["group_id"] == str(group.id)
+    assert payload["runs"][1]["status"] == RunGroupMemberStatus.QUEUED
+    assert payload["runs"][1]["run_test_id"] == str(original_second_child.run_test_id)
+    assert payload["runs"][1]["test_execution_id"] == str(
+        original_second_child.test_execution_id
+    )
+    assert payload["runs"][1]["error"] is None
+    assert replay_workflow.call_count == 0
+    assert usage_check.call_count == 0
+
+    original_second_child.refresh_from_db()
+    assert original_second_child.run_group_id == group.id
+    assert original_second_child.run_group_position == 2
+
+    detail = auth_client.get(f"{RUN_GROUPS_URL}{group.id}/").json()
+    assert detail["members"][1]["test_execution_id"] == str(
+        original_second_child.test_execution_id
+    )
+    assert detail["members"][1]["status"] == LiveRunStatus.QUEUED
+    assert detail["members"][1]["error"] is None
