@@ -119,6 +119,34 @@ const TYPES = {
       "figures still disagree in conversations where the result held one value.",
     io: { in: "total: $182.40", out: "Agent says $172.40" },
   },
+  BlockedSiteStall: {
+    section: "Tool use",
+    cause:
+      "The sign-in locator matches the Google link as well as the console form, and the agent takes the first match, so the browser opens a site its environment doesn't allow.",
+    label: "Blocked site",
+    requirement: "Opened only the sites the environment allows",
+    fix: "Sign in through the console's own form, and stop and report when the browser refuses a site.",
+    wrongIf:
+      "the browser still opens another sign-in page in runs where the form was used first.",
+    io: {
+      in: "click: a:has-text('Sign in') (2 matches)",
+      out: "Opened accounts.google.com (blocked)",
+    },
+  },
+  DuplicateAction: {
+    section: "Tool use",
+    cause:
+      "The agent clicks from a screenshot taken before the page finished updating, so it sees Retry payment still there and clicks it a second time.",
+    label: "Repeated action",
+    requirement: "Retried a failed payment at most once per invoice",
+    fix: "Wait for the page to change after a click, take a new screenshot, and only then decide the next action.",
+    wrongIf:
+      "a payment is still retried twice in runs where the agent waited for the page to update.",
+    io: {
+      in: "INV-2291: retried 1 of 1 allowed",
+      out: "Retry sent again · card charged twice",
+    },
+  },
   StaleToolResult: {
     section: "Tool use",
     cause:

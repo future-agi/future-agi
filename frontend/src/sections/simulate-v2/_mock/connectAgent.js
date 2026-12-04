@@ -612,6 +612,18 @@ export const OBSERVE_PROJECTS = [
     },
   },
   {
+    id: "browser-ops",
+    name: "Browser ops",
+    traces: "264 traces · last 14 min ago",
+    issues: 1,
+  },
+  {
+    id: "billing-console",
+    name: "Billing console",
+    traces: "531 traces · last 26 min ago",
+    issues: 1,
+  },
+  {
     id: "storefront-chat",
     name: "Storefront chat",
     traces: "412 traces · last 44 min ago",

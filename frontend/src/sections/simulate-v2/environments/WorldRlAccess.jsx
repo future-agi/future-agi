@@ -28,7 +28,9 @@ const lockedAtOf = (version) => {
 const worldEnvOf = (world, codeId) => ({
   id: codeId,
   name: world.name,
-  surface: "chat",
+  /* A browser world reads as a browser environment: page or screen steps. */
+  surface: world.template?.surface === "browser" ? "browser" : "chat",
+  templateId: world.template?.id,
   tools: world.template?.tools || [],
 });
 const worldStateOf = (entry, codeId, n, own) => {

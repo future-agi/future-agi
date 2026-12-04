@@ -18,6 +18,10 @@ import { MONO } from "./agentViewUtils";
 import { mcpServersOfAgent } from "../_mock/mcpServers";
 import { ActionText, InfoTip, KvRow, PanelCard } from "./AgentBits";
 import { delegationEvidenceOf } from "../_mock/handoffs";
+import { isBrowserAgent } from "../_mock/rsiModel";
+import { browserKindLabel } from "../_mock/computerUse";
+import { useSimStore } from "../store";
+import { browserRowsOf } from "./browserRows";
 
 /**
  * Definition — a read-only view of the agent record (RSI PRD, "What Agents
@@ -49,6 +53,8 @@ export default function AgentDefinitionTab({
   /* ?focus=participants (from an environment's Participants line or the
      run plan): land on the members card, not the top of the tab. */
   const [params] = useSearchParams();
+  const { state: simState } = useSimStore();
+  const browser = isBrowserAgent(agent);
   const membersRef = useRef(null);
   const focusParticipants = params.get("focus") === "participants";
   useEffect(() => {
@@ -186,6 +192,12 @@ export default function AgentDefinitionTab({
             ]}
           />
         </Section>
+
+        {browser && (
+          <Section title={browserKindLabel(agent)}>
+            <DenseRows rows={browserRowsOf(agent, simState)} />
+          </Section>
+        )}
 
         <Section title="Source">
           <DenseRows

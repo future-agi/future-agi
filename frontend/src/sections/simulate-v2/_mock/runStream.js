@@ -297,7 +297,7 @@ export const browserAppOf = (row) => {
   return "admin";
 };
 
-const BROWSER_VOCAB = {
+export const BROWSER_VOCAB = {
   admin: BROWSER_ADMIN,
   todo: BROWSER_TODO,
   game: BROWSER_GAME,

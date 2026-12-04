@@ -37,6 +37,8 @@ import { envVersionNameOf } from "../_mock/codeRefs";
 import { buildPresetFor } from "../agents/agentViewUtils";
 import {
   envFitsIssue,
+  envMissNote,
+  issueChannelWord,
   epochBudgetLine,
   issueFixNav,
   issueMechanismOf,
@@ -702,10 +704,7 @@ export default function FixStartDialog({
                         >
                           {[
                             e.id === mainId && "Main",
-                            !envFitsIssue(e, issue) &&
-                              (issue?.modality === "voice"
-                                ? "No voice"
-                                : "Voice only"),
+                            !envFitsIssue(e, issue) && envMissNote(issue),
                           ]
                             .filter(Boolean)
                             .join(" · ")}
@@ -748,7 +747,7 @@ export default function FixStartDialog({
                   <Typography
                     sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
                   >
-                    {`This issue happened on ${issue?.modality === "voice" ? "voice calls" : "chat"}, which ${main.name} doesn't test.`}
+                    {`This issue happened on ${issueChannelWord(issue)}, which ${main.name} doesn't test.`}
                   </Typography>
                 )}
                 {main && others.length > 0 && (

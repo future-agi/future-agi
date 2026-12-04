@@ -19,13 +19,21 @@ import LogViewer from "../../components/logs/LogViewer";
 import { EmptyState } from "../../components/primitives";
 import { runLogOf, trialLogOf } from "../../_mock/sandboxLogs";
 import { attemptLogInputsOf, replayOf, rewardTextOf } from "../../_mock/rlRuns";
+import { rlControlOf } from "../../_mock/rlBrowser";
+import { RlBrowserReplay } from "./RlBrowserParts";
 import { TABLE_SX } from "./rlFormat";
 
 const WHO = { customer: "Customer", tool: "Tool", model: "Model" };
 const MONO = { fontFamily: "monospace", typography: "s3" };
 
 /* One attempt: the replay step by step, its logs, its files. */
-export default function RlAttemptDrawer({ env, run, attempt, onClose }) {
+export default function RlAttemptDrawer({
+  env,
+  envState,
+  run,
+  attempt,
+  onClose,
+}) {
   const [tab, setTab] = useState("replay");
   const replay = useMemo(
     () => (attempt ? replayOf(env, run, attempt) : null),
@@ -77,7 +85,14 @@ export default function RlAttemptDrawer({ env, run, attempt, onClose }) {
             <Tab value="files" label="Files" />
           </CustomTabs>
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-            {tab === "replay" && (
+            {tab === "replay" && replay.browser && (
+              <RlBrowserReplay
+                key={attempt.id}
+                replay={replay}
+                control={rlControlOf(env, envState)}
+              />
+            )}
+            {tab === "replay" && !replay.browser && (
               <Table size="small" sx={TABLE_SX}>
                 <TableHead>
                   <TableRow>
@@ -185,6 +200,7 @@ export default function RlAttemptDrawer({ env, run, attempt, onClose }) {
 }
 RlAttemptDrawer.propTypes = {
   env: PropTypes.object,
+  envState: PropTypes.object,
   run: PropTypes.object,
   attempt: PropTypes.object,
   onClose: PropTypes.func.isRequired,

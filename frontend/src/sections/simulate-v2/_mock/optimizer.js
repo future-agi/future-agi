@@ -556,6 +556,13 @@ export const SETTING_SCHEMA = {
     unit: "ms",
     area: "turnTaking",
   },
+  maxSteps: {
+    label: "Step budget",
+    min: 10,
+    max: 100,
+    step: 5,
+    area: "model",
+  },
   topK: {
     label: "Retrieved passages",
     min: 1,
@@ -576,6 +583,8 @@ const settingOf = (p) => {
   if (temp) return { key: "temperature", value: Number(temp[1]) };
   const ms = /after\s*(\d+)\s*ms/i.exec(line);
   if (ms) return { key: "silenceTimeoutMs", value: Number(ms[1]) };
+  const steps = /max_steps:\s*(\d+)/i.exec(line);
+  if (steps) return { key: "maxSteps", value: Number(steps[1]) };
   const sens = /sensitivity:\s*([\d.]+)/i.exec(line);
   if (sens) return { key: "interruptionSensitivity", value: Number(sens[1]) };
   return null;
@@ -587,6 +596,7 @@ const OUT_OF_RANGE = {
   silenceTimeoutMs: 2400,
   interruptionSensitivity: 0.95,
   topK: 14,
+  maxSteps: 250,
 };
 const typedSetting = (seed, p) => {
   const s = settingOf(p);
@@ -1418,7 +1428,14 @@ export const runSearch = ({
     goalMode && goalTargets.length ? goalTargets : optimisable(train);
   const pool = [
     ...issuePool,
-    ...permitted(proposalsFor(env, failingTrain, trainMeasured)),
+    ...permitted(
+      proposalsFor(env, failingTrain, trainMeasured, {
+        control: rsi?.control || null,
+        have: `${rsi?.have || ""} ${(cfg.lineage || [])
+          .flatMap((v) => (v.changes || []).map((c) => c.addendum || c.detail))
+          .join(" ")}`,
+      }),
+    ),
     /* New versions of the skills it may change — description, or description and steps. */
     ...(cfg.skills?.length
       ? permitted(
@@ -2146,7 +2163,9 @@ export const runSearch = ({
     (new improvements).
   */
   const confirm =
-    rsi && chosen?.accepted && heldMeasured.length &&
+    rsi &&
+    chosen?.accepted &&
+    heldMeasured.length &&
     (scope.locked || !issueSplit?.thin)
       ? scoreHeld(chosen.trial, 0, "confirm")
       : null;
@@ -2281,13 +2300,14 @@ export const runSearch = ({
       },
     }),
     /* The three sets, for the proof. */
-    split: issueSplit && !scope.locked
-      ? {
-          kind: issueFix ? "issue" : "goal",
-          ...issueSplit.groups,
-          thin: issueSplit.thin,
-        }
-      : { kind: "core", ...(scope.locked && { locked: true }) },
+    split:
+      issueSplit && !scope.locked
+        ? {
+            kind: issueFix ? "issue" : "goal",
+            ...issueSplit.groups,
+            thin: issueSplit.thin,
+          }
+        : { kind: "core", ...(scope.locked && { locked: true }) },
     /* The must-pass set: its own scenarios (new improvements), else read off the two halves. */
     mustPass: (() => {
       const list = rsi

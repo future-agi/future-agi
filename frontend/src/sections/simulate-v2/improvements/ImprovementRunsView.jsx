@@ -103,6 +103,7 @@ import {
 import { epochBriefOf, epochProofOf } from "./epochBrief";
 import { downloadPatch, patchTextOf } from "./epochShip";
 import { proofDisplay } from "../run/fixmyagent/proofBlock";
+import { siteChecksOf } from "../_mock/siteChecks";
 import { ReceiptButton } from "../run/fixmyagent/ProofParts";
 import { ContractNotice } from "../run/fixmyagent/ImprovementPanels";
 import {
@@ -1258,7 +1259,14 @@ export default function ImprovementRunsView({
           alsoPassed={hasWinner ? alsoPassed : []}
           evidence={
             hasWinner
-              ? evidenceRowsOf(outcome, result, winnerRow, proofLine)
+              ? evidenceRowsOf(
+                  outcome,
+                  result,
+                  winnerRow,
+                  proofLine,
+                  siteChecksOf(env, result?.heldTasks),
+                  env?.surface === "browser" ? "run" : "conversation",
+                )
               : []
           }
           diagnosis={epochDiagnosis}
@@ -1532,7 +1540,7 @@ export default function ImprovementRunsView({
               sx={{ typography: "s3", color: "text.subtitle", flex: 1 }}
             >
               {running && progress.stage === "reproduce" ? (
-                "Each candidate is the agent with one change, simulated on this environment — open one to see its conversations"
+                `Each candidate is the agent with one change, simulated on this environment — open one to see its ${env?.surface === "browser" ? "runs" : "conversations"}`
               ) : selected.length ? (
                 `${selected.length} selected`
               ) : baselineRow ? (

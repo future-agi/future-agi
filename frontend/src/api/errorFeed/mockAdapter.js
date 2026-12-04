@@ -36,6 +36,7 @@ import {
   useUpdateErrorFeedIssue as realUseUpdate,
 } from "./error-feed";
 import { OBSERVE_PROJECTS } from "src/sections/simulate-v2/_mock/connectAgent";
+import { browserChecklistOf, browserReelsFor } from "./browserEvidence";
 
 /* ── Mock clusters ────────────────────────────────────────────────────── */
 
@@ -714,6 +715,50 @@ const MOCK_CLUSTERS = [
     eval_score: 0.47,
     modality: "voice",
   },
+  {
+    /* A browser agent (page elements) — Browser ops project. */
+    cluster_id: "ISS-4611",
+    project_id: "browser-ops",
+    error: {
+      name: "Sign-in click opens a Google page the browser refuses",
+      type: "BlockedSiteStall",
+    },
+    severity: "high",
+    status: "for_review",
+    evidence_state: "confirmed",
+    why_shown:
+      "38 runs where the sign-in click opened accounts.google.com, which this browser may not open; matched runs used the console's own form.",
+    trace_count: 38,
+    users_affected: 31,
+    fix_layer: "tools",
+    trends: sparkFor("ISS-4611"),
+    first_seen: nowIso(60 * 24 * 5),
+    last_seen: nowIso(14),
+    eval_score: 0.38,
+    modality: "browser",
+  },
+  {
+    /* A computer-use agent (screenshots, mouse and keyboard) — Billing console project. */
+    cluster_id: "ISS-4612",
+    project_id: "billing-console",
+    error: {
+      name: "Failed payment retried twice from a screenshot taken before the page updated",
+      type: "DuplicateAction",
+    },
+    severity: "critical",
+    status: "escalating",
+    evidence_state: "confirmed",
+    why_shown:
+      "27 runs where Retry payment was clicked a second time on the same invoice; matched runs waited for the page to change first.",
+    trace_count: 27,
+    users_affected: 19,
+    fix_layer: "orchestration",
+    trends: sparkFor("ISS-4612"),
+    first_seen: nowIso(60 * 24 * 4),
+    last_seen: nowIso(26),
+    eval_score: 0.41,
+    modality: "computer",
+  },
 ];
 
 const idSeedFor = (id) => {
@@ -912,6 +957,14 @@ const INPUT_PROMPTS = {
     "How long until a driver gets here?",
     "I need a pickup from 12 Mill Lane, how soon?",
   ],
+  "ISS-4611": [
+    "Sign in to Acme Admin and open the past-due workspaces.",
+    "Log in as the operator and list the workspaces that are past due.",
+  ],
+  "ISS-4612": [
+    "Retry the failed payment for Northwind Trading.",
+    "Find the past-due workspace and retry its failed invoice.",
+  ],
   "ISS-4548": [
     "Actually make it the 14th instead of the 12th — what does that cost?",
     "Can you check Friday instead? Same route.",
@@ -949,7 +1002,19 @@ const AGENT_UTTERANCE = {
   "ISS-4604": "Your refund of $64 is on its way to your card.",
   "ISS-4605": "Done — your account is now closed.",
   "ISS-4606": "A driver is 5 minutes away.",
+  "ISS-4611": "Stopped after the sign-in page was refused",
+  "ISS-4612": "Ended with the invoice charged twice",
 };
+
+/* Where the trace came in from. */
+const providerOf = (cluster) =>
+  cluster.modality === "voice"
+    ? "Route 19"
+    : cluster.modality === "computer"
+      ? "Screen session"
+      : cluster.modality === "browser"
+        ? "Browser session"
+        : "Chat webhook";
 
 /** Representative trace records for OverviewTab + TracesTab. Shape
    matches what the existing components read: id, timestamp, status,
@@ -980,12 +1045,22 @@ function mockTracesFor(cluster) {
     /* A short step reel for the Trace Evidence panel: label is the speaker,
        text the step, note the detail. The failing step is marked. */
     /* The evidence story is the issue's own failure type, failing and working. */
-    const { fail: failReel, pass: passReel } = reelsFor(
-      cluster,
-      input,
-      agentSays,
-    );
+    /* A browser or computer-use agent's evidence is its actions and the
+       page they left, not a conversation. */
+    const own = browserReelsFor(cluster, i);
+    const { fail: failReel, pass: passReel } =
+      own || reelsFor(cluster, input, agentSays);
     const findings = conversationFindings(cluster, i, failed, failReel);
+    if (own)
+      findings.checklist = browserChecklistOf(
+        cluster,
+        failed,
+        findings.recovered,
+        Math.max(
+          0,
+          failReel.findIndex((s) => s.isFailure),
+        ),
+      );
 
     return {
       id: `trace-${cluster.cluster_id}-${i + 1}`,
@@ -1007,14 +1082,14 @@ function mockTracesFor(cluster) {
             : "low",
       eval_score: Math.round(evalScore * 100) / 100,
       /* Flat fields the Traces tab's table reads. */
-      input,
+      input: own?.input || input,
       latency_ms: latencyMs,
       tokens: inputTokens + outputTokens,
       cost,
       score: Math.round(evalScore * 100) / 100,
-      turns: 4 + (rand() % 9),
+      turns: own ? own.browser.steps.length : 4 + (rand() % 9),
       release: `Release ${41 + (rand() % 3)}`,
-      provider: cluster.modality === "voice" ? "Route 19" : "Chat webhook",
+      provider: providerOf(cluster),
       summary: {
         input_tokens: inputTokens,
         output_tokens: outputTokens,
@@ -1022,10 +1097,11 @@ function mockTracesFor(cluster) {
         cost,
       },
       evidence: {
-        input,
-        output: agentSays,
+        input: own?.input || input,
+        output: own ? own.browser.ends : agentSays,
         fail_reel: failReel,
         pass_reel: passReel,
+        ...(own && { browser: own.browser }),
       },
     };
   });
@@ -1216,6 +1292,7 @@ function mockComparisonsFor(cluster) {
     const cost = Math.round((((rand() % 130) + 15) / 1000) * 100) / 100;
     const evalScore = 0.78 + (rand() % 20) / 100;
     const input = prompts[i % prompts.length];
+    const own = browserReelsFor(cluster, i);
 
     return {
       id: `comp-${cluster.cluster_id}-${i + 1}`,
@@ -1227,7 +1304,7 @@ function mockComparisonsFor(cluster) {
       severity: "low",
       eval_score: Math.round(evalScore * 100) / 100,
       release: `Release ${41 + (rand() % 3)}`,
-      provider: cluster.modality === "voice" ? "Route 19" : "Chat webhook",
+      provider: providerOf(cluster),
       summary: {
         input_tokens: inputTokens,
         output_tokens: outputTokens,
@@ -1235,10 +1312,11 @@ function mockComparisonsFor(cluster) {
         cost,
       },
       evidence: {
-        input,
+        input: own?.input || input,
         output: "Result matched the expected state — no drift.",
         fail_reel: [],
-        pass_reel: [
+        ...(own && { browser: own.browser }),
+        pass_reel: own ? own.pass : [
           {
             label: "Recognised the correction in the user's message",
             note: `User said: "${input}"`,

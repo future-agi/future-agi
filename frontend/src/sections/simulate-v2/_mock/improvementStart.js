@@ -24,6 +24,7 @@ import { getEval } from "./evals";
 import { omegaReport } from "./omega";
 import { hashSeed } from "./runStream";
 import { passShareOf } from "./optimize";
+import { controlOf } from "./computerUse";
 import { definitionOf, envAgentKey } from "./agentRegistry";
 import { frontmatterOf, loadedVOf, skillRuntimeOf, skillSetOf } from "./skills";
 import { agentVersions, currentEnvVersion } from "./versions";
@@ -303,6 +304,12 @@ const engineConfig = ({
         ? limits.approvedSpeech
         : [],
       codeAgent: def.kind === "repo" || def.kind === "framework",
+      /* A browser agent's own levers: "page" elements or "screen" pixels. */
+      control: env?.surface === "browser" ? controlOf(es?.agent) : null,
+      /* What the agent's versions already say — not proposed again. */
+      have: (es?.agentVersions || [])
+        .flatMap((v) => (v.changes || []).map((c) => c.addendum || c.detail))
+        .join(" "),
       /* The areas' sub-rules from the Constraints tab (off unless turned on). */
       areaRules: {
         whoSpeaksFirst: !!limits?.areaRules?.whoSpeaksFirst,
@@ -588,12 +595,19 @@ export const costMeasuredFor = (agent) =>
 
 /**
  * Infrastructure that fails under the search, not the agent. A browser
- * environment needs a browser sandbox for every candidate run; the first
- * search there loses some of them, and says so instead of scoring a crash as
- * a candidate failing. Trying again gets a healthy pool.
+ * environment needs a browser sandbox for every candidate run; when the pool
+ * is lost, the epoch says so instead of scoring a crash as a candidate
+ * failing. Demo only: ?improve=infra on the page (once — trying again gets a
+ * healthy pool). Every other search on a browser or computer-use environment
+ * completes.
  */
 export const infraFailureOf = (env, es, trials) => {
   if (env?.surface !== "browser") return null;
+  if (
+    typeof window === "undefined" ||
+    new URLSearchParams(window.location.search).get("improve") !== "infra"
+  )
+    return null;
   if ((es?.optimizations || []).some((o) => o.infra)) return null;
   const runs = Math.max(6, (trials || 8) * 2);
   const lost = Math.round(runs * 0.38);

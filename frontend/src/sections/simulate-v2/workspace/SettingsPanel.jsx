@@ -1722,7 +1722,7 @@ function SimulationDefaultsSection({ env, envState, patch, locked = false }) {
           />
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.75 }}>
-              Conversations at once
+              {env?.surface === "browser" ? "Browsers at once" : "Conversations at once"}
             </Typography>
             <Select
               size="small"

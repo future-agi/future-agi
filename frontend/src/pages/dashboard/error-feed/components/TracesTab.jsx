@@ -20,6 +20,7 @@ import { PROJECT_SOURCE } from "src/utils/constants";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2/VoiceDetailDrawerV2";
+import BrowserTraceDrawer from "./BrowserTraceDrawer";
 import { statusColors } from "src/utils/runStatus";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -37,11 +38,12 @@ const TRACES_GRID_THEME_PARAMS = {
 };
 
 // ── Aggregate bar (no Failing / Passing) ────────────────────────────────────
-function AggregateBar({ agg }) {
+function AggregateBar({ agg, browser = false }) {
   const items = [
     { label: "Total traces", value: agg.total_traces.toLocaleString() },
     { label: "Avg score", value: agg.avg_score.toFixed(2) },
-    { label: "Avg turns", value: agg.avg_turns.toFixed(1) },
+    /* A browser or computer-use trace is actions, not turns. */
+    { label: browser ? "Avg actions" : "Avg turns", value: agg.avg_turns.toFixed(1) },
     { label: "P50 latency", value: `${(agg.p50_latency / 1000).toFixed(1)}s` },
     { label: "P95 latency", value: `${(agg.p95_latency / 1000).toFixed(1)}s` },
   ];
@@ -77,7 +79,7 @@ function AggregateBar({ agg }) {
     </Box>
   );
 }
-AggregateBar.propTypes = { agg: PropTypes.object.isRequired };
+AggregateBar.propTypes = { agg: PropTypes.object.isRequired, browser: PropTypes.bool };
 
 // ── Score cell renderer — full-cell fill, green ≥ 70%, red < 70% ─────────────
 function scoreColors(pct, theme) {
@@ -311,6 +313,10 @@ export default function TracesTab({ error }) {
   const total = data?.total ?? 0;
 
   const traceIndex = rows.findIndex((r) => r.id === drawerTraceId);
+  /* A browser or computer-use trace opens its page and actions instead. */
+  const browserRow =
+    (traceIndex >= 0 && rows[traceIndex].evidence?.browser && rows[traceIndex]) ||
+    null;
   const handlePrev = useCallback(() => {
     if (traceIndex > 0) setDrawerTraceId(rows[traceIndex - 1].id);
   }, [traceIndex, rows]);
@@ -349,7 +355,7 @@ export default function TracesTab({ error }) {
 
   return (
     <Stack gap={2}>
-      <AggregateBar agg={agg} />
+      <AggregateBar agg={agg} browser={rows.some((r) => r.evidence?.browser)} />
 
       <Box>
         <TracesGrid rows={rows} onRowClick={setDrawerTraceId} />
@@ -362,7 +368,17 @@ export default function TracesTab({ error }) {
         </Typography>
       </Box>
 
-      {isVoiceProject ? (
+      {browserRow ? (
+        <BrowserTraceDrawer
+          trace={browserRow}
+          covered={traceCovered}
+          onClose={() => setDrawerTraceId(null)}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          hasPrev={traceIndex > 0}
+          hasNext={traceIndex < rows.length - 1}
+        />
+      ) : isVoiceProject ? (
         // Match TraceDetailDrawerV2's overlay shape so the two drawers feel
         // identical: persistent variant (no backdrop, page stays interactive),
         // fixed right-anchored.

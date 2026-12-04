@@ -1514,7 +1514,7 @@ export default function EnvironmentWorkspace() {
      the environment doesn't exist yet, so there's nothing to run, improve,
      chart or version. Those tabs come back once the build finishes. */
   const firstBuildOpen = !!envState?.versionBuild?.first;
-  /* RL access is chat only: a voice or multi-agent environment has no tab. */
+  /* RL access is for chat and browser environments: a voice or multi-agent one has no tab. */
   const rlTab = isRlEnv(env);
   const visibleTabs = (
     firstBuildOpen

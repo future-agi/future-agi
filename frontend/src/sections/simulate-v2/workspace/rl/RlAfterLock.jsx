@@ -18,6 +18,7 @@ import { paths } from "src/routes/paths";
 import { SectionCard } from "../../components/primitives";
 import {
   LOCK_NEEDS_BOTH,
+  isBrowserRlEnv,
   RL_REFUSALS,
   TOOL_FORMATS,
   activeKeyOf,
@@ -40,10 +41,12 @@ import {
   testRunPatch,
 } from "../../_mock/rlRuns";
 import { rlOrsExampleOf } from "../../_mock/rlCode";
+import { rlAgentNameOf, rlControlOf } from "../../_mock/rlBrowser";
 import { driveFitOf, firstWayOf, rlWaysOf } from "../../_mock/rlWays";
 import { RlScaleFacts } from "../RlScaleFacts";
 import { RlRefusal } from "../RlAccessParts";
 import RlGuideDrawer from "../RlGuideDrawer";
+import { RlStepSheet } from "./RlBrowserParts";
 import RlLockDialog from "./RlLockDialog";
 import RlUnlockDialog from "./RlUnlockDialog";
 import { CopyButton, KvRows, TextLink } from "./RlParts";
@@ -91,7 +94,7 @@ export default function RlAfterLock({
   const [fullOpen, setFullOpen] = useState(false);
   const key = activeKeyOf(envState);
   const endpoint = rlEndpointOf(env);
-  const command = rlCommandOf(drive, env, nextRunNameOf(runs, way.way));
+  const command = rlCommandOf(drive, env, nextRunNameOf(runs, way.way, rlAgentNameOf(env, envState)));
   const fit = driveFitOf(env, envState);
 
   /* ?rl=capacity or ?rl=credits shows a refused session; ?rl_format=x is unknown. */
@@ -428,6 +431,8 @@ export default function RlAfterLock({
         </Box>
       </SectionCard>
 
+      {isBrowserRlEnv(env) && <RlStepSheet env={env} envState={envState} />}
+
       <Box>
         <Typography sx={{ typography: "s1", fontWeight: 600, mb: 1 }}>
           Training runs
@@ -504,7 +509,13 @@ export default function RlAfterLock({
               </Typography>
             )}
             <RlRefusal refusal={refusal} />
-            <CodeBlock code={rlOrsExampleOf(env, badFormat ? "ors" : format)} />
+            <CodeBlock
+              code={rlOrsExampleOf(
+                env,
+                badFormat ? "ors" : format,
+                rlControlOf(env, envState),
+              )}
+            />
             <RlScaleFacts running={running} credits={credits} />
           </Stack>
         )}

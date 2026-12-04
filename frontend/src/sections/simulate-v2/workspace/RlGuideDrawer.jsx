@@ -3,9 +3,10 @@ import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CodeBlock from "src/components/code-block";
 import SideDrawer from "../components/SideDrawer";
-import { RL_SCALE } from "../_mock/release";
+import { RL_SCALE, isBrowserRlEnv } from "../_mock/release";
 import { envLabelOf } from "../_mock/envVersionKinds";
 import { rlOrsExampleOf } from "../_mock/rlCode";
+import { rlControlOf } from "../_mock/rlBrowser";
 
 /*
   The full RL loop on this environment (T46: "docs show the full loop on one
@@ -33,7 +34,9 @@ export default function RlGuideDrawer({ open, onClose, env, envState }) {
     ],
     [
       "Act and read the reward",
-      "Your model calls the world's tools. Each result can carry a reward and finished; the final reward comes from the same checks that decide a run's pass or fail.",
+      isBrowserRlEnv(env)
+        ? "Your agent works the browser each step. Each result can carry a reward and finished; the final reward comes from the same sub-goal checks and the site's recorded state."
+        : "Your model calls the world's tools. Each result can carry a reward and finished; the final reward comes from the same checks that decide a run's pass or fail.",
     ],
     [
       "Score the test split",
@@ -99,7 +102,7 @@ export default function RlGuideDrawer({ open, onClose, env, envState }) {
               </Stack>
             ))}
           </Stack>
-          <CodeBlock code={rlOrsExampleOf(env, envState?.rlToolFormat)} />
+          <CodeBlock code={rlOrsExampleOf(env, envState?.rlToolFormat, rlControlOf(env, envState))} />
         </Box>
       </Box>
     </SideDrawer>

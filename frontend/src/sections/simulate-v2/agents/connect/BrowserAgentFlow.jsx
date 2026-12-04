@@ -19,6 +19,7 @@ import {
   browserSetupOf,
 } from "../../_mock/browserAgents";
 import { isSecretRef } from "../../_mock/secretRefs";
+import { CONTROL, controlOf } from "../../_mock/computerUse";
 import ConnectSteps from "./ConnectSteps";
 import GithubRepoPicker from "../../integrations/GithubRepoPicker";
 import SecretRefField from "./SecretRefField";
@@ -95,6 +96,8 @@ export default function BrowserAgentFlow({ title, onSave }) {
   /* What we found is a starting point; the developer can correct the framework. */
   useEffect(() => setFramework(setup?.framework || null), [setup]);
   const fw = framework ? BROWSER_FRAMEWORKS[framework] : null;
+  /* Computer use (Claude, OpenAI) works the screen; the rest work the page. */
+  const control = controlOf({ values: { framework } });
   const modelKey = MODEL_KEYS[setup?.provider || "anthropic"];
   const keyOk = !!key.trim() && (!/:\/\//.test(key) || isSecretRef(key.trim()));
   const ready =
@@ -130,11 +133,18 @@ export default function BrowserAgentFlow({ title, onSave }) {
         agentType: "browser",
         typeId: "browser_agent",
         framework,
-        values: { framework, viewport, recordVideo: true },
+        values: {
+          framework,
+          viewport,
+          recordVideo: true,
+          control,
+          ...(setup?.model && { model: setup.model }),
+          ...(setup?.startUrl && { startUrl: setup.startUrl }),
+        },
         name: `${src
           .split("/")
           .pop()
-          .replace(/\.zip$/, "")} · Browser agent`,
+          .replace(/\.zip$/, "")} · ${control === "screen" ? "Computer use agent" : "Browser agent"}`,
         model: setup?.model,
         credentialKeys: [
           {
@@ -180,8 +190,9 @@ export default function BrowserAgentFlow({ title, onSave }) {
     >
       <Stack spacing={2.25}>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          Your agent drives a browser we start in a sandbox. Each environment
-          sets the sites it may open; every action and screenshot is kept.
+          Your agent drives a browser we start in a sandbox, by its page or by
+          screenshots. Each environment sets the sites it may open; every
+          action and screenshot is kept.
         </Typography>
 
         <Box>
@@ -270,6 +281,11 @@ export default function BrowserAgentFlow({ title, onSave }) {
                   ))}
                 </TextField>
               </FoundRow>
+              {framework && (
+                <FoundRow label="Works by">
+                  {`${CONTROL[control].label} · ${CONTROL[control].sees.toLowerCase()} → ${CONTROL[control].sends.toLowerCase()}`}
+                </FoundRow>
+              )}
               <FoundRow label="Starts at">
                 <Box
                   component="span"

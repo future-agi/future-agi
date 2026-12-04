@@ -849,7 +849,9 @@ export function runLogOf({ run, agent, tasks = [], now = Date.now() }) {
         source: "world",
         text: voice
           ? `Caller spoke · turn ${turn + 1}`
-          : `Caller turn ${turn + 1} sent`,
+          : run.surface === "browser"
+            ? `Agent step ${turn + 1} sent`
+            : `Caller turn ${turn + 1} sent`,
       });
       if (host.kind === "sandbox" || host.kind === "endpoint")
         push({

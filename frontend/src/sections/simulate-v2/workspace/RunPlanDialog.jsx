@@ -856,6 +856,10 @@ export default function RunPlanDialog({
   titleKind = null,
 }) {
   const voice = ["voice", "multi"].includes(env?.surface);
+  /* A browser or computer-use run is tasks and actions, not conversations and turns (T36). */
+  const browser = env?.surface === "browser";
+  const unitWord = browser ? "task" : "conversation";
+  const turnWord = browser ? "actions" : "turns";
   /* Agents we start from code run in our sandbox and take the seed; a
      hosted endpoint or a Vapi/Retell agent runs elsewhere and can't. */
   const seedable = startsFromCode(envState?.agent || {});
@@ -2121,8 +2125,8 @@ export default function RunPlanDialog({
                     >
                       {/* The math in view: "× 12 scenarios = 36 conversations". */}
                       {estimate.trials === runCount * Number(attempts)
-                        ? `× ${runCount} scenario${runCount === 1 ? "" : "s"} = ${estimate.trials} conversation${estimate.trials === 1 ? "" : "s"}`
-                        : `· ${estimate.trials} conversation${estimate.trials === 1 ? "" : "s"}`}
+                        ? `× ${runCount} scenario${runCount === 1 ? "" : "s"} = ${estimate.trials} ${unitWord}${estimate.trials === 1 ? "" : "s"}`
+                        : `· ${estimate.trials} ${unitWord}${estimate.trials === 1 ? "" : "s"}`}
                     </Typography>
                   </Tooltip>
                   {trialsHelpOf(attempts) && (
@@ -2374,7 +2378,7 @@ export default function RunPlanDialog({
                         label="Seed"
                         detail={
                           seedFrom
-                            ? `Same callers and data as ${seedFrom}`
+                            ? `Same ${browser ? "tasks" : "callers"} and data as ${seedFrom}`
                             : "Saved with the run"
                         }
                         value={seedFrom ? `Same as ${seedFrom}` : "New"}
@@ -2430,9 +2434,9 @@ export default function RunPlanDialog({
                       </TextField>
                     </Row>
                     <Row
-                      label="Turn limit"
+                      label={browser ? "Action limit" : "Turn limit"}
                       detail="Set in the environment's Settings"
-                      value={`${limits.turnLimit} turns`}
+                      value={`${limits.turnLimit} ${turnWord}`}
                       muted
                     />
                     {limits.stepLimit ? (
@@ -2473,7 +2477,7 @@ export default function RunPlanDialog({
               }
             >
               <Typography sx={VALUE_SX}>
-                {`${minutesLabel(limits.trialTimeout)} a ${voice ? "call" : "trial"} · ${limits.turnLimit} turns`}
+                {`${minutesLabel(limits.trialTimeout)} a ${voice ? "call" : "trial"} · ${limits.turnLimit} ${turnWord}`}
                 {baseline && (
                   <Box
                     component="span"

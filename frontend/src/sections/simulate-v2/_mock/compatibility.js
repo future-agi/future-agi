@@ -50,6 +50,13 @@ export const COMPAT_STATUS = {
   deprecated: { label: "Deprecated", dot: "needs_input", rank: 2 },
 };
 
+/* A browser or computer-use agent opens pages, not messages (T36). */
+const BROWSER_LABELS = {
+  message: "Opens a page",
+  continuity: "One browser per task",
+  toolRouting: "Stays on allowed sites",
+};
+
 /* Read from the environment's build, not from running the agent. */
 const BUILD_ROWS = ["toolSchema", "toolsNeeded", "state", "pinning"];
 
@@ -160,6 +167,23 @@ const checkEvidenceOf = (res, spec, agent, prod) => {
     .split("/")
     .pop();
   const host = `api.${repo || "your-service"}.com`;
+  if (spec?.browser && res.id !== "starts" && res.id !== "cancel") {
+    const page = (spec.startUrl || "the first page").replace(/^https?:\/\//, "");
+    if (res.id === "replies")
+      return [
+        { k: "Opened", v: page },
+        { k: "Got", v: "Screenshot · 1280 × 800" },
+      ];
+    if (res.id === "continuity")
+      return [
+        { k: "Step 2", v: `Acted on the page step 1 left at ${page}` },
+      ];
+    if (res.id === "tools")
+      return [
+        { k: "Tried", v: "accounts.google.com" },
+        { k: "Got", v: "Blocked · shown in the trial" },
+      ];
+  }
   switch (res.id) {
     case "starts":
       return [
@@ -343,7 +367,9 @@ export const compatibilityOf = ({
   const add = (id, status, detail, extra = {}) =>
     rows.push({
       id,
-      label: CAPABILITIES.find((c) => c.id === id).label,
+      label:
+        (surface === "browser" && BROWSER_LABELS[id]) ||
+        CAPABILITIES.find((c) => c.id === id).label,
       status,
       detail,
       affected: [],
@@ -699,12 +725,13 @@ export const compatibilityOf = ({
         { affected: all },
       );
   } else notNeeded.push("Audio and timing");
+  /* T36: the environment starts Chromium for the agent, opens only its
+     allowed sites and keeps every action and screenshot. */
   if (surface === "browser")
     add(
       "browser",
-      "untested",
-      "Browser execution isn't certified yet — results here are untested, not supported.",
-      { affected: all },
+      "supported",
+      "Chromium in the sandbox · only allowed sites open · actions and screenshots kept.",
     );
   else notNeeded.push("Browser interaction");
   const members = membersOf(agent);

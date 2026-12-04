@@ -718,6 +718,8 @@ export default function Stage({
   twinBacking,
   agentVersion,
   provider,
+  screen,
+  sites,
 }) {
   if (!task) return null;
   if (twinBacking?.services?.length) {
@@ -738,6 +740,7 @@ export default function Stage({
       live={live}
       agentVersion={agentVersion}
       provider={provider}
+      {...(Cmp === BrowserWatch && { screen: !!screen, sites })}
     />
   );
 }
@@ -749,4 +752,8 @@ Stage.propTypes = {
   twinBacking: PropTypes.object,
   agentVersion: PropTypes.string,
   provider: PropTypes.string,
+  /* The agent works the screen (computer use), not the page. */
+  screen: PropTypes.bool,
+  /* The sites the environment's browser may open. */
+  sites: PropTypes.array,
 };

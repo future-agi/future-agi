@@ -165,7 +165,7 @@ export default function EpochVerdict({
               }}
             >
               {evidence.map(([k, v]) => (
-                <Fragment key={k}>
+                <Fragment key={`${k}:${v}`}>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
                     {k}
                   </Typography>

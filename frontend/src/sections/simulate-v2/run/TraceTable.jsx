@@ -1384,7 +1384,9 @@ export default function TraceTable({
                 </TableCell>
               )}
               {show("turns") && (
-                <TableCell sx={{ ...headCell, width: 92 }}>Turns</TableCell>
+                <TableCell sx={{ ...headCell, width: 92 }}>
+                  {env?.surface === "browser" ? "Steps" : "Turns"}
+                </TableCell>
               )}
               {show("latency") && (
                 <TableCell sx={{ ...headCell, width: 96 }}>Latency</TableCell>

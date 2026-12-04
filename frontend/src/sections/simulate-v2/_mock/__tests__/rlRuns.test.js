@@ -408,9 +408,11 @@ describe("lock lifecycle", () => {
 });
 
 describe("isRlEnv", () => {
-  it("is true for chat environments only", () => {
+  it("is true for chat and browser environments only", () => {
     expect(isRlEnv({ surface: "chat" })).toBe(true);
-    ["voice", "browser", "computer", "coding", "cli", "email", "sim", "mcp", "api", "multi"].forEach(
+    expect(isRlEnv({ surface: "browser" })).toBe(true);
+    expect(isRlEnv({ template: { surface: "browser" } })).toBe(true);
+    ["voice", "computer", "coding", "cli", "email", "sim", "mcp", "api", "multi"].forEach(
       (surface) => expect(isRlEnv({ surface })).toBe(false),
     );
     expect(isRlEnv({ type: "chat" })).toBe(true);
@@ -418,12 +420,13 @@ describe("isRlEnv", () => {
     ["chat_webhook", "api_agent", "mcp_agent"].forEach((agentType) =>
       expect(isRlEnv({ agentType })).toBe(true),
     );
-    ["voice_platform", "browser_agent", "coding_agent", "sim_agent"].forEach(
+    ["voice_platform", "coding_agent", "sim_agent"].forEach(
       (agentType) => expect(isRlEnv({ agentType })).toBe(false),
     );
     ["voice", "coding", "computer"].forEach((type) =>
       expect(isRlEnv({ type, typeLabel: type })).toBe(false),
     );
+    expect(isRlEnv({ agentType: "browser_agent" })).toBe(true);
     expect(isRlEnv(null)).toBe(false);
   });
 });

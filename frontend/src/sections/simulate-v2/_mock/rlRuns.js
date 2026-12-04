@@ -10,7 +10,8 @@
   lock and after the first key exists; the Running one finishes after
   RL_RUN_HOURS.
 */
-import { RL_SCALE } from "./release";
+import { RL_SCALE, isBrowserRlEnv } from "./release";
+import { browserFailureOf, browserReplayOf, rlAgentNameOf } from "./rlBrowser";
 
 /* ── seeded numbers ──────────────────────────────────────────────────────── */
 
@@ -92,7 +93,7 @@ export const rlCommandOf = (drive, env, runName = "my-first-run") => {
 };
 
 /** A run name nothing has used yet, for the way: the next checkpoint, or the next agent build. */
-export const nextRunNameOf = (runs, way) => {
+export const nextRunNameOf = (runs, way, agentName = "support-agent") => {
   const used = new Set((runs || []).map((r) => r.name));
   if (way === "model") {
     const n = (runs || [])
@@ -101,8 +102,11 @@ export const nextRunNameOf = (runs, way) => {
     return `qwen-ckpt-${(n.length ? Math.max(...n) : 9) + 1}`;
   }
   const pool = ["c3d9", "d84e", "e05a", "f6b1", "a9c7", "b1e2"];
-  const free = pool.find((h) => !used.has(`support-agent@${h}`));
-  return `support-agent@${free || `x${used.size}`}`;
+  /* Builds of the same agent share its name. */
+  const own = (runs || []).find((r) => r.way === "agent")?.name;
+  const base = own ? own.split("@")[0] : agentName;
+  const free = pool.find((h) => !used.has(`${base}@${h}`));
+  return `${base}@${free || `x${used.size}`}`;
 };
 
 /* ── the failures a scenario can end on ──────────────────────────────────── */
@@ -285,7 +289,14 @@ const buildRun = (env, envState, spec, anchor, now) => {
       reward = 0;
     }
     const failure =
-      reward === 0 ? failureOf(env, rngOf(`${run}:f:${n}`)) : null;
+      reward === 0
+        ? isBrowserRlEnv(env)
+          ? browserFailureOf(
+              titleOfScenario(envState, scenarioId),
+              rngOf(`${run}:f:${n}`),
+            )
+          : failureOf(env, rngOf(`${run}:f:${n}`))
+        : null;
     if (failure) {
       failedChecks[scenarioId] = failedChecks[scenarioId] || {};
       failedChecks[scenarioId][failure] =
@@ -323,7 +334,7 @@ const buildRun = (env, envState, spec, anchor, now) => {
   const { passed, scored, rate } = passRateOf(attempts);
   return {
     id: spec.key,
-    name: spec.name,
+    name: spec.name.replace("support-agent", rlAgentNameOf(env, envState)),
     way: spec.way,
     status,
     startedAt: new Date(start).toISOString(),
@@ -407,6 +418,8 @@ const argsOf = (tool, rand) => {
  * { steps: [{ n, who, text, tool?, result?, failing? }], reward, failedCheck, version }
  */
 export const replayOf = (env, run, attempt) => {
+  /* A browser environment replays page or screen steps, not a chat. */
+  if (isBrowserRlEnv(env)) return browserReplayOf(env, run, attempt);
   const rand = rngOf(`${env?.id}:${run.id}:r:${attempt.id}`);
   const tools = toolsOf(env);
   const failed = attempt.reward === 0;

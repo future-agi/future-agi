@@ -12,6 +12,8 @@ import { githubAccessLabel, githubAccessOf } from "../_mock/integrations";
 import { DIRECTIONS, codeRepoOf, contactNumbersOf, fagiPromptsOf, identityOf, languagesLabel, phoneLabelOf, reachOf, turnLimitLabel } from "./agentProfile";
 import { areaValueOf } from "./agentDefinitionSummary";
 import { configAreasFor } from "./configAreas";
+import { isBrowserAgent } from "../_mock/rsiModel";
+import { browserKindLabel } from "../_mock/computerUse";
 
 const CODE_KINDS = ["repo", "upload", "framework"];
 export const isCodeAgent = (agent) => CODE_KINDS.includes(sourceKindOf(agent));
@@ -21,9 +23,13 @@ export const isCodeAgent = (agent) => CODE_KINDS.includes(sourceKindOf(agent));
  * for an agent read from code (a repository, an upload or an SDK adapter),
  * else the channels it serves — "Voice", "Chat", or "Voice · Chat".
  */
-export const agentTypeLabelOf = (agent) => (isCodeAgent(agent)
-  ? "Code"
-  : agentChannelsOf(agent).map((c) => CHANNEL_LABELS[c] || c).join(" · "));
+export const agentTypeLabelOf = (agent) => {
+  /* A browser or computer-use agent says so, whatever its source (T36). */
+  if (isBrowserAgent(agent)) return browserKindLabel(agent);
+  return isCodeAgent(agent)
+    ? "Code"
+    : agentChannelsOf(agent).map((c) => CHANNEL_LABELS[c] || c).join(" · ");
+};
 
 /** Identity rows: name, owner, type, channels, languages, description. */
 export const identityRowsOf = (agent) => {
@@ -32,7 +38,7 @@ export const identityRowsOf = (agent) => {
   return [
     { label: "Name", value: agent.name },
     { label: "Owner", value: id.owner },
-    { label: "Type", value: channels.join(" and ") },
+    { label: "Type", value: isBrowserAgent(agent) ? browserKindLabel(agent) : channels.join(" and ") },
     { label: "Languages", value: languagesLabel(id.languages, 6) },
     { label: "Description", value: id.description || "None", muted: !id.description },
   ];
@@ -155,6 +161,14 @@ export const reachRowsOf = (agent) => {
         muted: !numbers.length,
       },
     );
+  }
+  /* A browser or computer-use agent gets a sandbox browser per task, not a chat. */
+  if (isBrowserAgent(agent)) {
+    rows.push(
+      { label: "Steps", value: r.turnLimit ? `Up to ${r.turnLimit} actions per task` : "No limit" },
+      { label: "At once", value: `Up to ${r.maxConcurrent} browser${r.maxConcurrent === 1 ? "" : "s"}` },
+    );
+    return rows;
   }
   if (channels.includes("chat")) {
     rows.push({ label: "Chat", value: `${r.whoWritesFirst === "agent" ? "Agent" : "User"} writes first · ${turnLimitLabel(r.turnLimit).toLowerCase()}` });

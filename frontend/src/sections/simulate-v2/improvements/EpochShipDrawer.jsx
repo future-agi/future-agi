@@ -18,6 +18,7 @@ import { chosenVerified, shippedCandidate } from "../run/fixmyagent/tradeoffs";
 import { agentModelOf, epochBriefOf, epochProofMarkdown } from "./epochBrief";
 import { changeCountLine } from "./epochShip";
 import { limitedWhyOf } from "./epochCandidates";
+import { siteChecksOf } from "../_mock/siteChecks";
 
 /**
  * Ship, on its own: what ships in one line (the diff is on the Changes tab
@@ -57,6 +58,11 @@ export default function EpochShipDrawer({
       : outcome?.strength?.key === "few" || !outcome?.strength
         ? `Limited validation · ${limitedWhyOf(result)}`
         : `${outcome.strength.label} — checked on its target and must-pass scenarios, not proven on enough unseen ones`;
+  /* Verified on a simulated site: reset first, what changed checked. */
+  const siteLines =
+    outcome?.strength?.key === "proven"
+      ? siteChecksOf(env, result.heldTasks)
+      : [];
   const brief = () =>
     epochBriefOf({ record, env, envState, state, name, tasks });
 
@@ -121,6 +127,14 @@ export default function EpochShipDrawer({
             </>
           )}
         </Typography>
+        {siteLines.map((l) => (
+          <Typography
+            key={l}
+            sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}
+          >
+            {l}
+          </Typography>
+        ))}
         <Typography sx={{ typography: "s2", fontWeight: 600, mt: 3 }}>
           What happens next
         </Typography>

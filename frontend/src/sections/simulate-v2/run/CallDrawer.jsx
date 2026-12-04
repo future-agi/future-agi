@@ -33,6 +33,8 @@ import {
   siteReleaseOf,
 } from "../_mock/simSites";
 import BrowserApp, { deriveState, focusOf, urlFor } from "./stages/BrowserApps";
+import { isComputerUseAgent, screenActionOf } from "../_mock/computerUse";
+import { shortTarget } from "./stages/browserSteps";
 import { callDetail } from "../_mock/callDetail";
 import { checkEvidenceOf, rollupLine } from "../_mock/scenarioSubGoals";
 import CallGraph from "./CallGraph";
@@ -312,16 +314,20 @@ export default function CallDrawer({
     0,
   );
   /* How the run was spent, in the verbs this surface actually has. */
+  /* A computer-use agent sent mouse and keyboard, so its tally uses those verbs. */
+  const screenAgent = stage === "browser" && isComputerUseAgent(envState?.agent);
   const actionTally = useMemo(() => {
     const counts = {};
     turns.forEach((t) => {
-      const verb = t.action || t.tool || t.kind || (t.cmd ? "command" : null);
+      const verb =
+        (screenAgent && t.action ? screenActionOf(t).verb : null) ||
+        t.action || t.tool || t.kind || (t.cmd ? "command" : null);
       if (verb) counts[verb] = (counts[verb] || 0) + 1;
     });
     return Object.entries(counts)
       .map(([action, count]) => ({ action, count }))
       .slice(0, 6);
-  }, [turns]);
+  }, [turns, screenAgent]);
   const failed = (task.evalResults || []).filter((r) => !r.passed);
   const agentTurns = turns.filter((s) => s.role === "agent").length;
   const talk = turns.length
@@ -976,7 +982,7 @@ export default function CallDrawer({
                 label="Duration"
                 value={`${((task.durationMs || 0) / 1000).toFixed(1)}s`}
               />
-              <Meta label="Turns" value={turns.length} />
+              <Meta label={stage === "browser" ? "Steps" : "Turns"} value={turns.length} />
               <Meta label="Provider" value="future-agi-sandbox" />
             </Stack>
           </Box>
@@ -1747,8 +1753,11 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
   const reset = simSite ? resetOf(simSite, search) : null;
   const changes = simSite ? siteChangesOf(app, shown) : [];
   const liveSites = sites.filter(isLiveSite);
+  /* A computer-use agent sent mouse and keyboard at coordinates, not element names. */
+  const screen = !!app && isComputerUseAgent(envState?.agent);
 
   const line = (st) => {
+    if (screen && st.action) return screenActionOf(st).args;
     if (st.action)
       return `${st.target || ""}${st.value ? ` = "${st.value}"` : ""}`;
     if (st.tool)
@@ -1760,8 +1769,13 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
     return st.obs || "";
   };
   const verb = (st) =>
+    (screen && st.action ? screenActionOf(st).verb : null) ||
     st.action || st.tool || st.kind || (st.cmd ? "shell" : "step");
-  const note = (st) => st.thought || st.note || st.result || st.out || "";
+  const note = (st) => {
+    const why = st.thought || st.note || st.result || st.out || "";
+    if (!screen || !st.target) return why;
+    return [why, `on ${shortTarget(st.target)}`].filter(Boolean).join(" · ");
+  };
 
   /* The site did not reset: dirty state is never reused, so nothing ran. */
   if (reset?.state === "failed") return <ResetFailed site={simSite} />;
@@ -1821,6 +1835,13 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
               <BrowserApp app={app} state={state} focus={focus} />
             </Box>
           </Box>
+          <Screenshots
+            app={app}
+            steps={steps}
+            at={index}
+            failed={task.failStep}
+            onScrub={onScrub}
+          />
           <Typography
             sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
           >
@@ -1954,6 +1975,89 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
     </Box>
   );
 }
+
+/*
+  One screenshot per action, kept as evidence (T36): the screen as the step
+  left it. Click one to rewind to it; the failed step is outlined.
+*/
+const THUMB = { w: 96, h: 60, scale: 0.2 };
+function Screenshots({ app, steps, at, failed, onScrub }) {
+  if (!steps.length) return null;
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Typography sx={{ typography: "s3", color: "text.tertiary", mb: 0.5 }}>
+        {`Screenshots · ${steps.length}`}
+      </Typography>
+      <Stack direction="row" spacing={0.75} sx={{ overflowX: "auto", pb: 0.5 }}>
+        {steps.map((st, i) => {
+          const state = deriveState(app, steps.slice(0, i + 1));
+          const fail = i === failed;
+          return (
+            <Box
+              key={st.id || i}
+              {...clickable(() => onScrub(i))}
+              aria-label={`Screenshot ${i + 1}`}
+              sx={{
+                flexShrink: 0,
+                cursor: "pointer",
+                ...focusRing,
+              }}
+            >
+              <Box
+                sx={{
+                  width: THUMB.w,
+                  height: THUMB.h,
+                  position: "relative",
+                  overflow: "hidden",
+                  borderRadius: "4px",
+                  border: i === at || fail ? "2px solid" : "1px solid",
+                  borderColor: fail
+                    ? "status.danger.fg"
+                    : i === at
+                      ? "primary.main"
+                      : "divider",
+                  bgcolor: "background.paper",
+                }}
+              >
+                <Box
+                  sx={{
+                    position: "absolute",
+                    left: 0,
+                    top: 0,
+                    width: THUMB.w / THUMB.scale,
+                    height: THUMB.h / THUMB.scale,
+                    transform: `scale(${THUMB.scale})`,
+                    transformOrigin: "top left",
+                    pointerEvents: "none",
+                  }}
+                >
+                  <BrowserApp app={app} state={state} focus={focusOf(st)} />
+                </Box>
+              </Box>
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: fail ? "status.danger.fg" : "text.disabled",
+                  fontFamily: "ui-monospace, Menlo, monospace",
+                  textAlign: "center",
+                }}
+              >
+                {String(i + 1).padStart(2, "0")}
+              </Typography>
+            </Box>
+          );
+        })}
+      </Stack>
+    </Box>
+  );
+}
+Screenshots.propTypes = {
+  app: PropTypes.string,
+  steps: PropTypes.array,
+  at: PropTypes.number,
+  failed: PropTypes.number,
+  onScrub: PropTypes.func,
+};
 
 /* A page the browser tried to open and was refused — not a step it took. */
 function BlockedRow({ attempt }) {

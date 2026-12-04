@@ -23,6 +23,7 @@ import {
 } from "../run/fixmyagent/improvementView";
 import { proofDisplay, proofMarkdown } from "../run/fixmyagent/proofBlock";
 import { improvementIdentityOf } from "./improvementRows";
+import { siteChecksOf } from "../_mock/siteChecks";
 
 /** The model the agent runs on, when its definition shows one. */
 export const agentModelOf = (env, envState) => {
@@ -77,6 +78,7 @@ export const epochProofMarkdown = ({ record, env, envState, state, name }) => {
     members: scope.names,
     channelNotes: scope.shared || !scope.hasMembers ? channelNotes : [],
     identity: improvementIdentityOf(record, env, envState),
+    siteLines: siteChecksOf(env, record?.result?.heldTasks),
   });
 };
 

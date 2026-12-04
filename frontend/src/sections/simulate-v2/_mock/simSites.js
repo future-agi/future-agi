@@ -139,6 +139,11 @@ export const SIM_SITES = {
 export const siteReleaseOf = (site) => `${site.name} ${site.release}`;
 
 /** The simulated sites a world or environment runs, by its template id. */
+/* The computer-use sample works the same Acme Admin console (computerUseSample.js). */
+SIM_SITES["env-billing-console"] = SIM_SITES["env-browser"].filter(
+  (x) => x.host === "app.acme-admin.com",
+);
+
 export const simSitesOf = (id) => SIM_SITES[id] || [];
 
 /* The site each browser app in a trial is served from. */

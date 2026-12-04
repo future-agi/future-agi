@@ -92,12 +92,20 @@ const hash = (s) => {
 const CHAT_AGENT_TYPES = ["chat_webhook", "api_agent", "mcp_agent"];
 
 /**
- * RL access is chat only: the backend refuses everything else
- * (environment_not_chat). An environment says its surface; a catalogue world
- * says its type ("chat") or the agent type it is built for.
+ * RL access is for chat and browser environments: the backend refuses the
+ * rest. An environment says its surface; a catalogue world says its type
+ * ("chat"), the agent type it is built for, or its template's surface.
  */
+export const isBrowserRlEnv = (env) => {
+  if (!env) return false;
+  const surface = env.surface || env.template?.surface;
+  if (surface) return surface === "browser";
+  return env.agentType === "browser_agent";
+};
+
 export const isRlEnv = (env) => {
   if (!env) return false;
+  if (isBrowserRlEnv(env)) return true;
   if (env.surface) return env.surface === "chat";
   return (
     env.type === "chat" ||

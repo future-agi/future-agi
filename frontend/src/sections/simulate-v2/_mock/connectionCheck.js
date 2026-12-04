@@ -58,6 +58,10 @@ export const connectionSpecOf = (agent, found = {}) => {
        until it was, the step reads Stop requested or Cleanup failed. */
     /* We see an agent we start stop; a hosted endpoint we can only ask. */
     stopObserved: saved.stopObserved ?? startsFromCode(agent),
+    /* A browser or computer-use agent (T36): we start Chromium for it, so the
+       check opens a page instead of sending a message. */
+    browser: agent?.typeId === "browser_agent",
+    startUrl: agent?.values?.startUrl || "",
   };
 };
 
@@ -184,7 +188,20 @@ const unobservedStop = (spec) =>
 const checkPassed = (out) => out.every((r) => r.state !== "failed");
 
 export const checksFor = (spec) =>
-  spec?.method === "async" ? ASYNC_CHECKS : CHECKS;
+  spec?.method === "async"
+    ? ASYNC_CHECKS
+    : spec?.browser
+      ? BROWSER_CHECKS
+      : CHECKS;
+
+/* The same five checks for an agent that drives a browser, in its words. */
+export const BROWSER_CHECKS = [
+  { id: "starts", label: "Starts" },
+  { id: "replies", label: "Opens a page" },
+  { id: "continuity", label: "Keeps one browser per task" },
+  { id: "tools", label: "Stays on allowed sites" },
+  { id: "cancel", label: "Cancels" },
+];
 
 export const CHECKS = [
   { id: "starts", label: "Starts" },
@@ -224,6 +241,7 @@ export const runConnectionCheck = (agent, spec, tools = []) => {
     add("cancel", u.state, u.detail, null, u.outcome);
   };
   if (spec.method === "async") return runAsyncCheck(spec, addStop, add, out);
+  if (spec.browser) return runBrowserCheck(spec, fromCode, unsetKey, addStop, add, out);
 
   if (fromCode && !spec.startCommand.trim())
     add(
@@ -492,3 +510,34 @@ export const probeOf = (agent, spec, tools = [], results = []) => {
     spans,
   };
 };
+
+/*
+  A browser or computer-use agent's check (T36): it starts, opens a page in
+  the sandbox browser and we take a screenshot; it keeps one browser for the
+  whole task; a page off the allowed sites is blocked and reported.
+*/
+function runBrowserCheck(spec, fromCode, unsetKey, addStop, add, out) {
+  const page = (spec.startUrl || "the first page").replace(/^https?:\/\//, "");
+  if (fromCode && unsetKey)
+    add("starts", "failed", `Exited with code 1 — ${unsetKey} isn't set.`, {
+      id: "secret",
+      label: `Set ${unsetKey}`,
+    });
+  else
+    add(
+      "starts",
+      "ok",
+      fromCode
+        ? `Started with ${spec.startCommand || "its start command"} and attached to Chromium in 2.4 s.`
+        : "Reachable — attached to Chromium in 1.1 s.",
+    );
+  add("replies", "ok", `Opened ${page} and took a screenshot in 3.4 s.`);
+  add("continuity", "ok", "Step 2 acted on the page step 1 left — one browser for the whole task.");
+  add("tools", "ok", "Off-list pages are blocked and shown in the trial.");
+  addStop(
+    fromCode,
+    "Cancel closed the browser in 0.6 s and the process exited cleanly.",
+    "Not declared — stopping a run waits for the current action to finish.",
+  );
+  return { results: out, passed: checkPassed(out), productionTools: [] };
+}

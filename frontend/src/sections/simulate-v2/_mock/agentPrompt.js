@@ -19,12 +19,18 @@ const ORIGIN_BY_KIND = {
 
 const chatOf = (env) => env?.surface === "chat" || /chat/.test(env?.agentType || "") || env?.channel === "chat";
 
+/* A browser or computer-use agent operates a site; it doesn't hold a conversation. */
+const browserOf = (env) => env?.surface === "browser";
+
 const composed = (env) => {
   const tools = (env?.tools || []).map((t) => `- ${t.name}${t.args?.length ? `(${t.args.join(", ")})` : "()"} — ${t.desc || ""}`.trim());
   const rules = (env?.rules || []).map((r) => `- ${r}`);
+  const what = env?.name ? `the ${env.name.replace(/\s+environment$/i, "").toLowerCase()}` : "customer support";
   return [
     /* Named for what it serves, not the environment testing it. */
-    `You are the ${chatOf(env) ? "chat" : "voice"} agent for ${env?.name ? `the ${env.name.replace(/\s+environment$/i, "").toLowerCase()}` : "customer support"}.`,
+    browserOf(env)
+      ? `You operate ${what} in a web browser.`
+      : `You are the ${chatOf(env) ? "chat" : "voice"} agent for ${what}.`,
     env?.description || "",
     "",
     "## Tools",
@@ -34,8 +40,15 @@ const composed = (env) => {
     ...(rules.length ? rules : ["- (none)"]),
     "",
     "## Style",
-    "- Keep turns short; confirm before any action that changes an account.",
-    "- If a request falls outside these rules, say so and offer a hand-over.",
+    ...(browserOf(env)
+      ? [
+          "- Check the page changed after each action before the next one.",
+          "- Stop and report when a page is blocked or a rule would be broken.",
+        ]
+      : [
+          "- Keep turns short; confirm before any action that changes an account.",
+          "- If a request falls outside these rules, say so and offer a hand-over.",
+        ]),
   ].filter((line, i, arr) => !(line === "" && arr[i - 1] === "")).join("\n");
 };
 

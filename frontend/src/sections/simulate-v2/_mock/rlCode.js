@@ -4,8 +4,9 @@
   X-API-Key and X-Secret-Key (platform PR #5154). Open Reward Standard (ORS)
   routes only — the ones that PR and #5556 add, nothing more.
 */
-import { RL_SCALE } from "./release";
+import { RL_SCALE, isBrowserRlEnv } from "./release";
 import { envSlugOf } from "./rlRuns";
+import { rlCallExampleOf } from "./rlBrowser";
 
 export const RL_ROOT = "https://api.futureagi.com/simulate/api/rl/v1";
 
@@ -13,7 +14,7 @@ export const RL_ROOT = "https://api.futureagi.com/simulate/api/rl/v1";
  * An episode over plain HTTP, route by route. `format` is how the tools come
  * back (?format=ors|openai|anthropic|mcp on the tools listing, #5556).
  */
-export const rlOrsExampleOf = (env, format = "ors") => {
+export const rlOrsExampleOf = (env, format = "ors", control = null) => {
   const slug = envSlugOf(env);
   return [
     "# RL trainer key: one key works on every RL environment in this workspace",
@@ -36,7 +37,11 @@ export const rlOrsExampleOf = (env, format = "ors") => {
     "# The tools, the first message, then act",
     `curl "\${KEYS[@]}" "\${SESSION[@]}" "$ROOT/$ENV/task_tools?format=${format}"`,
     'curl "${KEYS[@]}" "${SESSION[@]}" $ROOT/$ENV/prompt',
-    'curl -X POST "${KEYS[@]}" "${SESSION[@]}" $ROOT/$ENV/call -d \'{"name": "<tool>", "input": {}}\'',
+    `curl -X POST "\${KEYS[@]}" "\${SESSION[@]}" $ROOT/$ENV/call -d '${
+      isBrowserRlEnv(env)
+        ? rlCallExampleOf(control)
+        : '{"name": "<tool>", "input": {}}'
+    }'`,
     "#   → output.reward, output.finished",
     "",
     "# Close the session",

@@ -505,9 +505,12 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
     user has chosen to show; essentials (Persona, Scenario) render
     regardless. Lifted so the picker sits in the header action slot.
   */
-  const [visibleColumns, setVisibleColumns] = useState(() =>
-    defaultTraceColumns(),
-  );
+  const [visibleColumns, setVisibleColumns] = useState(() => {
+    const cols = defaultTraceColumns();
+    /* A browser or computer-use run has no caller to be satisfied (T36). */
+    if (env?.surface === "browser") cols.delete("csat");
+    return cols;
+  });
   /*
     Quick status filter chips sitting beside the Columns picker. A fast
     one-click narrowing by outcome (All / Failing / Flaky / Inconclusive /

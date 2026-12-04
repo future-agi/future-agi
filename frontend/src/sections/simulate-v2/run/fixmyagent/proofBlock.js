@@ -42,7 +42,7 @@ export const proofLabelLine = (proof) => (proof
     : `${proof.label} · ${proof.tierLabel}${proof.kind === "sealed" ? " — tools answered by the seeded world" : tailOf(proof) || " — the agent's own tools weren't part of it"}`
   : null);
 
-export const proofMarkdown = ({ record, outcome, name, agent, members, channelNotes = [], identity = null }) => {
+export const proofMarkdown = ({ record, outcome, name, agent, members, channelNotes = [], identity = null, siteLines = [] }) => {
   const r = record?.result;
   if (!r || !outcome?.headline) return null;
   const winner = r.winner;
@@ -96,6 +96,7 @@ export const proofMarkdown = ({ record, outcome, name, agent, members, channelNo
     ...(r.mustPass ? [`Must-pass: ${r.mustPass.total} scenarios — ${[r.mustPass.marked ? `${r.mustPass.marked} marked` : null, r.mustPass.remembered ? `${r.mustPass.remembered} regression memory` : null, `${r.mustPass.passing} passing every repeat today`].filter(Boolean).join(", ")}. A failure counts only when it repeats on a re-run.${(r.flakyToday || []).length ? ` ${r.flakyToday.length} flaky today, shown but not counted.` : ""}${markedNotCountedText(r) ? ` ${markedNotCountedText(r).charAt(0).toUpperCase()}${markedNotCountedText(r).slice(1)}.` : ""}`] : []),
     ...(members?.length ? [`Changes: ${members.join(", ")}.`] : []),
     ...channelNotes.map((n) => `${n}.`),
+    ...siteLines.map((l) => `Site state: ${l}.`),
     "",
     ...(example ? [
       "### Same request, before and after",

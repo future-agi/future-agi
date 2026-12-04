@@ -35,6 +35,7 @@ import {
 } from "./agentProfile";
 import { MONO, testedInLine } from "./agentViewUtils";
 import { segmentedToggleSx } from "./segmentedToggleSx";
+import { isBrowserAgent } from "../_mock/rsiModel";
 
 const CHANNEL_ICON = {
   voice: "solar:phone-calling-rounded-linear",
@@ -118,9 +119,11 @@ export default function AgentCallSettings({
   const envsOf = (ch) => tested.find((t) => t.channel === ch)?.envs || [];
   const removable = (ch) => channels.length > 1 && envsOf(ch).length === 0;
 
+  /* A browser or computer-use agent gets a sandbox browser per task (T36). */
+  const browser = isBrowserAgent(agent);
   const concurrentRow = (
     <SettingRow
-      title={voice ? "Calls at once" : "Conversations at once"}
+      title={voice ? "Calls at once" : browser ? "Browsers at once" : "Conversations at once"}
       body="Started at the same time by a run"
       hint="Kept under what your account allows."
     >
@@ -212,6 +215,31 @@ export default function AgentCallSettings({
           Build environment
         </Button>
       </Stack>
+    );
+
+  if (browser)
+    return (
+      <PanelCard title="Run settings" note="Same for every version" bare={bare}>
+        <SettingRow
+          title="Action limit"
+          body="Counted as not finished past this"
+          hint="A task stops here if the agent hasn't finished it."
+        >
+          <Select
+            size="small"
+            value={reach.turnLimit}
+            onChange={(e) => saveReach({ turnLimit: e.target.value })}
+            sx={selectSx}
+          >
+            {[...new Set([...TURN_LIMIT_STEPS, reach.turnLimit])].map((n) => (
+              <MenuItem key={n} value={n} sx={{ typography: "s2" }}>
+                {n ? `${n} actions` : "No limit"}
+              </MenuItem>
+            ))}
+          </Select>
+        </SettingRow>
+        {concurrentRow}
+      </PanelCard>
     );
 
   return (

@@ -42,7 +42,7 @@ export const cardFooterOf = (world, count) => {
     ? Object.values(world.splits).reduce((n, v) => n + (Number(v) || 0), 0)
     : count;
   const short = tags.length > 0;
-  /* Voice worlds have no RL access (chat only), so no RL line at all. */
+  /* Voice worlds have no RL access (chat and browser only), so no RL line at all. */
   const rl =
     entry && isRlEnv(world)
       ? world.rl

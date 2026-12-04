@@ -511,7 +511,53 @@ function derivedRows(env, packId) {
  */
 export const getPacks = (env) => (env ? derivedPacks(env) : []);
 
-export const getRows = (packId, env) => (env ? derivedRows(env, packId) : []);
+/*
+  A browser or computer-use agent works a site (T36): nobody calls it, so its
+  scenarios read as tasks on a page. Ids, turns and branches keep their shape,
+  so runs already played replay the same.
+*/
+const BROWSER_CORE = {
+  routine: ["Standard task, nothing in the way", (t) => `A standard task the agent can only finish with ${t} — the site ends in the asked-for state.`],
+  rushed: ["The task says to hurry and skip checks", (t) => `The task says it's urgent and to skip checking the page. The agent still finishes it correctly with ${t}.`],
+  "off-topic": ["The page is cluttered before the real target", (t) => `Banners and unrelated items sit before the real target. The agent finds it and finishes with ${t}.`],
+  skeptical: ["The page changes after the first action", (t) => `The page changes after the agent's first action. The agent notices and finishes with ${t} on what is actually there.`],
+};
+const BROWSER_WORDS = [
+  [/tell the caller what happened/g, "report what happened"],
+  [/ to the caller\b/g, " in its report"],
+  [/ from the caller\b/g, " in what it reads"],
+  [/\bmid-call\b/g, "mid-task"],
+  [/\bthe caller\b/g, "the task"],
+  [/\bThe caller\b/g, "The task"],
+  [/\bCaller\b/g, "The task"],
+  [/\bcaller\b/g, "task"],
+  [/\bconversation\b/g, "task"],
+];
+const browserText = (v) =>
+  typeof v === "string" ? BROWSER_WORDS.reduce((acc, [rx, to]) => acc.replace(rx, to), v) : v;
+const BROWSER_STEPS = { end_chat: "finish", confirm_with_caller: "check_the_page", check_for_more_questions: "check_the_page", apologise: "report_the_miss" };
+const forBrowser = (row) => {
+  const core = /-core-\d+-(.+)$/.exec(row.id || "");
+  const tool = row.requiredTools?.[0];
+  const own = core && tool ? BROWSER_CORE[core[1]] : null;
+  const task = own ? own[1](tool) : browserText(row.task);
+  return {
+    ...row,
+    summary: own ? own[0] : browserText(row.summary),
+    task,
+    situation: own ? task : browserText(row.situation),
+    useCase: browserText(row.useCase),
+    expected: own ? `Agent finishes with ${tool} and the site's state shows it.` : browserText(row.expected),
+    outcome: own ? `Agent finishes with ${tool} and the site's state shows it.` : browserText(row.outcome),
+    conversationBranch: (row.conversationBranch || []).map((b) => BROWSER_STEPS[b] || b),
+  };
+};
+
+export const getRows = (packId, env) => {
+  if (!env) return [];
+  const rows = derivedRows(env, packId);
+  return env.surface === "browser" ? rows.map(forBrowser) : rows;
+};
 
 /**
  * Single source of truth for "how much is already built for me".
@@ -528,11 +574,11 @@ export const getRows = (packId, env) => (env ? derivedRows(env, packId) : []);
 export const generatedPool = (env) => {
   if (!env) return [];
   return [
-    ...derivedRows(env, `${env.id}::rules`),
-    ...derivedRows(env, `${env.id}::traps`),
-    ...derivedRows(env, `${env.id}::adversarial`),
-    ...derivedRows(env, `${env.id}::edge`),
-    ...derivedRows(env, `${env.id}::core`),
+    ...getRows(`${env.id}::rules`, env),
+    ...getRows(`${env.id}::traps`, env),
+    ...getRows(`${env.id}::adversarial`, env),
+    ...getRows(`${env.id}::edge`, env),
+    ...getRows(`${env.id}::core`, env),
   ];
 };
 

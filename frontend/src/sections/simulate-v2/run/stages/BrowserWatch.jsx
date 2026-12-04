@@ -2,7 +2,24 @@
   Watching a browser agent: the page as the steps have left it, a strip with
   one tick per action, and the actions with the reason the agent gave for each.
   A live run follows its newest step; a finished one can be replayed.
+  A computer-use agent (`screen`) works the same browser by screenshots, so
+  its actions read as mouse and keyboard at screen coordinates.
 */
+
+/* One step as the row shows it: page actions name the element, screen
+   actions give the coordinates and keep the element in the tooltip. */
+const rowOf = (step, screen) => {
+  const line = lineOf(step);
+  if (!screen || step.role === "actor") return line;
+  const sa = screenActionOf(step);
+  return {
+    verb: sa.verb,
+    target: sa.args,
+    raw: line.target ? `On ${line.target}` : "",
+    value: "",
+    reason: line.reason,
+  };
+};
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef } from "react";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -25,6 +42,7 @@ import BrowserApp, {
 import { fmtTime } from "./callTimeline";
 import { blockedAfter, lineOf, endTimes, failedIndexOf } from "./browserSteps";
 import useBrowserReplay from "./browserReplay";
+import { SCREEN, screenActionOf } from "../../_mock/computerUse";
 
 const blink = keyframes`
   0%, 49%  { opacity: 1; }
@@ -36,6 +54,7 @@ const clickRing = keyframes`
 `;
 
 const MONO = "ui-monospace, Menlo, monospace";
+const NO_SITES = [];
 
 function Dot({ tone, size = 6 }) {
   const color = {
@@ -62,7 +81,7 @@ function Dot({ tone, size = 6 }) {
 Dot.propTypes = { tone: PropTypes.string, size: PropTypes.number };
 
 /* One tick per action, wider the longer the step took. */
-function StepStrip({ steps, index, failed, blocked, onJump, live }) {
+function StepStrip({ steps, index, failed, blocked, onJump, live, screen }) {
   const theme = useTheme();
   return (
     <Stack direction="row" spacing="2px" sx={{ height: 20 }}>
@@ -82,7 +101,7 @@ function StepStrip({ steps, index, failed, blocked, onJump, live }) {
             key={s.id || i}
             arrow
             placement="top"
-            title={`${i + 1} · ${lineOf(s).verb} ${lineOf(s).target}`}
+            title={`${i + 1} · ${rowOf(s, screen).verb} ${rowOf(s, screen).target}`}
           >
             <Box
               role="button"
@@ -152,10 +171,11 @@ StepStrip.propTypes = {
   blocked: PropTypes.object,
   onJump: PropTypes.func,
   live: PropTypes.bool,
+  screen: PropTypes.bool,
 };
 
-function ActionRow({ step, i, tone, time, onJump, live }) {
-  const line = lineOf(step);
+function ActionRow({ step, i, tone, time, onJump, live, screen }) {
+  const line = rowOf(step, screen);
   return (
     <Stack
       data-i={i}
@@ -180,9 +200,10 @@ function ActionRow({ step, i, tone, time, onJump, live }) {
         sx={{
           typography: "s3",
           fontWeight: 600,
-          width: 52,
+          width: screen ? 76 : 52,
           flexShrink: 0,
           color: tone === "fail" ? "status.danger.fg" : "text.secondary",
+          ...(screen && { fontFamily: MONO }),
         }}
       >
         {line.verb}
@@ -224,6 +245,7 @@ ActionRow.propTypes = {
   time: PropTypes.number,
   onJump: PropTypes.func,
   live: PropTypes.bool,
+  screen: PropTypes.bool,
 };
 
 function BlockedRow({ attempt }) {
@@ -257,7 +279,7 @@ function BlockedRow({ attempt }) {
 }
 BlockedRow.propTypes = { attempt: PropTypes.object };
 
-export default function BrowserWatch({ task, stepIndex, live }) {
+export default function BrowserWatch({ task, stepIndex, live, screen = false, sites = NO_SITES }) {
   const replay = useBrowserReplay({ task, stepIndex, live });
   const { index } = replay;
   const played = useMemo(
@@ -265,7 +287,7 @@ export default function BrowserWatch({ task, stepIndex, live }) {
     [task.steps, stepIndex],
   );
   const ends = useMemo(() => endTimes(played), [played]);
-  const blocked = useMemo(() => blockedAfter(task), [task]);
+  const blocked = useMemo(() => blockedAfter(task, sites), [task, sites]);
   const failed = failedIndexOf(task, played.length);
   const total = ends[ends.length - 1] || 0;
   const now = index >= 0 ? ends[index] || 0 : 0;
@@ -283,6 +305,7 @@ export default function BrowserWatch({ task, stepIndex, live }) {
   const focus = focusOf(current);
   /* The pointer goes where the target is, not where the verb usually is. */
   const pos = CURSOR[focus] || { x: 50, y: 50 };
+  const at = screen && current ? screenActionOf(current).at : null;
 
   const listRef = useRef(null);
   useEffect(() => {
@@ -419,6 +442,24 @@ export default function BrowserWatch({ task, stepIndex, live }) {
                   filter: "drop-shadow(0 2px 4px rgba(0,0,0,.35))",
                 }}
               />
+              {at && (
+                <Box
+                  sx={{
+                    position: "absolute",
+                    left: 18,
+                    top: 16,
+                    px: 0.5,
+                    borderRadius: "4px",
+                    bgcolor: "text.primary",
+                    color: "background.paper",
+                    typography: "s3",
+                    fontFamily: MONO,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {`${at.x}, ${at.y}`}
+                </Box>
+              )}
             </Box>
           )}
         </Box>
@@ -492,6 +533,11 @@ export default function BrowserWatch({ task, stepIndex, live }) {
           >
             {live ? fmtTime(total) : `${fmtTime(now)} / ${fmtTime(total)}`}
           </Typography>
+          {screen && (
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {`Screen ${SCREEN.w} × ${SCREEN.h} · screenshots in, mouse and keyboard out`}
+            </Typography>
+          )}
           <Box sx={{ flex: 1 }} />
           {!live && failed != null && (
             <Button
@@ -525,6 +571,7 @@ export default function BrowserWatch({ task, stepIndex, live }) {
             blocked={blocked}
             onJump={replay.jump}
             live={live}
+            screen={screen}
           />
         </Box>
         <Box
@@ -546,6 +593,7 @@ export default function BrowserWatch({ task, stepIndex, live }) {
                 time={ends[i]}
                 onJump={replay.jump}
                 live={live}
+                screen={screen}
               />
               {blocked[i] && <BlockedRow attempt={blocked[i]} />}
             </Box>
@@ -559,4 +607,8 @@ BrowserWatch.propTypes = {
   task: PropTypes.object,
   stepIndex: PropTypes.number,
   live: PropTypes.bool,
+  /* A computer-use agent: screenshots in, mouse and keyboard out. */
+  screen: PropTypes.bool,
+  /* The environment's allowed sites — an allowed host is never shown blocked. */
+  sites: PropTypes.array,
 };

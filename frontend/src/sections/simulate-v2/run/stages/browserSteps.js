@@ -43,9 +43,9 @@ export const failedIndexOf = (task, playedCount) =>
   task?.failStep != null && task.failStep < playedCount ? task.failStep : null;
 
 /** Pages the browser tried to open and was refused, by the step they followed. */
-export const blockedAfter = (task) => {
+export const blockedAfter = (task, sites = []) => {
   const byStep = {};
-  blockedAttemptsOf(task, []).forEach((b) => {
+  blockedAttemptsOf(task, sites).forEach((b) => {
     byStep[b.after] = b;
   });
   return byStep;

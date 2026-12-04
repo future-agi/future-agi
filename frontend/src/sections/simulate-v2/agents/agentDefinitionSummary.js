@@ -7,7 +7,7 @@
  * — the reader should see the gap, not a missing line.
  */
 
-import { CONFIG_AREAS } from "../_mock/rsiModel";
+import { CONFIG_AREAS, isBrowserAgent } from "../_mock/rsiModel";
 import { PROVIDER_LABELS } from "../_mock/agentRegistry";
 import { configAreasFor } from "./configAreas";
 import { reachOf, retellKindOf } from "./agentProfile";
@@ -139,6 +139,12 @@ export const areaValueOf = ({ agent, definition, source, id, member }) => {
   }
   const name = member?.name || agent?.name || "the agent";
   const provider = PROVIDER_LABELS[agent?.values?.provider];
+  /* A browser or computer-use agent works a site: no greeting, no chat variables (T36). */
+  if (isBrowserAgent(agent)) {
+    if (id === "opening") return { value: "None · starts on its first page" };
+    if (id === "variables") return { value: "None" };
+    if (id === "analysis") return { value: "Trial summary · passes when the site's state checks pass · actions and screenshots kept" };
+  }
   switch (id) {
     case "instructions": {
       const text = member?.instructions || definition?.instructions?.text || "";

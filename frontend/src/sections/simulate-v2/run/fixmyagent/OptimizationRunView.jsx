@@ -101,6 +101,7 @@ import {
   codingAgentBrief,
 } from "../../_mock/codingAgentBrief";
 import { proofMarkdown } from "./proofBlock";
+import { siteChecksOf } from "../../_mock/siteChecks";
 import ImproverAttempts from "./ImproverAttempts";
 import TradeoffView from "./TradeoffView";
 import { shippedCandidate, chosenVerified } from "./tradeoffs";
@@ -571,6 +572,7 @@ export default function OptimizationRunView({
         members: scope.names,
         channelNotes: scope.shared || !scope.hasMembers ? channelNotes : [],
         identity,
+        siteLines: siteChecksOf(env, result?.heldTasks),
       })}
     />
   );
@@ -945,6 +947,10 @@ export default function OptimizationRunView({
                     "Proof",
                     proof ? proofDisplay(proof).line : "Run by Future AGI",
                   ],
+                  ...siteChecksOf(env, result?.heldTasks).map((l, i) => [
+                    i ? "" : "Site state",
+                    l,
+                  ]),
                   /* Everything it spent — reproducing, the search, a coding agent's attempts. */
                   [
                     "Spent",
@@ -1160,7 +1166,7 @@ export default function OptimizationRunView({
                     hint="Gain on tuned scenarios minus gain on unseen ones. Large means it overfitted."
                   />
                   <Metric
-                    label="Cost per conversation"
+                    label={`Cost per ${env?.surface === "browser" ? "run" : "conversation"}`}
                     value={
                       outcome.costKnown ? signedPct(outcome.effect.cost) : "—"
                     }
@@ -1683,7 +1689,7 @@ function Facts({ rows }) {
       }}
     >
       {list.map(([k, v]) => (
-        <Fragment key={k}>
+        <Fragment key={`${k}:${v}`}>
           <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
             {k}
           </Typography>

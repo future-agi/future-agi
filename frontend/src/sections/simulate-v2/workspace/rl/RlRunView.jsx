@@ -343,6 +343,7 @@ export default function RlRunView({
 
       <RlAttemptDrawer
         env={env}
+        envState={envState}
         run={run}
         attempt={attempt}
         onClose={() => setAttempt(null)}

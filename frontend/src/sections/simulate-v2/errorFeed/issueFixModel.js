@@ -224,6 +224,18 @@ const ISSUE_CASES = {
     "Caller asks for a pickup from a new address",
     "Caller asks to be called when the driver is near",
   ],
+  "ISS-4611": [
+    "Sign in to the console, where the page also offers Google sign-in",
+    "Sign in with a saved session that has expired",
+    "Sign in after a cookie banner covers the form",
+    "Sign in when the sign-in links load before the form",
+  ],
+  "ISS-4612": [
+    "Retry the failed payment on the first past-due workspace",
+    "Retry a failed payment on a page that updates after two seconds",
+    "Retry two failed invoices for the same workspace",
+    "Retry a payment, then export the reconciliation list",
+  ],
   "ISS-4589": [
     "Customer asks what cancelling would cost",
     "Customer asks about the cancellation fee on one order",
@@ -262,6 +274,8 @@ const ISSUE_GROUPS = {
   ],
   "ISS-4605": [1, 2, 3, 4],
   "ISS-4606": [1, 2, 3, 4],
+  "ISS-4611": [1, 2, 2, 3],
+  "ISS-4612": [1, 2, 3, 3],
 };
 
 const hash = (s) => {
@@ -332,10 +346,30 @@ export const envsForAgent = (agent, state) => {
 const VOICE_SURFACES = ["voice", "multi"];
 export const envFitsIssue = (env, issue) => {
   if (!env || !issue?.modality) return true;
+  /* A browser or computer-use issue runs in a browser environment. */
+  if (issue.modality === "browser" || issue.modality === "computer")
+    return env.surface === "browser";
   return issue.modality === "voice"
     ? VOICE_SURFACES.includes(env.surface)
     : env.surface !== "voice";
 };
+
+/* Where the issue happened, in words: "voice calls", "chat", "browser runs"
+   — and the short note for an environment that doesn't test it. */
+export const issueChannelWord = (issue) =>
+  issue?.modality === "voice"
+    ? "voice calls"
+    : issue?.modality === "computer"
+      ? "computer-use runs"
+      : issue?.modality === "browser"
+        ? "browser runs"
+        : "chat";
+export const envMissNote = (issue) =>
+  issue?.modality === "voice"
+    ? "No voice"
+    : issue?.modality === "browser" || issue?.modality === "computer"
+      ? "No browser"
+      : "Voice only";
 
 /**
  * Where a fix runs unless the person picks another: the agent's main
@@ -510,6 +544,7 @@ export const issueScenarioDrafts = (issue, env, _envState) => {
     errorFeedIssue: {
       id,
       title: issue.error?.name,
+      modality: issue.modality || null,
       traceIds: [0, 1, 2].map(
         (k) => `tr_${hash(`${id}:${i}:${k}`).toString(16).slice(0, 7)}`,
       ),
@@ -706,6 +741,9 @@ const ISSUE_MECHANISM = {
   "ISS-4604": { unsupportedClaim: true },
   "ISS-4605": { unsupportedClaim: true },
   "ISS-4606": { unsupportedClaim: true },
+  /* Browser and computer-use runs fail on what the agent did, not on a claim. */
+  "ISS-4611": { unsupportedClaim: false },
+  "ISS-4612": { unsupportedClaim: false },
 };
 
 /** How the issue's traces fail — a skipped tool, a claim no tool backs, or both. */

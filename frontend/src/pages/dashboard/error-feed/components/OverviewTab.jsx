@@ -26,6 +26,7 @@ import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { useErrorFeedOverview } from "src/api/errorFeed/mockAdapter";
 import EvalIOPanel from "./EvalIOPanel";
 import VoiceEvalPanel from "./VoiceEvalPanel";
+import BrowserEvidence from "./BrowserEvidence";
 import TraceFindings from "./TraceFindings";
 import { OUTCOME, evidenceStepsOf, goToStep } from "./issueEvidence";
 import { buildGraphDiff, comparisonGraphForMode } from "./buildGraphDiff";
@@ -1781,6 +1782,8 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
   const [activeReel, setActiveReel] = useState("fail");
   const [splitView, setSplitView] = useState(false);
 
+  /* A browser or computer-use trace: its page and actions, no span graph. */
+  const browser = evidence.browser || null;
   const supportsSplit =
     viewMode === "breadcrumb" ||
     viewMode === "agentgraph" ||
@@ -1867,7 +1870,7 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
           </Typography>
         </Stack>
 
-        <ViewModeToggle value={viewMode} onChange={setViewMode} />
+        {!browser && <ViewModeToggle value={viewMode} onChange={setViewMode} />}
 
         <Box sx={{ flex: 1 }} />
 
@@ -1980,6 +1983,11 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
 
       {/* ── Body ── */}
       <Box sx={{ p: 1.75 }}>
+        {browser && isBreadcrumb && (
+          <Box sx={{ mb: 1.75 }}>
+            <BrowserEvidence key={traceId} browser={browser} />
+          </Box>
+        )}
         {/* Agent Graph / Agent Path — single trace, or split with a working trace. */}
         {isGraphMode &&
           (traceId ? (

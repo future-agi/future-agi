@@ -9,7 +9,9 @@ import {
   checksStateOf,
   splitOf,
 } from "../../_mock/release";
+import { isBrowserRlEnv } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
+import { RlStepSheet } from "./RlBrowserParts";
 import RlLockDialog from "./RlLockDialog";
 import { KvRows, TextLink } from "./RlParts";
 import { earlierLocksText, plural } from "./rlFormat";
@@ -136,6 +138,8 @@ export default function RlBeforeLock({
           ]}
         />
       </SectionCard>
+
+      {isBrowserRlEnv(env) && <RlStepSheet env={env} envState={envState} />}
 
       <SectionCard
         dense

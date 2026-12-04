@@ -119,6 +119,9 @@ export const PROVIDER_LABELS = {
   langgraph: "LangGraph Cloud",
   crewai: "CrewAI",
   claude_agents: "Claude Agents",
+  browserbase: "Browserbase",
+  anthropic_cu: "Anthropic Computer Use",
+  skyvern: "Skyvern",
   github: "GitHub",
   gitlab: "GitLab",
   bitbucket: "Bitbucket",
@@ -1538,7 +1541,12 @@ export const agentDefinitionOf = ({ agent, version, env, envState }) => {
           /* Voice or chat as the agent's Type says (agentChannelsOf), not the testing environment. */
           {
             ...env,
-            surface: agentIsVoice(agent) ? "voice" : "chat",
+            surface:
+              agent?.typeId === "browser_agent"
+                ? "browser"
+                : agentIsVoice(agent)
+                  ? "voice"
+                  : "chat",
             tools:
               env && envState
                 ? agentToolsFor(env, envState, label)

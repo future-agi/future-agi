@@ -8,6 +8,7 @@
 */
 import { ladderOf, projectedHeld } from "../_mock/optimizationRuns";
 import { changeFileFor } from "../_mock/optimize";
+import { HELD_BACK } from "../_mock/improvementStart";
 import { brokeOutsideMustPassOf } from "./epochResultRows";
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -31,7 +32,7 @@ export const heldCountsOf = (from, to, n) => {
 };
 
 /** The proof level, in words: Verified needs at least 4 held-back scenarios. */
-export const MIN_HELD_VERIFIED = 4;
+export const MIN_HELD_VERIFIED = HELD_BACK.minimum;
 /* Why validation is limited, in plain words. An issue's epoch says why it
    usually is: few failing traces, so few can be held back. */
 export const limitedWhyOf = (result, n = heldCountOf(result)) => {
@@ -369,7 +370,14 @@ export const checksCountOf = (checks = []) => ({
   and on its re-run), target, the overfit gap, cost and reply time, and
   where the candidates ran. Shown under the verdict's Show all.
 */
-export const evidenceRowsOf = (outcome, result, kept, proofLine) => {
+export const evidenceRowsOf = (
+  outcome,
+  result,
+  kept,
+  proofLine,
+  siteLines = [],
+  unit = "conversation",
+) => {
   if (!result || !kept) return [];
   const thin = !!result.split?.thin;
   const projected = !!outcome?.chosen?.projected;
@@ -405,7 +413,7 @@ export const evidenceRowsOf = (outcome, result, kept, proofLine) => {
         : `${outcome.gap} pts · target minus held back`,
     ],
     [
-      "Cost / conversation",
+      `Cost / ${unit}`,
       outcome?.costKnown
         ? `${signed(outcome.effect.cost, "%")} vs today`
         : "Not measured",
@@ -417,6 +425,7 @@ export const evidenceRowsOf = (outcome, result, kept, proofLine) => {
         : `${signed(outcome.effect.latency, "%")} vs today`,
     ],
     proofLine ? ["Proof", proofLine] : null,
+    ...siteLines.map((l, i) => [i ? "" : "Site state", l]),
   ].filter(Boolean);
 };
 

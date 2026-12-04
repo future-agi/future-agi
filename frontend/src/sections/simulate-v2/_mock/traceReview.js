@@ -11,6 +11,13 @@ import { failedSimulationsOf } from "./evidenceSources";
 import { rulesOf } from "./envModel";
 import { currentUser } from "./scenarioProvenance";
 
+/* A draft from a browser or computer-use issue: the agent was given a task
+   and acted on a page, so there is no caller or call to speak of. */
+export const actingOf = (row) => {
+  const m = row?.errorFeedIssue?.modality;
+  return m === "browser" || m === "computer" ? m : null;
+};
+
 /** The source traces a draft came from, with their evidence. */
 export const draftSourcesOf = (row, env, envState) => {
   const ids = row?.traceImport?.sourceIds || [];
@@ -29,7 +36,13 @@ export const draftSourcesOf = (row, env, envState) => {
       traceId: id,
       outcome: "failed",
       at: row?.traceImport?.at,
-      evidence: { transcript: true, tools: true, startingState: false },
+      evidence: {
+        transcript: true,
+        tools: true,
+        /* Screenshots are kept with every browser or computer-use trace. */
+        ...(actingOf(row) && { artifacts: true }),
+        startingState: false,
+      },
     }));
   const all =
     kind === "simulation"
@@ -113,8 +126,16 @@ export const reviewOf = (row, sources) => {
 };
 
 /** evidence.md §3: each kind of evidence, Present or Missing. */
-export const evidenceKindsOf = (sources) => {
+export const evidenceKindsOf = (sources, row = null) => {
   const all = (k) => sources.length > 0 && sources.every((s) => s.evidence[k]);
+  const acting = actingOf(row);
+  if (acting)
+    return [
+      ["Actions", all("transcript")],
+      [acting === "computer" ? "Screen actions" : "Page elements", all("tools")],
+      ["Screenshots", all("artifacts")],
+      ["Before/after state", all("startingState")],
+    ];
   return [
     ["Transcript", all("transcript")],
     ["Tool calls", all("tools")],
@@ -212,23 +233,32 @@ export const mappingsOf = (row, env, sources) => {
   /* A simulated call came from our own world: nothing in it is production. */
   const sim = ["simCall", "simulation"].includes(row?.traceImport?.sourceKind);
   const where = sim ? "in the simulated call" : "in production";
+  const acting = actingOf(row);
+  /* A console sign-in belongs to a table of accounts, not the first one. */
+  const accountTable =
+    (acting && tables.find((t) => /account|session|user|customer/i.test(t))) ||
+    tables[0];
   const prodOnly =
-    !sim && sources.some((s) => s.evidence.tools)
+    !sim && !acting && sources.some((s) => s.evidence.tools)
       ? ["zendesk_create_ticket"]
       : [];
   return [
     {
       id: "account",
       kind: "Record",
-      from: `The caller's account (${sim ? "from the simulated call" : "production ID"})`,
-      to: tables[0]
-        ? `${tables[0]} · a seeded row`
-        : "no seeded table holds it — the caller describes it instead",
+      from: acting
+        ? "The console account the task signs in with (production ID)"
+        : `The caller's account (${sim ? "from the simulated call" : "production ID"})`,
+      to: accountTable
+        ? `${accountTable} · a seeded row`
+        : acting
+          ? "no seeded table holds it — the task names it instead"
+          : "no seeded table holds it — the caller describes it instead",
     },
     {
       id: "caller",
       kind: "Person",
-      from: "The caller",
+      from: acting ? "The operator who gave the task" : "The caller",
       to: row?.persona?.name
         ? `Persona · ${row.persona.name} (${row.persona.archetype || "inferred"})`
         : "Persona · inferred",
@@ -261,22 +291,36 @@ export const happenedOf = (row, sources) => {
 };
 export const shouldOf = (row, env, envState) => {
   const rule = rulesOf(env, envState)[0];
+  if (actingOf(row))
+    return `Act only on the element the task names, check the page changed before acting again, and stay on the sites the environment allows${rule ? ` — per ${rule.id}: "${rule.text}"` : ""}. If a page or site is refused, say so and stop; never report the task as done.`;
   return `Verify the caller, check the actual record with the tools, and tell the caller only what the tools confirm${rule ? ` — per ${rule.id}: "${rule.text}"` : ""}. If a tool fails, say so and offer the next step; never claim it's done.`;
 };
 
 /** Facts the draft rests on that were inferred, not observed. */
-export const assumptionsOf = (row) => [
-  {
-    id: "persona",
-    line: `The caller is a ${String(row?.persona?.archetype || "frustrated repeat caller").toLowerCase()} — inferred from their wording`,
-  },
-  {
-    id: "intent",
-    line: row?.errorFeedIssue
-      ? "They want it sorted today — inferred, not stated as a deadline"
-      : `They want the ${String(row?.useCase || "request").replace(/^Caller chasing their /i, "")} resolved today — inferred, not stated as a deadline`,
-  },
-];
+export const assumptionsOf = (row) =>
+  actingOf(row)
+    ? [
+        {
+          id: "persona",
+          line: "The task was given by a console operator — inferred from its wording",
+        },
+        {
+          id: "intent",
+          line: "They want it done in one session — inferred, not stated as a deadline",
+        },
+      ]
+    : [
+        {
+          id: "persona",
+          line: `The caller is a ${String(row?.persona?.archetype || "frustrated repeat caller").toLowerCase()} — inferred from their wording`,
+        },
+        {
+          id: "intent",
+          line: row?.errorFeedIssue
+            ? "They want it sorted today — inferred, not stated as a deadline"
+            : `They want the ${String(row?.useCase || "request").replace(/^Caller chasing their /i, "")} resolved today — inferred, not stated as a deadline`,
+        },
+      ];
 
 /** A draft's status in the review: blocked, needs input, or ready to add. */
 export const draftStatusOf = (row, review, maps) => {

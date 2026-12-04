@@ -34,6 +34,7 @@ import { TRACE_GOALS } from "../../_mock/traceImport";
 import {
   REDACTION_RULES,
   STATE_MODES,
+  actingOf,
   assumptionsOf,
   draftSourcesOf,
   duplicatesOf,
@@ -693,7 +694,7 @@ export default function TraceReviewDrawer({
 
                   <Section title="Evidence">
                     <Box sx={{ ...box, mb: 0.75 }}>
-                      {evidenceKindsOf(sources).map(([k, present]) => (
+                      {evidenceKindsOf(sources, current).map(([k, present]) => (
                         <Stack key={k} direction="row" sx={row}>
                           <Typography sx={{ typography: "s2", flex: 1 }}>
                             {k}
@@ -735,8 +736,19 @@ export default function TraceReviewDrawer({
                               : s.outcome === "passed"
                                 ? "passed"
                                 : null,
-                            s.evidence.transcript ? "transcript" : null,
-                            s.evidence.tools ? "tool calls" : null,
+                            s.evidence.transcript
+                              ? actingOf(current)
+                                ? "actions"
+                                : "transcript"
+                              : null,
+                            s.evidence.tools
+                              ? actingOf(current)
+                                ? actingOf(current) === "computer"
+                                  ? "screen actions"
+                                  : "page elements"
+                                : "tool calls"
+                              : null,
+                            s.evidence.artifacts ? "screenshots" : null,
                             s.evidence.startingState ? "starting state" : null,
                           ]
                             .filter(Boolean)

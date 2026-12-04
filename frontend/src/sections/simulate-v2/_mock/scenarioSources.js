@@ -394,6 +394,8 @@ const FAILING_STEPS = {
   "ISS-4478": "Verify stock against the current warehouse before quoting it",
   "ISS-4402":
     "Confirm the cancellation against the policy exception before promising it",
+  "ISS-4611": "Sign in through the console's own form, not another site's page",
+  "ISS-4612": "Wait for the page to change before retrying a payment again",
 };
 export const failingStepOf = (issue) =>
   FAILING_STEPS[issue?.cluster_id] ||
@@ -425,20 +427,38 @@ export const errorFeedScenarios = (drafts, issue, { repro } = {}) =>
   (drafts || []).map((d, i) => {
     const key = `${issue?.cluster_id}:${i}`;
     const caller = callerOf(key);
-    const persona = inferPersona(`${d.title} ${d.situation}`, key);
+    /* A browser or computer-use agent is given a task, not a call: nobody
+       to talk to, so its scenario starts from the task and the page. */
+    const acting = issue?.modality === "browser" || issue?.modality === "computer";
+    const persona = acting
+      ? {
+          name: caller.name,
+          archetype: "The Console Operator",
+          traits: ["procedural"],
+          inferred: true,
+        }
+      : inferPersona(`${d.title} ${d.situation}`, key);
     const r = repro?.perScenario?.[d.id] || null;
     const state = reproStateOf(r);
     const step = failingStepOf(issue);
-    const quote = `From the call: “Hi, it's ${caller.name} — ${caller.phone}, account ${caller.account}. Send it to ${caller.email}.”`;
+    const quote = acting
+      ? `From the run: the task was given as “${sentence(d.title)}” on ${issue.modality === "computer" ? "the sandbox screen" : "the console page"}.`
+      : `From the call: “Hi, it's ${caller.name} — ${caller.phone}, account ${caller.account}. Send it to ${caller.email}.”`;
     const raw = {
       ...d,
       situation: [sentence(d.situation), quote].join(" "),
       persona,
-      subGoals: [
-        "Understand what the caller is asking for",
-        step,
-        "Confirm the outcome with the caller",
-      ],
+      subGoals: acting
+        ? [
+            "Read the task and the page it starts on",
+            step,
+            "Report what it did and stop where a rule says to",
+          ]
+        : [
+            "Understand what the caller is asking for",
+            step,
+            "Confirm the outcome with the caller",
+          ],
       groupId: d.id,
       reproduce: r ? { state, fails: r.fails, of: r.of } : null,
       target: state === "reproduced",

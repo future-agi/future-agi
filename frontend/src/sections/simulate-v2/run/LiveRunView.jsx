@@ -2,6 +2,8 @@ import PropTypes from "prop-types";
 import { SHOW_RUN_CAP } from "../_mock/costFlags";
 import { atOnceOf } from "./atOnce";
 import { comparisonOf } from "../_mock/pairs";
+import { isComputerUseAgent } from "../_mock/computerUse";
+import { allowedSitesOf } from "../_mock/browserAgents";
 import { snapshotLabelOf } from "../_mock/envSnapshot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -2081,6 +2083,8 @@ function LiveRun() {
                 twinBacking={envState?.twinBacking}
                 agentVersion={`Agent ${runAgent}`}
                 provider={envState?.agent?.values?.provider}
+                screen={isComputerUseAgent(envState?.agent)}
+                sites={allowedSitesOf(env, envState)}
               />
             </>
           )}
@@ -2438,7 +2442,7 @@ function LiveEvalPanel({ task, evals, env, grading: rule = null, stage }) {
                       : `${rule.label}.`,
                     basis &&
                       (basis.judged
-                        ? "Judged from the conversation; only the starting state is checked."
+                        ? `Judged from the ${stage === "browser" ? "actions" : "conversation"}; only the starting state is checked.`
                         : "Checked against the end state and tool calls."),
                     rule.note,
                     basis?.note,
@@ -2483,7 +2487,7 @@ function LiveEvalPanel({ task, evals, env, grading: rule = null, stage }) {
           title="No evals applied"
           body={
             rule?.rule >= 2
-              ? "Sub-goals still decide pass or fail. Evaluations would score each conversation on top."
+              ? `Sub-goals still decide pass or fail. Evaluations would score each ${stage === "browser" ? "task" : "conversation"} on top.`
               : "You'll get transcripts, but nothing scoring whether the agent was right."
           }
         />
