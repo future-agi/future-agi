@@ -43,11 +43,11 @@ export const ACTORS_COPY = {
   noCaller:
     "There is no user record yet. The user is an actor too: the builder writes one when it builds or first edits this environment, or add one with the id caller.",
   callActors: {
-    title: (n) => `Actors (${n})`,
+    title: (n) => (n ? `Actors (${n})` : "Actors"),
     subtitle:
       "People on the person's side who are not the person. Change them in the builder chat.",
     channels: ACTOR_CHANNEL_LABELS,
-    scenarios: (n) => `In ${n} scenario${n === 1 ? "" : "s"}`,
+    scenarios: (n) => (n ? `In ${n} scenario${n === 1 ? "" : "s"}` : null),
   },
 
   worldActors: {
@@ -60,9 +60,12 @@ export const ACTORS_COPY = {
       edit: "Edit actor",
     },
     title: "Actors",
-    groupTitle: (title, n) => `${title} (${n})`,
+    groupTitle: (title, n) => (n ? `${title} (${n})` : title),
     intro:
-      "Every simulated person in this world: what each knows, when they join and what they're allowed to do. A persona is how one of them behaves. Edits wait in the draft until you save.",
+      "Everyone simulated in this world, the customer included. Your agent's own workers aren't actors.",
+    callerTask: (personas) =>
+      `Has the scenario's task · plays ${personas} persona${personas === 1 ? "" : "s"}`,
+    callerTaskOnly: "Has the scenario's task",
     notSet: "Not set",
     removeTitle: (name) => `Remove ${name}?`,
     removeBody: "They leave the draft. Saved versions keep them.",

@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1397,
+  endpointCount: 1423,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1012,6 +1012,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/edit/": ["put"],
       "/simulate/agent-definitions/{agent_id}/found-check/": ["post"],
       "/simulate/agent-definitions/{agent_id}/runs/": ["get"],
+      "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
       "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
@@ -1056,6 +1057,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/agents/connect/": ["post"],
       "/simulate/agents/connect/availability/": ["get"],
+      "/simulate/agents/connected/": ["get"],
       "/simulate/agents/scan/": ["post"],
       "/simulate/agents/scan/{scan_id}/": ["get"],
       "/simulate/api/agent-definition-operations/": ["get", "post"],
@@ -1085,6 +1087,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
       "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
       "/simulate/api/agent-fix-runs/launch-options/": ["get"],
+      "/simulate/api/agent-fix-runs/verify-change/": ["post"],
+      "/simulate/api/agent-fix-runs/verify-options/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/":
         ["post"],
@@ -1134,6 +1138,13 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environment-designs/documents/": ["post"],
       "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
       "/simulate/api/harness-environments/": ["get"],
+      "/simulate/api/harness-environments/{environment_id}/scenario-tags/": [
+        "get",
+      ],
+      "/simulate/api/harness-environments/{environment_id}/scenario-tags/change/":
+        ["post"],
+      "/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/":
+        ["put"],
       "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
       "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
       "/simulate/api/harness-environments/{id}/actor-unresolved/accept/": [
@@ -1147,6 +1158,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "put",
       ],
       "/simulate/api/harness-environments/{id}/agent-policy/": ["post"],
+      "/simulate/api/harness-environments/{id}/build/retry/": ["post"],
       "/simulate/api/harness-environments/{id}/capabilities/": ["get", "post"],
       "/simulate/api/harness-environments/{id}/capabilities/cases/": ["get"],
       "/simulate/api/harness-environments/{id}/capabilities/fix/": [
@@ -1156,6 +1168,30 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/capabilities/history/": ["get"],
       "/simulate/api/harness-environments/{id}/capabilities/recheck/": ["post"],
       "/simulate/api/harness-environments/{id}/compare-runs/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-edits/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-edits/approve/": ["post"],
+      "/simulate/api/harness-environments/{id}/design-edits/edits/": ["post"],
+      "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/": [
+        "delete",
+      ],
+      "/simulate/api/harness-environments/{id}/design-edits/impact/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-review/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-review/approve/": [
+        "post",
+      ],
+      "/simulate/api/harness-environments/{id}/design-review/discard/": [
+        "post",
+      ],
+      "/simulate/api/harness-environments/{id}/design-review/edits/": ["post"],
+      "/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/":
+        ["delete"],
+      "/simulate/api/harness-environments/{id}/design-review/impact/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-review/sources/remove/": [
+        "post",
+      ],
+      "/simulate/api/harness-environments/{id}/design-review/sources/retry/": [
+        "post",
+      ],
       "/simulate/api/harness-environments/{id}/drafts/": ["get"],
       "/simulate/api/harness-environments/{id}/drafts/review/": ["get"],
       "/simulate/api/harness-environments/{id}/drafts/review/decisions/": [
@@ -1171,6 +1207,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "delete",
         "patch",
       ],
+      "/simulate/api/harness-environments/{id}/evaluations/{eval_config_id}/requirement/":
+        ["patch"],
       "/simulate/api/harness-environments/{id}/evidence-imports/": [
         "get",
         "post",
@@ -1452,6 +1490,14 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": [
+        "get",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/": [
+        "post",
+      ],
       "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
       "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
@@ -2736,6 +2782,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/edit/": ["put"],
   "/simulate/agent-definitions/{agent_id}/found-check/": ["post"],
   "/simulate/agent-definitions/{agent_id}/runs/": ["get"],
+  "/simulate/agent-definitions/{agent_id}/tracing-pr/": ["post"],
   "/simulate/agent-definitions/{agent_id}/versions/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/change/": ["post"],
   "/simulate/agent-definitions/{agent_id}/versions/create/": ["post"],
@@ -2784,6 +2831,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/agents/connect/": ["post"],
   "/simulate/agents/connect/availability/": ["get"],
+  "/simulate/agents/connected/": ["get"],
   "/simulate/agents/scan/": ["post"],
   "/simulate/agents/scan/{scan_id}/": ["get"],
   "/simulate/api/agent-definition-operations/": ["get", "post"],
@@ -2814,6 +2862,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
   "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
   "/simulate/api/agent-fix-runs/launch-options/": ["get"],
+  "/simulate/api/agent-fix-runs/verify-change/": ["post"],
+  "/simulate/api/agent-fix-runs/verify-options/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/": [
     "post",
@@ -2865,6 +2915,12 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environment-designs/documents/": ["post"],
   "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
   "/simulate/api/harness-environments/": ["get"],
+  "/simulate/api/harness-environments/{environment_id}/scenario-tags/": ["get"],
+  "/simulate/api/harness-environments/{environment_id}/scenario-tags/change/": [
+    "post",
+  ],
+  "/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/":
+    ["put"],
   "/simulate/api/harness-environments/{id}/": ["delete", "get", "patch"],
   "/simulate/api/harness-environments/{id}/actor-limits/": ["put"],
   "/simulate/api/harness-environments/{id}/actor-unresolved/accept/": ["post"],
@@ -2876,12 +2932,34 @@ export const API_SURFACE_PATHS = Object.freeze({
     "put",
   ],
   "/simulate/api/harness-environments/{id}/agent-policy/": ["post"],
+  "/simulate/api/harness-environments/{id}/build/retry/": ["post"],
   "/simulate/api/harness-environments/{id}/capabilities/": ["get", "post"],
   "/simulate/api/harness-environments/{id}/capabilities/cases/": ["get"],
   "/simulate/api/harness-environments/{id}/capabilities/fix/": ["get", "post"],
   "/simulate/api/harness-environments/{id}/capabilities/history/": ["get"],
   "/simulate/api/harness-environments/{id}/capabilities/recheck/": ["post"],
   "/simulate/api/harness-environments/{id}/compare-runs/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-edits/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-edits/approve/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-edits/edits/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/": [
+    "delete",
+  ],
+  "/simulate/api/harness-environments/{id}/design-edits/impact/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-review/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-review/approve/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-review/discard/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-review/edits/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/": [
+    "delete",
+  ],
+  "/simulate/api/harness-environments/{id}/design-review/impact/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-review/sources/remove/": [
+    "post",
+  ],
+  "/simulate/api/harness-environments/{id}/design-review/sources/retry/": [
+    "post",
+  ],
   "/simulate/api/harness-environments/{id}/drafts/": ["get"],
   "/simulate/api/harness-environments/{id}/drafts/review/": ["get"],
   "/simulate/api/harness-environments/{id}/drafts/review/decisions/": ["post"],
@@ -2895,6 +2973,8 @@ export const API_SURFACE_PATHS = Object.freeze({
     "delete",
     "patch",
   ],
+  "/simulate/api/harness-environments/{id}/evaluations/{eval_config_id}/requirement/":
+    ["patch"],
   "/simulate/api/harness-environments/{id}/evidence-imports/": ["get", "post"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/": [
     "delete",
@@ -3149,6 +3229,12 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/": [
+    "post",
+  ],
   "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
   "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],

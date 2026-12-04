@@ -29,6 +29,9 @@ from ee.agenthub.eval_orchestrator.scout import EvalScout, _SAFE_DEFAULTS
 # Helpers
 # ---------------------------------------------------------------------------
 
+_CONNECTED_KB_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+_OTHER_KB_ID = "0f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f"
+
 
 def _make_config(**overrides) -> EvalConfig:
     defaults = dict(
@@ -341,6 +344,70 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
         )
         self.assertIn("error", result)
         self.orch._tool_inspect_data = original  # restore
+
+    def test_search_kb_only_reaches_the_connected_kb(self):
+        orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
+        with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+            indexer.return_value.search.return_value = [{"chunk_text": "policy"}]
+            other = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _OTHER_KB_ID}
+            )
+            connected = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _CONNECTED_KB_ID}
+            )
+
+        self.assertEqual(other, {"error": "Knowledge base not found.", "chunks": []})
+        self.assertEqual(connected["chunks"], [{"chunk_text": "policy"}])
+        indexer.return_value.search.assert_called_once_with(
+            kb_id=_CONNECTED_KB_ID, query="policy", top_k=5
+        )
+
+    def test_search_kb_accepts_other_spellings_of_the_connected_id(self):
+        spellings = [
+            _CONNECTED_KB_ID.upper(),
+            _CONNECTED_KB_ID.replace("-", ""),
+            "{" + _CONNECTED_KB_ID + "}",
+        ]
+        for connected in [_CONNECTED_KB_ID, *spellings]:
+            for requested in [_CONNECTED_KB_ID, *spellings]:
+                with self.subTest(connected=connected, requested=requested):
+                    orch = _make_orchestrator(kb_id=connected)
+                    with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+                        indexer.return_value.search.return_value = [
+                            {"chunk_text": "policy"}
+                        ]
+                        result = orch._execute_tool(
+                            "search_kb", {"query": "policy", "kb_id": requested}
+                        )
+
+                    self.assertEqual(result["chunks"], [{"chunk_text": "policy"}])
+                    self.assertEqual(result["kb_id"], _CONNECTED_KB_ID)
+                    self.assertIn("kb", orch._resources_used)
+                    indexer.return_value.search.assert_called_once_with(
+                        kb_id=_CONNECTED_KB_ID, query="policy", top_k=5
+                    )
+
+    def test_search_kb_refuses_malformed_ids(self):
+        cases = [
+            (_CONNECTED_KB_ID, "not-a-uuid"),
+            (_CONNECTED_KB_ID, ""),
+            ("not-a-uuid", "not-a-uuid"),
+            ("not-a-uuid", _CONNECTED_KB_ID),
+            (None, _CONNECTED_KB_ID),
+        ]
+        for connected, requested in cases:
+            with self.subTest(connected=connected, requested=requested):
+                orch = _make_orchestrator(kb_id=connected)
+                with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+                    result = orch._execute_tool(
+                        "search_kb", {"query": "policy", "kb_id": requested}
+                    )
+
+                self.assertEqual(
+                    result, {"error": "Knowledge base not found.", "chunks": []}
+                )
+                self.assertNotIn("kb", orch._resources_used)
+                indexer.return_value.search.assert_not_called()
 
 
 class TestOrchestratorMaxEvalGuard(unittest.TestCase):

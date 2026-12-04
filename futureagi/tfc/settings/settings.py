@@ -30,6 +30,9 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.runtime_setting_specs import (
     validate_runtime_numeric_settings as _validate_runtime_numeric_settings,
 )
+from tfc.settings.skill_load_via import (
+    parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
+)
 
 configure_structlog()
 
@@ -115,6 +118,7 @@ _runtime_numeric_settings = _load_numeric_settings(
 )
 del _runtime_numeric_setting_specs
 _validate_runtime_numeric_settings(_runtime_numeric_settings)
+TRACER_SPAN_EXPORT_MAX_ROWS: int  # Populated from the validated specs below.
 globals().update(_runtime_numeric_settings)
 
 # B10 resolves the current source policy through the maintained optional-EE
@@ -1364,6 +1368,15 @@ HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
 HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
     "HARNESS_SEED_CONTRACT_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 
@@ -1401,6 +1414,14 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 # Kept low by default to protect LiveKit quota; override per-agent via the
 # agent-definition API or globally via this env var.
 DEFAULT_LIVEKIT_MAX_CONCURRENCY = int(os.getenv("DEFAULT_LIVEKIT_MAX_CONCURRENCY", "2"))
+# Off: a voice key saved before version bindings existed (no provider/version stamp)
+# keeps working on a same-destination Save and Version Sync as it does today; it is
+# never stamped as a binding. A change of destination (provider, assistant, LiveKit
+# server or dispatch name) still needs fresh credentials. On: such a key must be
+# re-entered with its provider and assistant first.
+VOICE_CREDENTIAL_REENTRY_ENFORCED = os.getenv(
+    "VOICE_CREDENTIAL_REENTRY_ENFORCED", ""
+).lower() in ("1", "true", "yes")
 
 # Third-party provider URLs for WebRTC bridge connectors
 VAPI_API_URL = os.getenv("VAPI_API_URL", "https://api.vapi.ai/call")
@@ -1686,6 +1707,11 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
 # human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
 # saw it issued on one of those hostnames.
 RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+# Sign-up can ask for a higher score than login and token refresh; unset, it
+# uses RECAPTCHA_MIN_SCORE.
+RECAPTCHA_SIGNUP_MIN_SCORE = float(
+    os.getenv("RECAPTCHA_SIGNUP_MIN_SCORE", "") or RECAPTCHA_MIN_SCORE
+)
 RECAPTCHA_HOSTNAMES = tuple(
     host.strip().lower()
     for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
@@ -1700,6 +1726,12 @@ SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
+
+# Lets an organization turn back on an account turned off before deactivation
+# sources were recorded, when it holds the account's only membership.
+ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
+    "ACCOUNT_REACTIVATE_UNSOURCED", "false"
+).lower() in ("true", "1", "yes")
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
@@ -2036,6 +2068,27 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+
+
+def _skills_load_via_denylist() -> dict[str, tuple[str, ...]]:
+    """Read the B7 skill-load kill switch (a JSON object, blank denies nothing).
+
+    Keys are "*" (every workspace) or a workspace UUID; values are lists of
+    fi.skill.load.via values whose skill.load rows every Runtime and Observe
+    reader drops at read time, including rows already stored. A typo refuses
+    to start rather than silently denying nothing.
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return _parse_skill_load_via_denylist(os.getenv("SKILLS_LOAD_VIA_DENYLIST", ""))
+    except ValueError as exc:
+        raise ImproperlyConfigured(str(exc)) from exc
+
+
+# Read once at start-up: adding or lifting an entry needs a restart (§7.4).
+SKILLS_LOAD_VIA_DENYLIST = _skills_load_via_denylist()
 # Approved standard catalog IDs only, after live credential/tool/usage/deadline
 # verification. Empty by default; no managed/global/environment-key fallback.
 SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")

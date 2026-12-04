@@ -36,6 +36,7 @@ import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import RunSeedLine from "./RunSeedLine";
+import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ChangedSinceProvedBox from "./ChangedSinceProvedBox";
@@ -100,6 +101,7 @@ export default function RunDialog({
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && Boolean(env?.versioning?.enabled),
   });
+  const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
     Object.fromEntries(
       PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
@@ -275,6 +277,7 @@ export default function RunDialog({
   } else if (!runAll && scenarioIds.length > 0 && runIds.length === 0) {
     blocked = COPY.noneInSuite(named(suite));
   }
+  if (!blocked && runIds) blocked = runsProblem(runIds.length, trials, maxRuns);
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)

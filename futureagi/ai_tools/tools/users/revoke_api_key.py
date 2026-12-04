@@ -33,7 +33,7 @@ class RevokeApiKeyTool(BaseTool):
         actor = context.user
 
         try:
-            api_key = OrgApiKey.no_workspace_objects.get(
+            api_key = OrgApiKey.no_workspace_objects.exclude(type="platform_emit").get(
                 id=params.key_id, organization=org
             )
         except OrgApiKey.DoesNotExist:

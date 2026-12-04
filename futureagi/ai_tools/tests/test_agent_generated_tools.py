@@ -1,9 +1,9 @@
 """The generated agent tools and the observability switch.
 
-``create_agent``, ``update_agent`` and ``create_agent_version`` are generated from
-the MCP catalog and call the real API views in-process. These tests send every
-case through the path an MCP tool call takes below the transport: the tool from
-the registry, the executor, the real DRF view, the real switch and the database.
+``create_agent`` and ``update_agent`` are generated from the MCP catalog and call
+the real API views in-process. These tests send every case through the path an
+MCP tool call takes below the transport: the tool from the registry, the executor,
+the real DRF view, the real switch and the database.
 Only the two reads the switch makes about the agent and the provider list are
 stood in, as in ``test_observability_switch``.
 
@@ -27,6 +27,7 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.services import observability_switch
 from tracer.services.observability_switch import observability_is_on
@@ -99,10 +100,6 @@ def _agent_with_version(organization, workspace, **fields):
     return agent
 
 
-def _versions(agent):
-    return AgentVersion.objects.filter(agent_definition=agent).count()
-
-
 def _assert_missing_assistant_id(result):
     """The tool answered with the switch's refusal, field by field."""
     assert result.is_error
@@ -131,15 +128,15 @@ def test_update_agent_accepts_observability_enabled():
     )
 
 
-def test_create_agent_version_has_no_default_for_observability_enabled():
-    # catches: the version tool schema keeping a default of false, which makes
-    # every call that leaves the field out ask for the switch to be turned off
-    tool = registry.get("create_agent_version")
-    field = tool.input_schema["properties"]["observability_enabled"]
-
-    assert field["type"] == "boolean"
-    assert "default" not in field
-    assert "observability_enabled" not in tool.input_schema.get("required", [])
+def test_retired_version_tool_is_not_generated():
+    # catches: the legacy version tool coming back, which makes a version outside
+    # the version engine that Build environment then refuses
+    assert registry.get("create_agent_version") is None
+    assert tool_registry.get("create_agent_version") is None
+    assert (
+        "remove_names"
+        in registry.get("change_agent_version").request["parameters"]["body"]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +146,12 @@ def test_create_agent_version_has_no_default_for_observability_enabled():
 
 @pytest.mark.django_db
 class TestCreateAgentTool:
-    def test_refusal_is_a_validation_error_and_leaves_no_agent(self, mcp):
+    @pytest.fixture(autouse=True)
+    def vapi(self):
+        with patch(GET, return_value=provider_answer(200, VAPI)) as get:
+            yield get
+
+    def test_refusal_is_a_validation_error_and_leaves_no_agent(self, mcp, vapi):
         # catches: the switch's refusal coming back as a success, or as an
         # internal error, or the agent row surviving a refused create
         name = f"Refused {uuid.uuid4().hex[:8]}"
@@ -161,6 +163,7 @@ class TestCreateAgentTool:
             result = _result("create_agent", _create_arguments(name), mcp)
 
         _assert_missing_assistant_id(result)
+        vapi.assert_not_called()
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert not AgentVersion.objects.filter(
             agent_definition__agent_name=name
@@ -179,7 +182,7 @@ class TestCreateAgentTool:
         agent = AgentDefinition.no_workspace_objects.get(agent_name=name)
         assert observability_is_on(agent)
 
-    def test_project_error_writes_nothing(self, mcp):
+    def test_project_error_writes_nothing(self, mcp, vapi):
         # catches: a half-made agent left behind when the switch cannot make
         # its project (the view answers 500 and rolls its writes back)
         name = f"Broken {uuid.uuid4().hex[:8]}"
@@ -198,6 +201,7 @@ class TestCreateAgentTool:
 
         assert caught.value.status_code == 500
         assert PROJECT_ERROR in str(caught.value)
+        vapi.assert_not_called()
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert not AgentVersion.objects.filter(
             agent_definition__agent_name=name
@@ -339,71 +343,5 @@ class TestUpdateAgentTool:
         stored = _stored_agent(agent)
         assert (stored.agent_name, stored.api_key) == ("Before", "test-key")
         assert stored.observability_provider_id is None
-        assert ProviderCredentials.no_workspace_objects.count() == credentials
-        assert _created() == created
-
-
-# ---------------------------------------------------------------------------
-# create_agent_version
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-class TestCreateAgentVersionTool:
-    def test_turn_on_links_the_agent_and_the_version_reads_on(
-        self, mcp, organization, workspace
-    ):
-        # catches: the version tool not turning the switch on, or the returned
-        # version snapshot taken before the switch (reads off)
-        agent = _agent_with_version(organization, workspace)
-        versions = _versions(agent)
-
-        with seams(make_summary(agent_definition_id=agent.id)):
-            body = _body(
-                "create_agent_version",
-                {
-                    "agent_id": str(agent.id),
-                    "commit_message": "observability",
-                    "observability_enabled": True,
-                },
-                mcp,
-            )
-
-        stored = _stored_agent(agent)
-        assert observability_is_on(stored)
-        assert _versions(agent) == versions + 1
-        version = body["version"]
-        assert version["commit_message"] == "observability"
-        assert version["configuration_snapshot"]["observability_enabled"] is True
-
-    def test_refusal_rolls_back_every_write(self, mcp, organization, workspace):
-        # catches: the refusal leaving the new version, the changed columns or the
-        # credential row behind
-        agent = _agent_with_version(organization, workspace, agent_name="Before")
-        versions = _versions(agent)
-        credentials = ProviderCredentials.no_workspace_objects.count()
-        created = _created()
-        refusing = make_summary(
-            agent_definition_id=agent.id, missing=("provider_agent_id",)
-        )
-
-        with seams(refusing):
-            result = _result(
-                "create_agent_version",
-                {
-                    "agent_id": str(agent.id),
-                    "commit_message": "observability",
-                    "agent_name": "After",
-                    "api_key": "new-test-key",
-                    "observability_enabled": True,
-                },
-                mcp,
-            )
-
-        _assert_missing_assistant_id(result)
-        stored = _stored_agent(agent)
-        assert (stored.agent_name, stored.api_key) == ("Before", "test-key")
-        assert stored.observability_provider_id is None
-        assert _versions(agent) == versions
         assert ProviderCredentials.no_workspace_objects.count() == credentials
         assert _created() == created

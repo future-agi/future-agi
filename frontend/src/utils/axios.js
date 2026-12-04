@@ -100,13 +100,17 @@ const avoidRedirect = [
 ];
 
 const usesContextCredential = (config) =>
-  /^Context(?:\s|$)/i.test(String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""));
+  /^Context(?:\s|$)/i.test(
+    String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
+  );
 
 axiosInstance.interceptors.request.use((config) => {
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
-      throw new Error("Context credentials cannot be combined with API/secret headers.");
+      throw new Error(
+        "Context credentials cannot be combined with API/secret headers.",
+      );
     }
   }
   return checkRequestContract(config);
@@ -1692,6 +1696,7 @@ export const endpoints = {
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
+    connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
     codeTree: (id, version) =>
       apiPath(
@@ -1944,6 +1949,9 @@ export const endpoints = {
       apiPath("/simulate/api/agent-fix-runs/coding-agent-brief/"),
     verdict: (id) =>
       apiPath("/simulate/api/agent-fix-runs/{id}/verdict/", { id }),
+    verifyOptions: () =>
+      apiPath("/simulate/api/agent-fix-runs/verify-options/"),
+    verifyChange: () => apiPath("/simulate/api/agent-fix-runs/verify-change/"),
   },
   // An epoch run from an Error Feed issue, before and after it launches.
   agentFixIssues: {

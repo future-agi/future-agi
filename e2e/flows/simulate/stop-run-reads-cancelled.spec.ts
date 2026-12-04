@@ -42,7 +42,7 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
     browserChecks: [
       'after the stop the Run offers no Stop control',
       'the Cancelled chip counts 1 and the Error chip counts 1',
-      'the donut legend entry for Cancelled calls opens the calls list on the stopped call alone',
+      'the donut legend entry for Cancelled calls opens the calls list on the stopped call alone, with no Error chip',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {

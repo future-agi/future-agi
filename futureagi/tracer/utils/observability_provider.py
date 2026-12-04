@@ -1,12 +1,14 @@
 import copy
 import json
 import random
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import requests
 import structlog
+from django.db import DatabaseError
 from django.db.models import Q
 from django.utils import timezone
 
@@ -14,7 +16,7 @@ from accounts.models.organization import Organization
 from tfc.temporal import temporal_activity
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import ProjectSourceChoices
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
@@ -23,10 +25,33 @@ from tracer.services.observability_providers import (
     RetellConfigurationError,
     RetellCursorRejected,
 )
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+    classify_provider_call_simulation,
+    is_marked_span_attributes,
+)
+from tracer.services.simulator_phones import (
+    SIMULATOR_PHONE_NUMBERS,
+    all_simulator_phone_numbers,
+)
+from tracer.utils import pii_scrubber
 from tracer.utils.bland import normalize_bland_data
 from tracer.utils.eleven_labs import normalize_eleven_labs_data
-from tracer.utils.otel import ResourceLimitError, get_or_create_project
-from tracer.utils.retell import normalize_retell_data
+from tracer.utils.otel import (
+    CallAttributes,
+    ConversationAttributes,
+    ResourceLimitError,
+    get_or_create_project,
+)
+from tracer.utils.pii_scrubber import (
+    PIIScrubError,
+    scrub_pii_in_value,
+    scrub_span_attributes,
+)
+from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.retell import PROVIDER_LOG_ISSUE_MESSAGES, normalize_retell_data
 from tracer.utils.twilio_calls import normalize_twilio_data
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 from tracer.utils.vapi import normalize_vapi_data
@@ -572,7 +597,19 @@ def _poll_retell_provider(
         counts = window["page_counts"]
         checkpoint = False
         for index, call in zip(page.indices, page.calls, strict=True):
-            o = process_and_store_logs([call], provider)
+            try:
+                o = process_and_store_logs([call], provider)
+            except PIIScrubError as exc:
+                # Nothing of this call was exported. It counts as a retryable
+                # failure like a call the collector did not take: a partial page
+                # is retried and then abandoned, but a page _classify reads as a
+                # total failure (no call stored) backs off and is never abandoned.
+                logger.warning(
+                    "provider_pii_scrub_failed",
+                    provider_id=str(provider_id),
+                    error_type=type(exc).__name__,
+                )
+                o = StoreOutcome(0, 0, 1)
             counts[0] += o.stored
             counts[1] += o.malformed
             counts[2] += o.export_failed
@@ -1203,13 +1240,34 @@ def _export_provider_call_to_collector(
             span_dict["status_code"] = "ERROR"
         from tracer.services.collector_ingest import emit_spans_to_collector
 
+        resource_attributes = (
+            {RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}
+            if is_marked_span_attributes(attrs)
+            else None
+        )
+        workspace_id = str(project.workspace_id) if project.workspace_id else None
+        # Send with the project's own workspace key: the org's system key
+        # can name another workspace, where the collector would file the
+        # call under (or create) a project of the same name.
+        if resource_attributes:
+            return emit_spans_to_collector(
+                [span_dict],
+                project_name=project.name,
+                project_type=project.trace_type,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                service_name="fi-provider",
+                workspace_key=True,
+                resource_attributes=resource_attributes,
+            )
         return emit_spans_to_collector(
             [span_dict],
             project_name=project.name,
             project_type=project.trace_type,
             organization_id=organization_id,
-            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+            workspace_id=workspace_id,
             service_name="fi-provider",
+            workspace_key=True,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
     except Exception as exc:
@@ -1247,6 +1305,485 @@ def flatten_provider_call_attributes(provider_key: str, payload: dict) -> dict:
         logger.warning(
             "flatten_provider_call_attributes_failed",
             provider=provider_key,
+            error_type=type(exc).__name__,
+        )
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# PII redaction of pulled calls. A project that turns redaction on gets the
+# batch ingest path's scrubber (strict) on every value a pulled call exports.
+# ---------------------------------------------------------------------------
+
+# The batch ingest path's message for the same failure (scrub_pii_in_span_batch).
+_PII_ENGINES_UNAVAILABLE = (
+    "PII redaction is enabled, but its engines are unavailable. "
+    "Rebuild the backend image with EXTRAS=pii."
+)
+# The scrubber's token for a phone number.
+_PHONE_TOKEN = "<PHONE_NUMBER>"
+# Span attributes that carry call content but that the scrubber's content-key
+# rule skips (raw_log has its own step, _scrub_raw_log).
+_VOICE_PII_KEYS = frozenset(
+    {
+        "provider_transcript",
+        "metadata",  # Retell: the customer's own call metadata
+        "call_logs",  # Vapi
+        ConversationAttributes.PROVIDER_LOG_ISSUES,
+    }
+)
+_VOICE_PII_KEY_SUFFIXES = (".function.arguments",)
+# VapiRecordingService._normalise_call_log_entry cuts a call-log body to this.
+_CALL_LOG_BODY_CHARS = 1024
+# tracer.utils.retell cuts a provider-log issue message to this.
+_PROVIDER_LOG_MESSAGE_CHARS = 200
+
+_RawLogPath = tuple[str | int, ...]
+
+# What a provider's raw call payload keeps through redaction: the paths that
+# readers of the stored raw_log use to find, filter, cost, play and replay a
+# call. Readers: voice_filter_expressions.py (call-id, status, call-type,
+# ended-reason and cost filters), observability_providers.py _process_*_logs/_raw
+# (call list and detail), replay_session.py (replay agent config),
+# conversation_evidence.py (Retell dossier) and eval_playground_span_context.py
+# (eval recording fields). Ids no reader uses are kept as ids. A URL is kept only
+# at a provider-defined path that one of these readers takes it from; any other
+# URL, such as one in customer data, is redacted like any other value. Phone
+# numbers are masked (_RAW_LOG_PHONE_PATHS).
+_VAPI_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("id",),  # call-id filter; detail call_id
+    ("assistantId",),  # replay assistant_id; detail assistant_id
+    ("assistant", "id"),  # replay assistant_id fallback
+    ("assistant", "model", "model"),  # replay model
+    ("workflowId",),
+    ("squadId",),
+    ("customerId",),
+    ("phoneNumberId",),
+    ("status",),  # status filter; detail status
+    ("type",),  # call-type filter; replay inbound; detail call_type
+    ("endedReason",),  # ended-reason filter; detail ended_reason
+    ("createdAt",),  # detail created_at and duration
+    ("startedAt",),  # detail started_at and duration
+    ("endedAt",),  # detail ended_at and duration
+    ("updatedAt",),
+    ("cost",),  # cost filter; detail cost_cents
+    ("costBreakdown",),  # detail cost_breakdown
+    ("costs",),  # replay model fallback
+    ("phoneCallProvider",),  # replay provider
+    # The tenant's own line, not the caller's: replay writes it to the agent
+    # definition's contact number, and the detail shows it as the agent phone.
+    # Only the two fields they read; the rest of the object is scrubbed.
+    ("phoneNumber", "id"),
+    ("phoneNumber", "number"),
+    ("phoneNumber", "twilioPhoneNumber"),
+    # Recordings: detail recording_url (_process_vapi_logs); eval recording_url
+    # (eval_playground_span_context.py).
+    ("artifact", "recording", "mono", "combinedUrl"),
+    ("recordingUrl",),
+    # Stereo recordings: detail stereo_recording_url (_process_vapi_logs); eval
+    # stereo_recording_url (eval_playground_span_context.py).
+    ("artifact", "recording", "stereoUrl"),
+    ("artifact", "stereoRecordingUrl"),  # _process_vapi_logs
+    ("stereoRecordingUrl",),  # eval_playground_span_context.py
+)
+_RETELL_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("call_id",),  # call-id filter; detail call_id
+    ("agent_id",),  # detail assistant_id; dossier agent
+    ("agent_version",),  # dossier agent
+    ("call_status",),  # status filter; detail status; dossier
+    ("direction",),  # call-type filter; detail call_type; dossier
+    ("disconnection_reason",),  # ended-reason filter; detail; dossier
+    ("start_timestamp",),  # detail started_at
+    ("end_timestamp",),  # detail ended_at
+    ("duration_ms",),  # detail duration; dossier
+    ("call_cost",),  # cost filter (combined_cost); detail cost_breakdown
+    # Detail recording_url (_process_retell_logs); eval recording_url
+    # (eval_playground_span_context.py).
+    ("recording_url",),
+    ("recording_multi_channel_url",),  # detail stereo_recording_url
+)
+_ELEVEN_LABS_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("conversation_id",),  # call-id filter; detail call_id
+    ("agent_id",),  # detail call_metadata
+    ("status",),  # status filter; detail status
+    ("metadata", "start_time_unix_secs"),  # detail started_at
+    ("metadata", "call_duration_secs"),  # detail duration
+    ("metadata", "cost"),  # cost filter; detail cost_cents
+)
+_BLAND_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("call_id",),  # call-id filter; detail call_id
+    ("c_id",),
+    ("status",),  # status filter; detail status
+    ("created_at",),  # detail created_at
+    ("started_at",),  # detail started_at
+    ("end_at",),
+    ("call_length",),  # detail duration
+    ("price",),  # cost filter; detail cost_cents
+    # Detail recording_url (_process_bland_raw); eval recording_url
+    # (eval_playground_span_context.py).
+    ("recording_url",),
+)
+_TWILIO_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
+    ("sid",),  # call-id filter; detail call_id
+    ("status",),  # status filter; detail status
+    ("direction",),  # detail call_metadata
+    ("start_time",),  # detail started_at
+    ("end_time",),
+    ("date_created",),  # detail created_at
+    ("date_updated",),
+    ("duration",),  # detail duration
+    ("price",),  # cost filter; detail cost_cents
+    ("price_unit",),
+)
+_RAW_LOG_KEEP: dict[str, tuple[_RawLogPath, ...]] = {
+    ProviderChoices.VAPI.value: _VAPI_RAW_LOG_KEEP,
+    ProviderChoices.RETELL.value: _RETELL_RAW_LOG_KEEP,
+    ProviderChoices.ELEVEN_LABS.value: _ELEVEN_LABS_RAW_LOG_KEEP,
+    ProviderChoices.BLAND.value: _BLAND_RAW_LOG_KEEP,
+    ProviderChoices.TWILIO.value: _TWILIO_RAW_LOG_KEEP,
+}
+# The caller's number in a provider's raw call payload, always masked: the
+# scrubber may not recognise a bare number. A simulator number is kept, as the
+# Voice list's "exclude simulator calls" filter matches Vapi customer.number and
+# Retell from_number against SIMULATOR_PHONE_NUMBERS.
+_RAW_LOG_PHONE_PATHS: dict[str, tuple[_RawLogPath, ...]] = {
+    ProviderChoices.VAPI.value: (("customer", "number"),),
+    ProviderChoices.RETELL.value: (("from_number",), ("to_number",)),
+    ProviderChoices.BLAND.value: (("to",), ("from",)),
+    ProviderChoices.TWILIO.value: (("to",), ("from",)),
+}
+# What a keypad press (Retell ``role: dtmf``) holds in place of its digit.
+_DTMF_TOKEN = "<DTMF>"
+_MISSING = object()
+
+
+class _PulledCallScrubFailed(PIIScrubError):
+    """An unexpected error while redacting one pulled call. A retry would fail
+    the same way, so only that call is skipped; the message carries no value."""
+
+    def __init__(self, error_type: str) -> None:
+        super().__init__(
+            f"PII redaction failed ({error_type}); the value is not stored."
+        )
+        self.error_type = error_type
+
+
+def _pii_redaction_enabled(project) -> bool:
+    """Whether the pulled calls of *project* are redacted before export.
+
+    On when the project's own flag says so, or when the lookup the batch ingest
+    path uses says so. A lookup that fails, including its cache, redacts.
+    """
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True  # the flag cannot be read: redact
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    try:
+        enabled = get_pii_settings_for_projects(
+            {project.name}, str(project.organization_id)
+        )
+    except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
+        logger.warning(
+            "provider_pii_settings_lookup_failed", error_type=type(exc).__name__
+        )
+        return True
+    return enabled.get(project.name, True) is True
+
+
+def _masked_phone(number: str) -> str:
+    return (
+        number
+        if number in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS)
+        else _PHONE_TOKEN
+    )
+
+
+def _path_value(tree, path: _RawLogPath):
+    node = tree
+    for key in path:
+        if isinstance(key, str) and isinstance(node, dict) and key in node:
+            node = node[key]
+        elif isinstance(key, int) and isinstance(node, list) and key < len(node):
+            node = node[key]
+        else:
+            return _MISSING
+    return node
+
+
+def _set_path(tree, path: _RawLogPath, value) -> None:
+    parent = _path_value(tree, path[:-1])
+    key = path[-1]
+    if isinstance(key, str) and isinstance(parent, dict):
+        parent[key] = value
+    elif isinstance(key, int) and isinstance(parent, list) and key < len(parent):
+        parent[key] = value
+
+
+def _mask_keypad_digits(node) -> None:
+    """Mask the digit of every keypad press (Retell ``role: dtmf``), keeping its
+    role and time.
+
+    Each press is its own item holding one digit, so a card or phone number
+    typed on the keypad would never be recognised digit by digit.
+    """
+    if isinstance(node, dict):
+        if node.get("role") == "dtmf" and "digit" in node:
+            node["digit"] = _DTMF_TOKEN
+        for value in node.values():
+            _mask_keypad_digits(value)
+    elif isinstance(node, list):
+        for item in node:
+            _mask_keypad_digits(item)
+
+
+def _blank_words(node) -> None:
+    """Blank the text of word-timing items (Retell ``words``), keeping start/end.
+
+    Each word is scanned alone, so a number spoken across several words would
+    never be recognised; the readers use only the timings.
+    """
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "words" and isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict) and "word" in item:
+                        item["word"] = ""
+            else:
+                _blank_words(value)
+    elif isinstance(node, list):
+        for item in node:
+            _blank_words(item)
+
+
+def _mask_numbers(node, numbers: frozenset[str]):
+    """*node* with every string value equal to one of *numbers* masked."""
+    if isinstance(node, str):
+        return _PHONE_TOKEN if node in numbers else node
+    if isinstance(node, dict):
+        return {key: _mask_numbers(value, numbers) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_mask_numbers(item, numbers) for item in node]
+    return node
+
+
+def _scrub_raw_log(raw_log, provider: str):
+    """A redacted copy of a provider's raw call payload; *raw_log* is the
+    caller's own object and is left as it is."""
+    if not isinstance(raw_log, dict):
+        return scrub_pii_in_value(raw_log, strict=True)
+    work = copy.deepcopy(raw_log)
+    restore: list[tuple[_RawLogPath, object]] = []
+    for path in _RAW_LOG_KEEP.get(provider, ()):
+        value = _path_value(work, path)
+        if value is not _MISSING:
+            restore.append((path, copy.deepcopy(value)))
+    numbers: set[str] = set()
+    for path in _RAW_LOG_PHONE_PATHS.get(provider, ()):
+        number = _path_value(work, path)
+        if isinstance(number, str) and number:
+            _set_path(work, path, _PHONE_TOKEN)
+            restore.append((path, _masked_phone(number)))
+            if number not in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS):
+                numbers.add(number)
+    if numbers:
+        # Other copies of the same numbers (dynamic variables, variable values)
+        # are masked too, as the scrubber may not recognise a bare number.
+        work = _mask_numbers(work, frozenset(numbers))
+    _blank_words(work)
+    _mask_keypad_digits(work)
+    scrubbed = scrub_pii_in_value(work, strict=True)
+    for path, value in restore:
+        _set_path(scrubbed, path, value)
+    return scrubbed
+
+
+_CALL_LOG_KEPT_FIELDS = ("id", "logged_at", "level", "severity_text", "category")
+_CALL_LOG_PAYLOAD_KEPT_FIELDS = ("level", "severityText", "timestamp", "time")
+
+
+def _masked_keypad_call_logs(entries: list) -> list:
+    """The Vapi call log with every keypad event masked whole.
+
+    Vapi logs one keypad event (``call.dtmfReceived`` / ``call.dtmfSent``) per
+    key, so the scrubber, which reads each entry alone, would let a number typed
+    on the keypad through in order. Any entry that mentions DTMF keeps only its
+    id, time, level and category; its body is the keypad token. Matching on the
+    text of the entry can only mask more than the keypad events, never less.
+    """
+    masked = []
+    for entry in entries:
+        text = json.dumps(entry, default=str) if isinstance(entry, dict) else ""
+        if "dtmf" not in text.lower():
+            masked.append(entry)
+            continue
+        payload = entry.get("payload")
+        kept_payload = {
+            key: payload[key]
+            for key in _CALL_LOG_PAYLOAD_KEPT_FIELDS
+            if isinstance(payload, dict) and key in payload
+        }
+        kept_payload["body"] = _DTMF_TOKEN
+        kept = {key: entry[key] for key in _CALL_LOG_KEPT_FIELDS if key in entry}
+        kept.update({"body": _DTMF_TOKEN, "attributes": {}, "payload": kept_payload})
+        masked.append(kept)
+    return masked
+
+
+# Vapi adds the keys pressed to the conversation as "User's Keypad Entry: 1234",
+# one message per pause, so a number typed in groups reaches the scrubber as
+# short runs it cannot recognise. Everything after the marker, up to the end
+# of the line or of an embedded JSON string, is masked.
+_KEYPAD_ENTRY = re.compile(r'(keypad entry:[ \t]*)[^\n"\\]*', re.IGNORECASE)
+
+
+def _masked_keypad_entries(value):
+    """*value* with the keys of every keypad entry message masked."""
+    if isinstance(value, str):
+        return _KEYPAD_ENTRY.sub(lambda match: match.group(1) + _DTMF_TOKEN, value)
+    if isinstance(value, dict):
+        return {key: _masked_keypad_entries(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_masked_keypad_entries(item) for item in value]
+    return value
+
+
+def _rebuild_call_log_bodies(entries: list) -> None:
+    """Re-cut each Vapi call-log ``body`` from its scrubbed ``payload`` body, so
+    no fragment the first cut split (and the scrubber could not recognise)
+    survives."""
+    for entry in entries:
+        if not isinstance(entry, dict) or "body" not in entry:
+            continue
+        payload = entry.get("payload")
+        body = payload.get("body") if isinstance(payload, dict) else None
+        entry["body"] = str(body or "")[:_CALL_LOG_BODY_CHARS]
+
+
+def _rebuilt_provider_log_issues(issues_json, messages) -> str:
+    """The Retell provider-log issues with each message cut again from its
+    whole message, scrubbed, so no fragment the first cut split (and the
+    scrubber could not recognise) survives. *issues_json* is the normaliser's
+    own value: ``at`` is a number and ``level`` is "warn" or "error"."""
+    issues = json.loads(issues_json)
+    if (
+        not isinstance(messages, list)
+        or not isinstance(issues, list)
+        or len(issues) != len(messages)
+        or not all(isinstance(issue, dict) for issue in issues)
+    ):
+        # Not the issues the messages were read with: export none of them
+        # rather than text that may hold a split value.
+        raise ValueError("provider log issues do not match their messages")
+    rebuilt: list[dict[str, object]] = []
+    for issue, message in zip(issues, messages, strict=True):
+        scrubbed = str(scrub_pii_in_value(str(message), strict=True))
+        rebuilt.append(
+            {
+                "at": issue.get("at"),
+                "level": issue.get("level"),
+                "message": scrubbed[:_PROVIDER_LOG_MESSAGE_CHARS],
+            }
+        )
+    return json.dumps(rebuilt)
+
+
+def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
+    """Redact one normalised call in place, before its span is built.
+
+    Raises ``PIIScrubError``: the scrubber's own for a failure a retry may
+    clear, ``_PulledCallScrubFailed`` for anything else. Neither carries a value.
+    """
+    try:
+        # Whole provider-log messages (Retell): read here, never exported.
+        issue_messages = normalized_data.pop(PROVIDER_LOG_ISSUE_MESSAGES, None)
+        attrs = normalized_data.get("span_attributes")
+        if attrs:
+            issues_key = ConversationAttributes.PROVIDER_LOG_ISSUES
+            issues_json = attrs.get(issues_key)
+            # The batch path's rule. It returns a new dict; the steps below
+            # work on that one.
+            attrs = scrub_span_attributes(attrs, strict=True)
+            if isinstance(attrs.get("call_logs"), list):
+                attrs["call_logs"] = _masked_keypad_call_logs(attrs["call_logs"])
+            for key, value in list(attrs.items()):
+                if key == "raw_log":
+                    attrs[key] = _scrub_raw_log(value, provider)
+                elif key in _VOICE_PII_KEYS or key.endswith(_VOICE_PII_KEY_SUFFIXES):
+                    attrs[key] = scrub_pii_in_value(value, strict=True)
+            call_logs = attrs.get("call_logs")
+            if isinstance(call_logs, list):
+                _rebuild_call_log_bodies(call_logs)
+            if issue_messages is not None and issues_json is not None:
+                attrs[issues_key] = _rebuilt_provider_log_issues(
+                    issues_json, issue_messages
+                )
+            phone = attrs.get(CallAttributes.PARTICIPANT_PHONE_NUMBER)
+            if isinstance(phone, str) and phone:
+                attrs[CallAttributes.PARTICIPANT_PHONE_NUMBER] = _masked_phone(phone)
+            normalized_data["span_attributes"] = _masked_keypad_entries(attrs)
+        for key in ("input", "output"):
+            value = normalized_data.get(key)
+            if value not in (None, "", [], {}):
+                normalized_data[key] = _masked_keypad_entries(
+                    scrub_pii_in_value(value, strict=True)
+                )
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a call that fails stays unexported
+        raise _PulledCallScrubFailed(type(exc).__name__) from None
+
+
+def _extract_candidate_provider_call_ids(logs: list) -> list[str]:
+    """Collect distinct provider call identifiers from a raw provider poll batch."""
+    ids: list[str] = []
+    for log in logs:
+        if not isinstance(log, dict):
+            continue
+        for key in ("id", "call_id", "c_id", "conversation_id", "sid"):
+            raw = log.get(key)
+            if isinstance(raw, str) and raw.strip():
+                ids.append(raw.strip())
+    return list(dict.fromkeys(ids))
+
+
+def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
+    """Return ``{provider_call_id: call_execution_id}`` for simulated calls in one query."""
+    if getattr(getattr(project, "_state", None), "adding", False):
+        return {}
+    organization_id = str(getattr(project, "organization_id", "") or "")
+    candidate_ids = _extract_candidate_provider_call_ids(logs)
+    if not organization_id or not candidate_ids:
+        return {}
+    try:
+        org_uuid = uuid.UUID(organization_id)
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    try:
+        from simulate.models.test_execution import CallExecution
+
+        rows = (
+            CallExecution.objects.filter(
+                test_execution__run_test__organization_id=org_uuid,
+            )
+            .filter(
+                Q(customer_call_id__in=candidate_ids)
+                | Q(service_provider_call_id__in=candidate_ids)
+            )
+            .values_list("id", "customer_call_id", "service_provider_call_id")
+        )
+        matched: dict[str, str] = {}
+        for exec_id, customer_call_id, service_provider_call_id in rows:
+            exec_id_str = str(exec_id)
+            if customer_call_id:
+                matched[str(customer_call_id)] = exec_id_str
+            if service_provider_call_id:
+                matched[str(service_provider_call_id)] = exec_id_str
+        return matched
+    except DatabaseError as exc:
+        logger.warning(
+            "provider_call_execution_lookup_failed",
+            organization_id=organization_id,
             error_type=type(exc).__name__,
         )
         return {}
@@ -1307,9 +1844,16 @@ def process_and_store_logs(
         )
         return StoreOutcome(0, 0, 0)
 
+    # Decided once, before any normaliser runs: without its engines a redacting
+    # project stores nothing, so nothing is rehosted or fetched for it either.
+    redact = bool(logs) and _pii_redaction_enabled(project)
+    if redact and not pii_scrubber._ensure_engines():
+        raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+
     stored = 0
     malformed = 0
     export_failed = 0
+    sim_call_executions = _lookup_simulated_call_executions(project, list(logs))
 
     for log in logs:
         provider_log_id = None
@@ -1332,6 +1876,44 @@ def process_and_store_logs(
             )
             malformed += 1
             continue
+
+        # Classify simulation calls BEFORE PII redaction so phone numbers,
+        # provider metadata, and CallExecution IDs are inspected intact.
+        raw_log_for_sim = (
+            log
+            if isinstance(log, dict)
+            else (normalized_data.get("span_attributes") or {}).get("raw_log")
+        )
+        is_simulated, matched_call_exec_id = classify_provider_call_simulation(
+            raw_log_for_sim,
+            provider.provider,
+            matched_call_execution_id=sim_call_executions.get(str(provider_log_id)),
+            simulator_phones=SIMULATOR_PHONE_NUMBERS,
+        )
+
+        if redact:
+            try:
+                _scrub_pulled_call(normalized_data, provider.provider)
+            except _PulledCallScrubFailed as exc:
+                # A retry would fail the same way: skip this call like one that
+                # cannot be normalised. Nothing of it is exported. The
+                # scrubber's own PIIScrubError propagates to the caller.
+                logger.error(
+                    "provider_pii_scrub_failed",
+                    provider_type=provider.provider,
+                    error_type=exc.error_type,
+                )
+                malformed += 1
+                continue
+
+        if is_simulated:
+            span_attrs = normalized_data.get("span_attributes")
+            if not isinstance(span_attrs, dict):
+                span_attrs = {}
+                normalized_data["span_attributes"] = span_attrs
+            span_attrs[RESOURCE_MARK_KEY] = SIMULATION_ORIGIN_VALUE
+            if matched_call_exec_id:
+                span_attrs[SIMULATION_MARK_KEY] = matched_call_exec_id
 
         metadata = {
             "provider": provider.provider,
@@ -1396,6 +1978,7 @@ def create_observability_provider(
     workspace: str,
     project_name: str,
     provider: str,
+    project: Project | None = None,
 ):
     try:
         if not enabled:
@@ -1415,14 +1998,15 @@ def create_observability_provider(
             workspace_instance = None
             workspace_id = None
 
-        project = get_or_create_project(
-            project_name=project_name,
-            organization_id=organization.id,
-            project_type="observe",
-            user_id=user_id,
-            workspace_id=workspace_id,
-            source=ProjectSourceChoices.SIMULATOR.value,
-        )
+        if project is None:
+            project = get_or_create_project(
+                project_name=project_name,
+                organization_id=organization.id,
+                project_type="observe",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                source=ProjectSourceChoices.SIMULATOR.value,
+            )
 
         serializer = ObservabilityProviderSerializer(
             data={
