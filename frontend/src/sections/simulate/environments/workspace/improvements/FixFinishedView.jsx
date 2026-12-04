@@ -29,8 +29,10 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
+import RaiseBudgetBar from "./RaiseBudgetBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
+import StaleRecheckBanner from "./StaleRecheckBanner";
 import TrialChart from "./TrialChart";
 import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
@@ -40,6 +42,7 @@ import {
   endingSpent,
   headline,
   isReadyToShip,
+  isStaleForShip,
   noSafeNumbers,
   winnerOf,
 } from "./fixRunView";
@@ -233,6 +236,8 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
+  // Raise budget and continue lives in RaiseBudgetBar below the ending.
+  if (fix.state === "out_of_budget" && fix.continuable) return null;
   const again = {
     size: "small",
     variant: "contained",
@@ -364,8 +369,12 @@ export default function FixFinishedView({
   const openVerify = () => setVerifying(true);
   return (
     <Box data-testid="fix-finished-view" sx={{ px: 3, py: 2.5 }}>
+      {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
+      {fix.state === "out_of_budget" && fix.continuable && (
+        <RaiseBudgetBar fix={fix} />
+      )}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}
