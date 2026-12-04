@@ -129,12 +129,17 @@ func (r *PGResolver) GetOrCreateProjectVersion(ctx context.Context, orgID, works
 		return "", err
 	}
 	// clock_timestamp, not now(): a late lock holder must sort after the version it follows.
-	_, err = tx.Exec(ctx, `INSERT INTO tracer_project_version (id, project_id, name, version, start_time, metadata, eval_tags, config, created_at, updated_at, deleted)
- VALUES ($1, $2, $3, $4, clock_timestamp(), '{}'::jsonb, '[]'::jsonb, $5::jsonb, clock_timestamp(), clock_timestamp(), false)`, id, projectID, name, version, string(config))
+	var created string
+	err = tx.QueryRow(ctx, `INSERT INTO tracer_project_version (id, project_id, name, version, start_time, metadata, eval_tags, config, created_at, updated_at, deleted)
+ VALUES ($1, $2, $3, $4, clock_timestamp(), '{}'::jsonb, '[]'::jsonb, $5::jsonb, clock_timestamp(), clock_timestamp(), false)
+ ON CONFLICT (id) DO NOTHING RETURNING id::text`, id, projectID, name, version, string(config)).Scan(&created)
+	if errors.Is(err, pgx.ErrNoRows) { // another project won this new id while we held only our own row lock
+		return "", ErrProjectVersionIgnored
+	}
 	if err != nil {
 		return "", err
 	}
-	return id, tx.Commit(ctx)
+	return created, tx.Commit(ctx)
 }
 
 // nextProjectVersionNumber follows the legacy vN / custom_vN grammar.
