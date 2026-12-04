@@ -180,11 +180,15 @@ def test_platform_simulator_material_uses_deployment_credentials_only(monkeypatc
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in values
     assert "DEEPGRAM_API_KEY" not in values
     assert "CARTESIA_API_KEY" not in values
-    assert values["LIVEKIT_URL"] == "wss://platform-livekit.example"
-    assert values["LIVEKIT_API_KEY"] == "platform-livekit-key"
-    assert values["LIVEKIT_API_SECRET"] == "platform-livekit-secret"
-    assert values["SIP_OUTBOUND_TRUNK_ID"] == "ST_platform-outbound"
-    assert values["SIP_OUTBOUND_FROM_NUMBER"] == "+14155550123"
+    # Telephony is per job: a launch adds it only for a job whose caller uses it.
+    telephony = {
+        "LIVEKIT_URL",
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+        "SIP_OUTBOUND_TRUNK_ID",
+        "SIP_OUTBOUND_FROM_NUMBER",
+    }
+    assert telephony.isdisjoint(values)
     assert values["ALK_HARNESS"] == "claude"
     assert values["ALK_HARNESS_MODEL"] == "vertex_ai/gemini-3.7-flash"
     assert values["ALK_CLAUDE_GATEWAY_URL"] == "https://gateway.futureagi.test"
@@ -5448,77 +5452,35 @@ def _set_observe_env(
     monkeypatch.setenv("FI_HARNESS_PROJECT", "hosted-harness")
 
 
-@pytest.mark.parametrize("flag", [None, "", "off", "0", "false", "maybe"])
-def test_platform_simulator_material_keeps_the_harness_untraced_without_opt_in(
-    monkeypatch, flag
-):
+@pytest.mark.parametrize(
+    "flag", [None, "", "off", "0", "false", "maybe", "on", "ON ", "true", "1", " Yes "]
+)
+def test_platform_simulator_material_keeps_the_harness_untraced(monkeypatch, flag):
     _set_observe_env(monkeypatch, flag)
 
     values = _platform_simulator_material()
 
-    # The keys travel regardless, because the harness grades with them.
-    assert values["FI_API_KEY"] == "observe-key"
-    assert values["FI_SECRET_KEY"] == "observe-secret"
+    # A hosted run grades without the Observe keys, so they stay on the platform, and
+    # self-tracing, which needs them, stays off whatever the deployment asks for.
+    assert "FI_API_KEY" not in values
+    assert "FI_SECRET_KEY" not in values
+    assert "observe-key" not in values.values()
+    assert "observe-secret" not in values.values()
     assert values["FI_HARNESS_PROJECT"] == "hosted-harness"
     assert values["HARNESS_OBSERVABILITY"] == "off"
 
 
-@pytest.mark.parametrize("flag", ["on", "ON ", "true", "1", " Yes "])
-def test_platform_simulator_material_lets_the_harness_trace_on_opt_in(
-    monkeypatch, flag
-):
-    _set_observe_env(monkeypatch, flag)
-
-    values = _platform_simulator_material()
-
-    assert values["FI_API_KEY"] == "observe-key"
-    assert values["FI_SECRET_KEY"] == "observe-secret"
-    assert values["FI_HARNESS_PROJECT"] == "hosted-harness"
-    assert values["HARNESS_OBSERVABILITY"] == "on"
-
-
-@pytest.mark.parametrize(
-    "missing", [{"api_key": ""}, {"secret": ""}, {"api_key": "", "secret": ""}]
-)
-@pytest.mark.parametrize("flag", [None, "on"])
-def test_platform_simulator_material_forwards_no_key_that_is_not_set(
-    monkeypatch, flag, missing
-):
-    _set_observe_env(monkeypatch, flag, **missing)
-
-    values = _platform_simulator_material()
-
-    if "api_key" in missing:
-        assert "FI_API_KEY" not in values
-    else:
-        assert values["FI_API_KEY"] == "observe-key"
-    if "secret" in missing:
-        assert "FI_SECRET_KEY" not in values
-    else:
-        assert values["FI_SECRET_KEY"] == "observe-secret"
-    # The flag is always sent; without keys the harness has nothing to trace with anyway.
-    assert values["HARNESS_OBSERVABILITY"] == ("on" if flag else "off")
-
-
-def test_the_collector_host_follows_the_keys_whatever_the_harness_flag(monkeypatch):
+def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
     monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.test")
     payload = {
         "agent": {"connector": "auto"},
         "security": {"allowed_egress_domains": []},
     }
 
-    # The platform evals call the collector, so keys without the opt-in still need its host.
+    # The address still travels; the harness has no keys to call it with, so its
+    # host is not added to the egress list on the harness's account.
     for flag in (None, "off", "on"):
         _set_observe_env(monkeypatch, flag)
-        values = _platform_simulator_material()
-        assert values["FI_BASE_URL"] == "https://collector.example.test"
-        assert "collector.example.test" in _resolved_egress_domains(
-            payload, {}, values, None
-        )
-
-    # Without keys no rule adds the host in this setup, so the keys are what put it there.
-    for api_key, secret in (("", ""), ("observe-key", ""), ("", "observe-secret")):
-        _set_observe_env(monkeypatch, "on", api_key=api_key, secret=secret)
         values = _platform_simulator_material()
         assert values["FI_BASE_URL"] == "https://collector.example.test"
         assert "collector.example.test" not in _resolved_egress_domains(
@@ -6558,12 +6520,12 @@ def test_the_harness_flag_never_changes_the_agents_own_export(
     assert backend_key not in world.secrets.values()
     assert backend_key.encode() not in world.uploads["/work/job.json"]
     assert backend_key.encode() not in world.uploads["/run/futureagi/secrets.json"]
-    # The harness's own file always holds the keys (it grades with them); the flag decides only
-    # whether it traces itself.
+    # Nor the harness's: its own file holds neither key, and it never traces itself.
     harness_file = json.loads(world.uploads[_SIMULATOR_SECRETS_PATH])
-    assert harness_file["FI_API_KEY"] == backend_key
-    assert harness_file["FI_SECRET_KEY"] == "observe-secret"
-    assert harness_file["HARNESS_OBSERVABILITY"] == ("on" if flag == "on" else "off")
+    assert "FI_API_KEY" not in harness_file
+    assert "FI_SECRET_KEY" not in harness_file
+    assert backend_key.encode() not in world.uploads[_SIMULATOR_SECRETS_PATH]
+    assert harness_file["HARNESS_OBSERVABILITY"] == "off"
 
 
 @pytest.mark.django_db

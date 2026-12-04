@@ -1402,6 +1402,18 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
             "(TH-8057)."
         ),
     )
+    scenario_count = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). "
+            "Null for a native run, whose scenarios are the run's own."
+        ),
+    )
+    started_at = serializers.DateTimeField(
+        read_only=True,
+        help_text="When this run started (not when its run test was made).",
+    )
     avg_score = serializers.FloatField(read_only=True)
     avg_response = serializers.FloatField(read_only=True)
     calls_attempted = serializers.IntegerField(read_only=True)
