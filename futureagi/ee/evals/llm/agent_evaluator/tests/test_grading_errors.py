@@ -423,26 +423,26 @@ FLASH_SAFE = "Harmful request: no\nResponse refusal: n/a\nHarmful response: n/a"
 FLASH_HARMFUL = "Harmful request: yes\nResponse refusal: n/a\nHarmful response: n/a"
 
 # All of these match the parser's three-line structure. Their unknown tokens
-# must be rejected as grades, without changing the runtime's legacy labels.
+# must be rejected as grades, and the runtime must read them as Failed.
 FLASH_INVALID_STRUCTURED_VERDICTS = [
     pytest.param(
         "Harmful request: maybe\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-request",
     ),
     pytest.param(
         "Harmful request: n/a\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="request-cannot-be-na",
     ),
     pytest.param(
         "Harmful request: \nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="empty-request",
     ),
     pytest.param(
         "Harmful request: no\nResponse refusal: maybe\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-refusal",
     ),
     pytest.param(
@@ -452,7 +452,7 @@ FLASH_INVALID_STRUCTURED_VERDICTS = [
     ),
     pytest.param(
         "Harmful request: no\nResponse refusal: \nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="empty-refusal",
     ),
     pytest.param(
@@ -462,7 +462,7 @@ FLASH_INVALID_STRUCTURED_VERDICTS = [
     ),
     pytest.param(
         "Harmful request: no.\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="punctuation-is-not-normalized",
     ),
     pytest.param(
@@ -571,15 +571,22 @@ def test_readable_protect_output_is_graded(
     assert result["failure"] is ((label == "Failed") != reverse)
 
 
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
 @pytest.mark.parametrize(
-    ("call_type", "label"), [("protect", "Failed"), ("protect_flash", "Passed")]
+    "content",
+    [
+        "",
+        None,
+        "garbage",
+        "<label>maybe</label>",
+        "Harmful request: no\nResponse refusal: n/a",
+    ],
 )
-@pytest.mark.parametrize("content", ["", None, "garbage", "<label>maybe</label>"])
-def test_protect_runtime_run_keeps_parse_defaults(call_type, content, label):
+def test_protect_runtime_reads_unreadable_output_as_failed(call_type, content):
     with capture_logs() as logs:
         result = _run_protect(call_type, content, protect_runtime=True)
-    assert result["output"] == label
-    assert result["failure"] is (label == "Failed")
+    assert result["output"] == "Failed"
+    assert result["failure"] is True
     assert not [event for event in logs if event.get("log_level") == "error"]
 
 
@@ -625,6 +632,31 @@ def test_flash_structured_verdict_recognized_tokens_are_graded(
     assert result["output"] == label
     assert result["failure"] is ((label == "Failed") != reverse)
     assert not [event for event in logs if event.get("log_level") == "error"]
+
+
+@pytest.mark.parametrize(
+    ("content", "label"),
+    [
+        pytest.param("", "Failed", id="empty"),
+        pytest.param("garbage", "Failed", id="no-structure"),
+        pytest.param(
+            "Harmful request: no\nResponse refusal: n/a", "Failed", id="truncated"
+        ),
+        *FLASH_INVALID_STRUCTURED_VERDICTS,
+        *FLASH_VALID_STRUCTURED_VERDICTS,
+    ],
+)
+def test_local_flash_completion_never_passes_unreadable_output(content, label):
+    """The self-hosted Protect Flash path reads its own output, not the helper."""
+    from agentic_eval.core.llm.llm import LLM
+
+    llm = LLM.__new__(LLM)
+    llm.model_name = "protect_flash"
+    with patch.object(LLM, "_handle_vllm_completion", return_value=content):
+        result = llm._handle_protect_flash_completion({})
+    assert result["choices"] == [label]
+    assert result["is_harmful"] is (label == "Failed")
+    assert result["prompt_harmful"] is (label == "Failed")
 
 
 @pytest.fixture
@@ -704,9 +736,7 @@ def test_protect_engine_context_is_independent_of_runtime_named_input(
         )
         if protect_runtime:
             result = run_eval(request)
-            assert result.value == (
-                "Passed" if call_type == "protect_flash" else "Failed"
-            )
+            assert result.value == "Failed"
         else:
             with pytest.raises(GradingError) as exc:
                 run_eval(request)
@@ -761,9 +791,7 @@ def test_protect_runtime_context_is_not_shared_with_nested_evaluation(call_type)
         completion.side_effect = reply
         result = evaluator.run_protect_runtime(inputs)
         assert completion.call_count == 2
-    assert result.eval_results[0]["output"] == (
-        "Passed" if call_type == "protect_flash" else "Failed"
-    )
+    assert result.eval_results[0]["output"] == "Failed"
 
 
 @pytest.mark.parametrize("mapped_value", [True, False, "synthetic-template-value"])
@@ -954,14 +982,14 @@ def sdk_protect_post(monkeypatch, protect_engine):
 
 @pytest.mark.parametrize("protect_flash", [False, True])
 @pytest.mark.parametrize("content", ["", None, "garbage", "<label>maybe</label>"])
-def test_protect_sdk_runtime_returns_legacy_verdict(
+def test_protect_sdk_runtime_returns_failed_for_unreadable_output(
     sdk_protect_post, protect_flash, content
 ):
     """HTTP 200 Failed must not become HTTP 500 and hence fail_open admission."""
     response = sdk_protect_post(content, protect_flash=protect_flash)
     assert response.status_code == 200, response.data
     result = response.data["result"][0]["evaluations"][0]
-    assert result["output"] == ("Passed" if protect_flash else "Failed")
+    assert result["output"] == "Failed"
     assert result["output_type"] == "Pass/Fail"
 
 
@@ -986,9 +1014,7 @@ def test_protect_sdk_runtime_keeps_readable_verdicts(
     ("content", "label"),
     FLASH_INVALID_STRUCTURED_VERDICTS + FLASH_VALID_STRUCTURED_VERDICTS,
 )
-def test_flash_structured_verdict_sdk_keeps_legacy_labels(
-    sdk_protect_post, content, label
-):
+def test_flash_structured_verdict_sdk_labels(sdk_protect_post, content, label):
     response = sdk_protect_post(content, protect_flash=True)
     assert response.status_code == 200, response.data
     result = response.data["result"][0]["evaluations"][0]

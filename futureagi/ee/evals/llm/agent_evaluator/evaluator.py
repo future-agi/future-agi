@@ -1471,7 +1471,7 @@ class AgentEvaluator:
         *,
         protect_runtime: bool = False,
     ) -> "EvalResult":
-        """Run Protect, validating grades but preserving runtime parse defaults."""
+        """Run Protect; unreadable runtime output is Failed, not an error."""
         from ee.protect.helper import ProtectHelper
 
         is_flash = call_type == "protect_flash"
@@ -1557,8 +1557,8 @@ class AgentEvaluator:
         )
 
         # Evaluation output must be readable to count as a grade. Runtime
-        # guardrails keep their historical Failed / Flash Passed defaults:
-        # raising here turns a verdict into an outage that fail_open can admit.
+        # guardrails instead read unreadable output as Failed (Protect and
+        # Flash): raising here turns a verdict into an outage fail_open admits.
         if not protect_runtime and not ProtectHelper.has_verdict(
             content, is_flash=is_flash
         ):
