@@ -3594,6 +3594,7 @@ class CustomEvalTemplateCreateView(CreateAPIView):
                     user=request.user,
                     organization=organization,
                     workspace=getattr(eval_template, "workspace", None),
+                    make_default=True,
                 )
             except Exception as e:
                 logger.warning(f"Failed to create v0 for custom eval: {e}")
@@ -3646,6 +3647,7 @@ class EvalTemplateCreateView(CreateAPIView):
                 organization=organization,
                 workspace=workspace,
                 eval_tags=eval_template.eval_tags,
+                make_default=True,
             )
 
             return self._gm.success_response("success")

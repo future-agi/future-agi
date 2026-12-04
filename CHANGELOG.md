@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
