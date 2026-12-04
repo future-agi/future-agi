@@ -510,6 +510,17 @@ NEVER_CARRIED_NESTED_CONFIG_KEYS: frozenset[str] = frozenset(
         "ground_truth_few_shot",
     }
 )
+# Legacy evaluator-written keys ignored by AgentEvaluator during grading.
+LEGACY_IGNORED_NESTED_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "custom_eval",
+        "required_keys",
+        "param_modalities",
+        "provider",
+        "api_key",
+        "model_type",
+    }
+)
 REFUSAL_NESTED_CONFIG_UNSUPPORTED = "eval_setting_nested_config_unsupported"
 CARRIED_CONFIG_INPUTS: tuple[str, ...] = (
     "eval_config.model",
@@ -716,6 +727,7 @@ def _extract_eval_config_settings(
             nested_key not in REFUSED_DIFF_NESTED_CONFIG_CODES
             and nested_key not in ENGINE_OVERWRITTEN_NESTED_CONFIG_KEYS
             and nested_key not in NEVER_CARRIED_NESTED_CONFIG_KEYS
+            and nested_key not in LEGACY_IGNORED_NESTED_CONFIG_KEYS
         ):
             raise LaunchRefused(
                 REFUSAL_NESTED_CONFIG_UNSUPPORTED,

@@ -272,6 +272,17 @@ def test_condition2_placement_table_matches_engine_allowed_keys_and_binding_inpu
         "config.model",
         "eval_config.kb_id",
     }
+    from simulate.services.eval_config_repair import EVALUATOR_WRITTEN_KEYS
+
+    nested_buckets = [
+        set(ask_engine.REFUSED_PRESENT_NESTED_CONFIG_CODES),
+        set(ask_engine.REFUSED_DIFF_NESTED_CONFIG_CODES),
+        set(ask_engine.ENGINE_OVERWRITTEN_NESTED_CONFIG_KEYS),
+        set(ask_engine.NEVER_CARRIED_NESTED_CONFIG_KEYS),
+        set(ask_engine.LEGACY_IGNORED_NESTED_CONFIG_KEYS),
+    ]
+    assert EVALUATOR_WRITTEN_KEYS <= set().union(*nested_buckets)
+    assert sum(len(b) for b in nested_buckets) == len(set().union(*nested_buckets))
     # Disjoint and exhaustive over engine keys.
     buckets = [
         set(ask_engine.CARRIED_RUN_CONFIG_KEYS),
@@ -1566,7 +1577,11 @@ def test_http_check_returns_fingerprint_and_launch_refuses_edited_config_with_40
             "eval_setting_template_format_unsupported",
         ),
         (
-            {"custom_eval": True},
+            {"user_id": "override-user"},
+            "eval_setting_nested_config_unsupported",
+        ),
+        (
+            {"unknown_nested_setting": True},
             "eval_setting_nested_config_unsupported",
         ),
     ],
@@ -1575,7 +1590,8 @@ def test_http_check_returns_fingerprint_and_launch_refuses_edited_config_with_40
         "system_prompt_even_when_matching_template",
         "messages_even_when_matching_template",
         "template_format",
-        "unknown_nested_key",
+        "unknown_nested_user_id",
+        "unknown_nested_setting",
     ],
 )
 def test_nested_config_prompt_or_format_overrides_refused_with_distinct_codes(
@@ -1639,12 +1655,19 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         config={
             "model": "gpt-4o-mini",
             "config": {
-                # Matches template defaults, engine-overwritten keys, and never-carried examples/mapping.
+                # Matches template defaults, engine-overwritten keys, legacy leaked/restored keys,
+                # and never-carried examples/mapping.
                 "rule_prompt": template.criteria,
                 "template_format": "mustache",
                 "agent_mode": "ignored-nested-value",
                 "mapping": {"agent_prompt": "transcript"},
                 "few_shot_examples": [{"input": "x", "output": "Yes"}],
+                "custom_eval": True,
+                "required_keys": ["agent_prompt"],
+                "param_modalities": {"agent_prompt": "text"},
+                "provider": "openai",
+                "api_key": "leaked-key-must-never-travel",
+                "model_type": "turing_large",
             },
             "run_config": {
                 "model": "claude-3-5-sonnet",
@@ -1701,14 +1724,25 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         with_examples=False,
     )
 
-    # Examples are never carried by an ask; every other evaluator init kwarg matches.
+    # Examples and legacy leaked/restored keys are never carried by an ask; every other
+    # evaluator init kwarg matches between run and ask.
     run_kwargs = dict(run_instance.init_kwargs)
-    assert "few_shot_examples" in run_kwargs
-    assert "few_shot_examples" not in ask_instance.init_kwargs
-    run_kwargs.pop("few_shot_examples")
+    assert "leaked-key-must-never-travel" not in str(stored_q)
+    for ignored_key in (
+        "few_shot_examples",
+        "custom_eval",
+        "required_keys",
+        "param_modalities",
+        "provider",
+        "api_key",
+        "model_type",
+    ):
+        assert ignored_key in run_kwargs
+        assert ignored_key not in ask_instance.init_kwargs
+        run_kwargs.pop(ignored_key)
     assert ask_instance.init_kwargs == run_kwargs
 
-    # Nested system_prompt/messages equal to template.config and unknown nested keys
+    # Nested system_prompt/messages equal to template.config and truly unknown nested keys
     # reach the run's evaluator init_kwargs (not the ask's), so each must be refused.
     for nested_key, nested_val, expected_code in (
         (
@@ -1722,7 +1756,12 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
             "eval_setting_messages_unsupported",
         ),
         (
-            "custom_eval",
+            "user_id",
+            "override-user",
+            "eval_setting_nested_config_unsupported",
+        ),
+        (
+            "unknown_nested_setting",
             True,
             "eval_setting_nested_config_unsupported",
         ),
@@ -2019,6 +2058,133 @@ def test_http_launch_fingerprint_wrong_length_returns_400_and_swapped_returns_40
                 format="json",
             )
         assert ok_resp.status_code == 201, ok_resp.data
+
+
+@pytest.mark.django_db
+def test_null_fingerprint_element_for_config_backed_question_returns_400_fingerprints_required(
+    auth_client, organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    cfg_a = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-null-a",
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "quick"}},
+    )
+    cfg_b = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-null-b",
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "deep"}},
+    )
+    defn_a = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg_a,
+        organization=organization,
+        workspace=workspace,
+    )
+    defn_b = ask_engine.configured_eval(
+        "q2",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg_b,
+        organization=organization,
+        workspace=workspace,
+    )
+    defn_by_name = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        organization=organization,
+        workspace=workspace,
+    )
+    fp_a = defn_a.launch_fingerprint()
+    fp_b = defn_b.launch_fingerprint()
+    sel = _selection_for(execution, calls, user)
+
+    # Service-level: None element on any config-backed question -> fingerprints_required (not question_changed).
+    for defs, fps in (
+        ([defn_a], [None]),
+        ([defn_a, defn_b], [None, fp_b]),
+        ([defn_a, defn_b], [fp_a, None]),
+        ([defn_by_name, defn_b], ["stale-non-config-fp", None]),
+    ):
+        with (
+            patch("simulate.services.ask_engine.launch_gate"),
+            patch("simulate.services.ask_engine._queue") as queued,
+            pytest.raises(LaunchRefused) as refused,
+        ):
+            run_asks.launch_run_ask(
+                sel,
+                defs,
+                accepted={
+                    "requested": 1,
+                    "credits_estimate": None,
+                    "answers": len(defs),
+                    "fingerprints": fps,
+                },
+                organization=organization,
+                asked_by=user,
+                definitions_built=True,
+            )
+        assert refused.value.code == "fingerprints_required"
+        queued.assert_not_called()
+
+    # Service-level: None element on a non-config question beside a valid config fingerprint succeeds.
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = run_asks.launch_run_ask(
+            sel,
+            [defn_by_name, defn_b],
+            accepted={
+                "requested": 1,
+                "credits_estimate": None,
+                "answers": 2,
+                "fingerprints": [None, fp_b],
+            },
+            organization=organization,
+            asked_by=user,
+            definitions_built=True,
+        )
+    assert ask is not None
+
+    # HTTP view-level: JSON null inside fingerprints is rejected with 400 and writes nothing.
+    count_before = SimulateAsk.objects.count()
+    resp = auth_client.post(
+        f"/simulate/v3/test-executions/{execution.id}/asks/",
+        {
+            "selection": {"kind": "runs"},
+            "questions": [
+                {
+                    "configured_eval": {
+                        "name": template.name,
+                        "eval_config_id": str(cfg_a.id),
+                    },
+                    "mapping": {"agent_prompt": "agent_instructions"},
+                }
+            ],
+            "accepted": {
+                "requested": 1,
+                "credits_estimate": None,
+                "answers": 1,
+                "fingerprints": [None],
+            },
+            "launch_key": str(uuid.uuid4()),
+        },
+        format="json",
+    )
+    assert resp.status_code == 400, resp.data
+    assert SimulateAsk.objects.count() == count_before
 
 
 # --- HTTP refusal tests for override codes, missing key settings_path, build errors -

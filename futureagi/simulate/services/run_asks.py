@@ -392,13 +392,19 @@ def launch_run_ask(
                 "Confirm what the check showed for this evaluation before launching.",
             )
     else:
-        if len(fingerprints) != len(definitions):
+        if len(fingerprints) != len(definitions) or any(
+            definition.eval_config_id is not None and fp is None
+            for definition, fp in zip(definitions, fingerprints, strict=True)
+        ):
             raise LaunchRefused(
                 "fingerprints_required",
                 "Confirm what the check showed for this evaluation before launching.",
             )
         for definition, expected_fp in zip(definitions, fingerprints, strict=True):
-            if expected_fp != definition.launch_fingerprint():
+            if (
+                expected_fp is not None
+                and expected_fp != definition.launch_fingerprint()
+            ):
                 raise LaunchRefused(
                     "question_changed",
                     "This eval was changed. Choose it again.",

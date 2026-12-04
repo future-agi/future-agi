@@ -373,3 +373,70 @@ def test_ruling3_real_agent_evaluator_building_does_nothing_that_matters(
         with CaptureQueriesContext(connection) as launch_build_queries:
             ask_engine._configured_template(defn, organization, workspace.id)
         assert _write_queries(launch_build_queries) == []
+
+
+@pytest.mark.django_db
+def test_legacy_nested_keys_ignored_by_real_agent_evaluator_preserve_run_ask_parity(
+    organization, workspace, user, run, calls, selection, gate_passes, queued
+):
+    import copy
+
+    template = _make_agent_template(
+        organization, workspace, user, model="turing_large", versioned=False
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=run.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={
+            "config": {
+                "custom_eval": True,
+                "required_keys": ["agent_prompt"],
+                "param_modalities": {"agent_prompt": "text"},
+                "provider": "openai",
+                "api_key": "leaked-key-must-never-travel",
+                "model_type": "turing_large",
+            },
+            "run_config": {"agent_mode": "deep", "check_internet": True},
+        },
+    )
+
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    ask = ask_engine.launch_ask(
+        selection,
+        [defn],
+        organization=organization,
+        workspace_id=workspace.id,
+        asked_by=user,
+        accepted_credits=None,
+        accepted_answers=len(calls),
+        answers_required=True,
+    )
+    stored_q = ask.questions[0]
+    assert "leaked-key-must-never-travel" not in str(stored_q)
+
+    run_built = evals_module.build_eval_instance(
+        copy.deepcopy(eval_config.config),
+        template,
+        organization,
+        model=eval_config.model,
+        workspace=workspace,
+    )
+    ask_built = evals_module.build_eval_instance(
+        copy.deepcopy(stored_q["runtime_config"]),
+        template,
+        organization,
+        model=stored_q["config_model"],
+        workspace=workspace,
+        with_examples=False,
+    )
+    assert ask_built.__dict__ == run_built.__dict__
