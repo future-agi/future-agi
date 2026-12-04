@@ -384,18 +384,27 @@ export function deriveLiveParticipantsModel({
 
     if (speakerNode) {
       const existingStatusMap = toolStatusesByNode.get(speakerNode.id);
-      const isSettlingExistingToolOnly =
-        speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
-        speakerNode.returned &&
-        !openDelegations.has(speakerNode.id) &&
-        !normalizeLabel(turn?.text) &&
-        !handoff &&
+      const allKnownToolIds =
         toolCalls.length > 0 &&
         Boolean(existingStatusMap) &&
         toolCalls.every(
           (toolCall) =>
             toolCall?.id != null && existingStatusMap.has(String(toolCall.id)),
         );
+      const settlesPendingTool =
+        allKnownToolIds &&
+        toolCalls.some(
+          (toolCall) =>
+            existingStatusMap.get(String(toolCall.id)) ===
+            LIVE_TOOL_CALL_STATUS.PENDING,
+        );
+      const isSettlingReturnedToolUpdate =
+        speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+        speakerNode.returned &&
+        !openDelegations.has(speakerNode.id) &&
+        !handoff &&
+        allKnownToolIds &&
+        (!normalizeLabel(turn?.text) || settlesPendingTool);
 
       speakerNode.turnCount += 1;
       speakerNode.toolCallCount += toolCalls.length;
@@ -418,7 +427,7 @@ export function deriveLiveParticipantsModel({
           statusMap.set(key, toolCall?.status || LIVE_TOOL_CALL_STATUS.OK);
         });
       }
-      if (!isSettlingExistingToolOnly) {
+      if (!isSettlingReturnedToolUpdate) {
         if (
           speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
           !openDelegations.has(speakerNode.id)
@@ -990,9 +999,12 @@ export function buildLiveSequenceModel({
   ) => {
     const workerKey = normalizeParticipantKey(workerName);
     const rawToolCalls = Array.isArray(turn?.tool_calls) ? turn.tool_calls : [];
-    const priorToolBlock = !openWorkerBlocks.has(workerKey)
-      ? findPriorBlockForToolUpdate(workerKey, rawToolCalls, text, handoff)
-      : null;
+    const priorToolBlock = findPriorBlockForToolUpdate(
+      workerKey,
+      rawToolCalls,
+      text,
+      handoff,
+    );
     const block =
       priorToolBlock ||
       getOrCreateBlockForSpeakingWorker(round, workerName, {
@@ -1010,29 +1022,46 @@ export function buildLiveSequenceModel({
     workerCalls.forEach((call, callIndex) => {
       const rawTool = rawToolCalls[callIndex];
       const rawToolId = rawTool?.id != null ? String(rawTool.id) : null;
+      const ownerBlock =
+        rawToolId != null
+          ? blockByWorkerToolId.get(`${workerKey}::${rawToolId}`) || block
+          : block;
       const statusKey = rawToolId || call.id;
-      block._toolStatuses.set(
+      ownerBlock._toolStatuses.set(
         statusKey,
         rawTool?.status || LIVE_TOOL_CALL_STATUS.OK,
       );
       if (rawToolId) {
-        blockByWorkerToolId.set(`${workerKey}::${rawToolId}`, block);
-        const existingIndex = block.calls.findIndex(
+        blockByWorkerToolId.set(`${workerKey}::${rawToolId}`, ownerBlock);
+        const existingIndex = ownerBlock.calls.findIndex(
           (candidate) => candidate._rawToolId === rawToolId,
         );
-        const callWithRawId = { ...call, _rawToolId: rawToolId };
+        const callWithRawId = {
+          ...call,
+          parentKey: ownerBlock.key,
+          _rawToolId: rawToolId,
+        };
         if (existingIndex >= 0) {
-          callWithRawId.id = block.calls[existingIndex].id;
-          block.calls[existingIndex] = callWithRawId;
+          callWithRawId.id = ownerBlock.calls[existingIndex].id;
+          ownerBlock.calls[existingIndex] = callWithRawId;
           sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+          if (ownerBlock !== block) {
+            const settledAt = endSeconds ?? startSeconds;
+            if (settledAt != null) {
+              ownerBlock._observedEnd = Math.max(
+                ownerBlock._observedEnd ?? settledAt,
+                settledAt,
+              );
+            }
+          }
           return;
         }
         sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
-        block.calls.push(callWithRawId);
+        ownerBlock.calls.push(callWithRawId);
         return;
       }
       sourceTurnIndexByKey.set(call.id, sourceTurnIndex);
-      block.calls.push(call);
+      ownerBlock.calls.push(call);
     });
     block._hasWorkerActivity = true;
 

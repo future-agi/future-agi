@@ -1211,5 +1211,133 @@ describe("participants.utils", () => {
     expect(settledHandoffs[0].answer?.at).toBe(6.8);
     expect(settledHandoffs[0].dur).toBeCloseTo(5.2, 2);
     expect(settledAfterReturnSeq.problems).toEqual([]);
+
+    // 6. Post-return completion containing text settles the returned delegation in BOTH
+    // participant state and sequence output without reopening Billing as Working.
+    const settledWithTextTurns = [
+      ...returnWhilePendingTurns,
+      {
+        scenario_key: "post-return-settle__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 6200,
+        end_ms: 6800,
+        text: "Lookup finished.",
+        tool_calls: [
+          {
+            id: "invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+        ],
+        handoff: null,
+      },
+    ];
+
+    const settledWithTextModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: settledWithTextTurns, final: false },
+      isLive: true,
+    });
+    const textSettledBilling = settledWithTextModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(textSettledBilling.returned).toBe(true);
+    expect(textSettledBilling.state).toBe(LIVE_PARTICIPANT_STATE.DONE);
+
+    const settledWithTextSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: settledWithTextTurns, final: false },
+      isLive: true,
+    });
+    const textSettledHandoffs = settledWithTextSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(textSettledHandoffs).toHaveLength(1);
+    expect(textSettledHandoffs[0].answer?.kind).toBe("answer");
+    expect(textSettledHandoffs[0].answer?.full).toBe(
+      "Submitted invoice lookup.\nLookup finished.",
+    );
+    expect(textSettledHandoffs[0].answer?.at).toBe(6.8);
+    expect(settledWithTextSeq.problems).toEqual([]);
+
+    // 7. Late completion for tool A after Billing receives a 2nd delegation settles the 1st
+    // delegation without duplicating tool A into the 2nd delegation.
+    const redelegatedThenSettledTurns = [
+      ...returnWhilePendingTurns,
+      {
+        scenario_key: "post-return-settle__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 6100,
+        end_ms: 6600,
+        text: "Also check tax exemption for this customer.",
+        tool_calls: [],
+        handoff: {
+          from: "Front desk",
+          to: "Billing",
+          reason: "Tax exemption check",
+        },
+      },
+      {
+        scenario_key: "post-return-settle__t1",
+        turn: 5,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 6800,
+        end_ms: 7200,
+        text: "",
+        tool_calls: [
+          {
+            id: "invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+        ],
+        handoff: null,
+      },
+    ];
+
+    const redelegatedModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: redelegatedThenSettledTurns, final: false },
+      isLive: true,
+    });
+    const redelegatedBilling = redelegatedModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(redelegatedBilling.returned).toBe(false);
+    expect(redelegatedBilling.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+
+    const redelegatedSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: redelegatedThenSettledTurns, final: false },
+      isLive: true,
+    });
+    const redelegatedHandoffs = redelegatedSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(redelegatedHandoffs).toHaveLength(2);
+    expect(redelegatedHandoffs[0].answer?.kind).toBe("answer");
+    expect(redelegatedHandoffs[0].answer?.full).toBe(
+      "Submitted invoice lookup.",
+    );
+    expect(redelegatedHandoffs[0].answer?.at).toBe(7.2);
+    expect(redelegatedHandoffs[0].tools).toBe(1);
+    expect(redelegatedHandoffs[1].answer).toBeNull();
+    expect(redelegatedHandoffs[1].dur).toBeNull();
+    expect(redelegatedHandoffs[1].tools).toBe(0);
+    const invoiceToolSteps = redelegatedSeq.steps.filter(
+      (step) => step.kind === "tool" && step.tool === "lookup_invoice",
+    );
+    expect(invoiceToolSteps).toHaveLength(1);
+    expect(invoiceToolSteps[0].parent).toBe(redelegatedHandoffs[0].n);
+    expect(redelegatedSeq.problems).toEqual([]);
   });
 });
