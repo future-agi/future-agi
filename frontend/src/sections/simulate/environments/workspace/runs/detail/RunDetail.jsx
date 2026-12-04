@@ -170,6 +170,9 @@ export default function RunDetail({
   const hasTrials = optimizationRuns.length > 0;
   const selfImprovementOpen = useSelfImprovementOpen();
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   // Keep the client bound: `useQueryClient().invalidateQueries` detached from
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
@@ -519,7 +522,7 @@ export default function RunDetail({
             {exporting ? "Exporting…" : "Export"}
           </Button>
         </ViewerLock>
-        {resumeState?.resumable && (
+        {!liveViewAllowed && resumeState?.resumable && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <Button
               variant="outlined"
@@ -532,22 +535,47 @@ export default function RunDetail({
             </Button>
           </ViewerLock>
         )}
-        {!!identity && !live && !fixRun && onStartRun && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <RunAgainMenu
-              executionId={executionId}
-              canRun={access.canRun}
-              runStarting={runStarting}
-              hasTickableCalls={hasTickableCalls}
-              trials={identity?.trials || 1}
-              scenarioIds={identity?.scenarioIds}
-              statsFailed={stats?.failed}
-              onStartRun={(keys, trials) =>
-                onStartRun(keys, trials, rerunOptions)
-              }
-            />
-          </ViewerLock>
-        )}
+        {!!identity &&
+          !live &&
+          !fixRun &&
+          (onStartRun ||
+            (liveViewAllowed &&
+              resumeState?.resumable &&
+              resumeState.unfinished > 0)) && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
+            >
+              <RunAgainMenu
+                executionId={executionId}
+                canRun={access.canRun}
+                runStarting={runStarting}
+                hasTickableCalls={hasTickableCalls}
+                trials={identity?.trials || 1}
+                scenarioIds={identity?.scenarioIds}
+                statsFailed={stats?.failed}
+                resume={resumeState}
+                onReevaluate={
+                  backed
+                    ? () => {
+                        setAllEvalsKey((current) => current + 1);
+                        setAllEvalsOpen(true);
+                      }
+                    : undefined
+                }
+                onStartRun={
+                  onStartRun
+                    ? (keys, trials) => onStartRun(keys, trials, rerunOptions)
+                    : undefined
+                }
+                onStartRunWithCurrentVersions={
+                  onStartRun
+                    ? (keys, trials) => onStartRun(keys, trials)
+                    : undefined
+                }
+              />
+            </ViewerLock>
+          )}
         {canOfferEpoch && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <Tooltip
