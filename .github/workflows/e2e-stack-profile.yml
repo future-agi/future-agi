@@ -861,7 +861,8 @@ jobs:
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # As e2e-ci.yml's report: room for the receipts step's API retries.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: e2e
@@ -885,6 +886,8 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
+        # A hang fails here, not on the job timeout (as in e2e-ci.yml).
+        timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}
