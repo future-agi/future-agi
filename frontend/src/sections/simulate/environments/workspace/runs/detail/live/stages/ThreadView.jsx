@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 
 import {
@@ -10,6 +10,17 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import ChatTranscriptPane from "../../ChatTranscriptPane";
+import { useLiveParticipantsHost } from "../participants/LiveParticipantsContext";
+import LiveParticipantsStrip from "../participants/LiveParticipantsStrip";
+import {
+  LIVE_PARTICIPANT_STRIP_VARIANT,
+  LIVE_PARTICIPANTS_COPY,
+} from "../participants/participants.constants";
+import {
+  deriveLiveParticipantsModel,
+  findTurnIndexForSequenceStep,
+  turnMatchesParticipant,
+} from "../participants/participants.utils";
 import { registerStage } from "../stageFor";
 import { LIVE_STAGE_TYPE } from "../stageRegistry.constants";
 import {
@@ -214,32 +225,67 @@ export function ThreadView({
   isLive = undefined,
   isFallback = false,
   fallbackNote = null,
+  participants = null,
+  showParticipantsStrip = undefined,
 }) {
   const prefersReducedMotion = usePrefersReducedMotion();
+  const participantsHost = useLiveParticipantsHost();
   const scrollContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
   const [flagSelection, setFlagSelection] = useState(null);
+  const [localSelectedParticipantId, setLocalSelectedParticipantId] =
+    useState(null);
+  const [jumpSelection, setJumpSelection] = useState(null);
 
   const effectiveIsLive =
     typeof isLive === "boolean"
       ? isLive
       : trial?.state === LIVE_TRIAL_STATE.RUNNING && !evidence?.final;
 
+  const resolvedParticipants = participants ?? run?.participants ?? null;
+  const participantsModel = useMemo(
+    () =>
+      deriveLiveParticipantsModel({
+        run,
+        trial,
+        evidence,
+        isLive: effectiveIsLive,
+        participants: resolvedParticipants,
+      }),
+    [run, trial, evidence, effectiveIsLive, resolvedParticipants],
+  );
+
+  const activeParticipantId = participantsHost.hosted
+    ? participantsHost.selectedParticipantId
+    : localSelectedParticipantId;
+  const handleSelectParticipant = participantsHost.hosted
+    ? participantsHost.onSelectParticipant
+    : setLocalSelectedParticipantId;
+
   const orderedTurns = useMemo(
     () => normalizeOrderedTurns(evidence?.turns),
     [evidence?.turns],
   );
+  const visibleTurns = useMemo(() => {
+    if (!activeParticipantId || !participantsModel.shouldShow) {
+      return orderedTurns;
+    }
+    return orderedTurns.filter((turn) =>
+      turnMatchesParticipant(turn, activeParticipantId, participantsModel),
+    );
+  }, [activeParticipantId, orderedTurns, participantsModel]);
+
   const transcriptTurns = useMemo(
-    () => mapLiveTurnsToTranscript(orderedTurns),
-    [orderedTurns],
+    () => mapLiveTurnsToTranscript(visibleTurns),
+    [visibleTurns],
   );
   const totalToolCalls = useMemo(
     () => countToolCalls(orderedTurns),
     [orderedTurns],
   );
   const flaggedTurnIndices = useMemo(
-    () => getFlaggedTurnIndices(orderedTurns, trial),
-    [orderedTurns, trial],
+    () => getFlaggedTurnIndices(visibleTurns, trial),
+    [visibleTurns, trial],
   );
   const flaggedTurnSet = useMemo(
     () => new Set(flaggedTurnIndices),
@@ -288,8 +334,37 @@ export function ThreadView({
   const trialIdentifier = trial?.call_execution_id || trial?.scenario_key || "";
   useEffect(() => {
     setFlagSelection(null);
+    setLocalSelectedParticipantId(null);
+    setJumpSelection(null);
     isNearBottomRef.current = true;
   }, [trialIdentifier]);
+
+  const handleJumpToTurn = useCallback(
+    (stepLocation) => {
+      const targetIndex = findTurnIndexForSequenceStep(
+        orderedTurns,
+        stepLocation,
+      );
+      if (targetIndex < 0) return;
+      if (handleSelectParticipant) {
+        handleSelectParticipant(null);
+      }
+      setFlagSelection(null);
+      setJumpSelection((previous) => ({
+        index: targetIndex,
+        nonce: (previous?.nonce ?? 0) + 1,
+      }));
+    },
+    [orderedTurns, handleSelectParticipant],
+  );
+
+  const lastHandledJumpNonceRef = useRef(0);
+  useEffect(() => {
+    const jump = participantsHost.jumpTarget;
+    if (!jump || jump.nonce === lastHandledJumpNonceRef.current) return;
+    lastHandledJumpNonceRef.current = jump.nonce;
+    handleJumpToTurn(jump);
+  }, [participantsHost.jumpTarget, handleJumpToTurn]);
 
   const scrollBehavior = prefersReducedMotion ? "auto" : "smooth";
   const firstFlaggedTurnIndex =
@@ -320,6 +395,7 @@ export function ThreadView({
 
   const handleNextFlag = () => {
     if (flaggedTurnIndices.length === 0) return;
+    setJumpSelection(null);
     setFlagSelection((previous) => {
       const nextCursor =
         previous === null
@@ -339,6 +415,13 @@ export function ThreadView({
   const selectedFlagNonce = flagSelection?.nonce ?? 0;
 
   const focusRow = useMemo(() => {
+    if (jumpSelection && jumpSelection.index >= 0) {
+      return {
+        index: jumpSelection.index,
+        highlight: true,
+        nonce: jumpSelection.nonce,
+      };
+    }
     if (selectedFlagTurnIndex >= 0) {
       return {
         index: selectedFlagTurnIndex,
@@ -356,11 +439,23 @@ export function ThreadView({
   }, [
     effectiveIsLive,
     firstFlaggedTurnIndex,
+    jumpSelection,
     selectedFlagNonce,
     selectedFlagTurnIndex,
   ]);
 
-  const isMultiAgent = Boolean(run?.agent?.multi_agent);
+  const isMultiAgent =
+    Boolean(run?.agent?.multi_agent) || participantsModel.shouldShow;
+  const shouldRenderLocalStrip =
+    !participantsHost.hosted &&
+    participantsModel.shouldShow &&
+    (showParticipantsStrip === true ||
+      (showParticipantsStrip !== false &&
+        (Boolean(resolvedParticipants?.length) ||
+          participantsModel.hasMultipleChannels)));
+  const activeParticipantNode = activeParticipantId
+    ? participantsModel.nodes.find((node) => node.id === activeParticipantId)
+    : null;
   const showFallbackNote =
     typeof fallbackNote === "string" && fallbackNote.trim().length > 0;
 
@@ -384,6 +479,54 @@ export function ThreadView({
         onNextFlag={handleNextFlag}
         statusBadgeMeta={statusBadgeMeta}
       />
+
+      {shouldRenderLocalStrip && (
+        <LiveParticipantsStrip
+          run={run}
+          trial={trial}
+          evidence={evidence}
+          isLive={effectiveIsLive}
+          participants={resolvedParticipants}
+          variant={LIVE_PARTICIPANT_STRIP_VARIANT.FULL}
+          selectedParticipantId={activeParticipantId}
+          onSelectParticipant={handleSelectParticipant}
+          onJumpToTurn={handleJumpToTurn}
+        />
+      )}
+
+      {activeParticipantNode && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          data-testid="thread-participant-filter-bar"
+          sx={{
+            px: 2,
+            py: 0.625,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+            flexShrink: 0,
+          }}
+        >
+          <Typography
+            sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+          >
+            {LIVE_PARTICIPANTS_COPY.filterActiveLabel(
+              activeParticipantNode.name,
+              visibleTurns.length,
+              orderedTurns.length,
+            )}
+          </Typography>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => handleSelectParticipant?.(null)}
+          >
+            {LIVE_PARTICIPANTS_COPY.showAllLabel}
+          </Button>
+        </Stack>
+      )}
 
       {showFallbackNote && (
         <Alert
@@ -476,6 +619,7 @@ ThreadView.propTypes = {
         handoff: PropTypes.shape({
           from: PropTypes.string,
           to: PropTypes.string,
+          reason: PropTypes.string,
         }),
       }),
     ),
@@ -484,6 +628,8 @@ ThreadView.propTypes = {
   isLive: PropTypes.bool,
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
+  participants: PropTypes.arrayOf(PropTypes.object),
+  showParticipantsStrip: PropTypes.bool,
 };
 
 registerStage(LIVE_STAGE_TYPE.CHAT, ThreadView);
