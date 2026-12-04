@@ -27,6 +27,25 @@ without opening the spec. Review it as strictly as an assertion.
 - `userGoal` names a user's goal, not a mechanism. "A developer sends a trace and inspects it" is a
   goal; "exercise the span list endpoint" is not.
 
+## The customer's journey
+
+Every new test, and every existing test whose body the diff touches, follows the journey rule in
+`writing-e2e-flows` ("The journey rule"): in through the sign-in page, then clicks and typing. Run,
+from the repository root:
+
+```
+node e2e/scripts/journey-check.mjs --base origin/<base>
+```
+
+- A `FOUND` line is a finding: a `page.goto` other than the sign-in page, script in the page, a faked
+  request, or a browser test that never signs in through the page.
+- An `allowed` line carries a `// journey: <reason>`. Read each one: it must be one of the skill's
+  three exceptions, and a link the flow follows must come from where the customer gets it, not be
+  built in the spec.
+- The check reads specs only. A helper in `e2e/lib/` that the test calls and that jumps with
+  `page.goto` or injects a sign-in is a finding too; open the helpers the test calls.
+- Tests the diff does not touch are not reviewed for this.
+
 ## Assertions that can fail
 
 An assertion that cannot fail is worse than no assertion, because it reads as coverage.

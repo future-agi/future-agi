@@ -36,6 +36,42 @@ the harness gaps, and the proof loop.
 - **The newest spec in the target area**; if the area has no flows yet,
   `e2e/flows/observe/trace-ingestion.spec.ts`, the canonical exemplar the README reproduces.
 
+## The journey rule
+
+A flow walks the customer's journey, so its run (and its recording) shows how a customer gets to the
+feature. It applies to every new test, and to every existing test whose body a change touches; tests
+a change does not touch stay as they are.
+
+- **In through the sign-in page.** The browser part opens `/auth/jwt/login` once and signs in by
+  filling the form, as the customer does, with the actor's email and password. Call
+  `signInThroughPage(page, actor)` from `e2e/lib/` when the harness has it. A sign-in injected into
+  storage (the `addInitScript` in `lib/fixtures`) does not count: a test that keeps it is not on the
+  journey.
+- **Then only what a customer does.** Clicks, typing, keys, uploads through the file chooser, scroll,
+  `reload`, `goBack`. The feature is reached through the sidebar, lists, tabs and buttons, never by
+  a `page.goto` to a deep link or a route constant.
+- **No script in the page.** No `evaluate`, `$eval`, `dispatchEvent`, `setContent`, `addInitScript`
+  or `exposeFunction` in the spec.
+- **No faked requests.** No `page.route`, `routeFromHAR` or changed headers. A state the stack cannot
+  produce is a harness gap (step 0.5), not a mocked response.
+- **Seeding stays outside the browser.** Creating data through the API or the collector before the
+  browser part is allowed, and is how a flow gets the rows a customer would already have.
+
+Until `e2e/lib/` has a fixture that provisions the actor without injecting its tokens, and the
+`signInThroughPage` helper, a new browser flow is blocked on that harness extension (step 0.5): it
+is its own change, with its harness self-test, not built inside a spec.
+
+Allowed only with a `// journey: <reason>` comment on the line, which the reviewer reads:
+
+| Exception                                                                                                                                                    | Why                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `page.goto(link)` where `link` is a link the product hands the customer outside the app (an invite or reset email from the sink, a share link the UI copied) | That is the customer's journey: they click the link. Read it from where the customer gets it; never build it |
+| A read-only `evaluate` in an assertion (layout, clipboard contents, two paint frames)                                                                        | It observes and changes nothing; a check that cannot be made from the page's own text                        |
+| `page.route` that only aborts third-party hosts (analytics, fonts)                                                                                           | It never answers for the app's own API                                                                       |
+
+Check it before you hand off: `node e2e/scripts/journey-check.mjs --base origin/<base>`. A
+browserless flow (SDK ingestion, gateway) has no browser part and nothing to check.
+
 ## Procedure
 
 Track the numbered steps as todos, one each.
@@ -146,7 +182,7 @@ are what lets anyone re-query the same rows afterwards.
 Then, from `e2e/`:
 
 ```
-yarn typecheck && yarn catalog
+yarn typecheck && yarn catalog && node scripts/journey-check.mjs --base origin/<base>
 ```
 
 `yarn catalog` writes `FLOWS.md` for you to read. It is gitignored; do not commit it. Write the flow
@@ -205,16 +241,16 @@ in-container gateway address), the mock-LLM contract and the ClickHouse/Postgres
 [references/harness-cheatsheet.md](references/harness-cheatsheet.md) — read it while writing the
 spec.
 
-| Primitive        | Import from             | Use it for                                     |
-| ---------------- | ----------------------- | ---------------------------------------------- |
-| `test`, `expect` | `../../lib/fixtures`    | every flow that starts signed in               |
-| `test as base`   | `@playwright/test`      | only a flow that drives login or signup itself |
-| `actor` fixture  | `../../lib/fixtures`    | worker-scoped org, keys, authed `ApiClient`    |
-| `probe` fixture  | `../../lib/fixtures`    | `ch` / `pg` / `apiList` reads                  |
-| `sendTrace`      | `../../lib/otlp`        | seeding observe data through the collector     |
-| `POLL`           | `../../lib/state-probe` | the shared wait budgets below                  |
-| `E2E`            | `../../lib/env`         | endpoints — never hardcode a port              |
-| `flowAnnotation` | `../../lib/flow-meta`   | the catalog contract                           |
+| Primitive        | Import from             | Use it for                                                                                                                    |
+| ---------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `test`, `expect` | `../../lib/fixtures`    | existing flows that start signed in; a new or touched browser test signs in through the page instead (see "The journey rule") |
+| `test as base`   | `@playwright/test`      | only a flow that drives login or signup itself                                                                                |
+| `actor` fixture  | `../../lib/fixtures`    | worker-scoped org, keys, authed `ApiClient`                                                                                   |
+| `probe` fixture  | `../../lib/fixtures`    | `ch` / `pg` / `apiList` reads                                                                                                 |
+| `sendTrace`      | `../../lib/otlp`        | seeding observe data through the collector                                                                                    |
+| `POLL`           | `../../lib/state-probe` | the shared wait budgets below                                                                                                 |
+| `E2E`            | `../../lib/env`         | endpoints — never hardcode a port                                                                                             |
+| `flowAnnotation` | `../../lib/flow-meta`   | the catalog contract                                                                                                          |
 
 Pick a budget by what you are waiting on, never by which flow you are writing:
 
@@ -230,6 +266,7 @@ Pick a budget by what you are waiting on, never by which flow you are writing:
 
 | Thought                                                                                                                | Reality                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "I'll `page.goto` straight to the page under test; the clicks in between aren't what I'm testing."                     | The journey is what the customer sees, and the recording shows it. Sign in through the sign-in page and click through; a deep link is allowed only for a link the product itself hands the customer, marked `// journey:`.                                                                                              |
 | "I'll add the annotation later."                                                                                       | `@flow` without an annotation breaks `yarn catalog` for the whole suite; the catalog is CI's first gate, before the stack boots.                                                                                                                                                                                        |
 | "`toContainText` is fine here."                                                                                        | It passes with the feature broken. The README's rule is exact sets: `toHaveText([alpha])` proves the other rows are gone.                                                                                                                                                                                               |
 | "I'll raise the project timeout."                                                                                      | That slows every flow for one flow's budget. Raise this test's own ceiling with `test.setTimeout`, sized as the sum of the chained budgets.                                                                                                                                                                             |

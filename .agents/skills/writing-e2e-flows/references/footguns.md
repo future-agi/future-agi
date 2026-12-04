@@ -124,3 +124,21 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 32. **`bin/e2e test` fails before Playwright starts** → `yarn install` or
     `npx playwright install chromium` was never run in `e2e/` → do both once. CI installs with
     `--frozen-lockfile`, so never bump `package.json` and the lockfile independently.
+
+## The journey
+
+1. **`journey-check` lists a `goto` in a test that only ever opens one page** → the test jumps to the
+   page under test → open `/auth/jwt/login`, sign in through the form, and click through the sidebar
+   and lists.
+2. **The step to reach the feature times out on a click** → the list the click needs is still
+   loading, or the seeded row is on a later page → wait for the list's response with `UI_READY`, and
+   search or filter for the minted name instead of paging.
+3. **A shared helper in `e2e/lib/` jumps with `page.goto`** → `journey-check` reads specs only, so it
+   cannot see it → write a helper that clicks through, or keep the jump out of new flows; the film
+   route's trace check sees it at run time.
+4. **`journey-check` says `no sign-in through the page` although the test clicks through** → the test
+   relies on `lib/fixtures` injecting the tokens → sign in on `/auth/jwt/login`, or call
+   `signInThroughPage(page, actor)`.
+5. **The sign-in page redirects straight to the dashboard and the form is never filled** → the test
+   still uses the fixture that injects the tokens, so the app already sees a session → use the fixture
+   that provisions the actor without signing in.
