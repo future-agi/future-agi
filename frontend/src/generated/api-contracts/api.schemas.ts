@@ -35308,9 +35308,6 @@ export const EvidenceErrorFeedPickApiUnit = {
   trace: "trace",
 } as const;
 
-/**
- * Error Feed imports: situations or traces picked across issues.
- */
 export interface EvidenceErrorFeedPickApi {
   /**
    * @minLength 1
@@ -35348,23 +35345,18 @@ export interface EvidenceImportCreateApi {
   transcripts?: EvidenceTranscriptInputApi[];
   /** Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence. */
   production?: boolean;
-  /** Error Feed imports: situations or traces picked across issues. */
   picks?: EvidenceErrorFeedPickApi[];
-  /** Failing-case imports: the completed run's test execution id. */
   run_id?: string;
   /**
-   * Failing-case imports: failing or flaky scenario keys to generate variations from.
    * @minItems 1
    * @maxItems 2000
    */
   scenario_keys?: string[];
   /**
-   * Failing-case imports: generated variations per failing case (default 3).
    * @minimum 1
    * @maximum 5
    */
   variations_per_case?: number;
-  /** Error Feed and failing-case imports: run a private reproduce check on the current agent version once drafting finishes. */
   reproduce?: boolean;
   /** What the drafts become. variants drafts two generated variants of each source. Dataset rows are requests, not recordings: each becomes one scenario, so a dataset import takes no goal. */
   goal?: EvidenceImportCreateApiGoal;
@@ -35797,9 +35789,6 @@ export const EvidenceReviewCaseApiShows = {
   partial: "partial",
 } as const;
 
-/**
- * Its own source, then the sources merged into it.
- */
 export interface EvidenceSourceRefApi {
   case_id: string;
   /** @minLength 1 */
@@ -35823,18 +35812,13 @@ export interface EvidenceReviewCaseApi {
   status: EvidenceReviewCaseApiStatus;
   /** Why a case is blocked, as a code; the builder's own text is never sent. */
   reason_code: EvidenceReviewCaseApiReasonCode;
-  /** A rejected case's reason, as the person gave it. */
   reason: string;
   scenario_name: string;
   shows: EvidenceReviewCaseApiShows;
-  /**
-   * 0 for the source; 1 and 2 for generated variants.
-   * @minimum 0
-   */
+  /** @minimum 0 */
   variant: number;
   variant_of: string | null;
   merged_into: string | null;
-  /** Its own source, then the sources merged into it. */
   sources: EvidenceSourceRefApi[];
 }
 
@@ -35849,7 +35833,6 @@ export interface EvidenceImportReviewApi {
   simulated: boolean;
   /** True while a batch drafts or more wait for theirs. */
   drafting: boolean;
-  /** True while private reproduce check runs are in progress. */
   reproducing?: boolean;
   /** @minimum 0 */
   reproduce_trials?: number;

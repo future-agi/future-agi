@@ -253,35 +253,27 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         help_text="Transcript and dataset imports: the person says they come from "
         "production. Unsaid, they are not called production evidence.",
     )
-    picks = EvidenceErrorFeedPickSerializer(
-        many=True,
-        required=False,
-        help_text="Error Feed imports: situations or traces picked across issues.",
-    )
-    run_id = serializers.UUIDField(
-        required=False,
-        help_text="Failing-case imports: the completed run's test execution id.",
-    )
+    # Error Feed imports: situations or traces picked across issues.
+    picks = EvidenceErrorFeedPickSerializer(many=True, required=False)
+    # Failing-case imports: the completed run's test execution id.
+    run_id = serializers.UUIDField(required=False)
+    # Failing-case imports: failing or flaky scenario keys to generate variations from.
     scenario_keys = serializers.ListField(
         child=serializers.CharField(max_length=255),
         min_length=1,
         max_length=MAX_IMPORT_SOURCES,
         required=False,
-        help_text="Failing-case imports: failing or flaky scenario keys to generate variations from.",
     )
+    # Failing-case imports: generated variations per failing case (default 3).
     variations_per_case = serializers.IntegerField(
         min_value=1,
         max_value=5,
         required=False,
         default=3,
-        help_text="Failing-case imports: generated variations per failing case (default 3).",
     )
-    reproduce = serializers.BooleanField(
-        required=False,
-        default=True,
-        help_text="Error Feed and failing-case imports: run a private reproduce check "
-        "on the current agent version once drafting finishes.",
-    )
+    # Error Feed and failing-case imports: run a private reproduce check
+    # on the current agent version once drafting finishes.
+    reproduce = serializers.BooleanField(required=False, default=True)
     goal = serializers.ChoiceField(
         choices=EvidenceImport.Goal.choices,
         required=False,
@@ -823,21 +815,18 @@ class EvidenceReviewCaseSerializer(serializers.Serializer):
         help_text="Why a case is blocked, as a code; the builder's own text is "
         "never sent.",
     )
-    reason = serializers.CharField(
-        allow_blank=True, help_text="A rejected case's reason, as the person gave it."
-    )
+    # A rejected case's reason, as the person gave it.
+    reason = serializers.CharField(allow_blank=True)
     scenario_name = serializers.CharField(allow_blank=True)
     shows = serializers.ChoiceField(
         choices=EvidenceImportCase.Shows.choices, allow_blank=True
     )
-    variant = serializers.IntegerField(
-        min_value=0, help_text="0 for the source; 1 and 2 for generated variants."
-    )
+    # 0 for the source; 1 and 2 for generated variants.
+    variant = serializers.IntegerField(min_value=0)
     variant_of = serializers.UUIDField(allow_null=True)
     merged_into = serializers.UUIDField(allow_null=True)
-    sources = EvidenceSourceRefSerializer(
-        many=True, help_text="Its own source, then the sources merged into it."
-    )
+    # Its own source, then the sources merged into it.
+    sources = EvidenceSourceRefSerializer(many=True)
 
 
 class EvidenceImportReviewSerializer(serializers.Serializer):
@@ -860,11 +849,8 @@ class EvidenceImportReviewSerializer(serializers.Serializer):
     drafting = serializers.BooleanField(
         help_text="True while a batch drafts or more wait for theirs."
     )
-    reproducing = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="True while private reproduce check runs are in progress.",
-    )
+    # True while private reproduce check runs are in progress.
+    reproducing = serializers.BooleanField(required=False, default=False)
     reproduce_trials = serializers.IntegerField(min_value=0, required=False, default=0)
     reproduce_progress = EvidenceReproduceProgressSerializer(required=False)
     goal = serializers.ChoiceField(choices=EvidenceImport.Goal.choices)

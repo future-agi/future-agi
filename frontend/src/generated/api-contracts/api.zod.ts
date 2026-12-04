@@ -80448,37 +80448,28 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     ),
   picks: zod
     .array(
-      zod
-        .object({
-          cluster_id: zod
-            .string()
-            .min(1)
-            .max(
-              simulateApiHarnessEnvironmentsEvidenceImportsBodyPicksItemClusterIdMax,
-            ),
-          source_id: zod
-            .string()
-            .min(1)
-            .max(
-              simulateApiHarnessEnvironmentsEvidenceImportsBodyPicksItemSourceIdMax,
-            ),
-          unit: zod
-            .enum(["session", "call", "trace"])
-            .default(
-              simulateApiHarnessEnvironmentsEvidenceImportsBodyPicksItemUnitDefault,
-            ),
-        })
-        .describe(
-          "Error Feed imports: situations or traces picked across issues.",
-        ),
+      zod.object({
+        cluster_id: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsEvidenceImportsBodyPicksItemClusterIdMax,
+          ),
+        source_id: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsEvidenceImportsBodyPicksItemSourceIdMax,
+          ),
+        unit: zod
+          .enum(["session", "call", "trace"])
+          .default(
+            simulateApiHarnessEnvironmentsEvidenceImportsBodyPicksItemUnitDefault,
+          ),
+      }),
     )
-    .optional()
-    .describe("Error Feed imports: situations or traces picked across issues."),
-  run_id: zod
-    .string()
-    .uuid()
-    .optional()
-    .describe("Failing-case imports: the completed run's test execution id."),
+    .optional(),
+  run_id: zod.string().uuid().optional(),
   scenario_keys: zod
     .array(
       zod
@@ -80490,26 +80481,17 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     )
     .min(1)
     .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyScenarioKeysMax)
-    .optional()
-    .describe(
-      "Failing-case imports: failing or flaky scenario keys to generate variations from.",
-    ),
+    .optional(),
   variations_per_case: zod
     .number()
     .min(1)
     .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyVariationsPerCaseMax)
     .default(
       simulateApiHarnessEnvironmentsEvidenceImportsBodyVariationsPerCaseDefault,
-    )
-    .describe(
-      "Failing-case imports: generated variations per failing case (default 3).",
     ),
   reproduce: zod
     .boolean()
-    .default(simulateApiHarnessEnvironmentsEvidenceImportsBodyReproduceDefault)
-    .describe(
-      "Error Feed and failing-case imports: run a private reproduce check on the current agent version once drafting finishes.",
-    ),
+    .default(simulateApiHarnessEnvironmentsEvidenceImportsBodyReproduceDefault),
   goal: zod
     .enum(["reproduce", "preserve", "variants"])
     .default(simulateApiHarnessEnvironmentsEvidenceImportsBodyGoalDefault)
@@ -81819,8 +81801,7 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
       .boolean()
       .default(
         simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseReproducingDefault,
-      )
-      .describe("True while private reproduce check runs are in progress."),
+      ),
     reproduce_trials: zod
       .number()
       .min(
@@ -82086,30 +82067,23 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
           .describe(
             "Why a case is blocked, as a code; the builder's own text is never sent.",
           ),
-        reason: zod
-          .string()
-          .describe("A rejected case's reason, as the person gave it."),
+        reason: zod.string(),
         scenario_name: zod.string(),
         shows: zod.enum(["", "failure", "success", "partial"]),
         variant: zod
           .number()
           .min(
             simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemVariantMin,
-          )
-          .describe("0 for the source; 1 and 2 for generated variants."),
+          ),
         variant_of: zod.union([zod.string().uuid(), zod.null()]),
         merged_into: zod.union([zod.string().uuid(), zod.null()]),
-        sources: zod
-          .array(
-            zod
-              .object({
-                case_id: zod.string().uuid(),
-                source_id: zod.string().min(1),
-                source_ref: zod.string(),
-              })
-              .describe("Its own source, then the sources merged into it."),
-          )
-          .describe("Its own source, then the sources merged into it."),
+        sources: zod.array(
+          zod.object({
+            case_id: zod.string().uuid(),
+            source_id: zod.string().min(1),
+            source_ref: zod.string(),
+          }),
+        ),
       }),
     ),
   });
@@ -82223,8 +82197,7 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
       .boolean()
       .default(
         simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseReproducingDefault,
-      )
-      .describe("True while private reproduce check runs are in progress."),
+      ),
     reproduce_trials: zod
       .number()
       .min(
@@ -82490,30 +82463,23 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
           .describe(
             "Why a case is blocked, as a code; the builder's own text is never sent.",
           ),
-        reason: zod
-          .string()
-          .describe("A rejected case's reason, as the person gave it."),
+        reason: zod.string(),
         scenario_name: zod.string(),
         shows: zod.enum(["", "failure", "success", "partial"]),
         variant: zod
           .number()
           .min(
             simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemVariantMin,
-          )
-          .describe("0 for the source; 1 and 2 for generated variants."),
+          ),
         variant_of: zod.union([zod.string().uuid(), zod.null()]),
         merged_into: zod.union([zod.string().uuid(), zod.null()]),
-        sources: zod
-          .array(
-            zod
-              .object({
-                case_id: zod.string().uuid(),
-                source_id: zod.string().min(1),
-                source_ref: zod.string(),
-              })
-              .describe("Its own source, then the sources merged into it."),
-          )
-          .describe("Its own source, then the sources merged into it."),
+        sources: zod.array(
+          zod.object({
+            case_id: zod.string().uuid(),
+            source_id: zod.string().min(1),
+            source_ref: zod.string(),
+          }),
+        ),
       }),
     ),
   });
@@ -82610,8 +82576,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
       .boolean()
       .default(
         simulateApiHarnessEnvironmentsEvidenceImportReviewResponseReproducingDefault,
-      )
-      .describe("True while private reproduce check runs are in progress."),
+      ),
     reproduce_trials: zod
       .number()
       .min(
@@ -82877,30 +82842,23 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
           .describe(
             "Why a case is blocked, as a code; the builder's own text is never sent.",
           ),
-        reason: zod
-          .string()
-          .describe("A rejected case's reason, as the person gave it."),
+        reason: zod.string(),
         scenario_name: zod.string(),
         shows: zod.enum(["", "failure", "success", "partial"]),
         variant: zod
           .number()
           .min(
             simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemVariantMin,
-          )
-          .describe("0 for the source; 1 and 2 for generated variants."),
+          ),
         variant_of: zod.union([zod.string().uuid(), zod.null()]),
         merged_into: zod.union([zod.string().uuid(), zod.null()]),
-        sources: zod
-          .array(
-            zod
-              .object({
-                case_id: zod.string().uuid(),
-                source_id: zod.string().min(1),
-                source_ref: zod.string(),
-              })
-              .describe("Its own source, then the sources merged into it."),
-          )
-          .describe("Its own source, then the sources merged into it."),
+        sources: zod.array(
+          zod.object({
+            case_id: zod.string().uuid(),
+            source_id: zod.string().min(1),
+            source_ref: zod.string(),
+          }),
+        ),
       }),
     ),
   });
@@ -83092,8 +83050,7 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
       .boolean()
       .default(
         simulateApiHarnessEnvironmentsRunEvidenceEpochResponseReproducingDefault,
-      )
-      .describe("True while private reproduce check runs are in progress."),
+      ),
     reproduce_trials: zod
       .number()
       .min(
@@ -83359,30 +83316,23 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
           .describe(
             "Why a case is blocked, as a code; the builder's own text is never sent.",
           ),
-        reason: zod
-          .string()
-          .describe("A rejected case's reason, as the person gave it."),
+        reason: zod.string(),
         scenario_name: zod.string(),
         shows: zod.enum(["", "failure", "success", "partial"]),
         variant: zod
           .number()
           .min(
             simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemVariantMin,
-          )
-          .describe("0 for the source; 1 and 2 for generated variants."),
+          ),
         variant_of: zod.union([zod.string().uuid(), zod.null()]),
         merged_into: zod.union([zod.string().uuid(), zod.null()]),
-        sources: zod
-          .array(
-            zod
-              .object({
-                case_id: zod.string().uuid(),
-                source_id: zod.string().min(1),
-                source_ref: zod.string(),
-              })
-              .describe("Its own source, then the sources merged into it."),
-          )
-          .describe("Its own source, then the sources merged into it."),
+        sources: zod.array(
+          zod.object({
+            case_id: zod.string().uuid(),
+            source_id: zod.string().min(1),
+            source_ref: zod.string(),
+          }),
+        ),
       }),
     ),
   });
@@ -83488,8 +83438,7 @@ export const SimulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
       .boolean()
       .default(
         simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseReproducingDefault,
-      )
-      .describe("True while private reproduce check runs are in progress."),
+      ),
     reproduce_trials: zod
       .number()
       .min(
@@ -83755,30 +83704,23 @@ export const SimulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
           .describe(
             "Why a case is blocked, as a code; the builder's own text is never sent.",
           ),
-        reason: zod
-          .string()
-          .describe("A rejected case's reason, as the person gave it."),
+        reason: zod.string(),
         scenario_name: zod.string(),
         shows: zod.enum(["", "failure", "success", "partial"]),
         variant: zod
           .number()
           .min(
             simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseCasesItemVariantMin,
-          )
-          .describe("0 for the source; 1 and 2 for generated variants."),
+          ),
         variant_of: zod.union([zod.string().uuid(), zod.null()]),
         merged_into: zod.union([zod.string().uuid(), zod.null()]),
-        sources: zod
-          .array(
-            zod
-              .object({
-                case_id: zod.string().uuid(),
-                source_id: zod.string().min(1),
-                source_ref: zod.string(),
-              })
-              .describe("Its own source, then the sources merged into it."),
-          )
-          .describe("Its own source, then the sources merged into it."),
+        sources: zod.array(
+          zod.object({
+            case_id: zod.string().uuid(),
+            source_id: zod.string().min(1),
+            source_ref: zod.string(),
+          }),
+        ),
       }),
     ),
   });

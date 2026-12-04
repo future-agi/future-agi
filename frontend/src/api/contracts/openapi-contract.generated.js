@@ -81439,8 +81439,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         picks: {
-          description:
-            "Error Feed imports: situations or traces picked across issues.",
           type: "array",
           items: {
             $ref: "#/definitions/EvidenceErrorFeedPick",
@@ -81448,14 +81446,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         run_id: {
           title: "Run id",
-          description:
-            "Failing-case imports: the completed run's test execution id.",
           type: "string",
           format: "uuid",
         },
         scenario_keys: {
-          description:
-            "Failing-case imports: failing or flaky scenario keys to generate variations from.",
           type: "array",
           items: {
             type: "string",
@@ -81467,8 +81461,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         variations_per_case: {
           title: "Variations per case",
-          description:
-            "Failing-case imports: generated variations per failing case (default 3).",
           type: "integer",
           default: 3,
           maximum: 5,
@@ -81476,8 +81468,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reproduce: {
           title: "Reproduce",
-          description:
-            "Error Feed and failing-case imports: run a private reproduce check on the current agent version once drafting finishes.",
           type: "boolean",
           default: true,
         },
@@ -81765,8 +81755,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reproducing: {
           title: "Reproducing",
-          description:
-            "True while private reproduce check runs are in progress.",
           type: "boolean",
           default: false,
         },
@@ -133010,8 +132998,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvidenceErrorFeedPick: {
-      description:
-        "Error Feed imports: situations or traces picked across issues.",
       required: ["cluster_id", "source_id"],
       type: "object",
       properties: {
@@ -133486,7 +133472,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reason: {
           title: "Reason",
-          description: "A rejected case's reason, as the person gave it.",
           type: "string",
         },
         scenario_name: {
@@ -133500,7 +133485,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         variant: {
           title: "Variant",
-          description: "0 for the source; 1 and 2 for generated variants.",
           type: "integer",
           minimum: 0,
         },
@@ -133517,7 +133501,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         sources: {
-          description: "Its own source, then the sources merged into it.",
           type: "array",
           items: {
             $ref: "#/definitions/EvidenceSourceRef",
@@ -171088,7 +171071,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvidenceSourceRef: {
-      description: "Its own source, then the sources merged into it.",
       required: ["case_id", "source_id", "source_ref"],
       type: "object",
       properties: {
