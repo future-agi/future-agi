@@ -105,6 +105,16 @@ class OutsideCandidate(BaseModel):
     changed_files: list[OutsideChangedFile] = Field(default_factory=list)
 
 
+class VerifyChangeSpec(BaseModel):
+    """A user-selected agent version verified without a coding sandbox: one check run
+    on the baseline run's targets, held-back cases, and passing must-pass cases."""
+
+    candidate_agent_version_id: UUID
+    candidate_version_number: int | None = None
+    summary: str = Field(default="", max_length=OUTSIDE_SUMMARY_MAX)
+    number: int = Field(default=1, ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+
+
 class FixRequest(BaseModel):
     """What the user asked for. Stored on the run as it was asked."""
 
@@ -158,6 +168,10 @@ class FixRequest(BaseModel):
     evidence: list[FixEvidence] = Field(default_factory=list)
     # Set when the fix verifies a tree a person's own coding agent submitted.
     outside_candidate: OutsideCandidate | None = None
+    # Set when the run verifies a user-selected agent version without an authoring sandbox.
+    verify_change: VerifyChangeSpec | None = None
+    # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
+    diagnosis_override: str | None = None
 
 
 class InventoryScenario(BaseModel):

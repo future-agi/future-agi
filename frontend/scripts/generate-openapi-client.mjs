@@ -177,27 +177,56 @@ export function normalizeSwaggerSchema(schema) {
 
 // Run Epoch from an Error Feed issue sends these nested objects as null. drf-yasg
 // writes x-nullable beside no $ref, so the nullable ones are named here.
-const EPOCH_NULLABLE_REFS = ["issue", "report", "failure", "plan", "diagnosis"];
+const EPOCH_NULLABLE_REFS = [
+  "issue",
+  "report",
+  "failure",
+  "plan",
+  "diagnosis",
+  "baseline_run",
+  "checked_version",
+];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
   // With no environment picked the plan has no ship readiness.
-  AgentFixIssuePlan: ["environment", "blocked", "issue_scenarios", "ship"],
+  AgentFixIssuePlan: [
+    "environment",
+    "blocked",
+    "issue_scenarios",
+    "ship",
+    "linked_agent",
+    "diagnosis",
+  ],
   // A pull request that can open has no reason it can't.
   AgentFixShipReadiness: ["blocked"],
   // A launch nothing refuses has neither refusal; a run whose environment has no
   // agent version has no agent, and an agent Epoch can't change ships nothing.
-  AgentFixLaunchOptions: ["blocked", "variations_blocked", "agent", "ship"],
+  AgentFixLaunchOptions: [
+    "blocked",
+    "variations_blocked",
+    "agent",
+    "ship",
+    "must_pass_summary",
+  ],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
   // failed one has a failure.
   AgentFixRun: EPOCH_NULLABLE_REFS,
   AgentFixRunDetail: EPOCH_NULLABLE_REFS,
-  // Only an attempt from a person's own coding agent has an outside candidate.
-  AgentFixRequest: ["outside_candidate"],
+  // Only an attempt from a person's own coding agent or verify-change has these.
+  AgentFixRequest: ["outside_candidate", "verify_change"],
   // An Epoch that ended with no winner names none.
   AgentFixReport: [],
   AgentFixCandidate: ["verdict"],
+  AgentFixCandidateDetail: ["verdict"],
+  AgentFixCheckRun: [],
+  AgentFixBaselineRun: [],
+  AgentFixCheckedVersion: [],
+  AgentFixVerifyChangeSpec: [],
+  AgentFixVerifyAgentVersion: [],
+  AgentFixVerifyBaselineRun: [],
+  AgentFixVerifyOptions: ["counts", "blocked"],
   AgentFixOverride: ["by"],
   // A candidate whose patch could not be read has no change line.
   AgentFixCandidateWording: ["changes"],
@@ -1351,6 +1380,20 @@ export type ${jsonAlias} = JsonValueApi;`,
       "readonly label?: string;",
       "readonly label?: string | null;",
       "RunVersionLabelApi.label nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly git_ref?: string;",
+      "readonly git_ref?: string | null;",
+      "RunVersionLabelApi.git_ref nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly commit_sha?: string;",
+      "readonly commit_sha?: string | null;",
+      "RunVersionLabelApi.commit_sha nullable",
     );
     // Orval drops Swagger 2.0 x-nullable: a nudge's versions, outcome and answer are
     // null until they apply, and a file's counts and reasons when unknown.

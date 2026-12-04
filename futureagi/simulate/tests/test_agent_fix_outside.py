@@ -3918,7 +3918,7 @@ class TestLaunchOptionsHoldBack:
     def _split(self, source_run):
         return set(
             split_held_back(
-                str(source_run.id),
+                str(source_run.environment_id),
                 {key: ["refunded", "greeted"] for key in self.FAILING},
             )
         )

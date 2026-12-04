@@ -362,4 +362,16 @@ describe("ConnectAgentPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Paste the repository link")).toBeInTheDocument();
   });
+
+  it("preserves ?projectId and ?projectName from Flow D when picking a connect source", () => {
+    renderPage(
+      "/dashboard/agents/connect?projectId=p-from-d&projectName=flow-d-proj",
+    );
+
+    fireEvent.click(row("GitHub"));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("source")).toBe("github");
+    expect(params.get("projectId")).toBe("p-from-d");
+    expect(params.get("projectName")).toBe("flow-d-proj");
+  });
 });
