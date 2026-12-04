@@ -106920,7 +106920,9 @@ export const SimulateV3TestExecutionLiveResponse = zod.object({
           reason: zod
             .enum([
               "provider_unsupported",
+              "not_supported_for_provider",
               "not_connected",
+              "not_ready",
               "call_ended",
               "expired",
               "unavailable",
@@ -107206,6 +107208,10 @@ export const simulateV3TestExecutionLiveTrialResponseRecordingOneDurationMsMin =
 
 export const simulateV3TestExecutionLiveTrialResponseListenUrlMax = 2048;
 
+export const simulateV3TestExecutionLiveTrialResponseListenLivekitUrlMax = 2048;
+
+export const simulateV3TestExecutionLiveTrialResponseListenLivekitTokenMax = 4096;
+
 export const SimulateV3TestExecutionLiveTrialResponse = zod.object({
   turns: zod
     .array(
@@ -107489,20 +107495,57 @@ export const SimulateV3TestExecutionLiveTrialResponse = zod.object({
       available: zod
         .boolean()
         .describe(
-          "True when an active listen stream URL is ready for this trial.",
+          "True when an active live listen stream or room token is ready for this trial.",
+        ),
+      mode: zod
+        .enum(["vapi_ws", "livekit"])
+        .nullish()
+        .describe(
+          "Live audio transport mode (vapi_ws or livekit), or null when unavailable.",
+        ),
+      provider: zod
+        .enum(["vapi", "livekit"])
+        .nullish()
+        .describe(
+          "Monitor provider (vapi or livekit), or null when unavailable.",
         ),
       url: zod
         .string()
         .min(1)
         .max(simulateV3TestExecutionLiveTrialResponseListenUrlMax)
-        .nullable()
+        .nullish()
         .describe(
-          "Ephemeral capability WebSocket URL while live; null otherwise. Never logged or shared.",
+          "Ephemeral Vapi capability WebSocket URL while live; null otherwise. Never logged or shared.",
+        ),
+      livekit_url: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionLiveTrialResponseListenLivekitUrlMax)
+        .nullish()
+        .describe(
+          "LiveKit WebSocket server origin for subscribe-only live listening; null otherwise.",
+        ),
+      livekit_token: zod
+        .string()
+        .min(1)
+        .max(simulateV3TestExecutionLiveTrialResponseListenLivekitTokenMax)
+        .nullish()
+        .describe(
+          "Short-lived subscribe-only hidden LiveKit viewer JWT; null otherwise. Never logged or shared.",
+        ),
+      expires_at: zod
+        .string()
+        .datetime({ offset: true })
+        .nullish()
+        .describe(
+          "RFC 3339 UTC timestamp when the listen URL or viewer token expires, or null.",
         ),
       reason: zod
         .enum([
           "provider_unsupported",
+          "not_supported_for_provider",
           "not_connected",
+          "not_ready",
           "call_ended",
           "expired",
           "unavailable",

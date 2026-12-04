@@ -232068,7 +232068,9 @@
                     "type": "string",
                     "enum": [
                         "provider_unsupported",
+                        "not_supported_for_provider",
                         "not_connected",
+                        "not_ready",
                         "call_ended",
                         "expired",
                         "unavailable"
@@ -232702,22 +232704,64 @@
         "LiveTrialListen": {
             "description": "Live audio monitoring availability and capability URL (members only).",
             "required": [
-                "available",
-                "url"
+                "available"
             ],
             "type": "object",
             "properties": {
                 "available": {
                     "title": "Available",
-                    "description": "True when an active listen stream URL is ready for this trial.",
+                    "description": "True when an active live listen stream or room token is ready for this trial.",
                     "type": "boolean"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "description": "Live audio transport mode (vapi_ws or livekit), or null when unavailable.",
+                    "type": "string",
+                    "enum": [
+                        "vapi_ws",
+                        "livekit"
+                    ],
+                    "x-nullable": true
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "Monitor provider (vapi or livekit), or null when unavailable.",
+                    "type": "string",
+                    "enum": [
+                        "vapi",
+                        "livekit"
+                    ],
+                    "x-nullable": true
                 },
                 "url": {
                     "title": "Url",
-                    "description": "Ephemeral capability WebSocket URL while live; null otherwise. Never logged or shared.",
+                    "description": "Ephemeral Vapi capability WebSocket URL while live; null otherwise. Never logged or shared.",
                     "type": "string",
                     "maxLength": 2048,
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "livekit_url": {
+                    "title": "Livekit url",
+                    "description": "LiveKit WebSocket server origin for subscribe-only live listening; null otherwise.",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "livekit_token": {
+                    "title": "Livekit token",
+                    "description": "Short-lived subscribe-only hidden LiveKit viewer JWT; null otherwise. Never logged or shared.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "RFC 3339 UTC timestamp when the listen URL or viewer token expires, or null.",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 },
                 "reason": {
@@ -232726,7 +232770,9 @@
                     "type": "string",
                     "enum": [
                         "provider_unsupported",
+                        "not_supported_for_provider",
                         "not_connected",
+                        "not_ready",
                         "call_ended",
                         "expired",
                         "unavailable"

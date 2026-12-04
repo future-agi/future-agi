@@ -45565,7 +45565,9 @@ export type LiveRunListenCapabilityApiReason =
 
 export const LiveRunListenCapabilityApiReason = {
   provider_unsupported: "provider_unsupported",
+  not_supported_for_provider: "not_supported_for_provider",
   not_connected: "not_connected",
+  not_ready: "not_ready",
   call_ended: "call_ended",
   expired: "expired",
   unavailable: "unavailable",
@@ -45942,6 +45944,30 @@ export interface LiveTrialRecordingApi {
 }
 
 /**
+ * Live audio transport mode (vapi_ws or livekit), or null when unavailable.
+ */
+export type LiveTrialListenApiMode =
+  | (typeof LiveTrialListenApiMode)[keyof typeof LiveTrialListenApiMode]
+  | null;
+
+export const LiveTrialListenApiMode = {
+  vapi_ws: "vapi_ws",
+  livekit: "livekit",
+} as const;
+
+/**
+ * Monitor provider (vapi or livekit), or null when unavailable.
+ */
+export type LiveTrialListenApiProvider =
+  | (typeof LiveTrialListenApiProvider)[keyof typeof LiveTrialListenApiProvider]
+  | null;
+
+export const LiveTrialListenApiProvider = {
+  vapi: "vapi",
+  livekit: "livekit",
+} as const;
+
+/**
  * Why live listening is unavailable, or null when available.
  */
 export type LiveTrialListenApiReason =
@@ -45950,7 +45976,9 @@ export type LiveTrialListenApiReason =
 
 export const LiveTrialListenApiReason = {
   provider_unsupported: "provider_unsupported",
+  not_supported_for_provider: "not_supported_for_provider",
   not_connected: "not_connected",
+  not_ready: "not_ready",
   call_ended: "call_ended",
   expired: "expired",
   unavailable: "unavailable",
@@ -45960,14 +45988,32 @@ export const LiveTrialListenApiReason = {
  * Live audio monitoring availability and capability URL (members only).
  */
 export interface LiveTrialListenApi {
-  /** True when an active listen stream URL is ready for this trial. */
+  /** True when an active live listen stream or room token is ready for this trial. */
   available: boolean;
+  /** Live audio transport mode (vapi_ws or livekit), or null when unavailable. */
+  mode?: LiveTrialListenApiMode;
+  /** Monitor provider (vapi or livekit), or null when unavailable. */
+  provider?: LiveTrialListenApiProvider;
   /**
-   * Ephemeral capability WebSocket URL while live; null otherwise. Never logged or shared.
+   * Ephemeral Vapi capability WebSocket URL while live; null otherwise. Never logged or shared.
    * @minLength 1
    * @maxLength 2048
    */
-  url: string | null;
+  url?: string | null;
+  /**
+   * LiveKit WebSocket server origin for subscribe-only live listening; null otherwise.
+   * @minLength 1
+   * @maxLength 2048
+   */
+  livekit_url?: string | null;
+  /**
+   * Short-lived subscribe-only hidden LiveKit viewer JWT; null otherwise. Never logged or shared.
+   * @minLength 1
+   * @maxLength 4096
+   */
+  livekit_token?: string | null;
+  /** RFC 3339 UTC timestamp when the listen URL or viewer token expires, or null. */
+  expires_at?: string | null;
   /** Why live listening is unavailable, or null when available. */
   reason?: LiveTrialListenApiReason;
 }
