@@ -1128,6 +1128,7 @@ def build_preflight(
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
+        credential_file_names,
         names_without_values,
         stored_rejections,
         values_to_warn_of,
@@ -1260,9 +1261,12 @@ def build_preflight(
             False,
             "Link a tracing project first. It does not need traces yet.",
         )
+    files = credential_file_names(runtime.preflight_report if runtime else None)
     return {
         "ok": not any(one["status"] == "blocked" for one in checks),
         "version_id": str(version.id),
         "checks": checks,
         "invalid": rejected,
+        "missing": missing,
+        "credential_files": [name for name in missing if name in files],
     }

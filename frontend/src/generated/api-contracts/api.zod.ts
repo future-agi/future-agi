@@ -55266,6 +55266,8 @@ export const SimulateAgentDefinitionsBuildPreflightListResponse = zod.object({
     )
     .optional(),
   invalid: zod.array(zod.string().min(1)).optional(),
+  missing: zod.array(zod.string().min(1)).optional(),
+  credential_files: zod.array(zod.string().min(1)).optional(),
 });
 
 /**

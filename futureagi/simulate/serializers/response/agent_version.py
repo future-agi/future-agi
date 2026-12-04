@@ -449,6 +449,12 @@ class AgentBuildPreflightResponseSerializer(serializers.Serializer):
     invalid = serializers.ListField(
         child=serializers.CharField(), read_only=True, required=False
     )
+    missing = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
+    credential_files = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
 
 
 class AgentCodeEntrySerializer(serializers.Serializer):

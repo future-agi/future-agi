@@ -24,6 +24,7 @@ from simulate.services.agent_setup import AgentStoreError, store_agent, stored_a
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     _side_row,
+    credential_file_names,
     preflight_agent_version,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -373,15 +374,6 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
     logger.info("agent_version_failed", version_id=str(version_id), code=code)
 
 
-def _credential_files(report: dict[str, Any]) -> set[str]:
-    scan = report.get("source_scan") or {}
-    files = {str(name) for name in scan.get("required_files") or []}
-    for check in report.get("checks") or []:
-        if isinstance(check, dict) and check.get("id") == "credential_files":
-            files.update(str(name) for name in check.get("missing") or [])
-    return files
-
-
 def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] | None:
     """Why a version's check failed, for the page: its reading's failure when it
     has one, else the check's own error code."""
@@ -411,7 +403,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     missing = sorted(str(name) for name in report.get("missing") or [])
     invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
-        files = [name for name in missing if name in _credential_files(report)]
+        files = [name for name in missing if name in credential_file_names(report)]
         return {
             "code": "credentials_missing",
             "message": "Missing credentials: " + ", ".join(missing),

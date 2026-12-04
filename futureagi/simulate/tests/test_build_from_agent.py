@@ -338,6 +338,42 @@ def test_build_preflight_warns_of_the_values_a_version_lacks_and_is_still_ok(
     assert warning["message"].endswith("supplies it.")
 
 
+def test_build_preflight_lists_the_missing_names_and_which_are_files(
+    auth_client, agent, production
+):
+    _lacking(
+        production,
+        ["ANTHROPIC_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "SCAN_FILE"],
+        preflight_report={"source_scan": {"required_files": ["SCAN_FILE"]}},
+    )
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["ok"] is True
+    assert body["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "SCAN_FILE",
+    ]
+    assert body["credential_files"] == [
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "SCAN_FILE",
+    ]
+
+
+def test_build_preflight_lists_no_missing_names_when_none_are(
+    auth_client, agent, production
+):
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["missing"] == []
+    assert body["credential_files"] == []
+
+
 def test_build_preflight_with_a_warning_and_a_blocked_check_is_blocked(
     auth_client, agent, production
 ):

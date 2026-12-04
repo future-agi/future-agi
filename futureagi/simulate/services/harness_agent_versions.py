@@ -2077,6 +2077,19 @@ def stored_rejections(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
     )
 
 
+def credential_file_names(report: Mapping[str, Any] | None) -> set[str]:
+    from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
+
+    report = report or {}
+    scan = report.get("source_scan") or {}
+    files = {TARGET_GOOGLE_ADC_ALIAS}
+    files.update(str(name) for name in scan.get("required_files") or [])
+    for check in report.get("checks") or []:
+        if isinstance(check, dict) and check.get("id") == "credential_files":
+            files.update(str(name) for name in check.get("missing") or [])
+    return files
+
+
 def version_definition_id(runtime: HarnessAgentVersionRuntime) -> str | None:
     definition_id = (
         AgentVersion.no_workspace_objects.filter(id=runtime.agent_version_id)

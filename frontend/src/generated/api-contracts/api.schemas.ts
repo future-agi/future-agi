@@ -25093,6 +25093,8 @@ export interface AgentBuildPreflightResponseApi {
   readonly version_id?: string;
   readonly checks?: readonly AgentBuildPreflightCheckApi[];
   readonly invalid?: readonly string[];
+  readonly missing?: readonly string[];
+  readonly credential_files?: readonly string[];
 }
 
 export interface AgentDefinitionDeleteResponseApi {
