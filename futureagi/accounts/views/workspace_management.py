@@ -28,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
@@ -1344,6 +1345,17 @@ class ResendInviteAPIView(APIView):
             # keeps its password.
             if target_user.is_active:
                 return self._gm.bad_request("User has already accepted the invitation")
+
+            # An inactive account may also be one that accepted its invite and
+            # was deactivated later. Only a pending invite (the state the
+            # accept link needs) allows a fresh password.
+            has_pending_invite = OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_user.email,
+                status=InviteStatus.PENDING,
+            ).exists()
+            if not has_pending_invite:
+                return self._gm.bad_request("User has no pending invitation")
 
             # Get current workspace context
             current_workspace = get_current_workspace()
