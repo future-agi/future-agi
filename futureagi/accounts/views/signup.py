@@ -226,6 +226,8 @@ def verify_recaptcha(token, action=None):
         )
     score = result.get("score")
     minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
+    if action == "signup":
+        minimum = float(getattr(settings, "RECAPTCHA_SIGNUP_MIN_SCORE", minimum))
     if not isinstance(score, int | float) or score < minimum:
         return _recaptcha_refused("score", score=score, minimum=minimum)
     hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())

@@ -1564,6 +1564,41 @@ def test_model_hub_ai_writer_and_custom_model_endpoints_have_response_contracts(
         assert _response_ref(_operation(path, method)) == definition_name
 
 
+def test_model_list_live_swagger_documents_page_query_parameter():
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views.run_prompt import LiteLLMModelListView
+
+    # Inspect the view's live schema, not the checked-in generated snapshot.
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Model catalog", default_version="v1"),
+        patterns=[path("model-hub/api/models_list/", LiteLLMModelListView.as_view())],
+    ).get_schema(public=True)
+    (model_list,) = schema.paths.values()
+    page_params = [
+        param
+        for param in model_list["get"]["parameters"]
+        if param["name"] == "page" and param["in"] == "query"
+    ]
+    assert len(page_params) == 1
+    (page,) = page_params
+    assert page["type"] == "integer"
+    assert page["required"] is False
+    assert page["minimum"] == page["default"] == 1
+    limit_params = [
+        param
+        for param in model_list["get"]["parameters"]
+        if param["name"] == "limit" and param["in"] == "query"
+    ]
+    assert len(limit_params) == 1
+    (limit,) = limit_params
+    assert limit["type"] == "integer"
+    assert limit["required"] is False
+    assert limit["minimum"] == 1
+
+
 def test_model_list_publishes_typed_decision_rows_without_narrowing_provider_metadata():
     schema = _swagger()
     operation = schema["paths"]["/model-hub/api/models_list/"]["get"]

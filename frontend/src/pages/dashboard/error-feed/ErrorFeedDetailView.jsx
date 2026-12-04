@@ -29,6 +29,7 @@ import IssueEpochAction from "./epoch/IssueEpochAction";
 import IssueEpochStrip from "./epoch/IssueEpochStrip";
 import RunEpochDrawer from "./epoch/RunEpochDrawer";
 import EscalationReason from "./components/EscalationReason";
+import ReopenedBanner from "./components/ReopenedBanner";
 import ErrorMetadataPanel, {
   LinearTeamPicker,
 } from "./components/ErrorMetadataPanel";
@@ -554,7 +555,7 @@ export default function ErrorFeedDetailView() {
                   </Menu>
                 </>
               )}
-              {!shared && (
+              {!shared && currentError.status !== "reopened" && (
                 <IssueEpochAction
                   clusterId={currentError.cluster_id}
                   projectId={currentError.project_id}
@@ -572,6 +573,11 @@ export default function ErrorFeedDetailView() {
             onRunAgain={() => setEpochOpen(true)}
           />
         )}
+        <ReopenedBanner
+          issue={currentError}
+          readOnly={Boolean(shared)}
+          onFixAgain={shared ? undefined : () => setEpochOpen(true)}
+        />
 
         {/* ── Tab bar ── */}
         <Box
