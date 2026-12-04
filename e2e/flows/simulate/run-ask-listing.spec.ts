@@ -2,17 +2,17 @@ import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// API-level on purpose, as run-ask-evaluation.spec.ts (SIM-E2E-059) is: a run's Evaluate tab has no screen yet, and
-// this flow drives the route the screen will call to fill its picker. Scope, read it before extending: the question
-// is what the listing says about evaluations this flow minted (minted names; the shared actor's organisation holds
+// API-level on purpose, as run-ask-evaluation.spec.ts (SIM-E2E-059) is: the run's Evaluate tab (SIM-E2E-058) has no
+// picker of saved evaluations yet, and this flow drives the route that picker will call to fill itself. Scope, read
+// it before extending: the question is what the listing says about evaluations this flow minted (minted names; the shared actor's organisation holds
 // other evaluations, system ones included, and none of them is asserted) and whether the check takes what the
 // listing offered. No ask is launched and no grading runs, so no model is involved. Which kind each key starts on
 // is covered by the backend tests (simulate/tests/test_ask_listing.py) beyond the two keys used here.
 //
 // Deliberate failures, one run per check, each perturbing the input side only (never a value the assertion also
 // reads); each must fail on that check and no earlier one:
-// 1. apply the plain template to the run's environment instead of the applied one: the applied one's
-//    eval_config_id is null, not the config's id.
+// 1. apply the applied template with no mapping (the row exists, but the listing does not count it as applied): the
+//    applied one is listed after the plain one, with a null eval_config_id. Run 47302014960 failed so at check 1.
 // 2. write the applied template's instructions with another input key than the one expected: the listed keys are
 //    not [inputKey, 'tool_calls'].
 // 3. send 'audio' where the listing has no kind for an input: the check answers 400, not 200.
@@ -64,7 +64,7 @@ test(
       id: 'SIM-E2E-064',
       area: 'simulate',
       userGoal:
-        'A person with a finished run opens the choice of saved evaluations for an ask and sees which ones they can use, the one applied to the run\'s environment first, each with the inputs it declares and the kind each input starts on, and then asks with one of them: the check takes the listed evaluation with the listed kinds, and an evaluation an ask cannot use is not offered.',
+        'API-level: no screen offers this choice yet, so the flow reads the route that will fill it and does not claim what a screen shows. A person with a finished run opens the choice of saved evaluations for an ask and sees which ones they can use, the one applied to the run\'s environment first, each with the inputs it declares and the kind each input starts on, and then asks with one of them: the check takes the listed evaluation with the listed kinds, and an evaluation an ask cannot use is not offered.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'create three evals through the endpoint the eval form uses: two agent evals with a Yes/No choice and two inputs each, and an llm eval',
@@ -74,7 +74,7 @@ test(
         'check the llm eval by name',
       ],
       backendChecks: [
-        'the listing answers 200 with no unavailable refusal; among the evals this flow created it holds the agent evals only, the one applied to the run first with the config id the run\'s eval config row holds, the other with a null eval_config_id, each with a description and its own name',
+        'the listing answers 200 with no unavailable refusal; among the evals this flow created it holds the agent evals only, the one applied to the run first with the config id the run\'s eval config row holds, the other with a null eval_config_id, each with its own name and the description it was created with',
         'the applied eval\'s inputs are the two it declares: the minted key with kind null and label the key itself, and tool_calls with kind tool_calls and the label Tool calls; no input has the kind audio',
         'the check on the applied eval, by name and config id, with a mapping of the listed keys to the listed kinds (null sent as scenario) answers 200: requested 1, a question named by the eval with the sent kinds, priced by use holds the eval name; the seeded call holds no tool calls, so ready is 0 and the refusal is nothing_ready; the same check with every input reading the scenario the seeded call holds answers 200 with ready 1 and no refusal',
         'the llm eval is not in the listing, and the check refuses it with 409 eval_not_offered',
@@ -83,7 +83,7 @@ test(
   },
   async ({ actor, probe }, testInfo) => {
     // seedHarnessEnvironment ~60 s, three template creates ~15 s, about 10 API calls and one Postgres read at up to
-    // 3 s (45 s), headroom 30 s. No CDC-fed read and no eval run: nothing here polls.
+    // 3 s (45 s), headroom 60 s: 180 s. No CDC-fed read and no eval run: nothing here polls.
     test.setTimeout(180_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     // The applied name sorts after the plain one on purpose: the listing puts the applied first by being applied,
@@ -100,6 +100,10 @@ test(
     const runId = seed.testExecutionId!;
     const runTestId = seed.runTestId!;
     const callId = seed.callExecutionId!;
+    await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
+      suffix, runId, runTestId, callId, organizationId: actor.organizationId, inputKey,
+      names: { applied, plain, refused, configName },
+    }) });
 
     // The create-v2 body, pinned from model_hub/serializers/contracts.py EvalTemplateCreateV2RequestSerializer and the
     // view's agent branch (model_hub/views/separate_evals.py, eval_type "agent"), as run-ask-evaluation.spec.ts builds
@@ -108,8 +112,11 @@ test(
     // with eval_not_offered), so the llm eval is the one the check refuses.
     const instructions = (name: string) =>
       `Reply with exactly this JSON: {"result": "Yes", "explanation": "${name} saw {{${inputKey}}} and {{${ASK_ONLY_KEY}}}"}`;
+    // The listing serves the template's own description (services/run_asks.py _listing_entry).
+    const described = (name: string) => `${name} description`;
     const agentBody = (name: string) => ({
-      name, eval_type: 'agent', mode: 'quick', output_type: 'deterministic', pass_threshold: 0.5,
+      name, description: described(name), eval_type: 'agent', mode: 'quick', output_type: 'deterministic',
+      pass_threshold: 0.5,
       choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o', instructions: instructions(name),
       check_internet: false, error_localizer_enabled: false,
     });
@@ -134,9 +141,8 @@ test(
       [runTestId, appliedId]);
     expect(configs).toHaveLength(1);
     const configId = configs[0].id;
-    await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
-      suffix, runId, runTestId, callId, organizationId: actor.organizationId, configId,
-      templates: { appliedId, plainId, refusedId }, names: { applied, plain, refused, configName }, inputKey,
+    await testInfo.attach('templates', { contentType: 'application/json', body: JSON.stringify({
+      configId, templates: { appliedId, plainId, refusedId },
     }) });
 
     const send = <T>(method: 'get' | 'post', path: string, data?: unknown) =>
@@ -155,7 +161,7 @@ test(
     // although its name sorts last, and carries the config the run's row holds.
     expect(minted.map(one => one.name)).toEqual([applied, plain]);
     expect(minted.map(one => one.eval_config_id)).toEqual([configId, null]);
-    for (const one of minted) expect(typeof one.description).toBe('string');
+    expect(minted.map(one => one.description)).toEqual([described(applied), described(plain)]);
 
     // Check 2: the applied eval's inputs are the keys its instructions declare, whichever order the stored list
     // holds them in (the engine sorts a mapping's keys, so the flow does not pin an order). A key no source fills
