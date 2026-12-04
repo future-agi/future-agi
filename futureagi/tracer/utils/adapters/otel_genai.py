@@ -162,12 +162,17 @@ def _native_content(
     """Input and output messages from modern ``gen_ai.*.messages``, system
     instructions and tool IO, for a span that uses content presence.
 
-    An explicit input/output alias wins, even when empty. A present modern
-    message value replaces indexed messages; when it is redacted or broken that
-    side stays empty and nothing falls back to other content.
+    An explicit input/output alias wins, even when empty, so no indexed or
+    modern messages are applied to that side. A present modern message value
+    replaces indexed messages; when it is redacted or broken that side stays
+    empty and nothing falls back to other content.
     """
     has_input = has_io_alias(attributes, "input")
     has_output = has_io_alias(attributes, "output")
+    if has_input:
+        input_messages = []
+    if has_output:
+        output_messages = []
     native_input = "gen_ai.input.messages" in attributes
     native_output = "gen_ai.output.messages" in attributes
     add_system = not has_input and not input_messages

@@ -150,3 +150,51 @@ def test_ordinary_indexed_messages_survive_empty_legacy_aliases(profile, native)
         "role": "assistant",
         "content": "synthetic indexed output",
     }
+
+
+@pytest.mark.parametrize("alias", ["input.value", "fi.llm.input", "raw.input"])
+def test_empty_input_alias_blocks_indexed_input(alias):
+    attrs = _normalize({"gen_ai.operation.name": "chat", alias: "", **INDEXED})
+
+    assert attrs[alias] == ""
+    assert attrs.get("input.value", "") == ""
+    assert attrs.get(SpanAttributes.RAW_INPUT, "") == ""
+    assert "query" not in attrs
+    assert _keys(attrs, "llm.input_messages.") == []
+    # The output side is decided on its own.
+    assert json.loads(attrs["output.value"])["content"] == "synthetic indexed output"
+
+
+@pytest.mark.parametrize("alias", ["output.value", "fi.llm.output", "raw.output"])
+def test_empty_output_alias_blocks_indexed_output(alias):
+    attrs = _normalize({"gen_ai.operation.name": "chat", alias: "", **INDEXED})
+
+    assert attrs[alias] == ""
+    assert attrs.get("output.value", "") == ""
+    assert attrs.get(SpanAttributes.RAW_OUTPUT, "") == ""
+    assert "response" not in attrs
+    assert _keys(attrs, "llm.output_messages.") == []
+    assert json.loads(attrs["input.value"])[0]["content"] == "synthetic indexed input"
+
+
+def test_empty_aliases_without_profile_keep_indexed_messages():
+    attrs = _normalize(
+        {
+            "gen_ai.operation.name": "chat",
+            "input.value": "",
+            "output.value": "",
+            **INDEXED,
+        },
+        profile=None,
+    )
+
+    # Spans without content presence keep the indexed messages as before.
+    assert json.loads(attrs["input.value"]) == [
+        {"role": "user", "content": "synthetic indexed input"}
+    ]
+    assert json.loads(attrs["output.value"]) == {
+        "role": "assistant",
+        "content": "synthetic indexed output",
+    }
+    assert _keys(attrs, "llm.input_messages.") != []
+    assert _keys(attrs, "llm.output_messages.") != []
