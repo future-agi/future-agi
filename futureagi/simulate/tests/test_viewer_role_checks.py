@@ -186,6 +186,21 @@ VIEWER_REFUSALS = [
         f"{ENVIRONMENT}agent-policy/",
         "change whether an environment follows production",
     ),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "share a simulation run",
+    ),
+    (
+        "delete",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "revoke a simulation run share link",
+    ),
+    (
+        "post",
+        "/simulate/api/run-groups/",
+        "start a run group",
+    ),
 ]
 
 # A Member can't take these either, so the refusal names who can.
