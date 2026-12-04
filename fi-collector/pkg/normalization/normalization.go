@@ -85,7 +85,11 @@ func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
 			attrs.PutStr("fi.span.kind", "INTERNAL")
 			attrs.PutStr("fi.observation.category", "timing")
 		}
-		if session := String(attrs, profile.SessionFallback); String(attrs, "session.id") == "" && len(session) > 0 && len(session) <= 4096 {
+		// Any explicit session.id blocks the fallback. An empty (null) value is
+		// treated as absent, matching OTLP ingestion, which drops it.
+		current, hasSession := attrs.Get("session.id")
+		hasSession = hasSession && current.Type() != pcommon.ValueTypeEmpty
+		if session := String(attrs, profile.SessionFallback); !hasSession && len(session) > 0 && len(session) <= 4096 {
 			attrs.PutStr("session.id", session)
 		}
 		contribution, hasContribution := attrs.Get("fi.usage.contribution")

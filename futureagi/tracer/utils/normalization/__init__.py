@@ -81,9 +81,11 @@ def normalize_attributes(
         ):
             result["fi.span.kind"] = "INTERNAL"
             result["fi.observation.category"] = "timing"
+        # Any explicit session.id blocks the fallback; None counts as absent,
+        # matching OTLP ingestion, which drops empty values.
         session = result.get(profile["session_fallback"])
         if (
-            not result.get("session.id")
+            result.get("session.id") is None
             and isinstance(session, str)
             and 0 < len(session.encode("utf-8")) <= 4096
         ):
