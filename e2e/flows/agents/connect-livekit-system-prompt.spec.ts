@@ -29,11 +29,11 @@ interface CreatedAgent {
 }
 
 test(
-  'AGENT-E2E-009: connecting a LiveKit agent asks for its system prompt and saves the agent with it',
+  'AGENT-E2E-010: connecting a LiveKit agent asks for its system prompt and saves the agent with it',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-009',
+      id: 'AGENT-E2E-010',
       area: 'agents',
       userGoal: 'A developer connects a LiveKit agent, gives its system prompt, and the agent is saved with that prompt',
       steps: [
@@ -51,7 +51,7 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    const minted = `e2e-agent8-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const minted = `e2e-agent10-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const agentName = minted;
     const livekitAgentName = `${minted}-lk`;
     const prompt = `You answer returns for ${minted}.`;
