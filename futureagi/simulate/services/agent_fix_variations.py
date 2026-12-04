@@ -176,6 +176,9 @@ def _advance(fix_run_id: str) -> VariationsStep:
         AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
             step=FixStep.VARIATIONS, updated_at=timezone.now()
         )
+        from simulate.selectors.live_epoch import invalidate_live_snapshots_for_fix_run
+
+        invalidate_live_snapshots_for_fix_run(fix_run.id)
     if fix_run.suite_version_id is None:
         return _write(fix_run)
     variations = written_variations(fix_run.suite_version)
