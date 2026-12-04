@@ -233,11 +233,8 @@ def _xdist_base_nodeid(item: pytest.Item) -> str:
         str(mark.args[0] if mark.args else mark.kwargs.get("name", "default"))
         for mark in item.iter_markers("xdist_group")
     }
-    return (
-        item.nodeid.removesuffix(f"@{'_'.join(sorted(groups))}")
-        if groups
-        else item.nodeid
-    )
+    nodeid: str = item.nodeid
+    return nodeid.removesuffix(f"@{'_'.join(sorted(groups))}") if groups else nodeid
 
 
 class _SerialGroupPlugin:
