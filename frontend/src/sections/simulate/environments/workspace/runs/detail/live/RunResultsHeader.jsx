@@ -1,8 +1,16 @@
 import { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { alpha } from "@mui/material/styles";
-import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Chip,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
+import Label from "src/components/label";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { isTerminalLiveRunStatus } from "src/api/simulate-environments/liveRun";
 import {
@@ -62,7 +70,8 @@ function formatUnfinishedSubline(summary) {
 /**
  * Finished/settled run results header (F18, D5): derived terminal status chip,
  * pass rate, "X evaluated of Y requested", clickable actuals credits button
- * opening RunCostDrawer, and a share slot ready for LV-F14.
+ * opening RunCostDrawer, stop history slot (for LV-F9 RunStopHistoryLine),
+ * and share slot (for LV-F14).
  */
 export default function RunResultsHeader({
   executionId = null,
@@ -77,6 +86,7 @@ export default function RunResultsHeader({
   onOpenCost = null,
   shareSlot = null,
   onShare = null,
+  stopHistorySlot = null,
   actions = null,
   renderCostDrawer = true,
 }) {
@@ -149,6 +159,8 @@ export default function RunResultsHeader({
     }
   };
 
+  const refetchCost = shouldFetchCost ? () => costQuery.refetch() : undefined;
+
   return (
     <>
       <Stack
@@ -187,23 +199,16 @@ export default function RunResultsHeader({
             useFlexGap
           >
             {ordinal != null && (
-              <Box
+              <Label
                 sx={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: "4px",
                   flexShrink: 0,
-                  display: "grid",
-                  placeItems: "center",
-                  typography: "s3",
-                  fontWeight: 600,
                   color: (theme) => dataColor(theme, Math.max(0, ordinal - 1)),
                   bgcolor: (theme) =>
                     alpha(dataColor(theme, Math.max(0, ordinal - 1)), 0.12),
                 }}
               >
                 {ordinal}
-              </Box>
+              </Label>
             )}
 
             <Typography
@@ -236,53 +241,23 @@ export default function RunResultsHeader({
 
             {summary.scored > 0 ? (
               <Tooltip arrow title={formatBreakdownTooltip(summary)}>
-                <Box
-                  component="span"
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`${summary.passRatePct}% ${RUN_COST_COPY.header.passRateSuffix}`}
                   data-testid="run-results-pass-rate"
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    px: 0.875,
-                    py: 0.25,
-                    borderRadius: "4px",
-                    border: "1px solid",
-                    borderColor: "border.default",
-                    bgcolor: "background.neutral",
-                    typography: "s1",
-                    fontWeight: 600,
-                    color: "text.primary",
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                    cursor: "default",
-                  }}
-                >
-                  {`${summary.passRatePct}% ${RUN_COST_COPY.header.passRateSuffix}`}
-                </Box>
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                />
               </Tooltip>
             ) : (
               summary.evaluated > 0 && (
                 <Tooltip arrow title={formatBreakdownTooltip(summary)}>
-                  <Box
-                    component="span"
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={RUN_COST_COPY.header.noScoredLabel}
                     data-testid="run-results-pass-rate"
-                    sx={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      px: 0.875,
-                      py: 0.25,
-                      borderRadius: "4px",
-                      border: "1px solid",
-                      borderColor: "border.default",
-                      bgcolor: "background.neutral",
-                      typography: "s1",
-                      fontWeight: 500,
-                      color: "text.secondary",
-                      whiteSpace: "nowrap",
-                      cursor: "default",
-                    }}
-                  >
-                    {RUN_COST_COPY.header.noScoredLabel}
-                  </Box>
+                  />
                 </Tooltip>
               )
             )}
@@ -373,6 +348,12 @@ export default function RunResultsHeader({
               {sublineParts.join(" · ")}
             </Typography>
           )}
+
+          {stopHistorySlot && (
+            <Box data-testid="run-results-stop-history-slot" sx={{ mt: 0.5 }}>
+              {stopHistorySlot}
+            </Box>
+          )}
         </Box>
 
         {(shareSlot || onShare || actions) && (
@@ -417,7 +398,8 @@ export default function RunResultsHeader({
           cost={cost}
           isLoading={costLoading}
           isError={costError}
-          onRetry={shouldFetchCost ? () => costQuery.refetch() : undefined}
+          onRetry={refetchCost}
+          onRefresh={refetchCost}
         />
       )}
     </>
@@ -447,6 +429,7 @@ RunResultsHeader.propTypes = {
       not_started: PropTypes.number,
     }),
     stop: PropTypes.object,
+    stops: PropTypes.arrayOf(PropTypes.object),
   }),
   trials: PropTypes.arrayOf(PropTypes.object),
   envName: PropTypes.string,
@@ -458,6 +441,7 @@ RunResultsHeader.propTypes = {
   onOpenCost: PropTypes.func,
   shareSlot: PropTypes.node,
   onShare: PropTypes.func,
+  stopHistorySlot: PropTypes.node,
   actions: PropTypes.node,
   renderCostDrawer: PropTypes.bool,
 };

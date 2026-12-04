@@ -290,6 +290,23 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     expect(screen.queryByTestId("run-cost-drawer")).toBeNull();
   });
 
+  it("uses neutral Run title fallback when ordinal is missing on failed or stopped runs and renders stopHistorySlot", () => {
+    renderHeader(
+      {
+        run: buildRun({ ordinal: null, status: LIVE_RUN_STATUS.FAILED }),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        stopHistorySlot: createElement("div", null, "Stopped by user at 10:16"),
+      },
+      queryClient,
+    );
+
+    expect(screen.getByText("Run")).toBeInTheDocument();
+    expect(screen.queryByText("Run complete")).toBeNull();
+    expect(
+      screen.getByTestId("run-results-stop-history-slot"),
+    ).toHaveTextContent("Stopped by user at 10:16");
+  });
+
   it("shows No scored trials instead of 0% passed when all evaluated trials are unmeasured", () => {
     const trials = [
       {

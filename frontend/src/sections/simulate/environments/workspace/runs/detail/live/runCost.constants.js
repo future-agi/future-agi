@@ -3,6 +3,7 @@ import {
   RUN_COST_NOT_IN_TOTAL_STATUS,
   RUN_COST_STATE,
 } from "src/api/simulate-environments/runCost";
+import { dsSize } from "src/theme/ds-tokens";
 
 export const LIVE_RUN_VIEW_MODE = Object.freeze({
   LIVE: "live",
@@ -102,7 +103,7 @@ export const RUN_COST_NOT_IN_TOTAL_STATUS_LABELS = Object.freeze({
 
 export const RUN_COST_COPY = Object.freeze({
   header: Object.freeze({
-    defaultRunLabel: "Run complete",
+    defaultRunLabel: "Run",
     runLabelPrefix: "Run",
     backAriaLabel: "Back",
     shareLabel: "Share",
@@ -124,6 +125,8 @@ export const RUN_COST_COPY = Object.freeze({
   drawer: Object.freeze({
     titlePrefix: "Cost",
     closeAriaLabel: "Close",
+    refreshLabel: "Refresh",
+    refreshAriaLabel: "Refresh run cost",
     provisionalFallbackReason:
       "Provisional until usage is sealed and provider usage settles.",
     finalFallbackReason: "Final metered usage for this run.",
@@ -164,7 +167,10 @@ export const RUN_COST_COPY = Object.freeze({
   }),
 });
 
-export const RUN_COST_DRAWER_WIDTH = Object.freeze({ xs: "100%", md: 880 });
+export const RUN_COST_DRAWER_WIDTH = Object.freeze({
+  xs: "100%",
+  md: dsSize.drawer.lg,
+});
 
 const CREDITS_FORMATTER = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,

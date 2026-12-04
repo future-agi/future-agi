@@ -21,9 +21,11 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 const axios = (await import("src/utils/axios")).default;
 const {
   RUN_COST_NOT_IN_TOTAL_STATUS,
+  RUN_COST_PROVISIONAL_BACKOFF_MS,
   RUN_COST_PROVISIONAL_POLL_INTERVAL_MS,
   RUN_COST_STATE,
   fetchRunCost,
+  provisionalPollIntervalMs,
   runCostKey,
   runCostPath,
   useRunCost,
@@ -140,6 +142,42 @@ describe("runCost API and hook", () => {
     });
 
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("backs off provisional polling across bounded steps and stops after the cap", () => {
+    expect(RUN_COST_PROVISIONAL_BACKOFF_MS).toEqual([
+      15000, 30000, 60000, 120000, 300000,
+    ]);
+    for (
+      let attempt = 0;
+      attempt < RUN_COST_PROVISIONAL_BACKOFF_MS.length;
+      attempt += 1
+    ) {
+      expect(
+        provisionalPollIntervalMs({
+          state: {
+            data: { state: RUN_COST_STATE.PROVISIONAL },
+            dataUpdateCount: attempt + 1,
+          },
+        }),
+      ).toBe(RUN_COST_PROVISIONAL_BACKOFF_MS[attempt]);
+    }
+    expect(
+      provisionalPollIntervalMs({
+        state: {
+          data: { state: RUN_COST_STATE.PROVISIONAL },
+          dataUpdateCount: RUN_COST_PROVISIONAL_BACKOFF_MS.length + 1,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      provisionalPollIntervalMs({
+        state: {
+          data: { state: RUN_COST_STATE.FINAL },
+          dataUpdateCount: 1,
+        },
+      }),
+    ).toBe(false);
   });
 
   it("polls while provisional when pollWhileProvisional is true and stops when final", async () => {

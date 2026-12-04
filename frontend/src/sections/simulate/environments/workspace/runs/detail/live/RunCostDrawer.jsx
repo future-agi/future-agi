@@ -4,6 +4,7 @@ import {
   Button,
   CircularProgress,
   IconButton,
+  LinearProgress,
   Stack,
   Table,
   TableBody,
@@ -82,30 +83,24 @@ function ShareBar({ value }) {
   );
   return (
     <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
-      <Box
+      <LinearProgress
+        variant="determinate"
+        value={clamped * 100}
+        aria-label={formatSharePercent(clamped)}
         sx={{
           flex: 1,
-          height: 6,
-          borderRadius: 3,
           bgcolor: "action.selected",
-          overflow: "hidden",
-        }}
-      >
-        <Box
-          sx={{
-            width: `${clamped * 100}%`,
-            height: "100%",
+          "& .MuiLinearProgress-bar": {
             bgcolor: "text.secondary",
-            borderRadius: 3,
-          }}
-        />
-      </Box>
+          },
+        }}
+      />
       <Typography
         component="span"
         sx={{
           typography: "s3",
           color: "text.secondary",
-          width: 34,
+          minWidth: (theme) => theme.spacing(4.5),
           textAlign: "right",
           fontVariantNumeric: "tabular-nums",
           flexShrink: 0,
@@ -134,11 +129,12 @@ export default function RunCostDrawer({
   isLoading: isLoadingProp,
   isError: isErrorProp,
   onRetry: onRetryProp,
+  onRefresh: onRefreshProp,
 }) {
   const shouldFetch = Boolean(open && executionId && costProp === undefined);
   const costQuery = useRunCost(executionId, {
     enabled: shouldFetch,
-    pollWhileProvisional: true,
+    pollWhileProvisional: false,
   });
 
   const cost = costProp !== undefined ? costProp : costQuery.cost;
@@ -151,6 +147,8 @@ export default function RunCostDrawer({
       ? isErrorProp
       : shouldFetch && costQuery.isError && !cost;
   const handleRetry = onRetryProp ?? (() => costQuery.refetch());
+  const handleRefresh =
+    onRefreshProp ?? (shouldFetch ? () => costQuery.refetch() : null);
 
   const stateMeta =
     RUN_COST_STATE_META[cost?.state] ??
@@ -255,6 +253,20 @@ export default function RunCostDrawer({
                     label={stateMeta.label}
                     data-testid="run-cost-state-badge"
                   />
+                  {!isFinal && handleRefresh && (
+                    <Button
+                      variant="text"
+                      size="small"
+                      onClick={handleRefresh}
+                      aria-label={RUN_COST_COPY.drawer.refreshAriaLabel}
+                      data-testid="run-cost-refresh-button"
+                      startIcon={
+                        <Iconify icon="solar:refresh-linear" width={14} />
+                      }
+                    >
+                      {RUN_COST_COPY.drawer.refreshLabel}
+                    </Button>
+                  )}
                 </Stack>
                 <Typography
                   sx={{ typography: "s1", color: "text.secondary", mt: 0.75 }}
@@ -400,7 +412,7 @@ export default function RunCostDrawer({
                   <Table sx={COST_TABLE_SX}>
                     <TableHead>
                       <TableRow>
-                        <TableCell sx={{ width: 150 }}>
+                        <TableCell sx={{ width: (theme) => theme.spacing(18) }}>
                           {RUN_COST_COPY.drawer.historyColumns.when}
                         </TableCell>
                         <TableCell>
@@ -460,4 +472,5 @@ RunCostDrawer.propTypes = {
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
   onRetry: PropTypes.func,
+  onRefresh: PropTypes.func,
 };

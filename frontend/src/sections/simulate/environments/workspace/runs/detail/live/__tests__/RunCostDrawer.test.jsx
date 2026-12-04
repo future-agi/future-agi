@@ -238,6 +238,30 @@ describe("RunCostDrawer (F19, D5, T22)", () => {
     );
   });
 
+  it("shows manual Refresh for provisional cost and hides it when final", () => {
+    const onRefresh = vi.fn();
+    const provisional = clone(LIVE_VIEW_FIXTURES.costProvisional);
+    const { rerender } = renderDrawer(
+      { cost: provisional, onRefresh },
+      queryClient,
+    );
+
+    const refreshButton = screen.getByTestId("run-cost-refresh-button");
+    fireEvent.click(refreshButton);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    rerender(
+      createElement(RunCostDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        runLabel: "Run 3",
+        cost: { ...provisional, state: RUN_COST_STATE.FINAL },
+        onRefresh,
+      }),
+    );
+    expect(screen.queryByTestId("run-cost-refresh-button")).toBeNull();
+  });
+
   it("renders loading and empty states cleanly", () => {
     const { rerender } = renderDrawer(
       { cost: null, isLoading: true },
