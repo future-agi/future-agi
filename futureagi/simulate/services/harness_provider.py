@@ -50,6 +50,7 @@ from tfc.utils.api_errors import build_error_envelope
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from accounts.models import Workspace
     from simulate.models import HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_scenario_lifecycle import LifecycleView
@@ -249,13 +250,14 @@ def _validate_github_installation(
 
 
 def _connected_build_runtime(
-    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
     """The version a creation from an agent connected on the Agents page builds:
     the named one, else production. None for any other creation, which keeps the
     source it sent."""
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import connected_agent
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata") or {}
     try:
@@ -263,9 +265,9 @@ def _connected_build_runtime(
     except ValueError:
         return None
     definition = AgentDefinition.no_workspace_objects.filter(
+        workspace_scope_q(workspace, organization_id),
         id=definition_id,
         organization_id=organization_id,
-        workspace_id=workspace_id,
         deleted=False,
     ).first()
     if definition is None or not connected_agent(definition.id):
@@ -329,10 +331,11 @@ def _with_reused_agent_names(
 
 
 def _environment_build_runtime(
-    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata") or {}
     try:
@@ -346,10 +349,12 @@ def _environment_build_runtime(
         definition_id,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=definition_id,
+            agent_definition__in=AgentDefinition.no_workspace_objects.filter(
+                workspace_scope_q(workspace, organization_id)
+            ),
             agent_version_id=version_id,
             agent_version__deleted=False,
             agent_definition__organization_id=organization_id,
-            agent_definition__workspace_id=workspace_id,
             agent_definition__deleted=False,
         ).first(),
     )
@@ -1635,6 +1640,61 @@ def _in_default_suite(environment: HostedHarnessJob, keys: list[str]) -> list[st
     return [key for key in keys if key in members]
 
 
+def _refuse_while_telephony_paused(
+    payload: dict[str, Any], values: dict[str, str] | None = None
+) -> None:
+    """Refuse a run of a saved job, before anything is written, while the platform
+    telephony its calls need is paused. ``auto`` resolves from the job's credential
+    names and any ``values`` sent with the request, as the launch resolves it."""
+    from simulate.services.hosted_harness_gateway import _effective_connector
+    from simulate.services.phone_telephony import (
+        refuse_while_platform_telephony_paused,
+    )
+
+    refs = (payload.get("agent") or {}).get("secret_refs") or {}
+    credential_names = {**refs, **(values or {})}
+    refuse_while_platform_telephony_paused(
+        payload, _effective_connector(payload, credential_names)
+    )
+
+
+def _refuse_paused_run(
+    environment: HostedHarnessJob,
+    values: dict[str, str] | None = None,
+    *,
+    picks: Any = None,
+    rerun_of: HostedHarnessJob | None = None,
+) -> None:
+    """Refuse a new Run of ``environment``, before anything is written, while the
+    platform telephony its calls need is paused. Judged on the agent the Run would
+    carry, as its payload is built: a resolved version with a credential set of its
+    own runs its own agent, and a rerun of its source's version that source's."""
+    if not getattr(settings, "HARNESS_PLATFORM_TELEPHONY_PAUSED", False):
+        return
+    from simulate.services.harness_agent_versions import (
+        apply_agent_version,
+        own_credential_set,
+    )
+    from simulate.services.hosted_harness import resolve_run_pins
+
+    payload = copy.deepcopy(environment.payload or {})
+    resolved = resolve_run_pins(environment, rerun_of=rerun_of, picks=picks)
+    runtime = resolved.runtime if resolved is not None else None
+    if runtime is not None and own_credential_set(runtime):
+        apply_agent_version(payload, runtime, environment_id=environment.id)
+    elif (
+        resolved is not None
+        and resolved.rerun_of is not None
+        and rerun_of is not None
+        and resolved.agent_version_id == rerun_of.agent_version_id
+    ):
+        for name in ("source", "agent"):
+            value = (rerun_of.payload or {}).get(name)
+            if value:
+                payload[name] = copy.deepcopy(value)
+    _refuse_while_telephony_paused(payload, values)
+
+
 def _rerun_credentials_agent(
     environment: HostedHarnessJob,
     source: HostedHarnessJob,
@@ -1722,6 +1782,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         _connector_agent_type,
         environment_owned,
     )
+    from simulate.services.voice_binding import workspace_scope_q
 
     raw = ((payload.get("metadata") or {}).get("agent_definition_id")) or ""
     try:
@@ -1730,9 +1791,9 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         return False
     definition = (
         AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization.id),
             id=definition_id,
             organization=organization,
-            workspace=getattr(workspace, "id", None),
             deleted=False,
         )
         .only("id", "agent_type")
@@ -2438,7 +2499,7 @@ class HostedHarnessProvider:
         agent_reused = False
         try:
             connected_runtime = _connected_build_runtime(
-                organization.id, getattr(workspace, "id", None), payload
+                organization.id, workspace, payload
             )
             if connected_runtime is None:
                 from simulate.services.harness_agent_versions import (
@@ -2453,7 +2514,7 @@ class HostedHarnessProvider:
                 payload["source"] = _connected_build_source(connected_runtime, payload)
             else:
                 connected_runtime = _environment_build_runtime(
-                    organization.id, getattr(workspace, "id", None), payload
+                    organization.id, workspace, payload
                 )
                 if connected_runtime is not None:
                     from simulate.services.harness_agent_versions import (
@@ -2503,7 +2564,7 @@ class HostedHarnessProvider:
                 details={
                     "reason": named_version_refusal(
                         organization.id,
-                        getattr(workspace, "id", None),
+                        workspace,
                         payload.get("metadata") or {},
                     )
                 },
@@ -2520,6 +2581,19 @@ class HostedHarnessProvider:
                 *secret_values,
             ]
         try:
+            from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.phone_telephony import (
+                refuse_while_platform_telephony_paused,
+            )
+
+            # Before anything is written, a replay included: `auto` resolves from the
+            # credential names as the launch resolves it, never from their values.
+            credential_names = dict.fromkeys(
+                [*payload["agent"]["secret_refs"], *secret_values, *available_names]
+            )
+            refuse_while_platform_telephony_paused(
+                payload, _effective_connector(payload, credential_names)
+            )
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)
@@ -3023,6 +3097,8 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
+            # Also before a Run exists, on the agent the picked versions run.
+            _refuse_paused_run(environment, picks=picks)
             from simulate.services.hosted_harness import (
                 all_run_keys,
                 exclude_from_suite,
@@ -3488,8 +3564,14 @@ class HostedHarnessProvider:
                 f"hosted harness job cannot be rerun while it is {job.state}",
                 status_code=409,
             )
-
         environment = job.environment or job
+        # Before a Run, a stored value or a new agent version exists.
+        _refuse_paused_run(
+            environment,
+            environment_values,
+            rerun_of=job if job.environment_id is not None else None,
+        )
+
         prior_metadata = (job.payload or {}).get("metadata") or {}
         scenario_keys = requested_scenario_keys(prior_metadata)
         if not scenario_keys:
@@ -4551,6 +4633,11 @@ class HostedHarnessProvider:
                     return self._extend_in_chat(
                         request, job, count, guidance, client_request_id
                     )
+                # The rerun below would be refused; refuse before the request is saved.
+                _refuse_paused_run(
+                    job.environment or job,
+                    rerun_of=job if job.environment_id is not None else None,
+                )
                 # Add relative to what the environment actually holds: the scenarios
                 # registered by the last successful run are exactly what the saved authoring
                 # archive contains (it is only re-frozen on success). ``job.scenario_count``
