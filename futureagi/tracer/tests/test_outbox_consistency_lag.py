@@ -63,6 +63,20 @@ def outbox(checker):
         cursor.execute(cdc.TABLES_DDL[0])
 
 
+@pytest.fixture
+def capture(outbox):
+    """Arm the shipped capture triggers on every mirrored source table."""
+    with connection.cursor() as cursor:
+        for name, body in cdc.FUNCTIONS.items():
+            cursor.execute(
+                f"CREATE OR REPLACE FUNCTION public.{name}() RETURNS trigger "
+                f"LANGUAGE plpgsql AS $fi_cdc${body}$fi_cdc$"
+            )
+        for table in TABLES:
+            for name in cdc.TRIGGERS:
+                cursor.execute(cdc.create_trigger_sql(table, name))
+
+
 def _seed_mirrors(admin, ages):
     now = datetime.now(UTC).replace(microsecond=0)
     for table, age in zip(TABLES, ages, strict=True):
@@ -81,7 +95,7 @@ def _assert_age(value, expected, start):
     assert expected <= value <= expected + (datetime.now(UTC) - start).total_seconds()
 
 
-def test_idle_caught_up_is_healthy(checker, outbox):
+def test_idle_caught_up_is_healthy(checker, capture):
     health, admin = checker
     _seed_mirrors(admin, (600, 600, 600))
     result = health.get_health_status()
@@ -89,6 +103,53 @@ def test_idle_caught_up_is_healthy(checker, outbox):
     assert result.details["checks"] == {f"legacy.{t}": "ready" for t in TABLES}
     assert result.cdc_lag == dict.fromkeys(TABLES, 0.0)
     assert result.cdc_lag_verified == dict.fromkeys(TABLES, True)
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "DROP TRIGGER fi_cdc_upd ON public.trace_session",
+        "ALTER TABLE public.trace_session DISABLE TRIGGER fi_cdc_upd",
+    ],
+    ids=["dropped", "disabled"],
+)
+def test_empty_outbox_without_armed_capture_is_not_caught_up(checker, capture, ddl):
+    health, admin = checker
+    _seed_mirrors(admin, (600, 600, 600))
+    with connection.cursor() as cursor:
+        cursor.execute(ddl)
+    result = health.get_health_status()
+    assert result.status == "unhealthy"
+    assert result.details["checks"] == {
+        "legacy.tracer_trace": "ready",
+        "legacy.trace_session": "unavailable",
+        "legacy.tracer_eval_logger": "ready",
+    }
+    assert result.cdc_lag == {
+        "tracer_trace": 0.0,
+        "trace_session": -1.0,
+        "tracer_eval_logger": 0.0,
+    }
+    assert result.cdc_lag_verified == {
+        "tracer_trace": True,
+        "trace_session": False,
+        "tracer_eval_logger": True,
+    }
+
+
+def test_trigger_read_error_is_not_caught_up(checker, capture, monkeypatch):
+    health, admin = checker
+    _seed_mirrors(admin, (600, 600, 600))
+
+    def refuse(pg, tables):
+        raise RuntimeError("catalog read refused")
+
+    monkeypatch.setattr(cdc, "capture_state", refuse)
+    result = health.get_health_status()
+    assert result.status == "unhealthy"
+    assert result.details["checks"] == {f"legacy.{t}": "unavailable" for t in TABLES}
+    assert result.cdc_lag == dict.fromkeys(TABLES, -1.0)
+    assert result.cdc_lag_verified == dict.fromkeys(TABLES, False)
 
 
 def test_pending_head_bounds_each_mirrors_lag(checker, outbox):
