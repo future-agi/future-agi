@@ -78,6 +78,12 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.outbound_settings import (
+    Lookups,
+    alerting_settings_error,
+    guardrail_secret_reference_error,
+    guardrail_settings_error,
+)
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -87,6 +93,11 @@ logger = structlog.get_logger(__name__)
 _GATEWAY_SYNC_WARNING = (
     "Config saved but gateway sync failed. Changes will apply on next gateway restart."
 )
+
+
+# Vertex AI multi-region locations, served from aiplatform.{eu|us}.rep.googleapis.com
+# rather than a {region}-aiplatform.googleapis.com host.
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
 
 
 def _prepare_vertex_provider_config(provider_config):
@@ -128,11 +139,12 @@ def _prepare_vertex_provider_config(provider_config):
         raise ValueError("Enter a valid Google Cloud project ID.")
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", location):
         raise ValueError("Enter a valid Vertex AI location.")
-    host = (
-        "aiplatform.googleapis.com"
-        if location == "global"
-        else f"{location}-aiplatform.googleapis.com"
-    )
+    if location == "global":
+        host = "aiplatform.googleapis.com"
+    elif location in _VERTEX_MULTI_REGION_LOCATIONS:
+        host = f"aiplatform.{location}.rep.googleapis.com"
+    else:
+        host = f"{location}-aiplatform.googleapis.com"
     config["base_url"] = (
         f"https://{host}/v1beta1/projects/{project}/locations/{location}"
     )
@@ -252,6 +264,22 @@ def _guardrail_check_fields(guardrail_config):
     if "threshold" in guardrail_config:
         fields["confidence_threshold"] = guardrail_config["threshold"]
     return fields
+
+
+def _require_runnable_check(entry, path, name, lookups=None):
+    """Raise ValueError if a check left enabled has settings writes refuse.
+
+    A stored check can predate the outbound address checks, so a change that
+    keeps or turns it on checks the merged entry, not only the payload.
+    Turning a check off is always allowed. ``name`` is the name the check is
+    stored under. ``lookups`` is shared with the save's other checks.
+    """
+    if not isinstance(entry, dict) or entry.get("enabled") is False:
+        return
+    if reason := guardrail_settings_error(
+        entry, path=path, check_name=name, lookups=lookups
+    ):
+        raise ValueError(reason)
 
 
 # User-facing health-check failure text. The raw GatewayClientError carries the
@@ -644,16 +672,39 @@ class AgentccGatewayViewSet(ViewSet):
                 return result
 
             def updater(cfg):
+                # One deadline for every lookup this update makes, and the
+                # lookup slots of this organization and the user who saves.
+                lookups = Lookups(org, request.user)
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)
+                    if field == "guardrails":
+                        # A secret key the request submits is refused as
+                        # "${NAME}" in any entry, turned off or not.
+                        reason = guardrail_secret_reference_error(value)
+                        if reason:
+                            raise ValueError(reason)
+                    # The merged section holds everything the request sends,
+                    # and is checked whole, as a stored value: an entry it
+                    # leaves turned off is not checked, so nothing stored in
+                    # one blocks turning a check off or another change.
                     if isinstance(existing, dict) and isinstance(value, dict):
                         value = _deep_merge(existing, value)
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
+                    if field == "guardrails":
+                        reason = guardrail_settings_error(
+                            value, lookups=lookups, submitted=False
+                        )
+                    elif field == "alerting":
+                        reason = alerting_settings_error(value, lookups=lookups)
+                    else:
+                        reason = None
+                    if reason:
+                        raise ValueError(reason)
                     setattr(cfg, field, value)
 
             new_config, synced = self._update_org_config(
@@ -922,15 +973,21 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request("name and enabled are required")
 
             def updater(cfg):
+                # The deadline starts once the row lock is held.
+                lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Same upsert defaults as a new rule below
+                    key = _guardrail_check_key(checks, guardrail_name)
                     check = checks.setdefault(
-                        _guardrail_check_key(checks, guardrail_name),
+                        key,
                         {"action": "block", "confidence_threshold": 0.8, "config": {}},
                     )
                     check["enabled"] = enabled
+                    _require_runnable_check(
+                        check, f"guardrails.checks.{key}", key, lookups
+                    )
                     cfg.guardrails = guardrails
                     return
 
@@ -938,9 +995,12 @@ class AgentccGatewayViewSet(ViewSet):
 
                 # Find existing rule or create one with defaults
                 found = False
-                for rule in rules:
+                for i, rule in enumerate(rules):
                     if rule.get("name") == guardrail_name:
                         rule["enabled"] = enabled
+                        _require_runnable_check(
+                            rule, f"guardrails.rules[{i}]", guardrail_name, lookups
+                        )
                         found = True
                         break
 
@@ -962,6 +1022,12 @@ class AgentccGatewayViewSet(ViewSet):
                 checks = guardrails.get("checks", {})
                 if guardrail_name in checks:
                     checks[guardrail_name]["enabled"] = enabled
+                    _require_runnable_check(
+                        checks[guardrail_name],
+                        f"guardrails.checks.{guardrail_name}",
+                        guardrail_name,
+                        lookups,
+                    )
 
                 guardrails["rules"] = rules
                 guardrails["checks"] = checks
@@ -1049,8 +1115,24 @@ class AgentccGatewayViewSet(ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
+            # Each host is looked up once across the payload and the merged
+            # entry.
+            lookups = Lookups(org, request.user)
+            reason = guardrail_settings_error(
+                guardrail_config,
+                path="config",
+                check_name=guardrail_name,
+                lookups=lookups,
+            )
+            if reason:
+                return self._gm.bad_request(reason)
 
             def updater(cfg):
+                # The merged entry's deadline starts once the row lock is
+                # held, so a wait for the lock does not use it up. Hosts the
+                # payload named keep their answers.
+                merged_lookups = Lookups(org, request.user)
+                merged_lookups.reasons.update(lookups.reasons)
                 guardrails = cfg.guardrails or {}
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
@@ -1062,6 +1144,9 @@ class AgentccGatewayViewSet(ViewSet):
                         **checks.get(key, {"enabled": True}),
                         **_guardrail_check_fields(guardrail_config),
                     }
+                    _require_runnable_check(
+                        checks[key], f"guardrails.checks.{key}", key, merged_lookups
+                    )
                     cfg.guardrails = guardrails
                     return
 

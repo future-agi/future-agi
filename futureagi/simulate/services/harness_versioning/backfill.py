@@ -1290,7 +1290,12 @@ def backfill_environment(
         if job.environment_id is not None:
             result.outcome = "not_environment"
             return result
-        if not str(_metadata(job).get("authoring_object_key") or "").strip():
+        # A key not written for this environment is no archive of its own.
+        if not archives.own_key(
+            job,
+            _metadata(job).get("authoring_object_key"),
+            archives.AUTHORING_KEY_ROOTS,
+        ):
             result.outcome = "no_archive"
             return result
         if _backfill_once(models, job, result):

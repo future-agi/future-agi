@@ -26,11 +26,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
     mixpanel_slack_notfy,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
@@ -542,6 +542,9 @@ def build_invite_links(emails):
     return {
         user.email.lower(): build_invite_accept_link(user)
         for user in User.objects.annotate(email_lower=Lower("email")).filter(
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            ~User.ever_activated_q(),
             email_lower__in=lowered,
             is_active=False,
         )
@@ -567,6 +570,13 @@ def send_invite_email(email, organization, inviter):
         if existing and existing.is_active:
             template = "existing_user_invite.html"
             extra_context = {}
+        elif existing and existing.is_deactivated:
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            logger.info(
+                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+            )
+            return
         elif existing:
             # Inactive user — send invite with activation token
             template = "invite_user.html"

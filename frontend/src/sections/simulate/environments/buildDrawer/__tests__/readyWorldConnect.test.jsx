@@ -1,94 +1,222 @@
-import {
-  focusManager,
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
-import { expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
-import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
-import { ConnectNewAgentContext } from "../connectNewAgent";
 import { readyEnvironmentFrom } from "../readyEnvironments";
 import ReadyEnvironmentPanel from "../starts/ReadyEnvironmentPanel";
 
 const { fit } = vi.hoisted(() => ({ fit: vi.fn(() => ({})) }));
 vi.mock("src/api/harness/releases", () => ({ useHarnessReleaseFit: fit }));
+vi.mock("src/auth/hooks", async (original) => ({
+  ...(await original()),
+  useAuthContext: () => ({ role: "Member" }),
+}));
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   useAgentDefinitionVersions: ({ selectedAgentId }) => ({
     data: {
       pages: [
         {
-          results:
-            selectedAgentId === "persisted"
-              ? [{ id: "active-version", is_active: true }]
-              : [],
+          results: selectedAgentId
+            ? [{ id: `${selectedAgentId}-version`, is_active: true }]
+            : [],
         },
       ],
     },
   }),
 }));
-
-it.each([
-  ["chat", "text", "github"],
-  ["voice", "voice", "vapi"],
-])(
-  "keeps the %s world open while connecting in Agents and fits the returned selection",
-  async (channel, modality, source) => {
-    const world = readyEnvironmentFrom({
-      id: "release",
-      name: "synthetic",
-      tools: [],
-      catalogue: { channel },
-      suites: [
-        { id: "selected-suite", name: "synthetic_base", scenario_count: 2 },
-      ],
-    });
-    let results = [];
-    const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
-      if (url !== endpoints.agentDefinitions.list)
-        throw new Error("Unexpected request");
-      return { data: { results, count: results.length } };
-    });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    const requestConnect = vi.fn();
-    try {
-      render(
-        <QueryClientProvider client={client}>
-          <ConnectNewAgentContext.Provider
-            value={{ samples: [], requestConnect }}
-          >
-            <ReadyEnvironmentPanel item={{ world, initialTab: "start" }} />
-          </ConnectNewAgentContext.Provider>
-        </QueryClientProvider>,
-      );
-      await screen.findByText(/^No (voice|chat) agents in Agents yet/);
-      const link = screen.getByRole("link", { name: /connect.*agent/i });
-      expect(link).toHaveAttribute("href", CONNECTED_AGENTS_PATH);
-      expect(link).toHaveAttribute("target", "_blank");
-      fireEvent.click(link);
-      expect(requestConnect).not.toHaveBeenCalled();
-      act(() => focusManager.setFocused(false));
-      results = [
-        {
-          id: "persisted",
-          agent_name: "New agent",
-          agent_type: modality,
-          source,
+let client;
+let saved;
+const route =
+  "/dashboard/simulate/environments?build=world%3Arelease%3Astart&keep=yes";
+beforeEach(() => {
+  window.history.replaceState({}, "", route);
+  saved = {
+    id: "persisted",
+    agent_name: "New agent",
+    agent_type: "text",
+    source: "retell_chat",
+  };
+  vi.spyOn(axios, "get").mockImplementation(async (url) => {
+    if (url === endpoints.agentDefinitions.list)
+      return {
+        data: {
+          results: [
+            { id: "existing", agent_name: "Existing chat", agent_type: "text" },
+          ],
+          count: 1,
         },
-      ];
-      act(() => focusManager.setFocused(true));
-      fireEvent.click(await screen.findByRole("radio", { name: "New agent" }));
-      expect(fit).toHaveBeenLastCalledWith({
-        suiteId: "selected-suite",
-        agentVersionId: "active-version",
-        pairing: null,
-      });
-    } finally {
-      focusManager.setFocused(undefined);
-      get.mockRestore();
-      client.clear();
-    }
+      };
+    if (url === endpoints.agentDefinitions.connectAvailability)
+      return { data: { reading_enabled: true } };
+    if (url === endpoints.agentDefinitions.detail("persisted"))
+      return { data: saved };
+    if (url === endpoints.integrations.connections.list)
+      return { data: { result: { connections: [] } } };
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+});
+afterEach(() => {
+  client.clear();
+  vi.mocked(axios.get).mockRestore();
+  if (vi.isMockFunction(axios.post)) axios.post.mockRestore();
+});
+const mount = (channel = "chat", initialTab = "start") =>
+  render(
+    <QueryClientProvider client={client}>
+      <ReadyEnvironmentPanel
+        item={{
+          initialTab,
+          world: readyEnvironmentFrom({
+            id: "release",
+            name: "synthetic",
+            tools: [],
+            catalogue: { channel },
+            suites: [
+              {
+                id: "selected-suite",
+                name: "synthetic_base",
+                scenario_count: 2,
+              },
+            ],
+          }),
+        }}
+      />
+    </QueryClientProvider>,
+  );
+const openRetell = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Connect a new agent" }));
+  fireEvent.click(await screen.findByRole("tab", { name: /platform/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Connect Retell AI" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Agent name" }), {
+    target: { value: "New agent" },
+  });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: /^(Chat agent ID|Agent ID)$/ }),
+    { target: { value: "agent_test" } },
+  );
+  fireEvent.change(screen.getByLabelText("Retell API key"), {
+    target: { value: "synthetic-key" },
+  });
+};
+it("cancels inline connection without losing the world or selected agent", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("radio", { name: "Existing chat" }));
+  await openRetell();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(
+    await screen.findByRole("radio", { name: "Existing chat" }),
+  ).toHaveAttribute("aria-checked", "true");
+  expect(window.location.pathname + window.location.search).toBe(route);
+});
+it.each([
+  ["chat", "text"],
+  ["voice", "voice"],
+])(
+  "saves a %s agent and selects it even outside the first list page",
+  async (channel, modality) => {
+    saved.agent_type = modality;
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { agent: { id: saved.id } } });
+    mount(channel);
+    await openRetell();
+    fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
+    expect(
+      await screen.findByRole("radio", { name: "New agent" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(post).toHaveBeenCalledWith(
+      endpoints.agentDefinitions.create,
+      expect.objectContaining({ agent_type: modality, provider: "retell" }),
+    );
+    expect(fit).toHaveBeenLastCalledWith({
+      suiteId: "selected-suite",
+      agentVersionId: "persisted-version",
+      pairing: null,
+    });
+    expect(window.location.pathname + window.location.search).toBe(route);
   },
 );
+it("keeps a failed save open for correction", async () => {
+  vi.spyOn(axios, "post").mockRejectedValue({
+    code: "provider_key_rejected",
+    message: "Check this API key",
+  });
+  mount();
+  await openRetell();
+  fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
+  expect(await screen.findByText("Check this API key")).toBeVisible();
+  expect(screen.getByLabelText("Retell API key")).toHaveValue("synthetic-key");
+  expect(new URLSearchParams(window.location.search).get("connectReady")).toBe(
+    "retell",
+  );
+});
+it("restores the connection panel after returning to a world URL", async () => {
+  window.history.replaceState({}, "", `${route}&connectReady=retell`);
+  mount("chat", "world");
+  expect(
+    await screen.findByRole("textbox", { name: "Agent name" }),
+  ).toBeVisible();
+  expect(screen.queryByText("Simulation mode")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(await screen.findByRole("tab", { name: /platform/i }));
+  expect(screen.queryByRole("button", { name: "Connect Vapi" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Connect Retell AI" }),
+  ).toBeVisible();
+});
+
+it("keeps the sidebar open while saving", async () => {
+  let resolve;
+  vi.spyOn(axios, "post").mockReturnValue(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  mount();
+  await openRetell();
+  fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("textbox", { name: "Agent name" })).toBeVisible();
+  await act(async () => resolve({ data: { agent: { id: "persisted" } } }));
+  expect(
+    await screen.findByRole("radio", { name: "New agent" }),
+  ).toHaveAttribute("aria-checked", "true");
+});
+it("does not select an incompatible saved agent", async () => {
+  saved.agent_type = "voice";
+  vi.spyOn(axios, "post").mockResolvedValue({
+    data: { agent: { id: saved.id } },
+  });
+  mount();
+  await openRetell();
+  fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
+  expect(
+    await screen.findByText(/this world requires a chat agent/),
+  ).toBeVisible();
+  expect(screen.queryByRole("radio", { name: "New agent" })).toBeNull();
+  expect(fit).toHaveBeenLastCalledWith({
+    suiteId: "selected-suite",
+    agentVersionId: null,
+    pairing: null,
+  });
+});
+
+it("returns GitHub installation to the same world without replaying the last outcome", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    `${route}&connectReady=github&github=cancelled`,
+  );
+  mount("chat", "world");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Install GitHub App" }),
+  );
+  const target = new URLSearchParams(window.location.search).get("return_to");
+  expect(target).toBe(`${route}&connectReady=github`);
+});

@@ -1,3 +1,4 @@
+import re
 import uuid
 
 import pytest
@@ -13,6 +14,9 @@ from model_hub.serializers.contracts import (
     PerformanceQueryRequestSerializer,
     PerformanceTagDistributionRequestSerializer,
 )
+from model_hub.utils import performance_ch
+from model_hub.utils.performance_ch import PerformanceFilterError
+from tfc.utils.types import Environments
 
 
 def _performance_filter():
@@ -442,3 +446,324 @@ class TestPerformanceApiContracts:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+# Query builders: request values are passed as bound parameters.
+
+_PARAM_PATTERN = re.compile(r"%\((\w+)\)s")
+_ORG_ID = uuid.UUID("0b6c2f1a-4d3e-4a5b-8c7d-9e0f1a2b3c4d")
+_MODEL_ID = uuid.UUID("1c7d3a2b-5e4f-4b6c-9d8e-0f1a2b3c4d5e")
+_METRIC_ID = "2d8e4b3c-6f5a-4c7d-8e9f-1a2b3c4d5e6f"
+_START = "2026-01-01 00:00:00"
+_END = "2026-01-02 00:00:00"
+# Synthetic text with quotes and SQL keywords.
+_QUOTED_TEXT = "vip') OR '1'='1' --"
+_QUOTED_FRAGMENTS = ("OR '1'='1'", "vip')")
+
+
+def _builder_dataset(version="v1"):
+    return {
+        "environment": "Production",
+        "version": version,
+        "metric_id": uuid.UUID(_METRIC_ID),
+        "filters": [],
+    }
+
+
+def _property_string_filter(key="customer_tier", values=None):
+    return {
+        "type": "property",
+        "datatype": "string",
+        "operator": "equal",
+        "values": ["vip"] if values is None else values,
+        "key": key,
+        "key_id": "",
+    }
+
+
+def _property_number_filter(value=3):
+    return {
+        "type": "property",
+        "datatype": "number",
+        "operator": "greaterThan",
+        "values": [value],
+        "key": "latency",
+        "key_id": "",
+    }
+
+
+def _metric_filter(key_id=_METRIC_ID, value="7"):
+    return {
+        "type": "performanceMetric",
+        "datatype": "number",
+        "operator": "greaterThanEqualTo",
+        "values": [value],
+        "key": "API quality",
+        "key_id": key_id,
+    }
+
+
+def _tag_filter(values=None):
+    return {
+        "type": "performanceTag",
+        "datatype": "string",
+        "operator": "equal",
+        "values": ["POSITIVE:clear"] if values is None else values,
+        "key": "quality",
+        "key_id": "",
+    }
+
+
+def _run_details(dataset, filters, start_date=_START):
+    return performance_ch.calculate_performance_details(
+        _ORG_ID, _MODEL_ID, dataset, filters, start_date, _END, offset=0, limit=30
+    )
+
+
+def _run_graph(dataset, filters, start_date=_START):
+    return performance_ch.get_performance_details_query(
+        _ORG_ID, _MODEL_ID, dataset, filters, "daily", start_date, _END
+    )
+
+
+def _run_all_tags(dataset, filters, start_date=_START):
+    return performance_ch.get_all_tags_distribution(
+        _ORG_ID, _MODEL_ID, dataset, filters, "daily", start_date, _END, "good"
+    )
+
+
+def _run_top_tags(dataset, filters, start_date=_START):
+    return performance_ch.get_top_tags_distribution(
+        _ORG_ID, _MODEL_ID, dataset, filters, start_date, _END, "bad"
+    )
+
+
+_BUILDERS = {
+    "details": (
+        _run_details,
+        {
+            "end_date": _END,
+            "metric_score_key": f"metric_{_METRIC_ID}_score",
+            "metric_explanation_key": f"metric_{_METRIC_ID}_explanation",
+            "metric_tags_key": f"metric_{_METRIC_ID}_tags",
+        },
+    ),
+    "graph": (
+        _run_graph,
+        {
+            "end_date": _END,
+            "agg_by": "daily",
+            "metric_score_key": f"metric_{_METRIC_ID}_score",
+        },
+    ),
+    "all_tags": (
+        _run_all_tags,
+        {
+            "end_date": _END,
+            "agg_by": "daily",
+            "metric_tags_key": f"metric_{_METRIC_ID}_tags",
+        },
+    ),
+    "top_tags": (
+        _run_top_tags,
+        {"metric_tags_key": f"metric_{_METRIC_ID}_tags"},
+    ),
+}
+
+
+@pytest.fixture
+def clickhouse_calls(monkeypatch):
+    calls = []
+
+    class _RecordingClickHouse:
+        def execute_read(self, query, params=None, **kwargs):
+            calls.append((query, params))
+            return []
+
+    monkeypatch.setattr(
+        performance_ch, "ClickHouseClientSingleton", _RecordingClickHouse
+    )
+    return calls
+
+
+@pytest.mark.parametrize("builder_name", sorted(_BUILDERS))
+class TestPerformanceQueryParameters:
+    def test_request_values_are_passed_as_parameters(
+        self, builder_name, clickhouse_calls
+    ):
+        run, _extra = _BUILDERS[builder_name]
+        filters = [
+            _property_string_filter(key=_QUOTED_TEXT, values=[_QUOTED_TEXT]),
+            _tag_filter(values=[_QUOTED_TEXT]),
+        ]
+
+        run(_builder_dataset(version=_QUOTED_TEXT), filters, start_date=_QUOTED_TEXT)
+
+        assert len(clickhouse_calls) == 1
+        query, params = clickhouse_calls[0]
+        for fragment in _QUOTED_FRAGMENTS:
+            assert fragment not in query
+        assert params is not None
+        assert params["version"] == _QUOTED_TEXT
+        assert params["start_date"] == _QUOTED_TEXT
+        assert params["filter_0_key"] == _QUOTED_TEXT
+        assert params["filter_0_value"] == [_QUOTED_TEXT]
+        assert params["filter_1_value"] == [_QUOTED_TEXT]
+        assert "%(filter_0_key)s" in query
+        assert "%(filter_0_value)s" in query
+        assert "%(filter_1_value)s" in query
+
+    def test_placeholders_match_parameters(self, builder_name, clickhouse_calls):
+        run, _extra = _BUILDERS[builder_name]
+        filters = [
+            _property_string_filter(),
+            _property_number_filter(),
+            _metric_filter(),
+            _tag_filter(),
+        ]
+
+        run(_builder_dataset(), filters)
+
+        query, params = clickhouse_calls[0]
+        assert set(_PARAM_PATTERN.findall(query)) == set(params)
+        # The driver applies %-formatting to the whole query when params are
+        # given, so no other percent sign may remain.
+        assert "%" not in _PARAM_PATTERN.sub("", query)
+
+    def test_normal_filters_keep_their_shape(self, builder_name, clickhouse_calls):
+        run, extra = _BUILDERS[builder_name]
+        metric_filter = _metric_filter()
+        filters = [
+            _property_string_filter(),
+            _property_number_filter(),
+            metric_filter,
+            _tag_filter(),
+        ]
+
+        run(_builder_dataset(), filters)
+
+        query, params = clickhouse_calls[0]
+        assert params == {
+            "model_id": str(_MODEL_ID),
+            "org_id": str(_ORG_ID),
+            "version": "v1",
+            "environment": Environments.PRODUCTION.value,
+            "start_date": _START,
+            "filter_end_date": "2026-01-03 00:00:00",
+            "filter_0_key": "customer_tier",
+            "filter_0_value": ["vip"],
+            "filter_1_key": "latency",
+            "filter_1_value": 3.0,
+            "filter_2_key": f"metric_{_METRIC_ID}_score",
+            "filter_2_value": 0.7,
+            "filter_3_key": f"metric_{_METRIC_ID}_tags",
+            "filter_3_value": ["POSITIVE:clear"],
+            **extra,
+        }
+        date_clause = " EventDateTime BETWEEN %(start_date)s AND %(filter_end_date)s "
+        assert date_clause in query
+        assert (
+            "hasAll(splitByString(';',arrayElement(EvalResults.Value,"
+            " indexOf(EvalResults.Key, %(filter_0_key)s))),%(filter_0_value)s)"
+        ) in query
+        assert (
+            "toFloat32(arrayElement(EvalResults.Value,"
+            " indexOf(EvalResults.Key, %(filter_1_key)s))) > %(filter_1_value)s"
+        ) in query
+        assert (
+            "if(isNotNull(arrayElement(EvalResults.Value,"
+            " indexOf(EvalResults.Key, %(filter_2_key)s)))"
+        ) in query
+        assert "), 0) >= %(filter_2_value)s" in query
+        assert (
+            "hasAll(splitByString(';',arrayElement(EvalResults.Value,"
+            " indexOf(EvalResults.Key, %(filter_3_key)s))),%(filter_3_value)s)"
+        ) in query
+        # The scaled metric value is still written back into the filter.
+        assert metric_filter["values"] == ["0.7"]
+
+    @pytest.mark.parametrize(
+        "key_id",
+        ["", "metric-1", f"{_METRIC_ID}\n", f"{_METRIC_ID}') OR '1'='1"],
+    )
+    def test_malformed_metric_key_id_is_refused(
+        self, builder_name, key_id, clickhouse_calls
+    ):
+        run, _extra = _BUILDERS[builder_name]
+
+        with pytest.raises(PerformanceFilterError):
+            run(_builder_dataset(), [_metric_filter(key_id=key_id)])
+
+        assert clickhouse_calls == []
+
+    def test_non_numeric_operand_is_refused(self, builder_name, clickhouse_calls):
+        run, _extra = _BUILDERS[builder_name]
+
+        with pytest.raises(PerformanceFilterError):
+            run(_builder_dataset(), [_property_number_filter(value="1 OR 1=1")])
+
+        assert clickhouse_calls == []
+
+    def test_non_scalar_values_are_refused(self, builder_name, clickhouse_calls):
+        run, _extra = _BUILDERS[builder_name]
+        filters = [_property_string_filter(values=[{"tier": "vip"}])]
+
+        with pytest.raises(PerformanceFilterError):
+            run(_builder_dataset(), filters)
+
+        assert clickhouse_calls == []
+
+
+def test_details_pagination_is_integer_only(clickhouse_calls):
+    performance_ch.calculate_performance_details(
+        _ORG_ID, _MODEL_ID, _builder_dataset(), [], _START, _END, offset=60, limit=30
+    )
+
+    query, _params = clickhouse_calls[0]
+    assert "LIMIT 31" in query
+    assert "OFFSET 60" in query
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPerformanceFilterRefusal:
+    def test_malformed_metric_key_id_returns_bad_request(
+        self, auth_client, organization, workspace, clickhouse_calls
+    ):
+        model = _create_model(organization, workspace, "performance-refusal-model")
+        metric = _create_metric(model)
+        refused_filter = _metric_filter(key_id="not-a-metric-id", value=5)
+
+        detail_payload = _performance_detail_payload(metric.id)
+        detail_payload["filters"] = [refused_filter]
+        query_payload = _performance_query_payload(metric.id)
+        query_payload["filters"] = [refused_filter]
+        tag_payload = _performance_tag_payload(metric.id)
+        tag_payload["filters"] = [refused_filter]
+
+        responses = [
+            auth_client.post(
+                f"/model-hub/performance/detail/{model.id}/",
+                detail_payload,
+                format="json",
+            ),
+            auth_client.post(
+                f"/model-hub/performance/export/{model.id}/",
+                detail_payload,
+                format="json",
+            ),
+            auth_client.post(
+                f"/model-hub/performance/{model.id}/",
+                query_payload,
+                format="json",
+            ),
+            auth_client.post(
+                f"/model-hub/performance/tag-distribution/{model.id}/",
+                tag_payload,
+                format="json",
+            ),
+        ]
+
+        for response in responses:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert clickhouse_calls == []

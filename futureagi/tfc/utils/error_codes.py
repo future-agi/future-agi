@@ -1096,6 +1096,7 @@ err_dict = {
     "LAST_OWNER_DEMOTE": ["Cannot demote the last owner of the organization."],
     "LAST_OWNER_REMOVE": ["Cannot remove the last owner of the organization."],
     "CANNOT_INVITE_SELF": ["You cannot invite yourself."],
+    "CANNOT_INVITE_ADDRESS": ["This email address cannot be invited."],
     "ALREADY_ORG_MEMBER": ["is already an active member of this organization."],
     "CANNOT_REMOVE_SELF": ["You cannot remove yourself."],
     "CANNOT_REACTIVATE_SELF": ["You cannot reactivate yourself."],

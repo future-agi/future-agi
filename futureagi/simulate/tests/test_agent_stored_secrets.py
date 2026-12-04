@@ -9,7 +9,6 @@ from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.services.agent_definition import (
     MASKED_VALUE,
-    is_masked,
     mask_websocket_url,
     merge_websocket_secrets,
     sync_provider_credentials,
@@ -309,19 +308,25 @@ def test_a_stored_url_with_an_invalid_port_still_takes_back_its_masked_value():
 def test_a_masked_save_takes_the_values_another_save_wrote_meanwhile(
     organization, workspace, socket_agent
 ):
+    from simulate.views import agent_definition as views
+
     fresher = "https://agent.example.com/socket?token=rotated-secret&region=us"
     written = []
+    lock = views.lock_request_agent
 
-    def a_save_lands_meanwhile(value):
+    # The other save lands after this request is validated and before it locks
+    # the agent; the merge must read the stored values under that lock.
+    def a_save_lands_meanwhile(*args, **kwargs):
         if not written:
             written.append(fresher)
             AgentDefinition.objects.filter(id=socket_agent.id).update(
                 websocket_url=fresher
             )
-        return is_masked(value)
+        return lock(*args, **kwargs)
 
     with patch(
-        "simulate.views.agent_definition.is_masked", side_effect=a_save_lands_meanwhile
+        "simulate.views.agent_definition.lock_request_agent",
+        side_effect=a_save_lands_meanwhile,
     ):
         response = _edit(
             _member_client(organization, workspace),

@@ -20,8 +20,24 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
+from tracer.utils.pii_settings import get_pii_settings_for_projects
 
 logger = structlog.get_logger(__name__)
+
+# The batch ingest path's message for the same failure (scrub_pii_in_span_batch).
+_PII_ENGINES_UNAVAILABLE = (
+    "PII redaction is enabled, but its engines are unavailable. "
+    "Rebuild the backend image with EXTRAS=pii."
+)
+# The trace and observation fields that carry content. Every span attribute the
+# upsert derives from them (input.value, raw.input, query, flattened messages,
+# metadata) is built after redaction, so it only ever holds redacted values.
+_PII_FIELDS = ("input", "output", "metadata")
+# A score's free-text fields, stored on its eval log. ``value`` is listed for a
+# client that sends text there: a string is redacted, a number passes unchanged.
+_SCORE_PII_FIELDS = ("comment", "stringValue", "value")
 
 
 def parse_langfuse_timestamp(ts):
@@ -40,6 +56,91 @@ def parse_langfuse_timestamp(ts):
         return ts
     except (ValueError, TypeError):
         return None
+
+
+def langfuse_pii_redaction_enabled(project) -> bool:
+    """Whether traces ingested into *project* are redacted before they are stored.
+
+    Uses the lookup the batch ingest path uses: the project's name, trace type,
+    organization and workspace. The project's own flag also turns it on, and a
+    lookup that fails, including its cache, redacts.
+    """
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True  # the flag cannot be read: redact
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    name = str(project.name)
+    try:
+        settings = get_pii_settings_for_projects(
+            {(name, project.trace_type)},
+            str(project.organization_id),
+            project.workspace_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
+        logger.warning(
+            "langfuse_pii_settings_lookup_failed", error_type=type(exc).__name__
+        )
+        return True
+    return bool(settings.get(name, True))
+
+
+def _redacted_fields(body: dict, fields: tuple[str, ...] = _PII_FIELDS) -> dict:
+    """A copy of *body* with its *fields* scrubbed (strict)."""
+    redacted = dict(body)
+    for field in fields:
+        if redacted.get(field) is not None:
+            redacted[field] = scrub_pii_in_value(redacted[field], strict=True)
+    return redacted
+
+
+def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
+    """Copies of *assembled_traces* with PII redacted, made before any is stored.
+
+    Each trace's and each observation's input, output and metadata, and each
+    score's comment, stringValue and a string value, go through the batch ingest
+    path's scrubber (strict). Raises ``PIIScrubError`` when the engines are
+    unavailable or a value cannot be scrubbed, so the caller stores nothing of
+    the request. The error never carries a value.
+    """
+    if not pii_scrubber._ensure_engines():
+        raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+    try:
+        redacted: list[dict] = []
+        for trace in assembled_traces:
+            scrubbed = _redacted_fields(trace)
+            scrubbed["observations"] = [
+                _redacted_fields(obs) if isinstance(obs, dict) else obs
+                for obs in trace.get("observations") or []
+            ]
+            scrubbed["scores"] = [
+                _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
+                for s in trace.get("scores") or []
+            ]
+            redacted.append(scrubbed)
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
+        # `from None`: the original exception's text can quote the value.
+        raise PIIScrubError(
+            f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+        ) from None
+    return redacted
+
+
+def _span_ids_in_other_projects(span_ids, project_id):
+    """Return the ids in ``span_ids`` already stored under another project.
+
+    Soft-deleted rows are included: they still hold the primary key.
+    """
+    if not span_ids:
+        return set()
+    return set(
+        ObservationSpan.all_objects.using("default")
+        .filter(id__in=span_ids)
+        .exclude(project_id=project_id)
+        .values_list("id", flat=True)
+    )
 
 
 def upsert_langfuse_trace(
@@ -65,7 +166,39 @@ def upsert_langfuse_trace(
     """
     trace_data = transformer.transform_trace(assembled_trace, project_id)
 
+    # Synthetic root span id (the root span itself is written below).
+    # Use a deterministic ID so re-ingestion is idempotent.
+    # Truncate external_id to stay within CharField(max_length=255).
+    external_id = trace_data["external_id"]
+    root_span_id = f"root-{external_id[:245]}"
+    # Same rule as transform_observations: observations without an id are
+    # skipped.
+    raw_obs_ids = [
+        str(obs["id"])
+        for obs in assembled_trace.get("observations") or []
+        if "id" in obs
+    ]
+
     with transaction.atomic():
+        # Span ids come from the client, so writes are scoped to the sending
+        # project.  An id already stored under another project is refused:
+        # that observation (or the synthetic root) is skipped, the stored row
+        # is left as it is, and a warning is logged.  The other observations,
+        # scores and traces of the request are still written.  The ingestion
+        # view acknowledges events before they are persisted and reports no
+        # per-event persistence outcome, so the response is the same as for
+        # any other event and does not reveal whether the id is in use.
+        refused_span_ids = _span_ids_in_other_projects(
+            [*raw_obs_ids, root_span_id], project_id
+        )
+        if refused_span_ids:
+            logger.warning(
+                "langfuse_span_ids_in_use_by_other_project",
+                project_id=str(project_id),
+                span_ids=sorted(refused_span_ids),
+            )
+        write_root_span = root_span_id not in refused_span_ids
+
         # Use filter().first() instead of update_or_create to tolerate
         # duplicate Trace rows.  Vapi sends concurrent batches that can
         # race past update_or_create's internal get(), creating duplicates
@@ -86,6 +219,15 @@ def upsert_langfuse_trace(
             .order_by("created_at")
             .first()
         )
+        if (
+            trace is None
+            and not write_root_span
+            and refused_span_ids.issuperset(raw_obs_ids)
+        ):
+            # Nothing of this trace can be stored in this project.  Do not
+            # create a trace without spans: the connector backfill would
+            # fetch it again on every sync.
+            return False, 0, 0
         if trace:
             created = False
             for key, val in defaults.items():
@@ -149,6 +291,11 @@ def upsert_langfuse_trace(
             assembled_trace, trace_id, project_id, **lineage
         )
 
+        if refused_span_ids:
+            obs_dicts = [
+                obs for obs in obs_dicts if str(obs["id"]) not in refused_span_ids
+            ]
+
         # Fix orphan parent_span_ids: Langfuse OTEL integration sometimes
         # absorbs the root span into the trace record, leaving child spans
         # pointing to a parent that doesn't exist in the observation set.
@@ -175,16 +322,13 @@ def upsert_langfuse_trace(
             trace.save(update_fields=["name"])
 
         # Create a synthetic root span so the trace renders as a tree.
-        # Use a deterministic ID so re-ingestion is idempotent.
-        # Truncate external_id to stay within CharField(max_length=255).
-        external_id = trace_data["external_id"]
-        root_span_id = f"root-{external_id[:245]}"
-
         # Parent all top-level observations to the root span BEFORE
-        # upserting them, so every child is linked from the start.
-        for obs_data in obs_dicts:
-            if not obs_data.get("parent_span_id"):
-                obs_data["parent_span_id"] = root_span_id
+        # upserting them, so every child is linked from the start.  When the
+        # root id is refused, no root is written and they stay top-level.
+        if write_root_span:
+            for obs_data in obs_dicts:
+                if not obs_data.get("parent_span_id"):
+                    obs_data["parent_span_id"] = root_span_id
 
         # Upsert observation spans first so timing query covers all of them.
         spans_count = 0
@@ -196,8 +340,13 @@ def upsert_langfuse_trace(
             if end_user_id is not None:
                 obs_data["end_user_id"] = end_user_id
 
+            # The lookup is scoped to the project: if a row with this id
+            # appears under another project after the check above, the
+            # insert fails and the transaction rolls back; that row is never
+            # updated.
             ObservationSpan.no_workspace_objects.update_or_create(
                 id=obs_id,
+                project_id=project_id,
                 defaults={
                     "trace": trace,
                     "project_id": project_id,
@@ -263,10 +412,12 @@ def upsert_langfuse_trace(
         if end_user_id is not None:
             root_defaults["end_user_id"] = end_user_id
 
-        ObservationSpan.no_workspace_objects.update_or_create(
-            id=root_span_id,
-            defaults=root_defaults,
-        )
+        if write_root_span:
+            ObservationSpan.no_workspace_objects.update_or_create(
+                id=root_span_id,
+                project_id=project_id,
+                defaults=root_defaults,
+            )
 
         # Scores
         score_dicts = transformer.transform_scores(assembled_trace, trace_id)
@@ -284,10 +435,17 @@ def upsert_langfuse_trace(
                 # objects.update_or_create call below), so the lookup must
                 # return a Django model instance — CHSpan cannot stand in here.
                 # CH-side lag mechanism: PeerDB CDC replication from PG.
+                # Only spans of this project and trace resolve; an id from
+                # another project or trace is treated as not found.
                 try:
-                    obs_span = ObservationSpan.no_workspace_objects.using(
-                        "default"
-                    ).get(id=observation_id)
+                    obs_span = (
+                        ObservationSpan.no_workspace_objects.using("default")
+                        .filter(
+                            project_id=project_id,
+                            trace__external_id=trace.external_id,
+                        )
+                        .get(id=observation_id)
+                    )
                 except ObservationSpan.DoesNotExist:
                     logger.warning(
                         "langfuse_score_observation_not_found",
@@ -302,7 +460,7 @@ def upsert_langfuse_trace(
                 # keeps obs_span as a Django ObservationSpan instance.
                 obs_span = (
                     ObservationSpan.no_workspace_objects.using("default")
-                    .filter(trace=trace)
+                    .filter(trace=trace, project_id=project_id)
                     .order_by("start_time")
                     .first()
                 )
@@ -314,8 +472,12 @@ def upsert_langfuse_trace(
                     )
                     continue
 
+            # Score ids come from the client, so the upsert is keyed on the
+            # id within this project: an eval log with the same id under
+            # another project is never matched or updated.
             EvalLogger.no_workspace_objects.update_or_create(
                 eval_id=langfuse_score_id,
+                trace__project_id=project_id,
                 defaults={
                     "trace": trace,
                     "observation_span": obs_span,

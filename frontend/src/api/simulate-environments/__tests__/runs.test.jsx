@@ -23,6 +23,9 @@ const {
   refreshAfterRunStart,
 } = await import("../runs");
 const { harnessEnvironmentKey } = await import("../environment");
+const { buildSummaryRow } = await import(
+  "src/sections/simulate/environments/workspace/runs/summary/summaryData"
+);
 
 // Raw executions payload (the product's `results[]` shape) — capitalised
 // product statuses, `success_rate` on the 0–100 scale, in the server's own
@@ -91,6 +94,9 @@ describe("executionToRun", () => {
       outcome_skipped: 2,
       outcome_status: "failed",
       pass_rate: 75,
+      graded_pass_rate: 75,
+      graded_passed: 6,
+      graded_measured: 8,
       trial_pass_rate: 75,
       scored: 8,
     });
@@ -106,12 +112,52 @@ describe("executionToRun", () => {
       status: "Completed",
       outcome_status: "no_score",
       pass_rate: null,
+      graded_pass_rate: null,
+      graded_passed: 0,
+      graded_measured: 0,
       trial_pass_rate: null,
       scored: 0,
     });
     expect(run.status).toBe("failed");
     expect(unscored.status).toBe("no_score");
     expect(unscored.passRate).toBeNull();
+  });
+
+  // The worked example (2 passes, 1 world error on the linked hosted run, 1
+  // unlinked error), as the server serves it. The linked world error sits
+  // outside both bases; the unlinked error is what tells the two rates apart:
+  // the run page counts it as failed (2 of 3), the trial reliability leaves it
+  // out (2 of 2).
+  it("reads the run page's pass rate, never the trial reliability", () => {
+    const run = executionToRun({
+      id: "ex-worked",
+      status: "Completed",
+      outcome_status: "failed",
+      graded_pass_rate: 66.67,
+      graded_passed: 2,
+      graded_measured: 3,
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trials_excluded_not_comparable: 0,
+      trial_pass_rate: 100,
+    });
+    expect([run.passRate, run.passPassed, run.passMeasured]).toEqual([
+      66.67, 2, 3,
+    ]);
+    // The trial counts stay on the row, for a surface labelled as reliability.
+    expect([run.trialsPassed, run.trialsEvaluated]).toEqual([2, 2]);
+    // The summary table's Pass column reads the same number.
+    expect(buildSummaryRow(run, {}).passRate).toBe(66.67);
+  });
+
+  it("shows no pass rate when the server sends none, never the trial pass", () => {
+    const run = executionToRun({
+      id: "ex-older",
+      status: "Completed",
+      trial_pass_rate: 100,
+    });
+    expect(run.passRate).toBeNull();
   });
 
   it("maps a completed, fully-passing execution to `passed`", () => {
@@ -297,6 +343,27 @@ describe("executionToRun", () => {
       failed: 2,
       skipped: 1,
     });
+  });
+
+  it("carries unfinished call summaries and maps absent fields to null", () => {
+    const unfinished = {
+      count: 2,
+      total: 5,
+      reasons: [
+        { reason: "stopped", count: 1 },
+        { reason: "platform_error", count: 1 },
+      ],
+      resumable: true,
+    };
+    const flagged = executionToRun({
+      id: "ex-unfinished",
+      status: "Cancelled",
+      unfinished,
+    });
+    expect(flagged.unfinished).toEqual(unfinished);
+
+    const absent = executionToRun({ id: "ex-clean", status: "Completed" });
+    expect(absent.unfinished).toBeNull();
   });
 });
 
