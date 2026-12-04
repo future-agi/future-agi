@@ -1040,8 +1040,9 @@ def test_a_refresh_that_cannot_queue_puts_back_the_stamp_too(
 
 @pytest.mark.django_db
 def test_the_summary_job_stamps_when_it_starts(finished_run, finished_call):
-    """The job stamps its own start, so a job that waited in the queue is
-    timed from when it began, not from the press."""
+    """The job marks its start one microsecond after its press: a second
+    delivery no longer finds the press's claim, its marker finds the row by
+    equality, and the give-up still counts from the press."""
     asked = timezone.now() - timedelta(minutes=40)
     _summary(finished_run, Summary.RUNNING, asked)
     seen = {}
@@ -1054,7 +1055,121 @@ def test_the_summary_job_stamps_when_it_starts(finished_run, finished_call):
     _summarised(finished_run, side_effect=_look)
 
     assert seen["status"] == Summary.RUNNING
-    assert seen["stamp"] > asked
+    assert seen["stamp"] == asked + timedelta(microseconds=1)
+
+
+# --- a summary job that died is marked failed by its marker -------------------
+
+
+def _mark_summary_failed(run, asked):
+    from simulate.tasks.eval_summary_tasks import mark_eval_summary_failed
+
+    with patch("tfc.temporal.drop_in.decorator.close_old_connections"):
+        mark_eval_summary_failed(str(run.id), asked.isoformat())
+
+
+def _summary_row(run):
+    run.refresh_from_db()
+    return (
+        run.eval_explanation_summary_status,
+        run.eval_explanation_summary_last_updated,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("started", [False, True])
+def test_a_dead_summary_jobs_marker_marks_its_summary_failed(finished_run, started):
+    """Its job never started (the row carries the press's stamp) or started and
+    died with its worker (the start stamp): either way the row is failed now,
+    with a new stamp."""
+    asked = timezone.now() - timedelta(minutes=50)
+    stamp = asked + timedelta(microseconds=1) if started else asked
+    _summary(finished_run, Summary.RUNNING, stamp, summary={"kept": []})
+
+    _mark_summary_failed(finished_run, asked)
+
+    status_, new_stamp = _summary_row(finished_run)
+    assert status_ == Summary.FAILED
+    assert new_stamp not in (asked, stamp)
+    assert finished_run.eval_explanation_summary == {"kept": []}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "stored",
+    [
+        (Summary.RUNNING, timedelta(minutes=5)),  # a later press
+        (Summary.COMPLETED, timedelta(microseconds=1)),  # its own job finished
+        (Summary.PENDING, timedelta(0)),
+    ],
+)
+def test_a_summary_marker_leaves_a_row_that_is_not_its_jobs_alone(
+    finished_run, stored
+):
+    asked = timezone.now() - timedelta(minutes=50)
+    status_, after = stored
+    _summary(finished_run, status_, asked + after)
+
+    _mark_summary_failed(finished_run, asked)
+
+    assert _summary_row(finished_run) == (status_, asked + after)
+
+
+@pytest.mark.django_db
+def test_a_summary_marker_run_twice_changes_nothing_the_second_time(finished_run):
+    asked = timezone.now() - timedelta(minutes=50)
+    _summary(finished_run, Summary.RUNNING, asked)
+    _mark_summary_failed(finished_run, asked)
+    first = _summary_row(finished_run)
+
+    _mark_summary_failed(finished_run, asked)
+
+    assert _summary_row(finished_run) == first
+
+
+@pytest.mark.django_db
+def test_a_summary_job_that_finishes_after_its_marker_writes_nothing(
+    finished_run, finished_call
+):
+    """The job outlived its own deadline and was marked failed while it ran:
+    its late summary is not stored."""
+    asked = timezone.now() - timedelta(minutes=50)
+    _summary(finished_run, Summary.RUNNING, asked, summary={"kept": []})
+
+    seen = {}
+
+    def _marked_meanwhile():
+        _mark_summary_failed(finished_run, asked)
+        seen["marked"] = _summary_row(finished_run)
+
+    _summarised(finished_run, side_effect=_marked_meanwhile)
+
+    assert seen["marked"][0] == Summary.FAILED
+    # The job's late end changed nothing the marker wrote.
+    assert _summary_row(finished_run) == seen["marked"]
+    assert finished_run.eval_explanation_summary == {"kept": []}
+
+
+@pytest.mark.django_db
+def test_a_started_summary_is_read_failed_two_hours_after_its_press(
+    finished_run, finished_call
+):
+    """A job that started 40 minutes after its press and then died is read
+    failed at press + give-up, not at its start + give-up."""
+    from simulate.services.scoring_status import summary_status_as_read
+
+    asked = timezone.now() - timedelta(minutes=40)
+    _summary(finished_run, Summary.RUNNING, asked)
+    seen = {}
+
+    def _died():
+        seen["row"] = TestExecution.objects.get(id=finished_run.id)
+
+    _summarised(finished_run, side_effect=_died)
+
+    past_the_press = asked + SUMMARY_JOB_GIVE_UP + timedelta(seconds=1)
+    with patch("django.utils.timezone.now", return_value=past_the_press):
+        assert summary_status_as_read(seen["row"]) == Summary.FAILED
 
 
 @pytest.mark.django_db
@@ -1443,6 +1558,8 @@ ALLOWED_USERS = {
         ("simulate/views/run_test.py", "RunTestEvalExplanationSummaryRefreshView.post"),
         # The Fix My Agent job, which a person's refresh queued.
         ("simulate/tasks/agent_optimiser_tasks.py", "_with_run_summary"),
+        # Names the job only to register as its marker; it starts nothing.
+        ("simulate/tasks/eval_summary_tasks.py", "mark_eval_summary_failed"),
     },
     "_get_cluster_dict_by_eval": {
         ("simulate/tasks/eval_summary_tasks.py", "run_eval_summary_task"),

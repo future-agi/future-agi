@@ -12,6 +12,7 @@ from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.services.scoring_status import SUMMARY_JOB_GIVE_UP
 from simulate.utils.eval_explaination_summary import _get_cluster_dict_by_eval
 from tfc.temporal.drop_in import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 
 logger = structlog.get_logger(__name__)
 
@@ -24,6 +25,10 @@ Summary = EvalExplanationSummaryStatus
 SUMMARY_QUEUE_WAIT_SECONDS = 1800
 # How long a summary job may run.
 SUMMARY_TIME_LIMIT_SECONDS = 1800
+# A started job's stamp: its press's, one microsecond on. A second delivery no
+# longer finds the press's stamp, the marker finds the row by equality, and the
+# readers' give-up still counts from the press.
+STARTED = timedelta(microseconds=1)
 # The latest a job may start after its press: later, it could still be running
 # when the page reads it as lost (SUMMARY_JOB_GIVE_UP) and lets a person press
 # again, so it makes nothing.
@@ -67,6 +72,7 @@ def _grading_digest(test_execution):
     max_retries=0,
     queue="tasks_l",
     schedule_to_start_timeout=SUMMARY_QUEUE_WAIT_SECONDS,
+    workflow_class=MarksFailedTaskWorkflow,
 )
 def run_eval_summary_task(test_execution_id, asked_at=None):
     """Make and store a run's evaluation explanation summary, for the press
@@ -120,8 +126,9 @@ def run_eval_summary_task(test_execution_id, asked_at=None):
 
         # Restamped at the start, so a second delivery of this job finds the
         # press's claim gone and makes nothing.
+        started_at = asked + STARTED
         claimed = TestExecution.objects.filter(**mine).update(
-            eval_explanation_summary_last_updated=now,
+            eval_explanation_summary_last_updated=started_at,
         )
         if not claimed:
             logger.info(
@@ -129,7 +136,6 @@ def run_eval_summary_task(test_execution_id, asked_at=None):
                 test_execution_id=str(test_execution_id),
             )
             return
-        started_at = now
         mine = {
             "id": test_execution_id,
             "eval_explanation_summary_last_updated": started_at,
@@ -206,3 +212,30 @@ def _press_time(asked_at) -> datetime | None:
     if isinstance(asked_at, str):
         return parse_datetime(asked_at)
     return None
+
+
+@failure_marker("run_eval_summary_task")
+def mark_eval_summary_failed(test_execution_id, asked_at=None):
+    """Mark failed the summary of a job that died without recording its end
+    (never started, stopped heartbeating, or ran past its limit).
+
+    Only the press's own row: still running with the press's stamp (the job
+    never started) or its start stamp. A later press's, or one the job ended
+    itself, is left alone, and a second run finds nothing to change.
+    """
+    asked = _press_time(asked_at)
+    if asked is None:
+        return
+    marked = TestExecution.objects.filter(
+        id=test_execution_id,
+        eval_explanation_summary_status=Summary.RUNNING,
+        eval_explanation_summary_last_updated__in=(asked, asked + STARTED),
+    ).update(
+        eval_explanation_summary_status=Summary.FAILED,
+        eval_explanation_summary_last_updated=timezone.now(),
+    )
+    logger.warning(
+        "eval_summary_job_died_marked_failed",
+        test_execution_id=str(test_execution_id),
+        marked_failed=bool(marked),
+    )
