@@ -80,6 +80,9 @@ _NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
 # Tailscale). Not covered by ipaddress.is_private/is_reserved.
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+# fec0::/10 is IPv6 site-local (deprecated by RFC 3879, still routed inside some
+# networks). Not covered by ipaddress.is_private/is_reserved either.
+_IPV6_SITE_LOCAL_NETWORK = ipaddress.ip_network("fec0::/10")
 # Metadata endpoints by name, for callers that refuse them before any lookup.
 METADATA_HOSTNAMES = frozenset(
     {
@@ -162,7 +165,12 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
         or any(ip in net for net in _NEVER_ALLOWED_NETWORKS)
     ):
         return IPClass.NEVER
-    if ip.is_private or ip.is_reserved or ip in _CGNAT_NETWORK:
+    if (
+        ip.is_private
+        or ip.is_reserved
+        or ip in _CGNAT_NETWORK
+        or ip in _IPV6_SITE_LOCAL_NETWORK
+    ):
         return IPClass.PRIVATE
     return IPClass.PUBLIC
 
