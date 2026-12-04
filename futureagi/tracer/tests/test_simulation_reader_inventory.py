@@ -744,6 +744,13 @@ _TRACE_PROJECT_SCOPE = filed(
     ),
     table="traces",
 )
+_WHY_BEHAVIOUR = filed(
+    PROJECT_SET,
+    why=(
+        "behaviour by version reads the spans of the one project the view took "
+        "from project_queryset_for_request, which uses Project.no_workspace_objects"
+    ),
+)
 
 # Every entry is decided: a reader is filed under the category whose claim holds,
 # with a reason, and a reader nobody filed fails the case that reads this table.
@@ -1740,6 +1747,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             PROJECT_SET,
             why="Observe cohort summary reads the project authorized by trace_skills_projection through projects_in_scope, which excludes simulation projects",
         ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_behaviour": {
+        "_NEWEST": _WHY_BEHAVIOUR,
+        "_ROOTS": _WHY_BEHAVIOUR,
+        "measures_query": _WHY_BEHAVIOUR,
+        "path_query": _WHY_BEHAVIOUR,
     },
     "tracer.services.clickhouse.v2.query_builders.columns": {
         "json_path": filed(

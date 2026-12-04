@@ -4,6 +4,7 @@ Why did this change? Read-only APIs that explain a change in a project's metric.
 GET    /tracer/why/events/                      prompt and model changes per lane
 POST   /tracer/why/series/                      a metric as hourly or daily points
 POST   /tracer/why/change-points/               when a series changed, and its band
+POST   /tracer/why/behaviour/                   what runs with a change do differently
 
 Every view needs the Insights entitlement (InsightsLicenseRequired) and reads
 only projects in the caller's organization and workspace.
@@ -28,11 +29,12 @@ from tracer.services.clickhouse.query_builders.eval_metrics import (
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.query_builders import why_behaviour
 from tracer.services.clickhouse.v2.query_builders.why_series import (
     BUCKETS,
     SYSTEM_METRICS,
 )
-from tracer.services.why import change_points, events, series
+from tracer.services.why import behaviour, change_points, events, series
 from tracer.services.why.lanes import LANES, STATES
 from tracer.utils.helper import eval_output_type_for_config
 from tracer.utils.workspace_scope import project_queryset_for_request
@@ -54,6 +56,7 @@ LATEST_END_AHEAD = timedelta(days=1)
 MAX_SERIES_WINDOW = timedelta(days=42)
 MAX_POINTS = 2000
 MAX_VALUE = 1e12
+MAX_BEHAVIOUR_WINDOW = timedelta(days=31)
 
 
 def _project(request, project_id):
@@ -314,3 +317,113 @@ class WhyChangePointsView(InsightsLicenseRequired, APIView):
             data["points"], data["min_effect"], data["max_breaks"]
         )
         return self._gm.success_response(result)
+
+
+class WhyBehaviourCandidateSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=why_behaviour.KINDS)
+    # A prompt version id, or a model as the model lane names it
+    # ("provider/model").
+    value = serializers.CharField(max_length=200)
+
+    def validate(self, data):
+        if data["kind"] == why_behaviour.PROMPT:
+            version = serializers.UUIDField().to_internal_value(data["value"])
+            data["value"] = str(version)
+        return data
+
+
+class WhyBehaviourRequestSerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    candidate = WhyBehaviourCandidateSerializer()
+
+    def validate(self, data):
+        return _check_window(data, MAX_BEHAVIOUR_WINDOW)
+
+
+class WhyBehaviourSideSerializer(serializers.Serializer):
+    label = serializers.CharField()
+
+
+class WhyBehaviourRowSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    # A tool row's label is its span name; an empty one is labelled
+    # "Unnamed tool".
+    label = serializers.CharField()
+    # Side a ran another version or model; side b ran the candidate.
+    a = serializers.FloatField(allow_null=True)
+    b = serializers.FloatField(allow_null=True)
+    unit = serializers.CharField()
+    # Side b minus side a over the pooled per-run spread; rows come largest
+    # first.
+    change = serializers.FloatField(allow_null=True)
+
+
+class WhyPathStepSerializer(serializers.Serializer):
+    # The step's span name; an empty one is shown as "Unnamed step".
+    name = serializers.CharField()
+    # A step only the other side's path has.
+    ghost = serializers.BooleanField()
+
+
+class WhyPathSideSerializer(serializers.Serializer):
+    share = serializers.FloatField(min_value=0, max_value=1)
+    # The path goes on past its first steps; its share is of the runs that
+    # begin with them, and it carries no ghost step.
+    truncated = serializers.BooleanField()
+    steps = WhyPathStepSerializer(many=True)
+
+
+class WhyPathSerializer(serializers.Serializer):
+    a = WhyPathSideSerializer()
+    b = WhyPathSideSerializer()
+
+
+class WhyBehaviourTracesSerializer(serializers.Serializer):
+    a = serializers.IntegerField(min_value=0)
+    b = serializers.IntegerField(min_value=0)
+
+
+class WhyBehaviourResultSerializer(serializers.Serializer):
+    a = WhyBehaviourSideSerializer()
+    b = WhyBehaviourSideSerializer()
+    rows = WhyBehaviourRowSerializer(many=True, allow_null=True)
+    path = WhyPathSerializer(allow_null=True)
+    traces = WhyBehaviourTracesSerializer()
+    # Why rows and path are null.
+    reason = serializers.ChoiceField(choices=behaviour.REASONS, allow_null=True)
+
+
+class WhyBehaviourResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = WhyBehaviourResultSerializer()
+
+
+@workspace_read_only
+class WhyBehaviourView(InsightsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        request_serializer=WhyBehaviourRequestSerializer,
+        responses={200: WhyBehaviourResponseSerializer, **ERROR_RESPONSES},
+    )
+    def post(self, request):
+        """What runs that had a prompt version or model do differently from
+        runs on the same days that did not."""
+        data = request.validated_data
+        project = _project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        candidate = data["candidate"]
+        if candidate["kind"] == why_behaviour.PROMPT:
+            resolved = behaviour.prompt_candidate(project, candidate["value"])
+            if resolved is None:
+                return self._gm.not_found("Prompt version not found")
+        else:
+            resolved = behaviour.model_candidate(candidate["value"])
+        return _read(
+            self._gm,
+            lambda: behaviour.summarise(project, data["start"], data["end"], resolved),
+        )
