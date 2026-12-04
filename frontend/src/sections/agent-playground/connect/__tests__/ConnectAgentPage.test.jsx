@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, renderWithRouter, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  renderWithRouter,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import ConnectAgentPage from "../ConnectAgentPage";
 
 const mockNavigate = vi.fn();
@@ -71,7 +77,10 @@ const renderPage = (route = "/dashboard/agents/connect") =>
     <QueryClientProvider client={new QueryClient()}>
       <HelmetProvider>
         <Routes>
-          <Route path="/dashboard/agents/connect" element={<ConnectAgentPage />} />
+          <Route
+            path="/dashboard/agents/connect"
+            element={<ConnectAgentPage />}
+          />
         </Routes>
       </HelmetProvider>
     </QueryClientProvider>,
@@ -85,8 +94,16 @@ describe("ConnectAgentPage", () => {
     auth.role = "Member";
     mockNavigate.mockReset();
     mockStartScan.mockReset();
-    mockGitHubConnection.mockReturnValue({ data: null, isLoading: false, isError: false });
-    mockRepositories.mockReturnValue({ data: [], isFetching: false, isError: false });
+    mockGitHubConnection.mockReturnValue({
+      data: null,
+      isLoading: false,
+      isError: false,
+    });
+    mockRepositories.mockReturnValue({
+      data: [],
+      isFetching: false,
+      isError: false,
+    });
     mockBranches.mockReturnValue({ data: [], isFetching: false });
   });
 
@@ -95,33 +112,56 @@ describe("ConnectAgentPage", () => {
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
     expect(row("GitHub")).toBeEnabled();
-    expect(within(row("GitHub")).getByText("Install the GitHub app, then pick the repository")).toBeInTheDocument();
-    for (const name of ["GitLab", "Bitbucket", "OpenAI, Anthropic or Gemini calls"]) {
+    expect(
+      within(row("GitHub")).getByText(
+        "Install the GitHub app, then pick the repository",
+      ),
+    ).toBeInTheDocument();
+    for (const name of [
+      "GitLab",
+      "Bitbucket",
+      "OpenAI, Anthropic or Gemini calls",
+    ]) {
       expect(screen.queryByText(name)).toBeNull();
     }
     expect(screen.getByRole("button", { name: /^LangGraph/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^CrewAI/ })).toBeDisabled();
-    expect(screen.getAllByLabelText("Coming soon", { selector: "span" })).toHaveLength(17);
-    expect(screen.getByText("Choose a folder or drag & drop it here")).toBeInTheDocument();
+    expect(
+      screen.getAllByLabelText("Coming soon", { selector: "span" }),
+    ).toHaveLength(17);
+    expect(
+      screen.getByText("Choose a folder or drag & drop it here"),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/No agent yet/)).toBeNull();
   });
 
   it("uploads a dropped folder on the page and opens on the agents in it", async () => {
     sessionStorage.clear();
     mockUpload.mockResolvedValue({ source_id: "src-1" });
-    mockStartScan.mockImplementation((_source, { onSuccess }) => onSuccess({ id: "scan-1" }));
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-1" }),
+    );
     const { container } = renderPage();
     const file = new File(["x"], "main.py");
-    Object.defineProperty(file, "webkitRelativePath", { value: "agent/main.py" });
-
-    fireEvent.change(container.querySelector('input[type="file"][webkitdirectory]'), {
-      target: { files: [file] },
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: "agent/main.py",
     });
 
-    expect(await screen.findByRole("button", { name: "Next" })).toBeInTheDocument();
+    fireEvent.change(
+      container.querySelector('input[type="file"][webkitdirectory]'),
+      {
+        target: { files: [file] },
+      },
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Next" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
     await waitFor(() =>
-      expect(document.querySelectorAll('input[type="file"][webkitdirectory]')).toHaveLength(0),
+      expect(
+        document.querySelectorAll('input[type="file"][webkitdirectory]'),
+      ).toHaveLength(0),
     );
   });
 
@@ -152,8 +192,12 @@ describe("ConnectAgentPage", () => {
 
     fireEvent.click(row("Vapi"));
 
-    expect(screen.getByRole("textbox", { name: "Assistant ID" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect agent" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: "Assistant ID" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Connect agent" }),
+    ).toBeDisabled();
   });
 
   it("keeps a GitHub draft when a platform drawer opens and closes", () => {
@@ -180,7 +224,9 @@ describe("ConnectAgentPage", () => {
 
   it("searches every way in and says when nothing matches", () => {
     renderPage();
-    const search = screen.getByRole("textbox", { name: "Search ways to connect" });
+    const search = screen.getByRole("textbox", {
+      name: "Search ways to connect",
+    });
 
     fireEvent.change(search, { target: { value: "voice" } });
     expect(row("Vapi")).toBeInTheDocument();
@@ -196,10 +242,15 @@ describe("ConnectAgentPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
 
-    const target = new URL(mockNavigate.mock.calls[0][0], "https://app.example.com");
+    const target = new URL(
+      mockNavigate.mock.calls[0][0],
+      "https://app.example.com",
+    );
     expect(target.pathname).toBe("/dashboard/settings/integrations");
     expect(target.searchParams.get("platform")).toBe("github");
-    expect(target.searchParams.get("return_to")).toBe("/dashboard/agents/connect?source=github");
+    expect(target.searchParams.get("return_to")).toBe(
+      "/dashboard/agents/connect?source=github",
+    );
   });
 
   it("won't let a viewer install the GitHub App", async () => {
@@ -236,8 +287,16 @@ describe("ConnectAgentPage", () => {
   });
 
   it("picks a repository on its default branch and finds the agents in it", () => {
-    mockGitHubConnection.mockReturnValue({ data: CONNECTION, isLoading: false, isError: false });
-    mockRepositories.mockReturnValue({ data: [REPOSITORY], isFetching: false, isError: false });
+    mockGitHubConnection.mockReturnValue({
+      data: CONNECTION,
+      isLoading: false,
+      isError: false,
+    });
+    mockRepositories.mockReturnValue({
+      data: [REPOSITORY],
+      isFetching: false,
+      isError: false,
+    });
     mockBranches.mockReturnValue({
       data: [
         { name: "trunk", is_default: true },
@@ -271,11 +330,28 @@ describe("ConnectAgentPage", () => {
     renderPage("/dashboard/agents/connect?source=github");
 
     fireEvent.click(screen.getByRole("radio", { name: /Paste a repo link/ }));
-    fireEvent.change(screen.getByPlaceholderText("https://github.com/owner/repo"), {
-      target: { value: "not a repo" },
-    });
+    fireEvent.change(
+      screen.getByPlaceholderText("https://github.com/owner/repo"),
+      {
+        target: { value: "not a repo" },
+      },
+    );
 
-    expect(screen.getByText("Enter a GitHub link or owner/repo.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Enter a GitHub link or owner/repo."),
+    ).toBeInTheDocument();
     expect(screen.getByText("Paste the repository link")).toBeInTheDocument();
+  });
+
+  it("preserves ?projectId and ?projectName from Flow D when picking a connect source", () => {
+    renderPage(
+      "/dashboard/agents/connect?projectId=p-from-d&projectName=flow-d-proj",
+    );
+
+    fireEvent.click(row("GitHub"));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("source")).toBe("github");
+    expect(params.get("projectId")).toBe("p-from-d");
+    expect(params.get("projectName")).toBe("flow-d-proj");
   });
 });

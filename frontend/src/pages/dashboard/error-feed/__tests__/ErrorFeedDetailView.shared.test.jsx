@@ -115,4 +115,31 @@ describe("ErrorFeedDetailView on a shared issue", () => {
 
     expect(screen.getByText("analysis tab")).toBeInTheDocument();
   });
+
+  it("renders ReopenedBanner read-only without Fix again on a shared reopened issue", () => {
+    render(
+      <SharedIssueContext.Provider
+        value={{
+          ...sharedWith(null),
+          issue: {
+            row: {
+              ...row,
+              project_id: "proj-1",
+              status: "reopened",
+              status_origin: "system",
+              status_changed_at: new Date(
+                Date.now() - 10 * 60_000,
+              ).toISOString(),
+            },
+            rca: null,
+          },
+        }}
+      >
+        <ErrorFeedDetailView />
+      </SharedIssueContext.Provider>,
+    );
+
+    expect(screen.getByTestId("reopened-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("reopened-fix-again")).not.toBeInTheDocument();
+  });
 });

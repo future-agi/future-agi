@@ -27,6 +27,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 
 # from simulate.services.call_monitor import CallMonitor
 try:
@@ -746,6 +750,9 @@ class TestExecutor:
                     simulator_agent=simulator_agent,
                     agent_definition=agent_definition,
                     agent_version=agent_version,
+                    execution_metadata={
+                        GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                    },
                 )
             except Exception as e:
                 logger.error(f"Error creating TestExecution record: {str(e)}")
@@ -4538,16 +4545,26 @@ class TestExecutor:
                 # the judge when enable_tool_evaluation is on -- but only for
                 # an explicit (harness) dispatch, not a native run test's
                 # undispatched call.
+                test_execution = call_execution.test_execution
+                test_execution.refresh_from_db(fields=["status"])
                 if (
                     run_test.enable_tool_evaluation
                     and eval_config_ids is not None
                     and not is_fix_check_run(call_execution.test_execution_id)
+                    and test_execution.status
+                    not in (
+                        TestExecution.ExecutionStatus.CANCELLED,
+                        TestExecution.ExecutionStatus.CANCELLING,
+                    )
+                    and call_execution.status
+                    not in (
+                        CallExecution.CallStatus.FAILED,
+                        CallExecution.CallStatus.CANCELLED,
+                    )
                 ):
                     try:
                         mark_eval_progress(call_execution)
-                        self._run_tool_evaluation(
-                            call_execution, call_execution.test_execution
-                        )
+                        self._run_tool_evaluation(call_execution, test_execution)
                     except Exception as e:
                         logger.error(
                             f"Error running tool evaluation for call {call_execution.id}: {str(e)}"
@@ -6328,24 +6345,55 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         close_old_connections()
 
         # Validate that call executions exist
-        call_executions = CallExecution.objects.filter(id__in=call_execution_ids)
+        call_executions = list(
+            CallExecution.objects.filter(id__in=call_execution_ids).select_related(
+                "test_execution__run_test"
+            )
+        )
 
-        if not call_executions.exists():
+        if not call_executions:
             logger.error(f"No call executions found for IDs: {call_execution_ids}")
             return results
 
         # Validate that eval configs exist
         eval_configs = SimulateEvalConfig.objects.filter(id__in=eval_config_ids)
+        has_eval_configs = bool(eval_config_ids) and eval_configs.exists()
 
-        if not eval_configs.exists():
-            logger.error(f"No eval configs found for IDs: {eval_config_ids}")
-            # The evals were removed after the request wrote their
-            # placeholders; with no grader to come, the calls settle here.
-            for call_execution in call_executions:
+        if not has_eval_configs:
+            # Specific eval_config_ids were asked for, but all were removed
+            # after placeholders were written; settle the calls so they do not
+            # stay EVALUATING forever.
+            if eval_config_ids:
+                logger.error(f"No eval configs found for IDs: {eval_config_ids}")
+                for call_execution in call_executions:
+                    _settle_grading_that_never_ran(
+                        call_execution, eval_config_ids, eval_configs
+                    )
+                return results
+            # Tool-only re-grade passes eval_config_ids=[] with
+            # enable_tool_evaluation=True on the run test. Dispatch those calls
+            # so _run_simulate_evaluations reaches _run_tool_evaluation; settle
+            # any call whose run test still has tool evaluation turned off.
+            tool_only_calls = [
+                call_execution
+                for call_execution in call_executions
+                if call_execution.test_execution.run_test.enable_tool_evaluation
+            ]
+            skipped_calls = [
+                call_execution
+                for call_execution in call_executions
+                if not call_execution.test_execution.run_test.enable_tool_evaluation
+            ]
+            for call_execution in skipped_calls:
                 _settle_grading_that_never_ran(
                     call_execution, eval_config_ids, eval_configs
                 )
-            return results
+            if not tool_only_calls:
+                logger.error(
+                    f"No eval configs found for IDs: {eval_config_ids} and tool evaluation is disabled"
+                )
+                return results
+            call_executions = tool_only_calls
 
         # Note: eval_started flag should be updated in bulk before calling this task (in the view)
         # Dispatch individual tasks for each call execution using the unified evaluation task

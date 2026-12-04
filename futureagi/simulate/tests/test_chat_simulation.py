@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.cache import cache
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -1277,6 +1278,14 @@ class TestMonitorTestExecutionForChat:
 class TestMonitorChatTestExecutions:
     """Tests for the monitor_chat_test_executions batch monitoring function."""
 
+    @pytest.fixture(autouse=True)
+    def fresh_cursor(self):
+        """The rotation cursor lives in the cache, which outlives each test's
+        database rollback: every test starts from the oldest open run."""
+        cache.clear()
+        yield
+        cache.clear()
+
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
     def test_monitor_processes_active_test_executions(
@@ -1440,6 +1449,177 @@ class TestMonitorChatTestExecutions:
         monitor_chat_test_executions()
 
         # Assert - all 3 should be processed
+        assert mock_monitor_task.call_count == 3
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.tasks.chat_sim.notify_simulation_update")
+    @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
+    def test_monitor_settles_a_newer_run_behind_more_than_a_batch_of_stuck_runs(
+        self,
+        mock_monitor_task,
+        mock_notify,
+        mock_close_connections,
+        organization,
+        workspace,
+        agent_definition,
+        run_test,
+        scenario,
+    ):
+        """Older runs that never close must not keep a newer run from being
+        monitored: a newer run whose calls are all terminal is rolled up."""
+        oldest = timezone.now() - timedelta(hours=2)
+        stuck_runs = []
+        # One more stuck run than the monitor dispatches per tick.
+        for minute in range(11):
+            stuck = TestExecution.objects.create(
+                run_test=run_test,
+                status=TestExecution.ExecutionStatus.RUNNING,
+                agent_definition=agent_definition,
+                picked_up_by_executor=False,
+            )
+            TestExecution.objects.filter(id=stuck.id).update(
+                created_at=oldest + timedelta(minutes=minute)
+            )
+            CallExecution.objects.create(
+                test_execution=stuck,
+                scenario=scenario,
+                phone_number="+1234567890",
+                status=CallExecution.CallStatus.ONGOING,
+                simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            )
+            stuck_runs.append(stuck)
+        newer = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            agent_definition=agent_definition,
+            picked_up_by_executor=False,
+        )
+        CallExecution.objects.create(
+            test_execution=newer,
+            scenario=scenario,
+            phone_number="+1234567891",
+            status=CallExecution.CallStatus.FAILED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        )
+
+        def run_inline(args=None, **_options):
+            monitor_test_execution_for_chat._original_func(*args)
+
+        mock_monitor_task.side_effect = run_inline
+
+        # Two schedule ticks.
+        monitor_chat_test_executions()
+        monitor_chat_test_executions()
+
+        dispatched = [c.kwargs["args"][0] for c in mock_monitor_task.call_args_list]
+        assert str(newer.id) in dispatched
+        newer.refresh_from_db()
+        assert newer.status == TestExecution.ExecutionStatus.FAILED
+        for stuck in stuck_runs:
+            stuck.refresh_from_db()
+            assert stuck.status == TestExecution.ExecutionStatus.RUNNING
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
+    def test_monitor_rotates_through_every_open_run_in_bounded_batches(
+        self,
+        mock_monitor_task,
+        mock_close_connections,
+        organization,
+        workspace,
+        agent_definition,
+        run_test,
+    ):
+        """Each tick dispatches at most one batch, and consecutive ticks cover
+        every open run before any run is dispatched again."""
+        open_runs = [
+            TestExecution.objects.create(
+                run_test=run_test,
+                status=TestExecution.ExecutionStatus.PENDING,
+                agent_definition=agent_definition,
+                picked_up_by_executor=False,
+            )
+            for _ in range(25)
+        ]
+
+        seen = set()
+        for _ in range(3):
+            mock_monitor_task.reset_mock()
+            monitor_chat_test_executions()
+            assert mock_monitor_task.call_count <= 10
+            seen.update(c.kwargs["args"][0] for c in mock_monitor_task.call_args_list)
+
+        assert seen == {str(run.id) for run in open_runs}
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
+    def test_monitor_revisits_older_runs_while_new_runs_keep_arriving(
+        self,
+        mock_monitor_task,
+        mock_close_connections,
+        organization,
+        workspace,
+        agent_definition,
+        run_test,
+    ):
+        """A full batch of new open runs every tick must not keep the rotation
+        away from older open runs: each older run is checked again."""
+        base = timezone.now() - timedelta(hours=2)
+
+        def open_run(created_at):
+            run = TestExecution.objects.create(
+                run_test=run_test,
+                status=TestExecution.ExecutionStatus.RUNNING,
+                agent_definition=agent_definition,
+                picked_up_by_executor=False,
+            )
+            TestExecution.objects.filter(id=run.id).update(created_at=created_at)
+            return run
+
+        older_runs = [open_run(base + timedelta(minutes=i)) for i in range(15)]
+
+        dispatch_counts = {}
+        for tick in range(5):
+            # A full batch of new open runs arrives before every tick.
+            for i in range(10):
+                open_run(base + timedelta(hours=1, minutes=tick, seconds=i))
+            mock_monitor_task.reset_mock()
+            monitor_chat_test_executions()
+            assert mock_monitor_task.call_count == 10
+            for c in mock_monitor_task.call_args_list:
+                run_id = c.kwargs["args"][0]
+                dispatch_counts[run_id] = dispatch_counts.get(run_id, 0) + 1
+
+        for run in older_runs:
+            assert dispatch_counts.get(str(run.id), 0) >= 2
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
+    def test_monitor_still_dispatches_when_the_cache_is_down(
+        self,
+        mock_monitor_task,
+        mock_close_connections,
+        organization,
+        workspace,
+        agent_definition,
+        run_test,
+    ):
+        """An unreachable cache falls back to the oldest runs instead of
+        skipping the tick."""
+        for _ in range(3):
+            TestExecution.objects.create(
+                run_test=run_test,
+                status=TestExecution.ExecutionStatus.PENDING,
+                agent_definition=agent_definition,
+                picked_up_by_executor=False,
+            )
+        down = MagicMock()
+        down.get.side_effect = ConnectionError("cache unreachable")
+        down.set.side_effect = ConnectionError("cache unreachable")
+
+        with patch("simulate.tasks.chat_sim.cache", down):
+            monitor_chat_test_executions()
+
         assert mock_monitor_task.call_count == 3
 
 
