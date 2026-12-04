@@ -34,7 +34,8 @@ from tfc.utils.errors import format_validation_error
 
 
 def _sid(request) -> str | None:
-    return request.headers.get("X-Session-ID")
+    sid: str | None = request.headers.get("X-Session-ID")
+    return sid
 
 
 def _body(request) -> dict:
@@ -85,9 +86,9 @@ class _TrainerView(APIView):
             if exc.status_code == 429:
                 response["Retry-After"] = str(rl_sessions.CAPACITY_RETRY_SECONDS)
             return response
-        response = _usage_limit_response(exc)
-        if response is not None:
-            return response
+        limited = _usage_limit_response(exc)
+        if limited is not None:
+            return limited
         return super().handle_exception(exc)
 
 

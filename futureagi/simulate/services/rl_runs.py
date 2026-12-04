@@ -279,11 +279,20 @@ def start_run(
     return run, created
 
 
+def _locked(run: HostedHarnessJob) -> HarnessLockedVersion:
+    """A trainer run's locked version; every one is made with one, so a run without is refused."""
+    lock = run.locked_version
+    if lock is None:
+        raise _refuse("run_not_found", f"run {run.id} has no locked version", 404)
+    return lock
+
+
 def run_view(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = run.payload.get("metadata") or {}
+    lock = _locked(run)
     return {
         "run_id": str(run.id),
-        "env_name": environment_name(run.locked_version.environment),
+        "env_name": environment_name(lock.environment),
         "split": run.split,
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
@@ -339,7 +348,7 @@ def run_of(request, run_id: str) -> HostedHarnessJob:
         key = uuid.UUID(str(run_id))
     except ValueError:
         key = None
-    run = (
+    run: HostedHarnessJob | None = (
         rl_sessions.rl_scope(
             request,
             HostedHarnessJob.no_workspace_objects.filter(
@@ -383,7 +392,7 @@ def reward(
 
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
-    lock = run.locked_version
+    lock = _locked(run)
     return {
         "environment": {
             "name": environment_name(lock.environment),

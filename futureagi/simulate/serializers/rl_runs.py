@@ -87,4 +87,5 @@ class RlEpisodeSerializer(serializers.Serializer):
 
 
 class RlRunEpisodesSerializer(RlRunSerializer):
-    episodes = RlEpisodeSerializer(many=True)
+    # The run with its episodes listed, where the run alone carries their count.
+    episodes = RlEpisodeSerializer(many=True)  # type: ignore[assignment]

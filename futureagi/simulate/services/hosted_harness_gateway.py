@@ -3523,7 +3523,8 @@ class HostedHarnessGateway:
                 _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
             }
             allowed_domains -= _provider_egress_domains(secrets_map) - needed
-            allowed_domains.add(policy_host)
+            if policy_host:
+                allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -7319,7 +7320,7 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return []
 
 
-def _contract_modalities(job: Any):
+def _contract_modalities(job: Any) -> Iterator[str]:
     """The modality each of a job's authored contracts states, lowercased as written."""
     for output in job.stage_outputs or []:
         if not isinstance(output, dict) or output.get("kind") != "contract":

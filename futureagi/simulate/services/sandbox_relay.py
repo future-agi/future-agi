@@ -50,7 +50,8 @@ def target_url(base_url: str, target_path: str, query_string: str) -> str:
 
 def request_body(request) -> bytes:
     try:
-        return request.body
+        body: bytes = request.body
+        return body
     except RawPostDataException:
         return json.dumps(
             request.data,

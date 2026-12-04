@@ -88,7 +88,7 @@ def _runtime_kind(key: str) -> str | None:
     under its key, so a kind once read is kept."""
     cached = cache.get(_RUNTIME_KIND_CACHE + key)
     if cached is not None:
-        return cached
+        return str(cached)
     try:
         manifest = json.loads(
             archives.stream_members(key, {SEALED_MANIFEST}, _MANIFEST_MAX_BYTES)[
