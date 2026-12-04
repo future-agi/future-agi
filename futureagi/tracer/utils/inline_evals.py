@@ -29,7 +29,12 @@ def span_in_scope(span, organization_id, workspace=None) -> bool:
         return False
     if project.organization_id != organization_id:
         return False
-    if workspace is None or project.workspace_id == workspace.id:
+    if workspace is None:
+        return True
+    # A workspace of another organization holds none of this one's projects.
+    if workspace.organization_id != organization_id:
+        return False
+    if project.workspace_id == workspace.id:
         return True
     if not getattr(workspace, "is_default", False):
         return False

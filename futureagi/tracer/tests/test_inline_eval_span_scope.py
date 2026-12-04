@@ -18,11 +18,15 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.custom_eval_config import (
     CustomEvalConfig,
@@ -32,7 +36,11 @@ from tracer.models.custom_eval_config import (
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.utils.inline_evals import process_in_line_evals, trigger_inline_eval
+from tracer.utils.inline_evals import (
+    process_in_line_evals,
+    span_in_scope,
+    trigger_inline_eval,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -129,6 +137,45 @@ def sibling_workspace(user, organization):
 @pytest.fixture
 def own_span(project, trace):
     return _span(project, trace, "own")
+
+
+@pytest.fixture
+def member_from_other_org(organization, other_org):
+    """A member of the caller's organization whose legacy
+    ``user.organization`` is the second organization."""
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        name="Second Org Member",
+        organization=other_org.organization,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    return member
+
+
+@pytest.fixture
+def unassigned_span(organization):
+    """A span in a project of the caller's organization with no workspace."""
+    unassigned = _scoped_span(organization, None, "unassigned")
+    # The request-context signal fills the workspace on create.
+    Project.all_objects.filter(pk=unassigned.project.pk).update(workspace=None)
+    return unassigned
+
+
+def _loaded(span):
+    """The span as the handoff and the worker read it."""
+    queryset = ObservationSpan.no_workspace_objects.select_related(
+        "project", "project__workspace"
+    )
+    return queryset.get(pk=span.pk)
 
 
 @pytest.fixture
@@ -332,6 +379,50 @@ class TestNewEvalSpanCheck:
         assert config.eval_template_id == sdk_template.id
         assert result.trace_id == trace.id
 
+    def test_member_from_another_org_acts_for_the_request_organization(
+        self,
+        auth_client,
+        member_from_other_org,
+        sdk_template,
+        organization,
+        workspace,
+        own_span,
+        other_org,
+    ):
+        """The sync path stores the request's organization and workspace, not
+        the member's legacy ``user.organization``."""
+        # The same client, still sent for the caller's workspace, as the member.
+        auth_client.force_authenticate(user=member_from_other_org)
+        with (
+            patch("sdk.utils.evaluations._run_eval", return_value=EVAL_RESULT),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            own = _post_trace_eval(auth_client, sdk_template, own_span.id)
+            second = _post_trace_eval(auth_client, sdk_template, other_org.span.id)
+
+        assert own.status_code == status.HTTP_200_OK, own.json()
+        assert second.status_code == status.HTTP_200_OK, second.json()
+        evaluations = Evaluation.no_workspace_objects.filter(
+            user=member_from_other_org, eval_template=sdk_template
+        )
+        assert evaluations.count() == 2
+        for evaluation in evaluations:
+            assert evaluation.organization_id == organization.id
+            assert evaluation.workspace_id == workspace.id
+        inline_eval = InlineEval.no_workspace_objects.get(span_id=own_span.id)
+        assert inline_eval.organization_id == organization.id
+        assert inline_eval.workspace_id == workspace.id
+        assert not InlineEval.no_workspace_objects.filter(
+            span_id=other_org.span.id
+        ).exists()
+
+        _run_worker()
+
+        inline_eval.refresh_from_db()
+        assert inline_eval.status == InLineEvalStatus.COMPLETED
+        assert EvalLogger.objects.filter(observation_span_id=own_span.id).count() == 1
+        _assert_nothing_written_to(other_org.project, other_org.span.id)
+
 
 # -- the inline eval handoff ----------------------------------------------------
 
@@ -418,3 +509,51 @@ def test_template_of_the_own_org_is_attached_to_the_project(
     config = CustomEvalConfig.objects.get(project=project, name=EVAL_NAME)
     assert config.eval_template_id == own_template.id
     assert EvalLogger.objects.filter(observation_span_id=own_span.id).count() == 1
+
+
+# -- which spans count as the caller's ------------------------------------------
+
+
+def test_project_without_workspace_is_in_the_default_workspace(
+    organization, workspace, unassigned_span
+):
+    span = _loaded(unassigned_span.span)
+    assert span.project.workspace_id is None
+    assert workspace.is_default
+
+    assert span_in_scope(span, organization.id, workspace)
+    assert span_in_scope(span, organization.id)
+
+
+def test_project_without_workspace_is_outside_a_non_default_workspace(
+    organization, unassigned_span, sibling_workspace
+):
+    span = _loaded(unassigned_span.span)
+    assert span.project.workspace_id is None
+    assert not sibling_workspace.workspace.is_default
+
+    assert not span_in_scope(span, organization.id, sibling_workspace.workspace)
+
+
+def test_default_workspace_of_another_org_holds_none_of_the_org_spans(
+    organization, own_span, other_org
+):
+    span = _loaded(own_span)
+    assert other_org.workspace.is_default
+
+    assert span_in_scope(span, organization.id)
+    assert not span_in_scope(span, organization.id, other_org.workspace)
+
+
+def test_worker_writes_to_a_project_without_workspace_for_the_default_workspace(
+    user, organization, workspace, sdk_template, unassigned_span
+):
+    span_id = unassigned_span.span.id
+    evaluation = _evaluation(user, organization, workspace, sdk_template, span_id)
+    trigger_inline_eval(evaluation)
+
+    _run_worker()
+
+    inline_eval = InlineEval.no_workspace_objects.get(evaluation=evaluation)
+    assert inline_eval.status == InLineEvalStatus.COMPLETED
+    assert EvalLogger.objects.filter(observation_span_id=span_id).count() == 1
