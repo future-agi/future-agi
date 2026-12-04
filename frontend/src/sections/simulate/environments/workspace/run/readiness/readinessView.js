@@ -167,7 +167,12 @@ export function readinessView(report) {
     groups: grouped ? byGroup([...open, ...lines.filter(isFixed)]) : null,
     limits: lines
       .filter((line) => LIMIT.has(line.status) || noted(line))
-      .map(({ area, status, reason }) => ({ area, status, reason })),
+      .map(({ area, rowId, status, reason }) => ({
+        area,
+        rowId,
+        status,
+        reason,
+      })),
     ready: lines
       .filter(
         (line) => line.status === "supported" && !(grouped && isFixed(line)),

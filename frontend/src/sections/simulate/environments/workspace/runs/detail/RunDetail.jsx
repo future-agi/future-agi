@@ -104,6 +104,7 @@ import {
   resolveStopBannerModel,
 } from "./live/liveStop.constants";
 import RunResultsHeader from "./live/RunResultsHeader";
+import { RunShareButton } from "./live/RunShareDialog";
 import RunStopHistoryLine from "./live/RunStopHistoryLine";
 import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
 import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
@@ -644,6 +645,23 @@ export default function RunDetail({
               liveRun.run?.stops?.length ? (
                 <RunStopHistoryLine stops={liveRun.run.stops} />
               ) : null
+            }
+            shareSlot={
+              <RunShareButton
+                executionId={executionId}
+                runStatus={liveRun.run?.status}
+                runLabel={
+                  [
+                    Number.isFinite(liveRun.run?.ordinal)
+                      ? `Run ${liveRun.run.ordinal}`
+                      : null,
+                    env?.name || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || null
+                }
+                iconOnly
+              />
             }
             actions={headerActions}
           />

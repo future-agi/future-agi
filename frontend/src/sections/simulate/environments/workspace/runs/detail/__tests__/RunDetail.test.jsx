@@ -18,6 +18,7 @@ import {
   useNavigationType,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axios from "src/utils/axios";
 
 const useRunDetail = vi.fn();
 const useOptimizationRuns = vi.fn();
@@ -3038,5 +3039,170 @@ describe("Live view in-place hand-off and results header (LV-F10)", () => {
     expect(
       screen.getByRole("tab", { name: "Results (16)" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("RunDetail share button integration (LV-F14 / T18)", () => {
+  const COMPLETED_LIVE_RUN = {
+    test_execution_id: "ex1",
+    run_test_id: "rt1",
+    environment_id: "env-1",
+    ordinal: 3,
+    status: "completed",
+    started_at: "2026-12-04T10:12:00.000Z",
+    ended_at: "2026-12-04T10:15:30.000Z",
+    last_event_at: "2026-12-04T10:15:30.000Z",
+    versions: {
+      agent_label: "v4",
+      environment_label: "v2",
+      suite_label: "v7",
+    },
+    counts: {
+      total: 4,
+      queued: 0,
+      running: 0,
+      grading: 0,
+      done: 4,
+      passed: 3,
+      failed: 1,
+      not_scored: 0,
+      interrupted: 0,
+      not_started: 0,
+    },
+    critical: { total: 2, passed: 2, failed: 0 },
+    pause: null,
+    stop: null,
+    stops: [],
+    resume: { resumable: false, finished: 4, unfinished: 0, history: [] },
+    epoch: null,
+    group: null,
+    listen_live: { available: false, reason: "call_ended" },
+  };
+
+  it("mounts RunShareButton in RunResultsHeader on a finished run behind simulate.liveView and opens RunShareDialog", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    useLiveRun.mockReturnValue({
+      snapshot: { run: COMPLETED_LIVE_RUN, trials: [] },
+      run: COMPLETED_LIVE_RUN,
+      trials: [],
+      isTerminal: true,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: null,
+      data: null,
+      isLoading: false,
+      isError: false,
+      isProvisional: false,
+      isFinal: false,
+      refetch: vi.fn(),
+    });
+
+    const getSpy = vi.spyOn(axios, "get").mockRejectedValue({
+      statusCode: 404,
+      code: "not_found",
+    });
+    const postSpy = vi.spyOn(axios, "post").mockResolvedValue({
+      data: {
+        token: "shr_rundetail_1",
+        url: "https://app.futureagi.com/shared/runs/shr_rundetail_1",
+        expires_at: "2027-01-03T10:18:00.000Z",
+        created_at: "2026-12-04T10:18:00.000Z",
+      },
+    });
+
+    try {
+      renderDetail();
+
+      const shareButton = screen.getByRole("button", { name: "Share" });
+      expect(shareButton).toBeEnabled();
+
+      const user = userEvent.setup();
+      await user.click(shareButton);
+
+      expect(await screen.findByText("Share run report")).toBeInTheDocument();
+      expect(screen.getByText("Run 3 · Refund Copilot")).toBeInTheDocument();
+
+      const createButton = await screen.findByRole(
+        "button",
+        { name: "Create share link" },
+        { timeout: 10000 },
+      );
+      await user.click(createButton);
+
+      expect(
+        await screen.findByText(
+          "https://app.futureagi.com/shared/runs/shr_rundetail_1",
+          {},
+          { timeout: 10000 },
+        ),
+      ).toBeInTheDocument();
+      expect(postSpy).toHaveBeenCalledWith(
+        "/simulate/v3/test-executions/ex1/share/",
+        { expires_in_days: 30 },
+      );
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+
+  it("suppresses the Share button on RunDetail while the run is still active", () => {
+    liveViewAllowed.mockReturnValue(true);
+    const activeRun = {
+      ...COMPLETED_LIVE_RUN,
+      status: "running",
+      ended_at: null,
+      counts: {
+        ...COMPLETED_LIVE_RUN.counts,
+        done: 1,
+        running: 1,
+        queued: 2,
+        passed: 1,
+        failed: 0,
+      },
+    };
+    useLiveRun.mockReturnValue({
+      snapshot: { run: activeRun, trials: [] },
+      run: activeRun,
+      trials: [],
+      isTerminal: false,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: null,
+      data: null,
+      isLoading: false,
+      isError: false,
+      isProvisional: false,
+      isFinal: false,
+      refetch: vi.fn(),
+    });
+
+    renderDetail({ identity: { status: "running", runState: "running" } });
+
+    expect(
+      screen.queryByRole("button", { name: "Share" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not mount RunShareButton on RunDetail when simulate.liveView is disabled", () => {
+    liveViewAllowed.mockReturnValue(false);
+    useLiveRun.mockReturnValue({
+      snapshot: { run: COMPLETED_LIVE_RUN, trials: [] },
+      run: COMPLETED_LIVE_RUN,
+      trials: [],
+      isTerminal: true,
+      isLoading: false,
+    });
+
+    renderDetail();
+
+    expect(
+      screen.queryByTestId("run-results-header-share-slot"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Share" }),
+    ).not.toBeInTheDocument();
   });
 });
