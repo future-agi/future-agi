@@ -1,0 +1,139 @@
+name: voice_stop_unconfirmed
+description: "Vapi voice run stopped mid-flight; provider reports call still open after check window so stop stays unconfirmed."
+modality: voice
+source_kind: provider
+agent_connector: vapi
+provider_name: vapi
+scenario_count: 4
+expected_job_state: canceled
+expected_cancel_status: unconfirmed
+expected_counts:
+  total: 4
+  passed: 1
+  failed: 0
+  errored: 1
+  skipped: 2
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    provider_call_id: "vapi-stop-unconf-001"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stop-unconf-001"
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1700
+        text: "Welcome to support, how can I assist?"
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1900
+        end_ms: 3500
+        text: "Checking my subscription tier."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 3700
+      sub_goals:
+        - name: "confirm_tier"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stop-unconf-001"
+        cost_cents: 5
+
+  - action: trial
+    trial_ref: 1
+    world_index: 0
+    provider_call_id: "vapi-stop-unconf-002"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stop-unconf-002"
+    emit_heartbeat: true
+    queued_after_start: 2
+    upload_transcript: false
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1500
+        text: "Customer Support speaking."
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1700
+        end_ms: 3100
+        text: "I need to cancel my enterprise contract."
+        delay_s: 0.1
+    receipt: null
+
+  - action: request_cancel
+    reason: user_canceled
+    delay_before_s: 0.2
+
+  - action: receipt
+    trial_ref: 1
+    upload_transcript: true
+    receipt:
+      status: errored
+      world_index: 0
+      stop_reason: "user_canceled"
+      has_call: true
+      duration_ms: 3400
+      sub_goals:
+        - name: "handle_cancellation"
+          held: null
+          judged: false
+          reason: null
+      failure:
+        domain: platform_sync
+        stage: running
+        code: "user_canceled"
+        message: "Run stopped by user"
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stop-unconf-002"
+
+  - action: event
+    stage: canceled
+    type: terminal
+    payload:
+      stage: canceled
+      reason: user_canceled
+      failure: null
+      scenario_counts:
+        passed: 1
+        failed: 0
+        errored: 1
+        skipped: 2
+
+  - action: receipt
+    trial_ref: 2
+    receipt:
+      status: skipped
+
+  - action: receipt
+    trial_ref: 3
+    receipt:
+      status: skipped
+
+  - action: manifest
+    complete: false
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: provider_call_open
+    delay_before_s: 0.2
