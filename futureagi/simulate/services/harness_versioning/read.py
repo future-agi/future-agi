@@ -87,7 +87,9 @@ def versioning_flags(job: HostedHarnessJob | None = None) -> dict[str, bool]:
     versions once an agent is connected onto it (`connect_target`)."""
     metadata = ((job.payload or {}).get("metadata") or {}) if job is not None else {}
     unversioned = (
-        isinstance(metadata.get("design"), dict) and composition_of(job) is None
+        job is not None
+        and isinstance(metadata.get("design"), dict)
+        and composition_of(job) is None
     )
     enabled = versioning_enabled() and not unversioned
     nudges = bool(getattr(settings, "HARNESS_VERSIONING_NUDGES_ENABLED", False))

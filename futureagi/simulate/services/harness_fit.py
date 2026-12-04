@@ -556,10 +556,13 @@ def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
     if job is None:
         return None
     state = adaptation_state(job)
+    version_id = (adaptation_of(job) or {}).get("agent_version_id")
     version = (
-        AgentVersion._base_manager.filter(id=adaptation_of(job).get("agent_version_id"))
+        AgentVersion._base_manager.filter(id=version_id)
         .select_related("agent_definition")
         .first()
+        if version_id
+        else None
     )
     return {
         "job_id": str(job.id),

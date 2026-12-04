@@ -35,7 +35,7 @@ from simulate.tests.test_harness_release_fit import (  # noqa: F401 (fixtures)
 )
 
 
-def _built(organization, suite, modality=None, key="desk"):
+def _built(organization, suite, modality="chat", key="desk"):
     """A finished Build from scratch environment whose suite is `suite`."""
     payload = designs.design_payload(
         organization, name="Refund desk", requirements="", modality=modality
@@ -117,6 +117,19 @@ class TestConnectTarget:
                 target=voice,
             )
         assert refused.value.code == "agent_type_mismatch"
+
+    def test_an_undecided_type_takes_no_agent(self, organization, suite):
+        undecided = _built(organization, suite, modality=None, key="undecided")
+        with pytest.raises(HostedHarnessError) as refused:
+            releases.adaptation_payload(
+                organization,
+                suite=suite,
+                agent=_connection(),
+                agent_version=_version(organization),
+                name="Refund desk",
+                target=undecided,
+            )
+        assert refused.value.code == "agent_type_undecided"
 
     def test_the_adaptation_names_the_environment_it_connects_to(
         self, organization, suite, built
