@@ -2570,6 +2570,111 @@ def test_scope_export_and_neighbors(auth_client, bounded_scope_corpus):
     assert neighbors["next_trace_id"] == spans[0]["trace_id"]
 
 
+def _export_span_csv(auth_client, query):
+    import csv
+    import io
+
+    response = auth_client.get("/tracer/observation-span/get_spans_export_data/", query)
+    assert response.status_code == 200, getattr(response, "data", None)
+    body = (
+        b"".join(response.streaming_content) if response.streaming else response.content
+    )
+    return list(csv.reader(io.StringIO(body.decode())))
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_scope_export_walks_cursor_pages_past_the_first(
+    auth_client, bounded_scope_corpus, monkeypatch
+):
+    """Every filtered span is exported when the population spans several pages."""
+    from tracer.views import observation_span as span_views
+
+    project, items, spans = bounded_scope_corpus
+    # Two rows per page: the three in-scope spans need two cursor pages.
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+
+    rows = _export_span_csv(
+        auth_client, {"project_id": project, "filters": json.dumps(items)}
+    )
+
+    header, *body = rows
+    span_column = header.index("span_id")
+    # The skill filter still applies: the two unstamped spans stay out.
+    assert [row[span_column] for row in body] == [row["id"] for row in spans[::-2]]
+    assert not any(row and row[0].startswith("# export") for row in body)
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_scope_export_marks_truncation_at_the_row_cap(
+    auth_client, bounded_scope_corpus, skill_query_client, monkeypatch, settings
+):
+    from tracer.views import observation_span as span_views
+
+    project, items, spans = bounded_scope_corpus
+    # The fourth match sorts last: the cap falls in the middle of page two.
+    older_match = _scope_span(
+        project, "older-match", when=START + timedelta(seconds=30)
+    )
+    insert_rows(skill_query_client, [older_match])
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 3
+
+    rows = _export_span_csv(
+        auth_client, {"project_id": project, "filters": json.dumps(items)}
+    )
+
+    header, *body = rows
+    span_column = header.index("span_id")
+    assert [row[span_column] for row in body[:-1]] == [row["id"] for row in spans[::-2]]
+    assert body[-1] == [
+        "# export truncated after 3 rows; "
+        "refine filters to export a complete bounded page"
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.parametrize("loss", ["project-left-scope", "cursor-no-longer-verifies"])
+def test_scope_export_fails_closed_when_a_later_page_loses_scope(
+    auth_client, bounded_scope_corpus, monkeypatch, loss
+):
+    """A scope loss after page one releases no rows, through the real list view."""
+    from tracer.models.project import Project
+    from tracer.views import observation_span as span_views
+
+    project, items, _spans = bounded_scope_corpus
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+    original = span_views.ObservationSpanView.list_spans_observe
+    later_statuses = []
+
+    def list_page(self, request, *args, **kwargs):
+        if kwargs.get("export_cursor"):
+            if loss == "project-left-scope":
+                # Soft-deleted between pages: the project is out of scope.
+                Project.no_workspace_objects.filter(pk=project).update(deleted=True)
+            else:
+                # A continuation that no longer verifies for this scope.
+                kwargs["export_cursor"] = kwargs["export_cursor"][:-4] + "AAAA"
+        response = original(self, request, *args, **kwargs)
+        if kwargs.get("export_cursor"):
+            later_statuses.append(response.status_code)
+        return response
+
+    monkeypatch.setattr(span_views.ObservationSpanView, "list_spans_observe", list_page)
+    response = auth_client.get(
+        "/tracer/observation-span/get_spans_export_data/",
+        {"project_id": project, "filters": json.dumps(items)},
+    )
+
+    # The real later-page answer is a 400, and the export returns it as is:
+    # no CSV, so page one's rows are not released.
+    assert later_statuses == [400]
+    assert response.status_code == 400
+    assert not response.get("Content-Type", "").startswith("text/csv")
+
+
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_scope_bulk_selection(bounded_scope_corpus):
