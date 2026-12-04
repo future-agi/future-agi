@@ -741,7 +741,7 @@ def test_rollback_omits_skill_archived_after_detach(
         f"{AGENTS}{agent.id}/versions/{v2_id}/restore/", {}, format="json"
     )
     assert rb.status_code == status.HTTP_200_OK, rb.content
-    restored = rb.json()["result"]["restored_version"]
+    restored = rb.json()["version"]
     assert [s["skill_name"] for s in restored["library_skills"]] == ["kept-skill"]
 
 
@@ -751,13 +751,15 @@ def test_project_scoped_runtime_usage_query_omits_service_and_agent(
     from model_hub.serializers.skills_hub_runtime import RuntimeUsageQuery
     from model_hub.services.skills_hub.runtime_api import RuntimeFacts
     from model_hub.services.skills_hub.v11.governance import principal_for_actor
-    from tracer.models import Project
+    from tracer.models.project import Project
 
     project = Project.objects.create(
         name="agent-tracing-project",
         organization=organization,
         workspace=workspace,
-        created_by=user,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+        user=user,
     )
     now = timezone.now()
     ser = RuntimeUsageQuery(
