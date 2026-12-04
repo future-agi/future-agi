@@ -73,7 +73,7 @@ vi.mock(
   }),
 );
 
-const agentDetail = { current: null };
+const agentDetail = { current: null, isLoading: false };
 const savedVersions = {};
 const mockChangeVersion = vi.fn();
 const mockPreflightArgs = vi.fn();
@@ -88,7 +88,7 @@ vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   }),
   useAgentDetail: (agentId, { enabled = true } = {}) => ({
     data: enabled ? agentDetail.current : undefined,
-    isLoading: false,
+    isLoading: enabled ? agentDetail.isLoading : false,
   }),
   useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
   useBuildPreflight: (...args) => {
@@ -159,6 +159,7 @@ beforeEach(() => {
   mockObsMutate.mockReset();
   mockFetchDetailRaw.mockReset();
   agentDetail.current = null;
+  agentDetail.isLoading = false;
   preflight.byVersion = {};
   pickedVersions.current = [];
   mintKey.mockClear();
@@ -620,6 +621,48 @@ describe("BuildEnvironmentDialog", () => {
     ).toHaveAttribute("href", expect.stringContaining("env-7"));
     expect(screen.queryByTestId("agent-keys-form")).toBeNull();
     expect(buildButton()).toBeDisabled();
+  });
+
+  it("hides the keys form while agent detail is loading, then shows the form or managed alert once resolved", () => {
+    preflight.current = rejected();
+    agentDetail.current = undefined;
+    agentDetail.isLoading = true;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const dialog = () => (
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+
+    agentDetail.isLoading = false;
+    agentDetail.current = { managedByEnvironment: false, managedBy: null };
+    rerender(dialog());
+
+    expect(screen.getByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+
+    agentDetail.isLoading = true;
+    agentDetail.current = undefined;
+    rerender(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
+
+    agentDetail.isLoading = false;
+    agentDetail.current = {
+      managedByEnvironment: true,
+      managedBy: { id: "env-7", name: "Refunds env" },
+    };
+    rerender(dialog());
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.getByTestId("build-env-managed-keys")).toBeInTheDocument();
   });
 
   it("keeps the form while the new version is checked, then builds from it", () => {

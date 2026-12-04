@@ -276,6 +276,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     open &&
       agent.id &&
       (agent.observeProject === undefined ||
+        agent.managedByEnvironment === undefined ||
+        (agent.managedByEnvironment === true &&
+          agent.managedBy === undefined) ||
         (isHostedPollingSource(agent.source, agent.provider) &&
           agent.observabilityEnabled === undefined)),
   );
@@ -364,14 +367,18 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     version && !version.isActive && production
       ? `Paste new values. They are saved on production (${production.label}) as a new version, and this build then uses that new version instead of ${version.label}.`
       : undefined;
-  const managedDetails = useAgentDetail(agent.id, { enabled: open }).data;
-  const managed = managedDetails?.managedByEnvironment
-    ? managedDetails.managedBy ?? {
+  const managed = resolvedAgent.managedByEnvironment
+    ? resolvedAgent.managedBy ?? {
         id: null,
         name: "the environment that made it",
       }
     : null;
-  const showKeys = keyRows.length > 0 && !managed && canEdit;
+  const waitingForManaged =
+    needsDetailHydration &&
+    agent.managedByEnvironment === undefined &&
+    Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
+  const showKeys =
+    keyRows.length > 0 && !managed && !waitingForManaged && canEdit;
   const keysRef = useCallback(
     (node) => node?.scrollIntoView?.({ block: "nearest" }),
     [],

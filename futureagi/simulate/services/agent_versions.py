@@ -139,6 +139,19 @@ def latest_version(definition: AgentDefinition) -> AgentVersion | None:
     return _versions_of(definition).first()
 
 
+def _is_phone_definition(definition: AgentDefinition) -> bool:
+    provider = str(definition.provider or "")
+    if provider == "phone":
+        return True
+    return (
+        provider == "others"
+        and definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        and bool(str(definition.contact_number or "").strip())
+        and not str(definition.assistant_id or "").strip()
+        and not str(definition.websocket_url or "").strip()
+    )
+
+
 def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
     if version is None:
         return None
@@ -1258,7 +1271,9 @@ def build_preflight(
             False,
             "check what we found about this agent first",
         )
-    phone = runtime is not None and runtime.source_kind == SourceKind.PHONE
+    phone = (
+        runtime is not None and runtime.source_kind == SourceKind.PHONE
+    ) or _is_phone_definition(definition)
     if not phone and observe_project(definition) is None:
         check(
             "tracing_project",

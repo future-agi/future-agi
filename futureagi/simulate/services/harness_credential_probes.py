@@ -8,6 +8,7 @@ only succeeds with a valid key. Adding a provider means adding a row, nothing el
 
 from __future__ import annotations
 
+import concurrent.futures
 import ipaddress
 import json
 import re
@@ -33,6 +34,8 @@ from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public, safe_fetch
 logger = structlog.get_logger(__name__)
 
 PROBE_TIMEOUT_SECONDS = 8
+PROBE_ALL_MAX_WORKERS = 6
+PROBE_ALL_BUDGET_SECONDS = 12.0
 LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS = 8
 LIVEKIT_AGENT_POLL_SECONDS = 1
 LIVEKIT_ALIASES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
@@ -79,6 +82,10 @@ class ProviderProbe:
     # error: many provider-compatible endpoints (another vendor's OpenAI-compatible API, a gateway) serve
     # the calls the agent makes but not the model list. Only a key rejection on this call fails the key.
     compatible_fallback: Callable[[Mapping[str, str]], ProbeRequest] | None = None
+    # Statuses that refuse the key on the compatible fallback call when they differ from the primary
+    # probe (e.g. a restricted key can get 403 on GET /models while chat completions still works,
+    # whereas 403 on the fallback chat call itself refuses the key).
+    fallback_rejected_statuses: frozenset[int] | None = None
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -325,6 +332,9 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             _at_base("https://api.openai.com/v1", "/models", OPENAI_BASE_ALIASES),
             "OPENAI_API_KEY",
         ),
+        # A restricted OpenAI project key (e.g. chat-only without api.model.read) gets 403 on
+        # GET /v1/models while still working for chat completions; invalid keys answer 401.
+        rejected_statuses=frozenset({401}),
         base_aliases=OPENAI_BASE_ALIASES,
         compatible_fallback=lambda values: ProbeRequest(
             "POST",
@@ -336,6 +346,7 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
                 "Content-Type": "application/json",
             },
         ),
+        fallback_rejected_statuses=frozenset({401, 403}),
     ),
     "anthropic": ProviderProbe(
         "Anthropic",
@@ -350,6 +361,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "x-api-key",
             **{"anthropic-version": "2023-06-01"},
         ),
+        # Anthropic answers an invalid key with 401; 403 is permission_error on the resource.
+        rejected_statuses=frozenset({401}),
         base_aliases=ANTHROPIC_BASE_ALIASES,
     ),
     "gemini": ProviderProbe(
@@ -371,6 +384,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "https://api.deepgram.com/v1/projects",
             {"Authorization": f"Token {values['DEEPGRAM_API_KEY'].strip()}"},
         ),
+        # Scoped Deepgram keys (e.g. usage:write) get 403 on /v1/projects; invalid keys answer 401.
+        rejected_statuses=frozenset({401}),
     ),
     "cartesia": ProviderProbe(
         "Cartesia",
@@ -380,6 +395,7 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "CARTESIA_API_KEY",
             **{"Cartesia-Version": "2025-04-16"},
         ),
+        rejected_statuses=frozenset({401}),
     ),
     "elevenlabs": ProviderProbe(
         "ElevenLabs",
@@ -387,6 +403,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         _header(
             "https://api.elevenlabs.io/v1/user", "ELEVENLABS_API_KEY", "xi-api-key"
         ),
+        # Scoped ElevenLabs keys without user_read get 403 on /v1/user; invalid keys answer 401.
+        rejected_statuses=frozenset({401}),
     ),
 }
 
@@ -470,7 +488,7 @@ def _verdict_against_an_invalid_key(
             error=type(exc).__name__,
         )
         control = None
-    if control in spec.rejected_statuses:
+    if control in _rejected_statuses(spec, fallback=True):
         return ProbeResult(
             provider,
             spec.label,
@@ -506,8 +524,18 @@ def _error_reasons(response: Any) -> set[str]:
     }
 
 
-def _key_refused(spec: ProviderProbe, response: Any) -> bool:
-    return response.status_code in spec.rejected_statuses or (
+def _rejected_statuses(
+    spec: ProviderProbe, *, fallback: bool = False
+) -> frozenset[int]:
+    if fallback and spec.fallback_rejected_statuses is not None:
+        return spec.fallback_rejected_statuses
+    return spec.rejected_statuses
+
+
+def _key_refused(
+    spec: ProviderProbe, response: Any, *, fallback: bool = False
+) -> bool:
+    return response.status_code in _rejected_statuses(spec, fallback=fallback) or (
         response.status_code >= 400
         and bool(spec.rejected_reasons)
         and bool(spec.rejected_reasons.intersection(_error_reasons(response)))
@@ -613,7 +641,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f"{spec.label}{at} redirected the check (HTTP {response.status_code});"
             f" check {base_name or named}",
         )
-    if _key_refused(spec, response):
+    if _key_refused(spec, response, fallback=compatible_checked):
         logger.warning(
             "credential_probe_rejected",
             provider=provider,
@@ -684,13 +712,77 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     )
 
 
+def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
+    spec = PROVIDER_PROBES[provider]
+    base_name, _ = configured_base(values, spec.base_aliases)
+    at = f" at {base_name}" if base_name else ""
+    base_fault = (base_name,) if base_name else spec.aliases
+    logger.warning(
+        "credential_probe_unreachable",
+        provider=provider,
+        error="Timeout",
+    )
+    return ProbeResult(
+        provider,
+        spec.label,
+        base_fault,
+        False,
+        (
+            f"{spec.label} is unreachable{at} (Timeout); check {base_name}"
+            if base_name
+            else f"Couldn't reach {spec.label} (Timeout); try again"
+        ),
+        retryable=True,
+    )
+
+
 def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
-    """Probe every provider whose full alias set is present. Order follows the registry."""
-    return [
-        probe(name, values)
-        for name, spec in PROVIDER_PROBES.items()
-        if spec.applies(values)
+    """Probe every provider whose full alias set is present, concurrently within a
+    bounded wall-clock budget. Order follows the registry."""
+    applicable = [
+        name for name, spec in PROVIDER_PROBES.items() if spec.applies(values)
     ]
+    if not applicable:
+        return []
+    executor = concurrent.futures.ThreadPoolExecutor(
+        max_workers=min(len(applicable), PROBE_ALL_MAX_WORKERS)
+    )
+    futures = {name: executor.submit(probe, name, values) for name in applicable}
+    done: set[concurrent.futures.Future[ProbeResult]] = set()
+    all_done = False
+    try:
+        done, not_done = concurrent.futures.wait(
+            futures.values(), timeout=PROBE_ALL_BUDGET_SECONDS
+        )
+        all_done = not not_done
+    finally:
+        executor.shutdown(wait=all_done, cancel_futures=True)
+    results: list[ProbeResult] = []
+    for name in applicable:
+        future = futures[name]
+        if future in done:
+            try:
+                results.append(future.result())
+            except Exception as exc:  # noqa: BLE001 - never 500 preflight
+                spec = PROVIDER_PROBES[name]
+                logger.warning(
+                    "credential_probe_could_not_run",
+                    provider=name,
+                    error=type(exc).__name__,
+                )
+                results.append(
+                    ProbeResult(
+                        name,
+                        spec.label,
+                        spec.aliases,
+                        False,
+                        f"{spec.label} check could not run ({type(exc).__name__}); "
+                        f"check {' + '.join(spec.aliases)}",
+                    )
+                )
+        else:
+            results.append(_probe_timed_out(name, values))
+    return results
 
 
 def _dispatched_identities(livekit_api: Any, listing: dict[str, Any]) -> set[str]:

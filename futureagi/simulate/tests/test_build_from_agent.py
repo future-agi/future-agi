@@ -860,3 +860,28 @@ def test_a_build_from_an_agent_with_a_rejected_key_is_refused_before_any_job(
     assert body["agent_definition_id"] == str(agent.id)
     assert "sk-dead" not in response.content.decode()
     assert not HostedHarnessJob.no_workspace_objects.exists()
+
+
+def test_legacy_others_phone_agent_skips_tracing_project_check(
+    auth_client, organization, workspace
+):
+    phone_agent = AgentDefinition.objects.create(
+        agent_name="Legacy clinic line",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="others",
+        contact_number="+14155550199",
+        inbound=False,
+        organization=organization,
+        workspace=workspace,
+    )
+    phone_agent.create_version(
+        description="Answer clinic calls.",
+        commit_message="v1",
+        status="active",
+    )
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{phone_agent.id}/build-preflight/"
+    ).json()
+
+    assert not any(check["name"] == "tracing_project" for check in body["checks"])
