@@ -1928,14 +1928,6 @@ export const endpoints = {
     detail: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/", { id }),
     stop: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/stop/", { id }),
     retry: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/retry/", { id }),
-    notify: (id) =>
-      apiPath("/simulate/api/agent-fix-runs/{id}/notify/", { id }),
-    continueRun: (id) =>
-      apiPath("/simulate/api/agent-fix-runs/{id}/continue/", { id }),
-    recheck: (id) =>
-      apiPath("/simulate/api/agent-fix-runs/{id}/recheck/", { id }),
-    disposition: (id) =>
-      apiPath("/simulate/api/agent-fix-runs/{id}/disposition/", { id }),
     makeDefault: (id, candidateId) =>
       apiPath(
         "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/",
@@ -2087,6 +2079,8 @@ export const endpoints = {
     metrics: apiPath("/tracer/dashboard/metrics/"),
     filterValues: apiPath("/tracer/dashboard/filter_values/"),
     simulationAgents: apiPath("/tracer/dashboard/simulation-agents/"),
+    resolveWorkspace: (id) =>
+      apiPath("/tracer/dashboard/{id}/resolve-workspace/", { id }),
     widgets: (dashboardId) =>
       apiPath("/tracer/dashboard/{dashboard_pk}/widgets/", {
         dashboard_pk: dashboardId,
