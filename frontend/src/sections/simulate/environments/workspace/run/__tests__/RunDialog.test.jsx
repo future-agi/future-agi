@@ -1187,7 +1187,7 @@ describe("RunDialog", () => {
     expect(runButton()).toBeDisabled();
   });
 
-  it("shows the server's word on picks the picked suite lacks, keeps Run off, and starts again from all", async () => {
+  it("shows the server's word on picks the picked suite lacks, keeps Run off and runs none, and starts again from all", async () => {
     const user = userEvent.setup();
     const onScenarioIdsChange = vi.fn();
     state.readinessError = {
@@ -1198,6 +1198,9 @@ describe("RunDialog", () => {
     const note = screen.getByTestId("run-unknown-picks");
     expect(note).toHaveTextContent("k2 is not in this scenario version");
     expect(runButton()).toBeDisabled();
+    expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+      /^0 of/,
+    );
     await user.click(
       within(note).getByRole("button", { name: "Select all scenarios" }),
     );

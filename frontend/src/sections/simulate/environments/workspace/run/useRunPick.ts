@@ -20,6 +20,8 @@ type Options = {
   split?: string | null;
   splitKeys?: string[] | null;
   everyKey?: string[] | null;
+  // The version's unsearched list has loaded: `everyKey` is known now, or never without paging.
+  listSettled?: boolean;
 };
 
 // More left out than picked, with every key of the suite known: name the picked ones instead.
@@ -37,7 +39,8 @@ const shorter = (
 /**
  * The run plan's pick of scenarios: the whole suite but some (`all`), or only some. It starts from the scenarios
  * table's pick and reports each change back so the table follows. A new scenario version starts again from all of
- * it, since it may lack the left-out ones. With more left out than picked and every key of the suite known, the
+ * it, since the server refuses left-out ones it lacks; once its every key is known, the left-out ones it has stay
+ * left out. With more left out than picked and every key of the suite known, the
  * picked ones are named instead. Quick ticks settle before the plan and readiness are asked; a split runs whole and
  * names none.
  */
@@ -50,6 +53,7 @@ export default function useRunPick({
   split,
   splitKeys,
   everyKey,
+  listSettled = false,
 }: Options) {
   const [chosen, setChosen] = useState<RunPick | null>(null);
   const tableSig = scenarioIds
@@ -66,7 +70,10 @@ export default function useRunPick({
   );
   // A pick from the table takes the shorter list too, once every key is known.
   const current = chosen ?? shorter(fromTable, everyKey);
+  // Left out on the last scenario version, until this one's every key is known.
+  const carried = useRef<Set<string> | null>(null);
   const choose = (pick: RunPick) => {
+    carried.current = null;
     const next = shorter(pick, everyKey);
     setChosen(next);
     onChange?.(
@@ -80,10 +87,21 @@ export default function useRunPick({
     const before = lastSuite.current;
     lastSuite.current = suiteId;
     // The first version to arrive is the one the plan opened on, not a new pick.
-    if (before != null && current.all && current.keys.size)
+    if (before != null && current.all && current.keys.size) {
+      const left = current.keys;
       choose({ all: true, keys: new Set() });
+      carried.current = left;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new scenario version resets the pick
   }, [suiteId]);
+  useEffect(() => {
+    const left = carried.current;
+    if (!left || !listSettled) return;
+    const kept = everyKey?.filter((key) => left.has(key)) ?? [];
+    if (kept.length) choose({ all: true, keys: new Set(kept) });
+    else carried.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once this version's list has loaded
+  }, [everyKey, listSettled]);
 
   const runAll = Boolean(split) || (current.all && current.keys.size === 0);
   const runIds = runAll || current.all ? undefined : [...current.keys];

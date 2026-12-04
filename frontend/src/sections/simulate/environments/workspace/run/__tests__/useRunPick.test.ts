@@ -38,12 +38,18 @@ describe("useRunPick: the run plan's pick of scenarios", () => {
     expect(result.current.leftOut).toBeUndefined();
   });
 
-  it("starts again from all of a new scenario version the user picks", () => {
+  it("starts a new scenario version from all of it, then leaves out again only the left-out ones it has", () => {
     const onChange = vi.fn();
     const view = renderHook((props: Options) => useRunPick(props), {
       initialProps: { ...base, onChange, suiteId: "s3" },
     });
     view.rerender({ ...base, onChange, suiteId: "s2" });
     expect(onChange).toHaveBeenLastCalledWith(undefined, []);
+    const s2 = { ...base, onChange, suiteId: "s2", listSettled: true };
+    view.rerender({ ...s2, everyKey: ["k1", "k2", "k3", "k4"] });
+    expect(onChange).toHaveBeenLastCalledWith(undefined, ["k2"]);
+
+    view.rerender({ ...s2, suiteId: "s1", everyKey: ["k1", "k3"] });
+    expect(view.result.current.runAll).toBe(true);
   });
 });

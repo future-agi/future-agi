@@ -187,13 +187,12 @@ export default function RunDialog({
   const membersStatus =
     members.error?.statusCode ?? members.error?.response?.status;
   const membersRefused = membersStatus >= 400 && membersStatus < 500;
-  // The server's own ceiling on calls per run; 200 when it doesn't say.
+  // This scenario version's unsearched list has loaded, not the last version's kept on screen.
+  const listSettled =
+    Boolean(listed) && !members.isPlaceholderData && !searched && !runSplit;
+  // Every key of the version, once its whole list has loaded.
   const everyKey =
-    listed &&
-    !searched &&
-    !runSplit &&
-    !members.hasNextPage &&
-    listed.length === suiteTotal
+    listSettled && !members.hasNextPage && listed.length === suiteTotal
       ? listed.map((one) => one.scenario_key)
       : null;
   const scenarioPick = useRunPick({
@@ -205,6 +204,7 @@ export default function RunDialog({
     split: runSplit,
     splitKeys,
     everyKey,
+    listSettled,
   });
   const { current, runAll, runIds, leftOut, pickedCount, askKeys, askLeftOut } =
     scenarioPick;
@@ -684,10 +684,13 @@ export default function RunDialog({
             members={listed}
             total={listedTotal}
             // The last answer stays (dimmed) while new ticks are asked about, so the count doesn't jump.
+            // A pick the version lacks is refused whole, so none of it runs.
             picked={
-              Number.isInteger(selection?.running) && pickedCount !== 0
-                ? Math.min(selection.running, pickedCount ?? Infinity)
-                : pickedCount
+              unknownPicks
+                ? 0
+                : Number.isInteger(selection?.running) && pickedCount !== 0
+                  ? Math.min(selection.running, pickedCount ?? Infinity)
+                  : pickedCount
             }
             asked={pickedCount || suiteTotal}
             allState={
