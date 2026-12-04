@@ -873,7 +873,7 @@ class TemplateResultsView(APIView):
 
             num_templates = len(optimization.optimized_k_prompts)
 
-            results = []
+            results: list[dict[str, object]] = []
             environment = _environment_code(optimization.environment)
             if environment is None:
                 # A stored environment that does not map to a ClickHouse code

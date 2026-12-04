@@ -127,8 +127,7 @@ def gather_data_for_eval():
             )
             query_params[version_key] = str(dataset.get("model_version"))
             dataset_filter_query.append(
-                f"( Environment = %({env_key})s"
-                f" AND ModelVersion = %({version_key})s )"
+                f"( Environment = %({env_key})s AND ModelVersion = %({version_key})s )"
             )
 
         if not dataset_filter_query:
