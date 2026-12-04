@@ -177,27 +177,56 @@ export function normalizeSwaggerSchema(schema) {
 
 // Run Epoch from an Error Feed issue sends these nested objects as null. drf-yasg
 // writes x-nullable beside no $ref, so the nullable ones are named here.
-const EPOCH_NULLABLE_REFS = ["issue", "report", "failure", "plan", "diagnosis"];
+const EPOCH_NULLABLE_REFS = [
+  "issue",
+  "report",
+  "failure",
+  "plan",
+  "diagnosis",
+  "baseline_run",
+  "checked_version",
+];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
   // With no environment picked the plan has no ship readiness.
-  AgentFixIssuePlan: ["environment", "blocked", "issue_scenarios", "ship"],
+  AgentFixIssuePlan: [
+    "environment",
+    "blocked",
+    "issue_scenarios",
+    "ship",
+    "linked_agent",
+    "diagnosis",
+  ],
   // A pull request that can open has no reason it can't.
   AgentFixShipReadiness: ["blocked"],
   // A launch nothing refuses has neither refusal; a run whose environment has no
   // agent version has no agent, and an agent Epoch can't change ships nothing.
-  AgentFixLaunchOptions: ["blocked", "variations_blocked", "agent", "ship"],
+  AgentFixLaunchOptions: [
+    "blocked",
+    "variations_blocked",
+    "agent",
+    "ship",
+    "must_pass_summary",
+  ],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
   // failed one has a failure.
   AgentFixRun: EPOCH_NULLABLE_REFS,
   AgentFixRunDetail: EPOCH_NULLABLE_REFS,
-  // Only an attempt from a person's own coding agent has an outside candidate.
-  AgentFixRequest: ["outside_candidate"],
+  // Only an attempt from a person's own coding agent or verify-change has these.
+  AgentFixRequest: ["outside_candidate", "verify_change"],
   // An Epoch that ended with no winner names none.
   AgentFixReport: [],
   AgentFixCandidate: ["verdict"],
+  AgentFixCandidateDetail: ["verdict"],
+  AgentFixCheckRun: [],
+  AgentFixBaselineRun: [],
+  AgentFixCheckedVersion: [],
+  AgentFixVerifyChangeSpec: [],
+  AgentFixVerifyAgentVersion: [],
+  AgentFixVerifyBaselineRun: [],
+  AgentFixVerifyOptions: ["counts", "blocked"],
   AgentFixOverride: ["by"],
   // A candidate whose patch could not be read has no change line.
   AgentFixCandidateWording: ["changes"],
@@ -290,10 +319,32 @@ function hasNullableFields(name) {
   );
 }
 
+// Orval reads readOnly from the property itself: it sets the readonly modifier and
+// keeps the field out of request bodies. The null union carries readOnly (as
+// normalizeSwaggerSchema does) and writeOnly, so wrapping a field keeps its direction.
+// Orval also reads readOnly from an array or inline object schema to make its
+// elements or properties readonly, so an array or inline object branch keeps it too.
+function nullUnion(property) {
+  const annotations = {};
+  const branch = { ...property };
+  const keepsReadOnly =
+    !Object.hasOwn(branch, "$ref") &&
+    (branch.type === "array" ||
+      branch.type === "object" ||
+      Object.hasOwn(branch, "properties"));
+  for (const key of ["readOnly", "writeOnly"]) {
+    if (Object.hasOwn(branch, key)) {
+      annotations[key] = branch[key];
+      if (!(key === "readOnly" && keepsReadOnly)) delete branch[key];
+    }
+  }
+  return { ...annotations, anyOf: [branch, { type: "null" }] };
+}
+
 // A scalar field's x-nullable becomes a null union. A definition's own x-nullable
 // only says how drf-yasg first met it, so it is dropped: the nested objects that are
 // sent as null are the ones NULLABLE_REFS names.
-function withNullableFields(name, schema) {
+export function withNullableFields(name, schema) {
   const fields = NULLABLE_REFS[name] || [];
   if (!hasNullableFields(name) && !fields.length) return schema;
   const { "x-nullable": _definitionNullable, ...definition } = schema;
@@ -301,10 +352,7 @@ function withNullableFields(name, schema) {
     ? Object.fromEntries(
         Object.entries(definition.properties || {}).map(([key, property]) => {
           const { "x-nullable": nullable, ...rest } = property;
-          return [
-            key,
-            nullable === true ? { anyOf: [rest, { type: "null" }] } : rest,
-          ];
+          return [key, nullable === true ? nullUnion(rest) : rest];
         }),
       )
     : { ...definition.properties };
@@ -316,7 +364,7 @@ function withNullableFields(name, schema) {
     }
     // A scalar's own x-nullable may already have made it a null union above.
     if (!properties[field].anyOf?.some((one) => one.type === "null")) {
-      properties[field] = { anyOf: [properties[field], { type: "null" }] };
+      properties[field] = nullUnion(properties[field]);
     }
   }
   return { ...(hasNullableFields(name) ? definition : schema), properties };
@@ -348,8 +396,12 @@ function normalizeManagementSpec(spec) {
   // Skills: portable nullable unions and nullable objects with defaults. A
   // field-specific transform retains all the target's other schema overrides.
   const sharedNullableFields = {
-    HarnessRunSummary: ["pass_rate", "trial_pass_rate"],
-    TestExecutionItemResponse: ["pass_rate", "trial_pass_rate"],
+    HarnessRunSummary: ["pass_rate", "trial_pass_rate", "graded_pass_rate"],
+    TestExecutionItemResponse: [
+      "pass_rate",
+      "trial_pass_rate",
+      "graded_pass_rate",
+    ],
     AnalyticsSummary: ["pass_rate", "trial_pass_rate"],
     // Analytics rows are emitted with null rates when no calls are graded.
     Risk: ["pass_rate"],
@@ -392,6 +444,8 @@ function normalizeManagementSpec(spec) {
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
+          // A populated evaluation graph bucket may have no resolved verdict.
+          name === "FetchGraphResponse" ||
           name.startsWith("AgentVersion") ||
           name.startsWith("StoredAgent") ||
           // Only an agent whose model is set by a setting has one, so most send null;
@@ -1329,6 +1383,20 @@ export type ${jsonAlias} = JsonValueApi;`,
       "readonly label?: string;",
       "readonly label?: string | null;",
       "RunVersionLabelApi.label nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly git_ref?: string;",
+      "readonly git_ref?: string | null;",
+      "RunVersionLabelApi.git_ref nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly commit_sha?: string;",
+      "readonly commit_sha?: string | null;",
+      "RunVersionLabelApi.commit_sha nullable",
     );
     // Orval drops Swagger 2.0 x-nullable: a nudge's versions, outcome and answer are
     // null until they apply, and a file's counts and reasons when unknown.

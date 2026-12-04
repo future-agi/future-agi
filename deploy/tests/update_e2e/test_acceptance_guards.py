@@ -592,6 +592,33 @@ class CIDiagnosticTests(unittest.TestCase):
             self.assertNotIn('private stdout', path.read_text())
             self.assertFalse(data['qualification_evidence'])
 
+    def test_acceptance_diagnostics_drop_credential_lines_and_skip_other_tools(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            driver = acceptance.NativeAcceptance(Path(temp))
+            def fail(argv, **kwargs):
+                kwargs['stderr'].write(b'ENV FOO_SECRET=abc\n'
+                                       b'pulling https://u:p@host/repo\n'
+                                       b'Error: manifest unknown\n')
+                return subprocess.CompletedProcess(argv, 1, b'')
+            with patch.object(acceptance.subprocess, 'run', side_effect=fail):
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'manifest', 'inspect', 'x'])
+                # git and other tools are not docker tools: no tail at all.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['git', 'rev-parse', 'HEAD'])
+                # A failed pull keeps its filtered tail, as in the real harness.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'pull', 'x'])
+            path = Path(temp)/'command-diagnostics.json'
+            text = path.read_text()
+            docker_row, git_row, pull_row = json.loads(text)['commands']
+            self.assertEqual(docker_row['stderr_tail'], 'Error: manifest unknown\n')
+            self.assertEqual(pull_row['stderr_tail'], 'Error: manifest unknown\n')
+            for leaked in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host'):
+                self.assertNotIn(leaked, text)
+            self.assertEqual((git_row['operation'], git_row['exit_code']), ('rev-parse', 1))
+            self.assertNotIn('stderr_tail', git_row)
+
     def test_product_diagnostics_are_bounded_read_only_owned_and_scrub_generated_credentials(self):
         h = real.ProductHarness(Path.home()/'fagi-unit-diagnostics', ROOT, 'fagi-upd-e2e-real-unit')
         h._secret_values.add('actual-generated-secret')
@@ -636,6 +663,236 @@ class CIDiagnosticTests(unittest.TestCase):
         self.assertIn('timeout-minutes: 30', unit)
 
 
+class ProgressObservabilityTests(unittest.TestCase):
+    """Job-log markers and success-path timings: closed tokens and numbers only."""
+
+    SNAPSHOT = ('acceptance/fagi-upd-e2e-real-publisher-unit/v1.55.1/qualification/'
+                'milestones/qualification/%s/diagnostics.json')
+
+    def test_package_result_keeps_only_closed_qualification_phase_fields(self):
+        from deploy.tests.update_e2e import automatic_publisher as publisher
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            qualified = Path(temp)/'qualification'
+            self.assertEqual(publisher.qualification_phase_timings(qualified), [])
+            (qualified/'rows').mkdir(parents=True)
+            path = qualified/'rows'/'diagnostics.json'
+            timings = [
+                dict(phase='source_first_boot', outcome='passed', duration_seconds=12.345,
+                     refusal='NEVER-ECHO-REFUSAL', log_tail='NEVER-ECHO-LOG'),
+                dict(phase='target_migrations', outcome='failed', duration_seconds=7),
+                dict(phase='Bad-Phase', outcome='passed', duration_seconds=1.0),
+                dict(phase='x'*65, outcome='passed', duration_seconds=1.0),
+                dict(phase='', outcome='passed', duration_seconds=1.0),
+                dict(phase='interrupted_phase', outcome='interrupted', duration_seconds=1.0),
+                dict(phase='negative', outcome='passed', duration_seconds=-0.5),
+                dict(phase='boolean', outcome='passed', duration_seconds=True),
+                dict(phase='text', outcome='passed', duration_seconds='3'),
+                dict(phase=['list'], outcome=['passed'], duration_seconds=1.0),
+                dict(outcome='passed', duration_seconds=1.0),
+                'NEVER-ECHO-ROW']
+            path.write_text(json.dumps(dict(schema_version=1, assertion_timings={'NEVER-ECHO-CASE': 1},
+                product=dict(active_phase='cleanup', phase_timings=timings,
+                             product_logs={'app': {'stderr': 'NEVER-ECHO-LOGS'}}))))
+            projected = publisher.qualification_phase_timings(qualified)
+            self.assertEqual(projected, [
+                dict(phase='source_first_boot', outcome='passed', duration_seconds=12.3),
+                dict(phase='target_migrations', outcome='failed', duration_seconds=7.0)])
+            self.assertNotIn('NEVER-ECHO', json.dumps(projected))
+            # Oversized, truncated, duplicated or misplaced input: empty, never an exception.
+            with patch.object(publisher.rehearsal, 'MAX_EVIDENCE_BYTES', 16):
+                self.assertEqual(publisher.qualification_phase_timings(qualified), [])
+            for raw in ('{"product":', '[]', '{"product":[]}', '{"product":{"phase_timings":{}}}',
+                        '{"phase_timings":[]}', '{"product":{"phase_timings":[]},"product":{}}'):
+                with self.subTest(raw=raw):
+                    path.write_text(raw)
+                    self.assertEqual(publisher.qualification_phase_timings(qualified), [])
+        source = Path(publisher.__file__).read_text()
+        self.assertIn("qualification_phases=qualification_phase_timings(output/'qualification')", source)
+
+    def test_heartbeat_phase_is_a_closed_token_from_the_newest_snapshot(self):
+        import time
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            out = Path(temp)
+            self.assertEqual(acceptance.active_phase(out), 'running')
+            older, newer = out/(self.SNAPSHOT % 'primary'), out/(self.SNAPSHOT % 'integrity')
+            for path in (older, newer):
+                path.parent.mkdir(parents=True)
+            now = time.time()
+            def write(path, raw, age):
+                path.write_text(raw)
+                os.utime(path, (now-age, now-age))
+            write(older, json.dumps(dict(active_phase='source_first_boot')), 20)
+            write(newer, json.dumps(dict(active_phase='backup_integrity', product_logs='NEVER-ECHO')), 10)
+            self.assertEqual(acceptance.active_phase(out), 'backup_integrity')
+            with patch.object(acceptance, 'PHASE_READ_BYTES', 8):
+                self.assertEqual(acceptance.active_phase(out), 'running')
+            # A string outside the known vocabulary is never printed.
+            for value in ('target_migrations', 'Bad Phase!', 'x'*65, '', 'NEVER-ECHO-PHASE'):
+                with self.subTest(value=value):
+                    write(newer, json.dumps(dict(active_phase=value)), 10)
+                    self.assertEqual(acceptance.active_phase(out), 'other')
+            for value in (7, None, ['backup_integrity'], {'phase': 'backup_integrity'}):
+                with self.subTest(value=value):
+                    write(newer, json.dumps(dict(active_phase=value)), 10)
+                    self.assertEqual(acceptance.active_phase(out), 'running')
+            # Snapshots are rewritten in place while qualification runs.
+            for raw in ('{"active_phase":"backup_integ', '', '[]'):
+                with self.subTest(raw=raw):
+                    write(newer, raw, 10)
+                    self.assertEqual(acceptance.active_phase(out), 'running')
+
+    def test_heartbeat_phase_from_a_stale_snapshot_is_running(self):
+        import time
+        self.assertEqual(acceptance.PHASE_STALE_SECONDS, 2*acceptance.HEARTBEAT_SECONDS)
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            out = Path(temp)
+            path = out/(self.SNAPSHOT % 'primary')
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(active_phase='source_first_boot')))
+            now = time.time()
+            for age, expected in ((10, 'source_first_boot'),
+                                  (acceptance.PHASE_STALE_SECONDS-60, 'source_first_boot'),
+                                  (acceptance.PHASE_STALE_SECONDS+60, 'running'),
+                                  (24*60*60, 'running')):
+                with self.subTest(age=age):
+                    os.utime(path, (now-age, now-age))
+                    self.assertEqual(acceptance.active_phase(out), expected)
+
+    def test_heartbeat_phase_reads_the_deeper_interruption_snapshots(self):
+        import time
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            out = Path(temp)
+            primary = out/(self.SNAPSHOT % 'primary')
+            deeper = out/(self.SNAPSHOT % 'interruptions/interruption-backup_sealed')
+            for path in (primary, deeper):
+                path.parent.mkdir(parents=True)
+            primary.write_text(json.dumps(dict(active_phase='source_assertions')))
+            deeper.write_text(json.dumps(dict(active_phase='interruption_restore')))
+            now = time.time()
+            os.utime(primary, (now-30, now-30))
+            os.utime(deeper, (now-5, now-5))
+            self.assertEqual(acceptance.active_phase(out), 'interruption_restore')
+            # Newest across both depths wins, in either order.
+            os.utime(primary, (now-1, now-1))
+            self.assertEqual(acceptance.active_phase(out), 'source_assertions')
+            # Only the fixed depths are read, never an arbitrary deeper file.
+            primary.unlink()
+            deeper.unlink()
+            stray = out/(self.SNAPSHOT % 'interruptions/interruption-backup_sealed/nested')
+            stray.parent.mkdir(parents=True)
+            stray.write_text(json.dumps(dict(active_phase='interruption_restore')))
+            self.assertEqual(acceptance.active_phase(out), 'running')
+
+    def test_known_phases_match_the_rehearsal_sources(self):
+        import re
+        scripts = ROOT/'scripts'
+        qualification = (scripts/'update_rehearsal_qualification.py').read_text()
+        operations = qualification.split('    def execute(self):\n', 1)[1].split(
+            '        for name, operation in operations:', 1)[0]
+        found = re.findall(r"\('([a-z_]+)', ", operations)
+        self.assertEqual(len(found), 15, found)
+        milestone = (scripts/'update_rehearsal_milestone.py').read_text()
+        for constant, count in (('STAGES', 6), ('BOUNDED_MILESTONES', 5)):
+            literal = re.search(r'^'+constant+r' = \(([^)]*)\)', milestone, re.M)
+            self.assertIsNotNone(literal, constant)
+            names = re.findall(r"'([a-z_]+)'", literal.group(1))
+            self.assertEqual(len(names), count, names)
+            found.extend(names)
+        shipping = re.findall(r"self\._phase\('([a-z_]+)'", (scripts/'update_rehearsal_shipping.py').read_text())
+        self.assertEqual(len(shipping), 3, shipping)
+        found.extend(shipping)
+        self.assertIsInstance(acceptance.KNOWN_PHASES, frozenset)
+        self.assertEqual(set(found), acceptance.KNOWN_PHASES)
+        for name in acceptance.KNOWN_PHASES:
+            self.assertTrue(re.fullmatch(r'[a-z_]{1,64}', name), name)
+
+    def test_acceptance_markers_are_closed_and_the_heartbeat_stops(self):
+        import io
+        import re
+        import threading
+        import time
+        start = re.compile(r'update-e2e: acceptance start mode=(a-b-c|upgrade)')
+        beat = re.compile(r'update-e2e: \+[0-9]+s phase=[a-z_]{1,64}')
+        end = re.compile(r'update-e2e: acceptance end rc=-?[0-9]+ seconds=[0-9]+')
+        for outcome in ('returned', 'timed_out'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+                out = Path(temp)
+                snapshot = out/(self.SNAPSHOT % 'primary')
+                snapshot.parent.mkdir(parents=True)
+                # A fresh snapshot: staleness is PHASE_STALE_SECONDS, which the
+                # shortened HEARTBEAT_SECONDS below does not change.
+                snapshot.write_text(json.dumps(dict(active_phase='source_first_boot',
+                                                    product_logs='NEVER-ECHO-LOG')))
+                driver = acceptance.NativeAcceptance(out)
+                stderr = io.StringIO()
+                def run(argv, **kwargs):
+                    # Bounded wait until the heartbeat has printed at least once.
+                    deadline = time.monotonic()+10
+                    while 'phase=' not in stderr.getvalue() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    kwargs['stdout'].write(b'NEVER-ECHO-CHILD-OUTPUT\n')
+                    if outcome == 'timed_out':
+                        raise subprocess.TimeoutExpired(argv, 1)
+                    return subprocess.CompletedProcess(argv, 1)
+                with patch.object(driver, 'published', return_value=({}, out)), \
+                     patch.object(acceptance, 'HEARTBEAT_SECONDS', 0.01), \
+                     patch.object(acceptance.subprocess, 'run', side_effect=run), \
+                     patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}), \
+                     patch.object(acceptance.sys, 'stderr', stderr):
+                    if outcome == 'timed_out':
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            driver.run_tests('a-b-c', None)
+                    else:
+                        self.assertEqual(driver.run_tests('a-b-c', None), 1)
+                self.assertFalse(any(t.name == 'update-e2e-heartbeat' and t.is_alive()
+                                     for t in threading.enumerate()))
+                lines = stderr.getvalue().splitlines()
+                self.assertTrue(start.fullmatch(lines[0]), lines)
+                self.assertTrue(end.fullmatch(lines[-1]), lines)
+                self.assertEqual(lines[-1].split()[3], 'rc=1' if outcome == 'returned' else 'rc=-1')
+                beats = lines[1:-1]
+                self.assertTrue(beats, lines)
+                for line in beats:
+                    self.assertTrue(beat.fullmatch(line), line)
+                self.assertIn('phase=source_first_boot', beats[0])
+                self.assertNotIn('NEVER-ECHO', stderr.getvalue())
+                self.assertNotIn(temp, stderr.getvalue())
+
+    def test_each_external_command_prints_one_closed_line(self):
+        import io
+        import re
+        line = re.compile(r'update-e2e: command index=[0-9]+ tool=[a-z0-9_.-]{1,32} '
+                          r'outcome=(passed|failed) seconds=[0-9]+\.[0-9]')
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp, \
+             patch.dict(os.environ, {'EXAMPLE_API_KEY': 'generated-secret-for-test'}):
+            driver = acceptance.NativeAcceptance(Path(temp))
+            def run(argv, **kwargs):
+                kwargs['stderr'].write(b'NEVER-ECHO-STDERR generated-secret-for-test\n')
+                if argv[-1] == 'hang':
+                    raise subprocess.TimeoutExpired(argv, 1)
+                return subprocess.CompletedProcess(argv, 0 if argv[-1] == 'ok' else 3, b'NEVER-ECHO-STDOUT')
+            stderr = io.StringIO()
+            with patch.object(acceptance.subprocess, 'run', side_effect=run), \
+                 patch.object(acceptance.sys, 'stderr', stderr):
+                driver.command(['/usr/bin/git', 'rev-parse', '--private-argv', 'ok'])
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--build-arg', 'TOKEN=private-argv', 'fail'])
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    driver.command(['/opt/Private Tool/Run Me', 'hang'])
+            lines = stderr.getvalue().splitlines()
+            self.assertEqual(len(lines), 3, lines)
+            for text in lines:
+                self.assertTrue(line.fullmatch(text), text)
+            self.assertEqual([text.split()[2:5] for text in lines], [
+                ['index=1', 'tool=git', 'outcome=passed'],
+                ['index=2', 'tool=docker', 'outcome=failed'],
+                ['index=3', 'tool=other', 'outcome=failed']])
+            for secret in ('NEVER-ECHO', 'private-argv', 'generated-secret-for-test', 'Private Tool', temp):
+                self.assertNotIn(secret, stderr.getvalue())
+            # The diagnostics file keeps its own bounded record per command.
+            self.assertEqual(len(json.loads((Path(temp)/'command-diagnostics.json').read_bytes())['commands']), 3)
+
+
 class RestoreSequenceTests(unittest.TestCase):
     """Restore branch of exercise() against REAL runner/contract record shapes.
 
@@ -645,7 +902,8 @@ class RestoreSequenceTests(unittest.TestCase):
     runner._finish event), never a synthetic acceptance shortcut.
     """
 
-    def _exercise_restore_fixture(self, *, latch_event=True, extra_proof=False, latch=True):
+    def _exercise_restore_fixture(self, *, latch_event=True, extra_proof=False, latch=True,
+                                  history_reserve=None, history_error=False):
         import time
         from datetime import datetime, timedelta, timezone
         from unittest.mock import Mock
@@ -751,8 +1009,19 @@ class RestoreSequenceTests(unittest.TestCase):
             policy = SimpleNamespace(tick_timeout_seconds=1200, check_interval_seconds=300,
                 required_tick_budget_seconds=1200, probe_timeout_seconds=30, stability_period_seconds=180)
             wait = e2e.wait_for
+            sampled = []
+            def history(store_, destination_, containers_, *, activation):
+                # Sampled while the installation is still active, before deactivation.
+                self.assertNotIn(('setup', '--deactivate'), [c.args[:2] for c in h.bin_update.call_args_list])
+                sampled.append(True)
+                if history_error:
+                    raise RuntimeError('history sample failed')
+                return {'schema_version': 1, 'qualification_evidence': False}
+            reserve = automatic.SUCCESS_HISTORY_RESERVE_SECONDS if history_reserve is None else history_reserve
             case = automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
-            with patch.object(automatic, 'selected_store', return_value=store), \
+            with patch.object(automatic, 'scheduler_history', side_effect=history), \
+                 patch.object(automatic, 'SUCCESS_HISTORY_RESERVE_SECONDS', reserve), \
+                 patch.object(automatic, 'selected_store', return_value=store), \
                  patch.object(automatic, 'BaselineStore', return_value=baseline), \
                  patch.object(automatic, 'load_setup_configuration', return_value=config), \
                  patch.object(automatic, 'inspect_activation', return_value=SimpleNamespace(active=True)), \
@@ -778,10 +1047,29 @@ class RestoreSequenceTests(unittest.TestCase):
             result = recorded['acceptance-result.json']
             self.assertEqual((result['scenario'], result['automatic_runs'], result['backups']), ('restore', 1, 1))
             self.assertEqual(result['witness_gaps'], [{'domain': 'shared_files'}])
+            if history_reserve is None and not history_error:
+                self.assertEqual(sampled, [True])
+                self.assertEqual(recorded['scheduler-history.json']['sample'], 'after_success')
+            else:
+                # Skipped or failed: nothing recorded, and the run still passes.
+                self.assertEqual(sampled, [] if history_reserve is not None else [True])
+                self.assertNotIn('scheduler-history.json', recorded)
             h.cleanup.assert_called_once()
 
     def test_restore_branch_accepts_only_the_real_restore_records_and_a_later_latched_cron_wake(self):
         self._exercise_restore_fixture()
+
+    def test_success_history_sample_reserves_the_deactivation_budget(self):
+        self.assertEqual(real.BIN_UPDATE_SECONDS, 600)
+        from deploy.tests import test_update_e2e_automatic as automatic
+        self.assertEqual(automatic.SUCCESS_HISTORY_RESERVE_SECONDS, real.BIN_UPDATE_SECONDS+300)
+
+    def test_success_history_sample_is_skipped_when_the_deadline_is_near(self):
+        # The fixture deadline is 100000 s away: a larger reserve leaves no room.
+        self._exercise_restore_fixture(history_reserve=200000)
+
+    def test_success_history_sample_failure_never_fails_the_run(self):
+        self._exercise_restore_fixture(history_error=True)
 
     def test_restore_without_a_later_latched_wake_is_not_accepted(self):
         with self.assertRaisesRegex(AssertionError, 'blocked by restored target latch'):
@@ -1263,6 +1551,23 @@ class NativeBoundaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             real.acceptance_reserve_seconds('restore')
 
+    def test_a_single_scenario_job_reserves_time_for_its_own_scenario_only(self):
+        start=2*real.MEASURED_FIRST_BOOT_SECONDS+60
+        boot=start+4*real.STABILITY_SECONDS
+        update=2*real.CRON_PERIOD_SECONDS+60+start+real.STABILITY_SECONDS+7*real.STABILITY_SECONDS
+        forward=boot+update
+        restore=boot+update+start+2*real.CRON_PERIOD_SECONDS+60
+        self.assertEqual(real.acceptance_reserve_seconds('upgrade',['forward']),forward)
+        self.assertEqual(real.acceptance_reserve_seconds('upgrade',['restore']),restore)
+        # Both scenarios, named or by default, keep the reserve as before.
+        for scenarios in (None,['forward','restore']):
+            self.assertEqual(real.acceptance_reserve_seconds('upgrade',scenarios),forward+restore)
+        self.assertEqual(real.acceptance_reserve_seconds('a-b-c',['forward']),real.acceptance_reserve_seconds('a-b-c'))
+        for mode,scenarios in (('upgrade',[]),('upgrade',['forward','forward']),('upgrade',['other']),
+                               ('a-b-c',['restore'])):
+            with self.subTest(mode=mode,scenarios=scenarios), self.assertRaises(ValueError):
+                real.acceptance_reserve_seconds(mode,scenarios)
+
     def test_product_operations_use_the_runner_proven_isolated_invocation(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-app-python',ROOT,'fagi-upd-e2e-real-unit')
         output=b'Django startup log line\n{"identity":"bucket/key","payload_sha256":"'+b'a'*64+b'"}\n'
@@ -1313,6 +1618,64 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[False,True])
             self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions,versions])
             self.assertEqual(publisher.hide_releases.call_count,2)
+
+    def run_scenario_selection(self,mode,**selection):
+        """Runs the automatic test method on mocks; `scenarios` is set only when given."""
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from deploy.tests import test_update_e2e_automatic as automatic
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            versions=('v1.53.0','v1.54.0','v1.55.0') if mode == 'a-b-c' else ('v1.55.0','v1.55.1')
+            inputs=dict(mode=mode,versions=versions,base=temp,candidates={v:{} for v in versions},
+                deployment_dirs={},run_id=123,deadline_monotonic=9999999999,**selection)
+            path=Path(temp)/'inputs.json'; path.write_text(json.dumps(inputs))
+            publisher=Mock()
+            publisher.transition.return_value='measured'
+            harness=Mock()
+            harness.automatic_publisher.return_value=nullcontext(publisher)
+            case=automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
+            with patch.dict(os.environ,{'FAGI_UPDATE_ACCEPTANCE_INPUTS':str(path)}), \
+                 patch.object(automatic.e2e,'Harness',return_value=harness), \
+                 patch.object(automatic,'acceptance_policy',return_value='measured-policy'), \
+                 patch.object(case,'exercise') as exercise:
+                try:
+                    case.test_one_opt_in_scheduled_A_B_C()
+                    error=None
+                except AssertionError as raised:
+                    error=raised
+            return error,versions,publisher,harness,exercise
+
+    def test_one_upgrade_scenario_runs_alone_after_the_same_single_qualification(self):
+        for scenario,restore in (('forward',False),('restore',True)):
+            with self.subTest(scenario=scenario):
+                error,versions,publisher,harness,exercise=self.run_scenario_selection('upgrade',scenarios=[scenario])
+                self.assertIsNone(error)
+                self.assertEqual([c.args for c in publisher.prepare.call_args_list],[(v,) for v in versions])
+                self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[restore])
+                self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions])
+                self.assertEqual(publisher.hide_releases.call_count,1)
+        # Both named, in either order, runs forward then restore, as the default does.
+        for both in (['forward','restore'],['restore','forward']):
+            error,versions,publisher,harness,exercise=self.run_scenario_selection('upgrade',scenarios=both)
+            self.assertIsNone(error)
+            self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[False,True])
+        # No `scenarios` key: every scenario of the mode, unchanged.
+        for mode,expected in (('upgrade',[False,True]),('a-b-c',[False])):
+            error,versions,publisher,harness,exercise=self.run_scenario_selection(mode)
+            self.assertIsNone(error)
+            self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],expected)
+
+    def test_a_bad_scenario_selection_fails_before_any_qualification(self):
+        for mode,scenarios in (('upgrade',[]),('upgrade',['forward','forward']),('upgrade',['both']),
+                               ('upgrade',['Forward']),('upgrade',['one-opt-in']),('upgrade','forward'),
+                               ('upgrade',None),('upgrade',[None]),('upgrade',{'forward':True}),
+                               ('a-b-c',['restore']),('a-b-c',['forward','restore']),('a-b-c',[])):
+            with self.subTest(mode=mode,scenarios=scenarios):
+                error,versions,publisher,harness,exercise=self.run_scenario_selection(mode,scenarios=scenarios)
+                self.assertIsInstance(error,AssertionError)
+                harness.automatic_publisher.assert_not_called()
+                publisher.prepare.assert_not_called()
+                exercise.assert_not_called()
 
     def test_test_only_fault_stops_only_exact_pre_success_candidate_after_migrations(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-fixed-fault',ROOT,'fagi-upd-e2e-real-unit')

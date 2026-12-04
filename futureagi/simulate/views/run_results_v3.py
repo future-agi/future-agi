@@ -77,6 +77,7 @@ from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.versions import actors_enabled
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
+from simulate.services.run_regrade import regrade_drift_for_execution
 from simulate.services.run_results_v3 import (
     OUTCOME_LABELS,
     build_call_rows,
@@ -307,6 +308,22 @@ class RunResumeSerializer(serializers.Serializer):
     history = RunResumeEntrySerializer(many=True)
 
 
+class RunRegradeEvalChangeSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class RunRegradeAvailableSerializer(serializers.Serializer):
+    """Present when a re-gradable eval or tool-call setting changed since this
+    run was graded, so the run can be re-graded from saved calls."""
+
+    changed_evals = RunRegradeEvalChangeSerializer(many=True)
+    tool_evaluation_added = serializers.BooleanField()
+    regrade_call_count = serializers.IntegerField(min_value=0)
+    scenario_count = serializers.IntegerField(min_value=0)
+    estimated_credits = serializers.FloatField(allow_null=True)
+
+
 class RunExecutionSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     run_test_id = serializers.UUIDField()
@@ -378,6 +395,14 @@ class RunExecutionSerializer(serializers.Serializer):
     # Names of the must-pass cases this run failed; a failure here blocks the release.
     must_pass_failed = serializers.ListField(
         child=serializers.CharField(), required=False
+    )
+    regrade_available = RunRegradeAvailableSerializer(
+        allow_null=True,
+        required=False,
+        help_text=(
+            "Re-gradable eval edits or tool-call evaluation turned on since this "
+            "run was graded; null when unchanged or not re-gradable."
+        ),
     )
 
 
@@ -852,6 +877,7 @@ def _execution_payload(
     resume: ResumeState | None = None,
     connected_calls: int | None = None,
     coding_agent: bool = False,
+    regrade_available: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume`` and ``connected_calls`` let a caller of many runs batch them."""
     version = execution.agent_version or execution.run_test.agent_version
@@ -922,6 +948,7 @@ def _execution_payload(
         ).get("notice")
         if job is not None
         else None,
+        "regrade_available": None if coding_agent else regrade_available,
     }
 
 
@@ -1053,11 +1080,18 @@ class RunCallsV3View(APIView):
             lambda: _facet_calls(execution, call_ids),
             facets_cache_key,
         )
+        is_coding_agent = coding_agent_key(request) is not None
+        regrade_available = (
+            None
+            if is_coding_agent
+            else regrade_drift_for_execution(execution, live_evals=live_evals)
+        )
         response = {
             "execution": _execution_payload(
                 execution,
                 calls_page["execution_summary"],
-                coding_agent=coding_agent_key(request) is not None,
+                coding_agent=is_coding_agent,
+                regrade_available=regrade_available,
             ),
             "summary": {
                 **calls_page["summary"],

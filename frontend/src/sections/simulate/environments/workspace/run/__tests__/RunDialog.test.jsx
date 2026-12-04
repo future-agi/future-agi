@@ -15,7 +15,12 @@ const state = {
   // The readiness selection for the picks.
   selection: undefined,
   fixRun: null,
+  capabilities: { run_limits: { max_executions_per_run: 1000 } },
 };
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => ({ data: state.capabilities }),
+}));
 const PLAN_OK = {
   warnings: [],
   blocked_tools: [],
@@ -109,11 +114,6 @@ vi.mock("src/api/simulate-environments/versions", async () => {
     }),
   };
 });
-
-// The server's run limits; none by default, so the client's own ceiling applies.
-vi.mock("src/hooks/useCapabilities", () => ({
-  useCapabilities: () => ({ data: state.capabilities }),
-}));
 
 // The readiness report is `state.report`, else a report holding only `state.selection`.
 vi.mock("src/api/simulate-environments/readiness", () => ({
@@ -226,8 +226,8 @@ describe("RunDialog", () => {
     state.versionsError = undefined;
     state.selection = undefined;
     state.readinessError = undefined;
-    state.capabilities = undefined;
     state.fixRun = null;
+    state.capabilities = { run_limits: { max_executions_per_run: 1000 } };
   });
 
   it("asks the plan about the scenarios this run takes", () => {
@@ -1009,12 +1009,12 @@ describe("RunDialog", () => {
     expect(screen.queryByTestId("run-drafts-note")).toBeNull();
   });
 
-  it("keeps Run off and says why when the scenarios times the repeats pass 200", () => {
-    const keys = Array.from({ length: 11 }, (_, i) => `k${i + 1}`);
+  it("keeps Run off and says why when the scenarios times the repeats pass the server's limit", () => {
+    const keys = Array.from({ length: 51 }, (_, i) => `k${i + 1}`);
     state.members.s3 = members(...keys);
     renderDialog({ scenarioIds: keys, trials: 20 });
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
-      "Up to 200 runs at once: 11 × 20 is 220",
+      "Up to 1000 runs at once: 51 × 20 is 1020",
     );
     expect(runButton()).toBeDisabled();
   });
@@ -1038,20 +1038,38 @@ describe("RunDialog", () => {
     expect(screen.queryByText("Use a whole number from 1 to 20")).toBeNull();
   });
 
-  it("takes the server's own ceiling on calls per run when it says one", () => {
-    const keys = Array.from({ length: 11 }, (_, i) => `k${i + 1}`);
-    state.members.s3 = members(...keys);
-    state.capabilities = { run_limits: { max_executions_per_run: 1000 } };
-    renderDialog({ scenarioIds: keys, trials: 20 });
-    expect(screen.queryByTestId("run-blocked")).not.toBeInTheDocument();
-  });
-
-  it("lets a run of exactly 200 start", () => {
-    const keys = Array.from({ length: 10 }, (_, i) => `k${i + 1}`);
+  it("lets a run of exactly the server's limit start", () => {
+    const keys = Array.from({ length: 50 }, (_, i) => `k${i + 1}`);
     state.members.s3 = members(...keys);
     renderDialog({ scenarioIds: keys, trials: 20 });
     expect(screen.queryByTestId("run-blocked")).not.toBeInTheDocument();
     expect(runButton()).toBeEnabled();
+  });
+
+  it("lets a run of 220 start when the server allows 1000", () => {
+    const keys = Array.from({ length: 11 }, (_, i) => `k${i + 1}`);
+    state.members.s3 = members(...keys);
+    renderDialog({ scenarioIds: keys, trials: 20 });
+    expect(screen.queryByTestId("run-blocked")).not.toBeInTheDocument();
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("follows a deployment that lowers the limit", () => {
+    state.capabilities = { run_limits: { max_executions_per_run: 100 } };
+    const keys = Array.from({ length: 6 }, (_, i) => `k${i + 1}`);
+    state.members.s3 = members(...keys);
+    renderDialog({ scenarioIds: keys, trials: 20 });
+    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
+      "Up to 100 runs at once: 6 × 20 is 120",
+    );
+  });
+
+  it("leaves the size to the server when it doesn't say its limit", () => {
+    state.capabilities = {};
+    const keys = Array.from({ length: 51 }, (_, i) => `k${i + 1}`);
+    state.members.s3 = members(...keys);
+    renderDialog({ scenarioIds: keys, trials: 20 });
+    expect(screen.queryByTestId("run-blocked")).not.toBeInTheDocument();
   });
 
   it("collapses to its edge tab and keeps the picks mounted", async () => {

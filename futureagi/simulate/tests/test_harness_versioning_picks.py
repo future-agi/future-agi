@@ -1467,11 +1467,13 @@ class TestRunLabels:
         assert labels[str(default.test_execution_id)]["agent_version"] == {
             "id": str(environment.agent_version_id),
             "label": "v1",
+            "git_ref": "main",
         }
         assert labels[str(default.test_execution_id)]["agent_differs"] is False
         assert labels[str(other.test_execution_id)]["agent_version"] == {
             "id": str(environment.agent_version_id),
             "label": "v1",
+            "git_ref": "main",
         }
         assert labels[str(other.test_execution_id)]["agent_differs"] is True
 
@@ -1506,6 +1508,7 @@ class TestRunLabels:
             assert payload["pinned_agent_version"] == {
                 "id": str(environment.agent_version_id),
                 "label": "v1",
+                "git_ref": "main",
             }
             assert payload["agent_differs"] is True
             assert payload["agent_version"] == "v1"

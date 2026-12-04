@@ -1054,11 +1054,24 @@ func (s *Server) appendLocked(p parcel) {
 	base := len(s.pend)
 	s.pend = append(s.pend, rows...)
 	if s.traceNotifier != nil {
+		simTraces := traceavailable.SimulatedTraceIDs(rows)
+		skippedSimulated := 0
 		for i := range rows {
+			traceID, _ := rows[i]["trace_id"].(string)
+			_, simTrace := simTraces[traceID]
+			if simTrace || traceavailable.IsSimulatedRow(rows[i]) {
+				if parent, ok := rows[i]["parent_span_id"].(string); ok && parent == "" {
+					skippedSimulated++
+				}
+				continue
+			}
 			for _, root := range traceavailable.ExtractRoots(rows[i:i+1], p.organizationID, p.workspaceID, p.projectIDs) {
 				s.pendRoots = append(s.pendRoots, root)
 				s.pendRootRows = append(s.pendRootRows, base+i)
 			}
+		}
+		if skippedSimulated > 0 && s.log != nil {
+			s.log.Debug("error feed skipped simulated roots", "organization_id", p.organizationID, "count", skippedSimulated)
 		}
 	}
 	if s.propertyCatalog != nil && p.organizationID != "" && p.workspaceID != "" {

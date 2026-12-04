@@ -51,6 +51,10 @@ from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     canonical_digest,
     canonical_json_bytes,
 )
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.scoring_status import (
     TRANSPORT_RUN_STATUSES,
     settle_run_after_commit,
@@ -860,6 +864,11 @@ def create_selected_harness_run(
                 "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "harness_executions": manifest,
+                **(
+                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
+                    if environment.run_test is not None
+                    else {}
+                ),
             },
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
@@ -911,20 +920,22 @@ def create_selected_harness_run(
         child.stage_outputs = list(environment.stage_outputs or [])
         child.bundle_digest = environment.bundle_digest
         child.test_execution = test_execution
-        pin_fields: list[str] = []
+        # A split run records its lock, pinned or not: a run of an environment started
+        # from a prebuilt one has no pins, as its environment has no default pointers.
+        child.split = split
+        child.locked_version = locked_version
+        pin_fields: list[str] = ["split", "locked_version"]
         if pins is not None:
             child.stage_outputs = pins.stage_outputs(child.stage_outputs)
             child.agent_version = pins.agent_version
             child.environment_version = pins.environment_version
             child.suite_version = pins.suite_version
             child.assembled_bundle = pins.assembled_bundle
-            child.split = split
-            child.locked_version = locked_version
             if planned is not None and planned.plan is not None:
                 # The report the selection was decided from, not one read after this
                 # run changed its inputs.
                 child.capability_snapshot = planned.plan.report
-                pin_fields = ["capability_snapshot"]
+                pin_fields.append("capability_snapshot")
             else:
                 from simulate.services.harness_readiness import store_run_snapshot
 
@@ -947,8 +958,6 @@ def create_selected_harness_run(
                 "environment_version",
                 "suite_version",
                 "assembled_bundle",
-                "split",
-                "locked_version",
             ]
         child.save(
             update_fields=[
@@ -2272,6 +2281,12 @@ def rerun_calls_in_run(
             "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
             status_code=503,
         )
+    if not base_url.startswith("https://"):
+        raise HostedHarnessError(
+            "public_base_url_invalid",
+            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
+            status_code=503,
+        )
     if not call_execution_ids:
         raise HostedHarnessError(
             "call_selection_empty", "select at least one call", status_code=400
@@ -3550,6 +3565,8 @@ def provision_job_scenarios(
             else:
                 definition = _bound_definition(job)
                 bound_id = str(definition.id) if definition is not None else None
+                if definition is not None:
+                    _connected_agent_type(job, definition, modality)
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -3704,6 +3721,61 @@ def _bound_definition(job: HostedHarnessJob):
         workspace_id=job.workspace_id,
         deleted=False,
     ).first()
+
+
+def _authored_modality(job: HostedHarnessJob) -> str | None:
+    """The modality the job's code was authored as (its contract stage), or None."""
+    for output in job.stage_outputs or []:
+        if not isinstance(output, dict) or output.get("kind") != "contract":
+            continue
+        data = output.get("data")
+        if not isinstance(data, dict):
+            continue
+        authored = str(data.get("modality") or "").lower()
+        if authored in {"text", "voice"}:
+            return authored
+    return None
+
+
+def _connected_agent_type(
+    job: HostedHarnessJob, definition: Any, modality: str
+) -> None:
+    """A connected agent runs only calls of its own type. A repository agent whose type
+    is not fixed takes the type its code was authored as; otherwise a run of another
+    type is refused here, saying why."""
+    from simulate.models import AgentDefinition
+    from simulate.services.harness_agent_versions import align_repo_agent_type
+
+    Types = AgentDefinition.AgentTypeChoices
+    wanted = Types.VOICE if modality == "voice" else Types.TEXT
+    if definition.agent_type == wanted:
+        return
+    if _authored_modality(job) == modality and align_repo_agent_type(
+        definition.id, modality
+    ):
+        definition.agent_type = wanted
+        return
+    current = "voice" if definition.agent_type == Types.VOICE else "chat"
+    wanted_name = "voice" if modality == "voice" else "chat"
+    advice = (
+        f" Build the environment from a {wanted_name} agent."
+        if getattr(definition, "provider", None)
+        else " An agent's type is fixed once a document of the other type is stored"
+        " for it or it has run calls. Connect the code as a new agent and build from"
+        " it."
+    )
+    logger.info(
+        "harness_agent_modality_refused",
+        job_id=str(job.id),
+        definition_id=str(definition.id),
+        agent_type=str(definition.agent_type),
+        modality=modality,
+    )
+    raise HostedHarnessError(
+        "scenario_provision_failed",
+        f"This environment's agent is a {current} agent, so it can't run"
+        f" {wanted_name} calls.{advice}",
+    )
 
 
 def _environment_definition_for(
@@ -4025,8 +4097,11 @@ def _turn_on_observability(
                 )
                 if row is not None:
                     versions = AgentVersion.no_workspace_objects.filter(id=stored[1])
+                    # Read under the row lock so a concurrent write is not lost.
                     snapshot = dict(
-                        versions.values_list("configuration_snapshot", flat=True).get()
+                        versions.select_for_update()
+                        .values_list("configuration_snapshot", flat=True)
+                        .get()
                         or {}
                     )
                     snapshot["observability_enabled"] = True
@@ -4103,16 +4178,7 @@ def _resolve_scenario_modality(job: HostedHarnessJob, payload: dict[str, Any]) -
     explicit = str(payload.get("modality") or "").lower()
     if explicit in {"text", "voice"}:
         return explicit
-    for output in job.stage_outputs or []:
-        if not isinstance(output, dict) or output.get("kind") != "contract":
-            continue
-        data = output.get("data")
-        if not isinstance(data, dict):
-            continue
-        authored = str(data.get("modality") or "").lower()
-        if authored in {"text", "voice"}:
-            return authored
-    return "text"
+    return _authored_modality(job) or "text"
 
 
 def begin_scenarios(

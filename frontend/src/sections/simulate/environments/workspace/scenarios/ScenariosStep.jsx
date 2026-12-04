@@ -315,6 +315,10 @@ export default function ScenariosStep({
   // With every scenario archived the list is empty, but they can still be restored from it.
   const archivedCount = pageData.proofCounts?.archived ?? 0;
   const hasScenarios = suiteTotal > 0 || archivedCount > 0;
+  const mustPassCount =
+    typeof pageData.proofCounts?.must_pass === "number"
+      ? pageData.proofCounts.must_pass
+      : pageData.rows.filter((row) => row.lifecycle?.must_pass === true).length;
 
   // A change to the search, the filters or the grouping moves the matching set,
   // so the page position and the selection predicate are reset in each change
@@ -882,6 +886,40 @@ export default function ScenariosStep({
                     />
                   </Stack>
                 )}
+              </Stack>
+            )}
+
+            {suiteTotal > 0 && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.75}
+                data-testid="scenarios-must-pass-banner"
+                sx={{
+                  mb: 1,
+                  px: 1.5,
+                  py: 0.75,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  bgcolor: "background.paper",
+                  flexShrink: 0,
+                }}
+              >
+                <Iconify
+                  icon="solar:shield-check-linear"
+                  width={15}
+                  sx={{ color: "text.secondary", flexShrink: 0 }}
+                />
+                <Typography
+                  sx={{
+                    typography: "s1",
+                    color: "text.secondary",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {`Must-pass ${mustPassCount} · of ${suiteTotal} scenarios`}
+                </Typography>
               </Stack>
             )}
 

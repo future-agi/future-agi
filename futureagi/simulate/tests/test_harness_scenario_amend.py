@@ -171,6 +171,45 @@ def test_an_edit_reaching_a_live_guest_is_queued_not_applied(user, workspace):
     sealed.assert_called_once()
 
 
+def test_setting_a_field_to_the_value_it_has_rewrites_nothing(user, workspace):
+    job = _job(user, workspace, SUITE)
+    payload_before = dict(job.payload)
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=True,
+        ) as pushed,
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            return_value=None,
+        ) as sealed,
+    ):
+        response = _post(
+            user,
+            job,
+            [
+                {
+                    "op": "set_field",
+                    "scenario": "one",
+                    "field": "max_turns",
+                    "value": 10,
+                }
+            ],
+        )
+    assert response.status_code == 200, response.content
+    receipt = response.json()["receipts"][0]
+    assert (receipt["outcome"], receipt["field"]) == ("applied", "max_turns")
+    assert "unchanged" in receipt["why"]
+    sealed.assert_not_called()
+    pushed.assert_not_called()
+    job.refresh_from_db()
+    assert job.payload == payload_before
+    output = HostedHarnessStageOutput.no_workspace_objects.get(
+        job=job, kind="scenarios"
+    )
+    assert output.data == SUITE
+
+
 def test_the_suite_is_read_a_page_at_a_time(user, workspace):
     job = _job(user, workspace, SUITE)
     response = _client(user, job).get(

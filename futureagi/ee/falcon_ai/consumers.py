@@ -97,8 +97,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=4003)
             return
 
-        # Resolve workspace
+        # Resolve workspace. Without one, only organization-wide roles may chat:
+        # tools treat a missing workspace as covering the whole organization.
         self.workspace = await self._get_workspace()
+        if self.workspace is None and not await self._has_global_workspace_access():
+            await self.close(code=4003)
+            return
 
         # The per-user group lets membership changes close this socket.
         self.user_group_name = user_socket_group(self.user.id)
@@ -157,6 +161,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
     async def _handle_chat(self, content):
+        # Workspace access was checked at connect; it can be revoked since.
+        # Check it again before any lookup, fetch, write or agent run.
+        if not await self._workspace_still_allowed():
+            await self._stop_all_agent_runs()
+            await self.close(code=4003)
+            return
+
         conversation_id = content.get("conversation_id")
         message_content = content.get("message", "")
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
@@ -178,15 +189,18 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 from django.db.models import Q
 
                 from ee.falcon_ai.models import Skill
+                from ee.falcon_ai.views_skills import models_workspace_filter
 
-                slash_skill = await database_sync_to_async(
-                    lambda: Skill.no_workspace_objects.filter(
-                        Q(organization=self.organization)
-                        | Q(organization__isnull=True, is_builtin=True),
-                        slug=slug,
-                        is_active=True,
-                    ).first()
-                )()
+                skills = Skill.no_workspace_objects.filter(
+                    Q(organization=self.organization)
+                    | Q(organization__isnull=True, is_builtin=True),
+                    slug=slug,
+                    is_active=True,
+                )
+                # Same workspace scope as the skills REST endpoints.
+                if self.workspace:
+                    skills = skills.filter(models_workspace_filter(self.workspace))
+                slash_skill = await database_sync_to_async(skills.first)()
                 if slash_skill:
                     skill_id = str(slash_skill.id)
                     # Strip the slash command from the message, keep the rest
@@ -217,6 +231,22 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if not conversation_id:
             await self.send_json(
                 {"type": "error", "data": {"error": "conversation_id is required"}}
+            )
+            return
+
+        # The gate above covers the socket's workspace only. The conversation
+        # must belong to that workspace too, as for reconnect and REST; anything
+        # else gets the reply for an unknown id, before file or URL work, any
+        # write and any run.
+        if not await self._owns_conversation(conversation_id):
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": "Conversation not found",
+                        "conversation_id": conversation_id,
+                    },
+                }
             )
             return
 
@@ -415,6 +445,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             return
 
+        # Only the conversation's owner may see its buffered stream. Anyone
+        # else gets the same not-found reply as for an unknown id, and the
+        # buffer is not read at all.
+        if not await self._owns_conversation(conversation_id):
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": "Conversation not found",
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
+
         stream_buffer = StreamBuffer(conversation_id)
         status = await database_sync_to_async(stream_buffer.get_status)()
 
@@ -489,14 +534,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 from django.db.models import Q
 
                 from ee.falcon_ai.models import Skill
+                from ee.falcon_ai.views_skills import models_workspace_filter
 
-                skill = await database_sync_to_async(
-                    lambda: Skill.no_workspace_objects.filter(
-                        Q(organization=self.organization)
-                        | Q(organization__isnull=True, is_builtin=True),
-                        id=skill_id,
-                    ).first()
-                )()
+                skills = Skill.no_workspace_objects.filter(
+                    Q(organization=self.organization)
+                    | Q(organization__isnull=True, is_builtin=True),
+                    id=skill_id,
+                )
+                # Same workspace scope as the skills REST endpoints.
+                if self.workspace:
+                    skills = skills.filter(models_workspace_filter(self.workspace))
+                skill = await database_sync_to_async(skills.first)()
 
             # If files attached, combine user message + file content for the agent
             # (file content goes to LLM but is NOT saved in the message DB)
@@ -713,9 +761,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_workspace(self):
-        from accounts.models import Workspace
+        """Resolve a workspace in the organization that the user can access.
 
-        if not self.organization_id:
+        Every step checks ``can_access_workspace``, as the REST workspace
+        resolver does. The organization's default workspace is used only when
+        the user can access it; with no accessible workspace this is None.
+        """
+        from accounts.models import Workspace
+        from accounts.models.workspace import WorkspaceMembership
+
+        user = self.user
+        if user is None or not self.organization_id:
             return None
 
         # Prefer workspace_id from query params
@@ -726,13 +782,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     organization_id=self.organization_id,
                     is_active=True,
                 )
-                if self.user.can_access_workspace(workspace):
+                if user.can_access_workspace(workspace):
                     return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
         # Fallback to user.config
-        user_config = getattr(self.user, "config", {}) or {}
+        user_config = getattr(user, "config", {}) or {}
         preferred_workspace_id = user_config.get(
             "currentWorkspaceId"
         ) or user_config.get("defaultWorkspaceId")
@@ -744,31 +800,93 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     organization_id=self.organization_id,
                     is_active=True,
                 )
-                if self.user.can_access_workspace(workspace):
+                if user.can_access_workspace(workspace):
                     return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
-        # Fallback to default workspace
-        try:
-            return Workspace.objects.get(
-                organization_id=self.organization_id,
-                is_default=True,
+        # Fallback to the default workspace, when the user can access it
+        default_workspace = Workspace.objects.filter(
+            organization_id=self.organization_id, is_default=True, is_active=True
+        ).first()
+        if default_workspace and user.can_access_workspace(default_workspace):
+            return default_workspace
+
+        # Fallback to a workspace the user is a member of in this organization
+        membership = (
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=user,
+                workspace__organization_id=self.organization_id,
+                workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
-        except Workspace.DoesNotExist:
-            return None
+            .select_related("workspace")
+            .order_by("created_at", "id")
+            .first()
+        )
+        if membership and user.can_access_workspace(membership.workspace):
+            return membership.workspace
+        return None
+
+    @database_sync_to_async
+    def _has_global_workspace_access(self) -> bool:
+        """Whether the user's organization role covers every workspace."""
+        user = self.user
+        if user is None or self.organization is None:
+            return False
+        has_access: bool = user.has_global_workspace_access(self.organization)
+        return has_access
+
+    @database_sync_to_async
+    def _workspace_still_allowed(self) -> bool:
+        """Whether the user can still use this socket's workspace."""
+        user = self.user
+        if user is None or self.organization is None:
+            return False
+        if self.workspace is None:
+            allowed: bool = user.has_global_workspace_access(self.organization)
+            return allowed
+        allowed = user.can_access_workspace(self.workspace)
+        return allowed
+
+    def _conversation_filters(self, conversation_id):
+        """Lookup filters for a conversation this socket may use.
+
+        Same user and organization, and the socket's workspace when one was
+        resolved. Without one (an organization-wide role), any workspace.
+        """
+        filters = {
+            "id": conversation_id,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        return filters
+
+    @database_sync_to_async
+    def _owns_conversation(self, conversation_id):
+        """Whether this socket's user owns the conversation.
+
+        Matches the stream-status endpoint: same user and organization, and
+        the socket's workspace when one was resolved.
+        """
+        from ee.falcon_ai.models import Conversation
+
+        filters = self._conversation_filters(conversation_id)
+        try:
+            return Conversation.no_workspace_objects.filter(**filters).exists()
+        except (ValueError, ValidationError):
+            return False
 
     @database_sync_to_async
     def _save_user_message(self, conversation_id, content, files_metadata=None):
         from ee.falcon_ai.models import Conversation, Message
 
+        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(
-                id=conversation_id,
-                user=self.user,
-                organization=self.organization,
-            )
+            conversation = Conversation.no_workspace_objects.get(**filters)
             message = Message(
                 conversation=conversation,
                 role="user",
@@ -786,13 +904,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         from ee.falcon_ai.models import Conversation, Message
 
+        filters = self._conversation_filters(conversation_id)
         try:
             with transaction.atomic():
-                conversation = Conversation.no_workspace_objects.get(
-                    id=conversation_id,
-                    user=self.user,
-                    organization=self.organization,
-                )
+                conversation = Conversation.no_workspace_objects.get(**filters)
                 message = Message(
                     id=result["id"],
                     conversation=conversation,
@@ -817,12 +932,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     def _get_conversation_and_history(self, conversation_id):
         from ee.falcon_ai.models import Conversation
 
+        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(
-                id=conversation_id,
-                user=self.user,
-                organization=self.organization,
-            )
+            conversation = Conversation.no_workspace_objects.get(**filters)
             # Get recent messages for context (last 30), include tool_calls
             # so the agent remembers what tools it used in previous turns
             messages = list(
@@ -841,7 +953,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         from ee.falcon_ai.models import Conversation
 
-        Conversation.objects.filter(id=conversation_id).update(
+        filters = self._conversation_filters(conversation_id)
+        Conversation.no_workspace_objects.filter(**filters).update(
             total_tokens=F("total_tokens") + turn_tokens
         )
 
@@ -924,12 +1037,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     def _update_conversation_mode(self, conversation_id, mode):
         from ee.falcon_ai.models import Conversation
 
+        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(
-                id=conversation_id,
-                user=self.user,
-                organization=self.organization,
-            )
+            conversation = Conversation.no_workspace_objects.get(**filters)
             conversation.mode = mode
             conversation.save(update_fields=["mode", "updated_at"])
         except Conversation.DoesNotExist:
@@ -1042,13 +1152,24 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _update_message_feedback(self, message_id, feedback):
+        """Set feedback on one of this user's messages.
+
+        Same scope as the REST feedback endpoint: the user's own conversation
+        in this organization, and in the socket's workspace when one was
+        resolved.
+        """
         from ee.falcon_ai.models import Message
 
+        filters = {
+            "id": message_id,
+            "conversation__user": self.user,
+            "conversation__organization": self.organization,
+        }
+        if self.workspace:
+            filters["conversation__workspace"] = self.workspace
         try:
             message = Message.no_workspace_objects.select_related("conversation").get(
-                id=message_id,
-                conversation__user=self.user,
-                conversation__organization=self.organization,
+                **filters
             )
             message.feedback = feedback
             message.save(update_fields=["feedback", "updated_at"])

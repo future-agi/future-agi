@@ -30,8 +30,7 @@ import { SplitRow, TrialsRow, VersionPickerRow } from "./PlanPickerRows";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
-import { useCapabilities } from "src/hooks/useCapabilities";
-import { runsProblem } from "../scenarios/trialsLimits";
+import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
 import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
@@ -97,6 +96,7 @@ export default function RunDialog({
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && Boolean(env?.versioning?.enabled),
   });
+  const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
     Object.fromEntries(
       PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
@@ -187,8 +187,6 @@ export default function RunDialog({
     members.error?.statusCode ?? members.error?.response?.status;
   const membersRefused = membersStatus >= 400 && membersStatus < 500;
   // The server's own ceiling on calls per run; 200 when it doesn't say.
-  const { data: capabilities } = useCapabilities();
-  const maxCalls = capabilities?.run_limits?.max_executions_per_run;
   const everyKey =
     listed &&
     !searched &&
@@ -349,7 +347,8 @@ export default function RunDialog({
       ? unscorableKeys.filter((key) => !leftOut?.includes(key)).length
       : 0;
   if (!blocked && pickedCount)
-    blocked = runsProblem(Math.max(0, pickedCount - dropped), trials, maxCalls);
+    blocked = runsProblem(Math.max(0, pickedCount - dropped), trials, maxRuns);
+  // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)
     blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
@@ -439,8 +438,11 @@ export default function RunDialog({
 
   const submit = () => {
     if (!canSubmit) return;
-    // Until the environment and suite defaults exist, send only the user's explicit picks.
-    const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
+    // Until the environment and suite defaults exist, send only the user's explicit picks. A release-backed default
+    // is never pinned (the server refuses it); unlike an agent version, only an explicit `pickable: false` rules one out.
+    const pinnable = (version) => Boolean(version) && version.pickable !== false;
+    const canPinRuns =
+      pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     onSubmit?.(
       picks,
       runIds,

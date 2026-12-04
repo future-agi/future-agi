@@ -28,7 +28,7 @@ from tfc.utils.serializer_fields import JsonValueField
 HARNESS_OPERATION_KEY = openapi.Parameter(
     "Idempotency-Key",
     openapi.IN_HEADER,
-    description="One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+    description="A fresh UUID per build or run; reuse it only to repeat the same operation.",
     type=openapi.TYPE_STRING,
     required=True,
 )
@@ -124,6 +124,20 @@ class RunVersionLabelSerializer(serializers.Serializer):
 
     id = serializers.UUIDField(read_only=True)
     label = serializers.CharField(read_only=True, allow_null=True)
+    git_ref = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+    commit_sha = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+
+    def to_representation(self, instance: Any) -> dict[str, Any]:
+        data: dict[str, Any] = super().to_representation(instance)
+        if data.get("git_ref") is None:
+            data.pop("git_ref", None)
+        if data.get("commit_sha") is None:
+            data.pop("commit_sha", None)
+        return data
 
 
 class RunLockedVersionLabelSerializer(serializers.Serializer):
@@ -768,6 +782,17 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "source_review",
             "source_review_id",
             "design_review",
+            "design_edits",
+            "suggested_evals",
+            # Written only by the build; they name stored archives and its seed.
+            "authoring_object_key",
+            "sealed_bundle_object_key",
+            "authoring_revision",
+            "assembly",
+            "seeded_contract",
+            # Written by builds and default moves; they name each pair's kept archive.
+            "default_pairs",
+            "default_pair_sealed",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -1008,6 +1033,37 @@ def missing_provider_credentials(agent, detected_connectors=()):
         for alias in CONNECTOR_ALIASES[name]
         if alias not in present
     ]
+
+
+# The provider connectors admission may store for an ``auto`` job.
+SETTLED_PROVIDER_CONNECTORS = ("vapi", "retell")
+
+
+def settled_provider_connector(agent, detected_connectors=()) -> str | None:
+    """The provider connector an ``auto`` job is stored with at admission, or ``None``.
+
+    Settled only when the source scan detected the provider, the job carries that
+    provider's complete credential family, the family check above passes, no other
+    detected provider's family is complete as well, and the job carries no LiveKit
+    URL. Credential names alone never settle it: without detection the job stays
+    ``auto``.
+    """
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return None
+    # A LiveKit URL decides first at launch, so admission never stores a provider
+    # over it.
+    if "LIVEKIT_URL" in present_provider_aliases(agent):
+        return None
+    detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
+    if not detected or missing_provider_credentials(
+        {**agent, "connector": "auto"}, detected
+    ):
+        return None
+    complete = set(complete_provider_families(agent))
+    candidates = sorted({name for name in detected if name in complete})
+    if len(candidates) != 1 or candidates[0] not in SETTLED_PROVIDER_CONNECTORS:
+        return None
+    return str(candidates[0])
 
 
 class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):

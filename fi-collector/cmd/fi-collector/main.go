@@ -488,15 +488,17 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 // authWatchers is the part of the authenticator that runs in the background.
 type authWatchers interface {
 	WatchRevocations(context.Context)
+	WatchPIISettings(context.Context)
 	WatchRoutingColumns(context.Context)
 }
 
 // startAuthWatchers runs the loops that keep the authenticator current until
-// ctx is cancelled: cache eviction on revocation, and the check for the
-// columns sandbox-key routing needs. Without the second, no sandbox key is
-// ever routed.
+// ctx is cancelled: cache eviction on revocation, the refresh of project PII
+// redaction settings, and the check for the columns sandbox-key routing
+// needs. Without the last, no sandbox key is ever routed.
 func startAuthWatchers(ctx context.Context, a authWatchers) {
 	go a.WatchRevocations(ctx)
+	go a.WatchPIISettings(ctx)
 	go a.WatchRoutingColumns(ctx)
 }
 
