@@ -1256,6 +1256,182 @@ class TestSingleFieldBlockerPatch:
             == "x_session_id"
         )
 
+    def test_shared_agent_deduplicated_pending_candidate_failure_visible_to_second_env_and_preserves_command(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        env_a, env_b = _shared(user, workspace, storage, "rpb-shared-dedup", count=2)
+        for env in (env_a, env_b):
+            _certify(env, storage)
+            _with_rich_agent_settings(env)
+            prove_pair(env, env.environment_version, env.suite_version)
+
+        shared_v2 = create_agent_version(
+            env_a.agent_version.agent_definition,
+            parent=env_a.agent_version,
+            env=env_a,
+            agent_payload={
+                "connector": "auto",
+                "mode": "environment_backed",
+                "call_direction": "inbound",
+                "config": _rich_agent_config(),
+                "source_access": {
+                    "visibility": "private",
+                    "installation_id": "inst-42",
+                },
+            },
+            source=copy.deepcopy(env_a.payload["source"]),
+            trigger=HarnessAgentVersionRuntime.Trigger.AGENT_PAYLOAD,
+            user=user,
+            activate=False,
+        )
+        missing_cmd_report = {
+            "error": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+            "checks": [
+                {
+                    "id": "start",
+                    "status": "failed",
+                    "code": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+                }
+            ],
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=shared_v2.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            preflight_report=missing_cmd_report,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[env_a.id, env_b.id]
+        ).update(agent_version=shared_v2)
+        env_a.refresh_from_db()
+        env_b.refresh_from_db()
+
+        # Env A and Env B both PATCH the same start_command while the check is pending:
+        # create_agent_version deduplicates Env B onto Env A's candidate (created_for_environment stays env_a).
+        with django_capture_on_commit_callbacks(execute=True):
+            resp_a = _patch_env(
+                auth_client,
+                env_a.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8000"
+                },
+            )
+            resp_b = _patch_env(
+                auth_client,
+                env_b.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8000"
+                },
+            )
+        assert resp_a.status_code == 200, resp_a.content
+        assert resp_b.status_code == 200, resp_b.content
+
+        shared_candidate = _latest_created_version(env_a, exclude_id=shared_v2.id)
+        shared_candidate_rt = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=shared_candidate.id
+        )
+        assert shared_candidate_rt.agent_payload["created_for_environment"] == str(
+            env_a.id
+        )
+        assert set(shared_candidate_rt.agent_payload["requested_by_environments"]) == {
+            str(env_a.id),
+            str(env_b.id),
+        }
+
+        # Shared candidate fails continuity: Env B must see the continuity blocker without activating it.
+        continuity_report = {
+            "checks": [
+                {"id": "start", "label": "Starts", "status": "passed"},
+                {
+                    "id": "continuity",
+                    "label": "Continuity",
+                    "status": "failed",
+                    "detail": "Turn 2 lost turn 1 session",
+                },
+            ]
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=shared_candidate.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            preflight_report=continuity_report,
+        )
+        env_b.refresh_from_db()
+        assert env_b.agent_version_id == shared_v2.id
+
+        cache.clear()
+        plan_b = _run_plan(auth_client, env_b.id, trials=2).json()
+        assert plan_b["conversations"] == 0
+        assert plan_b["versions"]["agent"]["id"] == str(shared_v2.id)
+        assert [b["code"] for b in plan_b["blockers"]] == [
+            RunPlanBlockerCode.CONTINUITY_SESSION_ID_MISSING
+        ]
+        assert plan_b["blockers"][0]["field"] == RunPlanEditableField.SESSION_ID
+
+        # Env B's subsequent session_id PATCH must build on the shared candidate and preserve start_command.
+        with django_capture_on_commit_callbacks(execute=True):
+            session_resp = _patch_env(
+                auth_client,
+                env_b.id,
+                {RunPlanEditableField.SESSION_ID.value: "x_session_id"},
+            )
+        assert session_resp.status_code == 200, session_resp.content
+        env_b_candidate = _latest_created_version(env_b, exclude_id=shared_candidate.id)
+        env_b_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=env_b_candidate.id
+        )
+        assert env_b_runtime.parent.agent_version_id == shared_candidate.id
+        b_config = env_b_runtime.agent_payload["config"]
+        assert (
+            b_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert b_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert b_config["model"] == "gpt-4o"
+        assert b_config["port"] == 8000
+        assert b_config["headers"] == {"X-Env": "staging"}
+        assert b_config["target_speaks_first"] is True
+
+        # Passing preflight + validation activates Env B only, delivering both settings while Env A stays isolated.
+        assert _preflight(env_b_candidate).status == "passed"
+        settle_validations(env_b)
+        env_a.refresh_from_db()
+        env_b.refresh_from_db()
+        assert env_b.agent_version_id == env_b_candidate.id
+        assert env_a.agent_version_id == shared_v2.id
+
+        cache.clear()
+        ready_plan_b = _run_plan(auth_client, env_b.id, trials=2).json()
+        assert ready_plan_b["blockers"] == []
+        assert ready_plan_b["conversations"] > 0
+
+        plan_a = _run_plan(auth_client, env_a.id, trials=2).json()
+        assert plan_a["conversations"] == 0
+        assert [b["code"] for b in plan_a["blockers"]] == [
+            RunPlanBlockerCode.CONTINUITY_SESSION_ID_MISSING
+        ]
+
+        run_b, _ = create_selected_harness_run(
+            env_b,
+            scenario_keys=["book-ride-airport"],
+            idempotency_key="rpb-shared-dedup-run-b",
+            trials=1,
+        )
+        assert (
+            run_b.payload["agent"]["config"][RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert (
+            run_b.payload["agent"]["config"][RunPlanEditableField.SESSION_ID]
+            == "x_session_id"
+        )
+
     def test_manual_default_move_turns_down_earlier_failed_candidate(
         self,
         auth_client,

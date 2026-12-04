@@ -532,7 +532,6 @@ def latest_environment_blocker_candidate(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=default_version.agent_definition_id,
             trigger=HarnessAgentVersionRuntime.Trigger.AGENT_PAYLOAD,
-            agent_payload__created_for_environment=environment_id,
             agent_payload__requested_by_environments__contains=[environment_id],
             preflight_status__in=statuses,
         )
