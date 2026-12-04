@@ -2665,6 +2665,7 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     summary = serializers.JSONField(required=False, allow_null=True)
     error_localizer_enabled = serializers.BooleanField(required=False, allow_null=True)
     publish = serializers.BooleanField(required=False, allow_null=True)
+    is_draft = serializers.BooleanField(required=False, default=False)
     template_format = serializers.ChoiceField(
         choices=["mustache", "jinja"],
         required=False,

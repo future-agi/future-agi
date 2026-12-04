@@ -237,6 +237,7 @@ class EvalUpdateRequest(BaseModel):
     error_localizer_enabled: bool | None = None
     # Draft → publish
     publish: bool | None = None
+    is_draft: bool = False
     # Template format
     template_format: Literal["mustache", "jinja"] | None = None
 

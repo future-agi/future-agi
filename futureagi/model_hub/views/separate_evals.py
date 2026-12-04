@@ -138,6 +138,11 @@ from model_hub.services.eval_log_source_navigation import (
     resolve_eval_log_source_navigation,
 )
 from model_hub.services.eval_template_as_of import (
+    COMPOSITE,
+    counts_as_differing,
+    differing_graded_fields,
+)
+from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
@@ -3433,6 +3438,76 @@ class EvalTemplateDetailView(APIView):
             return self._gm.bad_request("Evaluation template could not be loaded")
 
 
+_NON_GRADED_UPDATE_KEYS = frozenset(
+    {"name", "description", "tags", "publish", "is_draft"}
+)
+_NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
+
+
+def _maybe_save_update_version(
+    template: EvalTemplate,
+    *,
+    user,
+    request_touches_graded_input: bool,
+    publish: bool = False,
+    is_draft: bool = False,
+):
+    """Save a new default version after an update when graded fields differ.
+
+    Must run inside the same ``transaction.atomic()`` block that locks and
+    saves ``template``. Copies ``template.config`` as-is without adding keys.
+    """
+    if is_draft or template.template_type == COMPOSITE:
+        return None
+    if not publish and not request_touches_graded_input:
+        return None
+
+    from model_hub.models.evals_metric import EvalTemplateVersion
+
+    default_version = EvalTemplateVersion.objects.get_default(template)
+    if default_version is None:
+        should_create_version = bool(publish)
+    else:
+        should_create_version = request_touches_graded_input and counts_as_differing(
+            differing_graded_fields(template, default_version)
+        )
+
+    if not should_create_version:
+        return None
+
+    cfg = copy.deepcopy(template.config or {})
+    return EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        prompt_messages=cfg.get("messages") or [],
+        config_snapshot=cfg,
+        criteria=template.criteria or "",
+        model=template.model or "",
+        user=user,
+        organization=template.organization,
+        workspace=getattr(template, "workspace", None),
+        make_default=True,
+    )
+
+
+def _metadata_update_needs_row_lock(template: EvalTemplate) -> bool:
+    """Return True when a metadata-only update may still mutate config or model.
+
+    A code eval carrying a decision model or mapping is repaired in-place by
+    ``drop_jev_model_from_code_eval``, and a decision-model template runs
+    ``validate_jev_template_save`` which writes ``config['jev_mapping']``.
+    """
+    from evaluations.decision_models import is_decision_model
+
+    cfg = template.config if isinstance(template.config, dict) else {}
+    if cfg.get("eval_type_id") == "CustomCodeEval" and (
+        is_decision_model(template.model)
+        or is_decision_model(cfg.get("model"))
+        or "jev_mapping" in cfg
+    ):
+        return True
+    return is_decision_model(template.model) or is_decision_model(cfg.get("model"))
+
+
 class EvalTemplateUpdateView(APIView):
     """
     PUT /model-hub/eval-templates/<id>/update/
@@ -3468,342 +3543,402 @@ class EvalTemplateUpdateView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
+            if req.is_draft and req.publish:
+                return self._gm.bad_request(
+                    "Cannot set both is_draft and publish on the same update."
+                )
+
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-
-            try:
-                # select_related caches the org + workspace FKs so downstream
-                # accesses stay in Python instead of firing fresh SELECTs.
-                template = EvalTemplate.objects.select_related(
-                    "organization", "workspace"
-                ).get(
-                    id=template_id,
-                    organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found(
-                    "Eval template not found or cannot be edited (system templates are read-only)."
-                )
-
-            # Snapshot for update_fields diffing at save() below.
-            # deepcopy so in-place JSONField mutations (template.config[...] = ...)
-            # register as changes; a shallow reference would alias the same dict.
-            _original_field_values = {
-                f.attname: copy.deepcopy(getattr(template, f.attname))
-                for f in template._meta.concrete_fields
-            }
-
-            # Update fields if provided
-            # Skip the validation + uniqueness scan when the name is unchanged;
-            # autosave otherwise fires the collision query on every keystroke.
-            if req.name is not None and req.name.strip() != template.name:
-                cleaned = req.name.strip()
-                if not re.match(r"^[a-z0-9_-]+$", cleaned):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, hyphens, or underscores."
-                    )
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned, organization=organization, deleted=False
-                    )
-                    .exclude(id=template_id)
-                    .exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
-                template.name = cleaned
-
-            # Single source of truth for template format
-            template_format = req.template_format or (template.config or {}).get(
-                "template_format", "mustache"
+            request_touches_graded_input = any(
+                key not in _NON_GRADED_UPDATE_KEYS
+                and (value is not None or key in _NULLABLE_GRADED_UPDATE_KEYS)
+                for key, value in request.validated_data.items()
             )
+            needs_row_lock = bool(req.publish) or request_touches_graded_input
 
-            if req.instructions is not None:
-                # For code evals, `criteria` stores the Python/JS code — don't
-                # overwrite it with LLM prompt instructions.
-                if template.config.get("eval_type_id") != "CustomCodeEval":
-                    template.criteria = req.instructions
-                # Update backward-compat config fields.
-                # Use the same regex as CREATE (any {{...}}) and strip
-                # auto-context roots (row/span/trace/session) from
-                # required_keys, merging the matching data_injection flags
-                # into the stored config.
-                _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
-                _AUTO_CTX_ROOT_TO_FLAG = {
-                    "row": "full_row",
-                    "span": "span_context",
-                    "trace": "trace_context",
-                    "session": "session_context",
-                    "call": "call_context",
-                }
-                # Collect text from instructions + all messages
-                _all_text = [req.instructions or ""]
-                _msgs = (
-                    req.messages
-                    if req.messages
-                    else (template.config or {}).get("messages", [])
-                )
-                if _msgs:
-                    for msg in _msgs:
-                        _all_text.append(
-                            msg.get("content", "") if isinstance(msg, dict) else ""
+            with transaction.atomic():
+                if needs_row_lock:
+                    # Verify workspace-scoped visibility before locking through
+                    # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                    # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                    if not EvalTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    ).exists():
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
                         )
-                _combined_text = "\n".join(t for t in _all_text if t)
-
-                if template_format == "jinja":
-                    from model_hub.utils.jinja_variables import extract_jinja_variables
-
-                    _raw_vars = []
-                    for t in _all_text:
-                        if t.strip():
-                            _raw_vars.extend(extract_jinja_variables(t))
-                    _raw_vars = list(set(_raw_vars))
+                    try:
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        )
+                    except EvalTemplate.DoesNotExist:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
                 else:
-                    _raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text)
-                    _raw_vars = [v.strip() for v in _raw_vars]
-                _auto_flags: dict = {}
-                _filtered: list = []
-                for v in _raw_vars:
-                    head = v.split(".", 1)[0].strip()
-                    if head in _AUTO_CTX_ROOTS:
-                        _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
-                    else:
-                        _filtered.append(v)
+                    try:
+                        # Metadata-only updates never touch config or versions;
+                        # select_related keeps the fetch to a single query.
+                        template = EvalTemplate.objects.select_related(
+                            "organization", "workspace"
+                        ).get(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    except EvalTemplate.DoesNotExist:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
 
-                if template.config is None:
-                    template.config = {}
-                template.config["required_keys"] = list(set(_filtered))
-                template.config["rule_prompt"] = req.instructions
-                if _auto_flags:
-                    di = template.config.get("data_injection") or {}
-                    di.update(_auto_flags)
-                    # Any auto-context root means the template is no
-                    # longer variables-only.
-                    di.pop("variables_only", None)
-                    di.pop("variablesOnly", None)
-                    template.config["data_injection"] = di
+                    if _metadata_update_needs_row_lock(template):
+                        try:
+                            template = EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        except EvalTemplate.DoesNotExist:
+                            return self._gm.not_found(
+                                "Eval template not found or cannot be edited (system templates are read-only)."
+                            )
 
-            if req.model is not None:
-                template.model = req.model
-                if template.config is None:
-                    template.config = {}
-                template.config["model"] = req.model
-
-            if req.output_type is not None:
-                template.output_type_normalized = req.output_type
-                output_map = {
-                    "pass_fail": "Pass/Fail",
-                    "percentage": "score",
-                    "deterministic": "choices",
+                # Snapshot for update_fields diffing at save() below.
+                # deepcopy so in-place JSONField mutations (template.config[...] = ...)
+                # register as changes; a shallow reference would alias the same dict.
+                _original_field_values = {
+                    f.attname: copy.deepcopy(getattr(template, f.attname))
+                    for f in template._meta.concrete_fields
                 }
-                if template.config is None:
-                    template.config = {}
-                template.config["output"] = output_map.get(req.output_type, "Pass/Fail")
-                # Only pass_fail owns choices here; other types manage their
-                # own labels via choice_scores below.
-                if req.output_type == "pass_fail":
-                    template.config["choices"] = ["Passed", "Failed"]
-                    template.choices = ["Passed", "Failed"]
-                    template.config.pop("choices_map", None)
-                    template.config.pop("multi_choice", None)
 
-            if req.pass_threshold is not None:
-                errors = validate_pass_threshold(req.pass_threshold)
-                if errors:
-                    return self._gm.bad_request("; ".join(errors))
-                template.pass_threshold = req.pass_threshold
-                if template.config is None:
-                    template.config = {}
-                template.config["pass_threshold"] = req.pass_threshold
+                # Update fields if provided
+                # Skip the validation + uniqueness scan when the name is unchanged;
+                # autosave otherwise fires the collision query on every keystroke.
+                if req.name is not None and req.name.strip() != template.name:
+                    cleaned = req.name.strip()
+                    if not re.match(r"^[a-z0-9_-]+$", cleaned):
+                        return self._gm.bad_request(
+                            "Name can only contain lowercase letters, numbers, hyphens, or underscores."
+                        )
+                    if (
+                        EvalTemplate.objects.filter(
+                            name=cleaned, organization=organization, deleted=False
+                        )
+                        .exclude(id=template_id)
+                        .exists()
+                    ):
+                        return self._gm.bad_request(
+                            "An evaluation with this name already exists."
+                        )
+                    template.name = cleaned
 
-            if "choice_scores" in request.validated_data:
-                if req.choice_scores:
-                    errors = validate_choice_scores(req.choice_scores)
-                    if errors:
-                        return self._gm.bad_request("; ".join(errors))
-                    template.choice_scores = req.choice_scores
-                    template.choices = list(req.choice_scores.keys())
+                # Single source of truth for template format
+                template_format = req.template_format or (template.config or {}).get(
+                    "template_format", "mustache"
+                )
+
+                if req.instructions is not None:
+                    # For code evals, `criteria` stores the Python/JS code — don't
+                    # overwrite it with LLM prompt instructions.
+                    if (template.config or {}).get("eval_type_id") != "CustomCodeEval":
+                        template.criteria = req.instructions
+                    # Update backward-compat config fields.
+                    # Use the same regex as CREATE (any {{...}}) and strip
+                    # auto-context roots (row/span/trace/session) from
+                    # required_keys, merging the matching data_injection flags
+                    # into the stored config.
+                    _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
+                    _AUTO_CTX_ROOT_TO_FLAG = {
+                        "row": "full_row",
+                        "span": "span_context",
+                        "trace": "trace_context",
+                        "session": "session_context",
+                        "call": "call_context",
+                    }
+                    # Collect text from instructions + all messages
+                    _all_text = [req.instructions or ""]
+                    _msgs = (
+                        req.messages
+                        if req.messages
+                        else (template.config or {}).get("messages", [])
+                    )
+                    if _msgs:
+                        for msg in _msgs:
+                            _all_text.append(
+                                msg.get("content", "") if isinstance(msg, dict) else ""
+                            )
+                    _combined_text = "\n".join(t for t in _all_text if t)
+
+                    if template_format == "jinja":
+                        from model_hub.utils.jinja_variables import (
+                            extract_jinja_variables,
+                        )
+
+                        _raw_vars = []
+                        for t in _all_text:
+                            if t.strip():
+                                _raw_vars.extend(extract_jinja_variables(t))
+                        _raw_vars = list(set(_raw_vars))
+                    else:
+                        _raw_vars = re.findall(
+                            r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text
+                        )
+                        _raw_vars = [v.strip() for v in _raw_vars]
+                    _auto_flags: dict = {}
+                    _filtered: list = []
+                    for v in _raw_vars:
+                        head = v.split(".", 1)[0].strip()
+                        if head in _AUTO_CTX_ROOTS:
+                            _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
+                        else:
+                            _filtered.append(v)
+
                     if template.config is None:
                         template.config = {}
-                    template.config["choices"] = list(req.choice_scores.keys())
-                    template.config["choices_map"] = {
-                        k: "pass" if v >= 0.7 else ("neutral" if v >= 0.3 else "fail")
-                        for k, v in req.choice_scores.items()
+                    extracted_keys = set(_filtered)
+                    stored_keys = template.config.get("required_keys")
+                    keep_stored_keys = (stored_keys is None and not extracted_keys) or (
+                        isinstance(stored_keys, list)
+                        and set(stored_keys) == extracted_keys
+                    )
+                    if not keep_stored_keys:
+                        template.config["required_keys"] = sorted(extracted_keys)
+                    template.config["rule_prompt"] = req.instructions
+                    if _auto_flags:
+                        di = template.config.get("data_injection") or {}
+                        di.update(_auto_flags)
+                        # Any auto-context root means the template is no
+                        # longer variables-only.
+                        di.pop("variables_only", None)
+                        di.pop("variablesOnly", None)
+                        template.config["data_injection"] = di
+
+                if req.model is not None and (
+                    req.model != template.model or "model" in (template.config or {})
+                ):
+                    template.model = req.model
+                    if template.config is None:
+                        template.config = {}
+                    template.config["model"] = req.model
+
+                if req.output_type is not None:
+                    template.output_type_normalized = req.output_type
+                    output_map = {
+                        "pass_fail": "Pass/Fail",
+                        "percentage": "score",
+                        "deterministic": "choices",
                     }
-                    template.config["choice_scores"] = req.choice_scores
-                else:
-                    # Clear scores only; choices are owned elsewhere.
-                    # FE sends choice_scores=null on every pass_fail keystroke.
-                    template.choice_scores = None
-                    if template.config:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["output"] = output_map.get(
+                        req.output_type, "Pass/Fail"
+                    )
+                    # Only pass_fail owns choices here; other types manage their
+                    # own labels via choice_scores below.
+                    if req.output_type == "pass_fail":
+                        template.config["choices"] = ["Passed", "Failed"]
+                        template.choices = ["Passed", "Failed"]
                         template.config.pop("choices_map", None)
-                        template.config.pop("choice_scores", None)
+                        template.config.pop("multi_choice", None)
 
-            if req.multi_choice is not None:
-                template.multi_choice = req.multi_choice
-                if template.config is None:
-                    template.config = {}
-                template.config["multi_choice"] = req.multi_choice
+                if req.pass_threshold is not None:
+                    errors = validate_pass_threshold(req.pass_threshold)
+                    if errors:
+                        return self._gm.bad_request("; ".join(errors))
+                    template.pass_threshold = req.pass_threshold
+                    if template.config is None:
+                        template.config = {}
+                    template.config["pass_threshold"] = req.pass_threshold
 
-            if req.description is not None:
-                template.description = req.description
+                if "choice_scores" in request.validated_data:
+                    if req.choice_scores:
+                        errors = validate_choice_scores(req.choice_scores)
+                        if errors:
+                            return self._gm.bad_request("; ".join(errors))
+                        template.choice_scores = req.choice_scores
+                        template.choices = list(req.choice_scores.keys())
+                        if template.config is None:
+                            template.config = {}
+                        template.config["choices"] = list(req.choice_scores.keys())
+                        template.config["choices_map"] = {
+                            k: (
+                                "pass"
+                                if v >= 0.7
+                                else ("neutral" if v >= 0.3 else "fail")
+                            )
+                            for k, v in req.choice_scores.items()
+                        }
+                        template.config["choice_scores"] = req.choice_scores
+                    else:
+                        # Clear scores only; choices are owned elsewhere.
+                        # FE sends choice_scores=null on every pass_fail keystroke.
+                        template.choice_scores = None
+                        if template.config:
+                            template.config.pop("choices_map", None)
+                            template.config.pop("choice_scores", None)
 
-            if req.tags is not None:
-                template.eval_tags = req.tags
+                if req.multi_choice is not None:
+                    template.multi_choice = req.multi_choice
+                    if template.config is None:
+                        template.config = {}
+                    template.config["multi_choice"] = req.multi_choice
 
-            if req.check_internet is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["check_internet"] = req.check_internet
+                if req.description is not None:
+                    template.description = req.description
 
-            # Code eval fields
-            if req.code is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["code"] = req.code
-                template.config["eval_type_id"] = "CustomCodeEval"
-                template.eval_type = "code"
-                template.criteria = req.code
+                if req.tags is not None:
+                    template.eval_tags = req.tags
 
-            if req.code_language is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["language"] = req.code_language
+                if req.check_internet is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["check_internet"] = req.check_internet
 
-            # LLM-as-a-judge fields
-            if req.messages is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["messages"] = req.messages
+                # Code eval fields
+                if req.code is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["code"] = req.code
+                    template.config["eval_type_id"] = "CustomCodeEval"
+                    template.eval_type = "code"
+                    template.criteria = req.code
 
-            if req.few_shot_examples is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["few_shot_examples"] = req.few_shot_examples
+                if req.code_language is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["language"] = req.code_language
 
-            # Agent eval fields
-            if req.mode is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["agent_mode"] = req.mode
+                # LLM-as-a-judge fields
+                if req.messages is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["messages"] = req.messages
 
-            if req.tools is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["tools"] = req.tools
+                if req.few_shot_examples is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["few_shot_examples"] = req.few_shot_examples
 
-            if req.knowledge_bases is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["knowledge_bases"] = req.knowledge_bases
+                # Agent eval fields
+                if req.mode is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["agent_mode"] = req.mode
 
-            if req.data_injection is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["data_injection"] = req.data_injection
+                if req.tools is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["tools"] = req.tools
 
-            if req.summary is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["summary"] = req.summary
+                if req.knowledge_bases is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["knowledge_bases"] = req.knowledge_bases
 
-            # eval_type change: rewrite eval_type_id so the runtime routes to
-            # the correct evaluator class. Applied last so other config edits
-            # above land in the same save.
-            if req.eval_type is not None:
-                _EVAL_TYPE_ID_MAP = {
-                    "agent": "AgentEvaluator",
-                    "llm": "CustomPromptEvaluator",
-                    "code": "CustomCodeEval",
-                }
-                template.eval_type = req.eval_type
-                if template.config is None:
-                    template.config = {}
-                template.config["eval_type_id"] = _EVAL_TYPE_ID_MAP[req.eval_type]
+                if req.data_injection is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["data_injection"] = req.data_injection
 
-            # Error Localization (Phase 19)
-            if req.error_localizer_enabled is not None:
-                template.error_localizer_enabled = req.error_localizer_enabled
-                if template.config is None:
-                    template.config = {}
-                template.config["error_localizer_enabled"] = bool(
-                    req.error_localizer_enabled
+                if req.summary is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["summary"] = req.summary
+
+                # eval_type change: rewrite eval_type_id so the runtime routes to
+                # the correct evaluator class. Applied last so other config edits
+                # above land in the same save.
+                if req.eval_type is not None:
+                    _EVAL_TYPE_ID_MAP = {
+                        "agent": "AgentEvaluator",
+                        "llm": "CustomPromptEvaluator",
+                        "code": "CustomCodeEval",
+                    }
+                    template.eval_type = req.eval_type
+                    if template.config is None:
+                        template.config = {}
+                    template.config["eval_type_id"] = _EVAL_TYPE_ID_MAP[req.eval_type]
+
+                # Error Localization (Phase 19)
+                if req.error_localizer_enabled is not None:
+                    template.error_localizer_enabled = req.error_localizer_enabled
+                    if template.config is None:
+                        template.config = {}
+                    template.config["error_localizer_enabled"] = bool(
+                        req.error_localizer_enabled
+                    )
+
+                if req.template_format is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["template_format"] = req.template_format
+
+                from model_hub.utils.jev_templates import (
+                    drop_jev_model_from_code_eval,
+                    validate_jev_template_save,
                 )
 
-            # Store template_format in config
-            if template.config is None:
-                template.config = {}
-            template.config["template_format"] = template_format
+                if "jev_mapping" in request.validated_data:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["jev_mapping"] = req.jev_mapping
+                # A code eval runs no model: a Jev model kept from an LLM draft
+                # would route it to Jev, which can't run code, and the picker that
+                # could change it is hidden on the Code tab.
+                drop_jev_model_from_code_eval(template)
+                if req.input_data_types is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["input_data_types"] = req.input_data_types
+                jev_config = template.config if template.config is not None else {}
+                jev_error = validate_jev_template_save(
+                    jev_config,
+                    model=template.model or jev_config.get("model"),
+                    previous_model=_original_field_values.get("model")
+                    or (_original_field_values.get("config") or {}).get("model"),
+                    mapping_provided="jev_mapping" in request.validated_data
+                    and "jev_mapping" in jev_config,
+                    choice_scores=template.choice_scores,
+                    multi_choice=template.multi_choice,
+                )
+                if jev_error is not None:
+                    return jev_error
 
-            from model_hub.utils.jev_templates import (
-                drop_jev_model_from_code_eval,
-                validate_jev_template_save,
-            )
+                # Publish draft → make visible in UI
+                if req.publish:
+                    template.visible_ui = True
 
-            if "jev_mapping" in request.validated_data:
-                template.config["jev_mapping"] = req.jev_mapping
-            # A code eval runs no model: a Jev model kept from an LLM draft
-            # would route it to Jev, which can't run code, and the picker that
-            # could change it is hidden on the Code tab.
-            drop_jev_model_from_code_eval(template)
-            if req.input_data_types is not None:
-                template.config["input_data_types"] = req.input_data_types
-            jev_error = validate_jev_template_save(
-                template.config,
-                model=template.model or template.config.get("model"),
-                previous_model=_original_field_values.get("model")
-                or (_original_field_values.get("config") or {}).get("model"),
-                mapping_provided="jev_mapping" in request.validated_data
-                and "jev_mapping" in template.config,
-                choice_scores=template.choice_scores,
-                multi_choice=template.multi_choice,
-            )
-            if jev_error is not None:
-                return jev_error
-
-            # Publish draft → make visible in UI
-            if req.publish:
-                template.visible_ui = True
-
-            # Write only dirty columns; default save() rewrites the whole row.
-            _dirty_fields = [
-                name
-                for name, orig in _original_field_values.items()
-                if getattr(template, name) != orig
-            ]
-            if _dirty_fields:
-                # auto_now=True on updated_at only fires if it's in update_fields.
-                if "updated_at" not in _dirty_fields:
+                # Write only dirty columns; default save() rewrites the whole row.
+                _dirty_fields = [
+                    name
+                    for name, orig in _original_field_values.items()
+                    if getattr(template, name) != orig
+                ]
+                if _dirty_fields and "updated_at" not in _dirty_fields:
                     _dirty_fields.append("updated_at")
-                template.save(update_fields=_dirty_fields)
 
-            # Lazy V1 on first publish (idempotent).
-            if req.publish:
-                from model_hub.models.evals_metric import EvalTemplateVersion
+                if _dirty_fields:
+                    template.save(update_fields=_dirty_fields)
 
-                already_has_version = EvalTemplateVersion.objects.filter(
-                    eval_template=template
-                ).exists()
-                if not already_has_version:
-                    try:
-                        cfg = template.config or {}
-                        EvalTemplateVersion.objects.create_version(
-                            eval_template=template,
-                            prompt_messages=cfg.get("messages") or [],
-                            config_snapshot=cfg,
-                            criteria=template.criteria or "",
-                            model=template.model or "",
-                            user=request.user,
-                            organization=template.organization,
-                            workspace=getattr(template, "workspace", None),
-                            make_default=True,
-                        )
-                    except Exception as ver_err:
-                        logger.warning(f"Failed to create V1 on publish: {ver_err}")
+                _maybe_save_update_version(
+                    template,
+                    user=request.user,
+                    request_touches_graded_input=request_touches_graded_input,
+                    publish=bool(req.publish),
+                    is_draft=req.is_draft,
+                )
 
             response = EvalUpdateResponse(
                 id=str(template.id),
@@ -3951,58 +4086,81 @@ class EvalTemplateVersionCreateView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
-            try:
-                template = EvalTemplate.objects.get(
+            from model_hub.utils.jev_templates import validate_jev_template_save
+
+            with transaction.atomic():
+                # Verify workspace-scoped visibility before locking through
+                # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                if not EvalTemplate.objects.filter(
                     id=template_id,
                     organization=organization,
                     owner=OwnerChoices.USER.value,
                     deleted=False,
+                ).exists():
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
+
+                try:
+                    template = (
+                        EvalTemplate.no_workspace_objects.select_for_update().get(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
+
+                # Use live template.config; FE-supplied snapshot is incomplete.
+                effective_config = copy.deepcopy(template.config or {})
+                supplied_snapshot = req.config_snapshot or {}
+                mapping_provided = (
+                    "jev_mapping" in request.validated_data
+                    or "jev_mapping" in supplied_snapshot
                 )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found or not editable.")
-
-            # Use live template.config; FE-supplied snapshot is incomplete.
-            from model_hub.utils.jev_templates import validate_jev_template_save
-
-            effective_config = copy.deepcopy(template.config or {})
-            supplied_snapshot = req.config_snapshot or {}
-            mapping_provided = (
-                "jev_mapping" in request.validated_data
-                or "jev_mapping" in supplied_snapshot
-            )
-            if mapping_provided:
-                effective_config["jev_mapping"] = (
-                    req.jev_mapping
-                    if "jev_mapping" in request.validated_data
-                    else supplied_snapshot["jev_mapping"]
+                if mapping_provided:
+                    effective_config["jev_mapping"] = (
+                        req.jev_mapping
+                        if "jev_mapping" in request.validated_data
+                        else supplied_snapshot["jev_mapping"]
+                    )
+                effective_model = (
+                    req.model or template.model or effective_config.get("model") or ""
                 )
-            effective_model = (
-                req.model or template.model or effective_config.get("model") or ""
-            )
-            effective_config["model"] = effective_model
-            jev_error = validate_jev_template_save(
-                effective_config,
-                model=effective_model,
-                previous_model=template.model,
-                mapping_provided=mapping_provided,
-                choice_scores=template.choice_scores,
-                multi_choice=template.multi_choice,
-            )
-            if jev_error is not None:
-                return jev_error
-            version = EvalTemplateVersion.objects.create_version(
-                eval_template=template,
-                prompt_messages=effective_config.get("messages") or [],
-                config_snapshot=effective_config,
-                criteria=req.criteria or template.criteria or "",
-                model=req.model or template.model or "",
-                user=request.user,
-                organization=organization,
-                workspace=getattr(template, "workspace", None),
-                make_default=True,
-            )
+                effective_config["model"] = effective_model
+                jev_error = validate_jev_template_save(
+                    effective_config,
+                    model=effective_model,
+                    previous_model=template.model,
+                    mapping_provided=mapping_provided,
+                    choice_scores=template.choice_scores,
+                    multi_choice=template.multi_choice,
+                )
+                if jev_error is not None:
+                    return jev_error
 
-            # Save always makes the new version the template's default (make_default=True above).
+                version = EvalTemplateVersion.objects.create_version(
+                    eval_template=template,
+                    prompt_messages=effective_config.get("messages") or [],
+                    config_snapshot=effective_config,
+                    criteria=req.criteria or template.criteria or "",
+                    model=req.model or template.model or "",
+                    user=request.user,
+                    organization=organization,
+                    workspace=getattr(template, "workspace", None),
+                    make_default=True,
+                )
+
+                if template.template_type != COMPOSITE:
+                    update_fields = _apply_version_snapshot_to_template(
+                        template, version
+                    )
+                    template.save(update_fields=update_fields)
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -7849,88 +8007,132 @@ class UpdateEvalTemplateView(APIView):
             eval_type_id = validated_data.get("eval_type_id")
             error_localizer_enabled = validated_data.get("error_localizer_enabled")
 
-            try:
-                eval_template = EvalTemplate.objects.get(
+            request_touches_graded_input = (
+                any(
+                    key in raw_data
+                    for key in (
+                        "criteria",
+                        "multi_choice",
+                        "choices_map",
+                        "check_internet",
+                        "required_keys",
+                        "eval_type_id",
+                    )
+                )
+                or model is not None
+                or bool(function_eval)
+            )
+
+            with transaction.atomic():
+                # Verify workspace-scoped visibility before locking through
+                # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                if not EvalTemplate.objects.filter(
                     id=eval_template_id,
                     organization=org,
                     owner=OwnerChoices.USER.value,
                     deleted=False,
-                )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
-
-            config = eval_template.config
-            if "description" in raw_data:
-                eval_template.description = description
-            if "criteria" in raw_data:
-                eval_template.criteria = criteria
-            if "eval_tags" in raw_data:
-                eval_template.eval_tags = eval_tags
-            if "multi_choice" in raw_data:
-                eval_template.multi_choice = multi_choice
-                config["multi_choice"] = multi_choice
-
-            if name is not None:
-                if (
-                    EvalTemplate.no_workspace_objects.filter(
-                        _request_workspace_filter(request),
-                        name=name,
-                        organization=org,
-                        owner=OwnerChoices.USER.value,
-                        deleted=False,
-                    )
-                    .exclude(id=eval_template.id)
-                    .exists()
-                ):
+                ).exists():
                     return self._gm.bad_request(
-                        get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
+                        get_error_message("MISSING_EVAL_TEMPLATE")
                     )
-                else:
-                    eval_template.name = name
 
-            if model is not None:
-                config["model"] = model
-                eval_template.model = model
+                try:
+                    eval_template = (
+                        EvalTemplate.no_workspace_objects.select_for_update().get(
+                            id=eval_template_id,
+                            organization=org,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.bad_request(
+                        get_error_message("MISSING_EVAL_TEMPLATE")
+                    )
 
-            if "choices_map" in raw_data:
-                choices_map = choices_map or {}
-                config["choices_map"] = choices_map
-                eval_template.choices = list(choices_map.keys())
+                config = copy.deepcopy(eval_template.config or {})
+                if "description" in raw_data:
+                    eval_template.description = description
+                if "criteria" in raw_data:
+                    eval_template.criteria = criteria
+                if "eval_tags" in raw_data:
+                    eval_template.eval_tags = eval_tags
+                if "multi_choice" in raw_data:
+                    eval_template.multi_choice = multi_choice
+                    config["multi_choice"] = multi_choice
 
-            if "check_internet" in raw_data:
-                config["check_internet"] = check_internet
+                if name is not None:
+                    if (
+                        EvalTemplate.no_workspace_objects.filter(
+                            _request_workspace_filter(request),
+                            name=name,
+                            organization=org,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                        .exclude(id=eval_template.id)
+                        .exists()
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
+                        )
+                    else:
+                        eval_template.name = name
 
-            if "required_keys" in raw_data:
-                config["required_keys"] = required_keys or []
+                if model is not None and (
+                    model != eval_template.model or "model" in config
+                ):
+                    config["model"] = model
+                    eval_template.model = model
 
-            if function_eval:
-                configuration = eval_template.config.copy()
-                configuration["function_eval"] = True
-                configuration["config"] = validated_data.get("config", {}).get("config")
-                config = configuration
+                if "choices_map" in raw_data:
+                    choices_map = choices_map or {}
+                    config["choices_map"] = choices_map
+                    eval_template.choices = list(choices_map.keys())
 
-            if "eval_type_id" in raw_data:
-                config["eval_type_id"] = eval_type_id
+                if "check_internet" in raw_data:
+                    config["check_internet"] = check_internet
 
-            if error_localizer_enabled is not None:
-                eval_template.error_localizer_enabled = error_localizer_enabled
+                if "required_keys" in raw_data:
+                    config["required_keys"] = required_keys or []
 
-            eval_template.config = config
-            eval_template.updated_at = timezone.now()
-            eval_template.save(
-                update_fields=[
-                    "description",
-                    "criteria",
-                    "eval_tags",
-                    "multi_choice",
-                    "model",
-                    "choices",
-                    "config",
-                    "error_localizer_enabled",
-                    "updated_at",
-                    "name",
-                ]
-            )
+                if function_eval:
+                    configuration = config.copy()
+                    configuration["function_eval"] = True
+                    configuration["config"] = (validated_data.get("config") or {}).get(
+                        "config"
+                    )
+                    config = configuration
+
+                if "eval_type_id" in raw_data:
+                    config["eval_type_id"] = eval_type_id
+
+                if error_localizer_enabled is not None:
+                    eval_template.error_localizer_enabled = error_localizer_enabled
+
+                eval_template.config = config
+                eval_template.updated_at = timezone.now()
+                eval_template.save(
+                    update_fields=[
+                        "description",
+                        "criteria",
+                        "eval_tags",
+                        "multi_choice",
+                        "model",
+                        "choices",
+                        "config",
+                        "error_localizer_enabled",
+                        "updated_at",
+                        "name",
+                    ]
+                )
+
+                _maybe_save_update_version(
+                    eval_template,
+                    user=request.user,
+                    request_touches_graded_input=request_touches_graded_input,
+                )
 
             return self._gm.success_response("Evaluation template updated successfully")
 
