@@ -10,7 +10,7 @@ class ClientReplacementSerializer(serializers.Serializer):
 
 
 class ClientMigrationRowSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     old = serializers.CharField()
     new = serializers.CharField()
 

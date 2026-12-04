@@ -438,13 +438,12 @@ def test_api_key_auth_records_usage_and_fails_open_on_db_error():
     cache.clear()
     key, _ = user_key_tenant(key_type="user", active=True)
     client = APIClient()
-    headers = {
-        "HTTP_X_API_KEY": key.api_key,
-        "HTTP_X_SECRET_KEY": key.secret_key,
-        "HTTP_USER_AGENT": "futureagi-python-handwritten/0.9.1",
-    }
-
-    resp = client.get("/accounts/clients/", **headers)
+    resp = client.get(
+        "/accounts/clients/",
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_USER_AGENT="futureagi-python-handwritten/0.9.1",
+    )
     assert resp.status_code == 200
     body = resp.json()
     assert body["window_days"] == 30
@@ -524,6 +523,7 @@ def test_alk_traffic_is_maintained_and_never_triggers_banner():
 def test_selector_window_latest_version_and_notice_ordering():
     key, _ = user_key_tenant(key_type="user", active=True)
     workspace = key.workspace
+    assert workspace is not None
     now = timezone.now()
 
     # Two versions of python-handwritten: 0.9.1 is more recent than 0.9.0.
@@ -587,6 +587,7 @@ def test_selector_window_latest_version_and_notice_ordering():
 def test_selector_hides_notice_when_deprecated_client_is_stale_or_unused():
     key, _ = user_key_tenant(key_type="user", active=True)
     workspace = key.workspace
+    assert workspace is not None
     now = timezone.now()
 
     # Deprecated client last seen 31 days ago: must not show and must not trigger notice.
@@ -617,6 +618,7 @@ def test_selector_hides_notice_when_deprecated_client_is_stale_or_unused():
 def test_selector_unsupported_and_removed_states():
     key, _ = user_key_tenant(key_type="user", active=True)
     workspace = key.workspace
+    assert workspace is not None
     now = timezone.now()
 
     ClientUsage.objects.create(
@@ -680,6 +682,8 @@ def test_clients_view_isolates_workspaces():
     key_b = make_key(org_b, user_b, key_type="user", user=user_b)
 
     now = timezone.now()
+    assert key_a.workspace is not None
+    assert key_b.workspace is not None
     ClientUsage.objects.create(
         workspace=key_a.workspace,
         client_id="python-sdk",
