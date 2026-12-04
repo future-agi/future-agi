@@ -35,6 +35,10 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.refusals import (  # noqa: E402
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -1573,7 +1577,14 @@ class EvaluationRunner:
             # are user-driven, not bugs; the row is persisted as a failed result
             # below. Downgrade only those to warning so genuine errors keep
             # creating Sentry issues.
-            if str(e).startswith("No input received") or str(e) == get_error_message(
+            refusal = input_too_large_refusal(e)
+            if refusal is not None:
+                # Refused before any model call: the input's size, not a bug.
+                logger.warning(
+                    "Error in evaluation of row: input too large to grade",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            elif str(e).startswith("No input received") or str(e) == get_error_message(
                 "EVALUATION_NOT_FOR_ERROR_CELL"
             ):
                 logger.warning(f"Error in evaluation of row: {str(e)}")
@@ -1602,14 +1613,18 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
+                    # A refusal says why; rerunning the same input cannot help.
+                    reason_text = (
+                        str(refusal)
+                        if refusal is not None
+                        else "No reasoning available. Please rerun the evaluation."
+                    )
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
                         row,
-                        {
-                            "reason": "No reasoning available. Please rerun the evaluation."
-                        },
-                        "No reasoning available. Please rerun the evaluation.",
+                        {"reason": reason_text},
+                        reason_text,
                         CellStatus.ERROR.value,
                     )
 
@@ -3233,14 +3248,18 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
+                                refusal = input_too_large_refusal(e)
+                                reason_text = (
+                                    str(refusal)
+                                    if refusal is not None
+                                    else "No reasoning available. Please rerun the evaluation."
+                                )
                                 self._create_reason_cell(
                                     dataset,
                                     reason_column,
                                     row,
-                                    {
-                                        "reason": "No reasoning available. Please rerun the evaluation."
-                                    },
-                                    "No reasoning available. Please rerun the evaluation.",
+                                    {"reason": reason_text},
+                                    reason_text,
                                     CellStatus.ERROR.value,
                                 )
                     except Exception as cell_error:

@@ -251,10 +251,22 @@ class TestStandaloneEvalCostLogging:
         )
         refusal = InputTooLargeNotSent()
 
-        with patch("evaluations.engine.run_eval", side_effect=refusal):
+        from structlog.testing import capture_logs
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=refusal),
+        ):
             with pytest.raises(evaluations.StandaloneEvaluationError) as raised:
                 evaluations._run_eval(eval_template, inputs, None, user, workspace)
 
+        # The user's input is too large: a coded warning, not an error per call.
+        assert [e for e in logs if e["log_level"] in ("error", "critical")] == []
+        assert [
+            e["log_level"]
+            for e in logs
+            if e.get("error_code") == "input_too_large_not_sent"
+        ] == ["warning"]
         assert log_row.status == APICallStatusChoices.ERROR.value
         assert log_row.deducted_cost == 0
         assert json.loads(log_row.config)["output"]["reason"] == str(refusal)

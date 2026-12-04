@@ -43,6 +43,10 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.models.organization import Organization
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.serializers.prompt_requests import (
     PromptRunRequestSerializer,
     PromptRunStatusQuerySerializer,
@@ -2892,7 +2896,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     api_call_log_row.save()
                 except Exception:
                     pass
-            logger.exception(f"{e} error")
+            if input_too_large_refusal(e) is not None:
+                logger.warning(
+                    "prompt_eval_input_too_large_not_sent",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            else:
+                logger.exception(f"{e} error")
             raise e
 
     def _setup_eval_params(
@@ -3056,7 +3066,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
         except Exception as e:
-            logger.exception(f"Error in evaluation: {str(e)}")
+            if input_too_large_refusal(e) is not None:
+                logger.warning(
+                    "prompt_eval_input_too_large_not_sent",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            else:
+                logger.exception(f"Error in evaluation: {str(e)}")
 
             # Prepare error result data
             error_result_data = {

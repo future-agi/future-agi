@@ -3909,6 +3909,142 @@ def test_csat_failure_ends_scoring_only_on_the_last_attempt(
     assert run.status == run_status
 
 
+def _alk_text_call_with_a_transcript(run_test):
+    """A completed hosted chat call with no recording, scored from its transcript."""
+    from simulate.models.test_execution import CallTranscript
+
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(
+        run,
+        metadata={**CLOSED, "csat_status": "pending"},
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+    CallTranscript.objects.create(
+        call_execution=call,
+        speaker_role=CallTranscript.SpeakerRole.USER,
+        content="Here is my whole order history.",
+        start_time_ms=0,
+        end_time_ms=1000,
+    )
+    return run, call
+
+
+def _derived_csat(call):
+    from simulate.services.scoring_status import (
+        derive_call_scoring,
+        scoring_input_from_call,
+    )
+
+    scoring = derive_call_scoring(
+        scoring_input_from_call(call),
+        visible_ids=(),
+        runnable_ids=(),
+        run_status=str(call.test_execution.status),
+        now=timezone.now(),
+    )
+    return (scoring.csat_status, scoring.csat_reason)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_transcript_too_large_to_grade_shows_its_own_reason(run_test):
+    """The evaluator refuses a transcript over its first-message limit before
+    any model call. That refusal repeats on every attempt, so the CSAT task
+    records it as a skip with its own reason on the first attempt, settles
+    the run and returns: no retry, no generic failure."""
+    from ee.evals.llm.agent_evaluator.evaluator import (
+        AgentEvaluator,
+        InputTooLargeNotSent,
+    )
+    from simulate.tasks import alk_sim
+
+    run, call = _alk_text_call_with_a_transcript(run_test)
+    # The first of three attempts: any error it raised would be retried.
+    info = SimpleNamespace(attempt=1, retry_policy=SimpleNamespace(maximum_attempts=3))
+
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "try_activity_info", return_value=info),
+        patch.object(
+            AgentEvaluator, "run", side_effect=InputTooLargeNotSent()
+        ) as evaluate,
+    ):
+        alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+    from simulate.services.scoring_status import REASON_CSAT_INPUT_TOO_LARGE
+
+    evaluate.assert_called_once()
+    call.refresh_from_db()
+    run.refresh_from_db()
+    assert call.call_metadata["csat_status"] == "skipped"
+    assert call.call_metadata["csat_error"] == REASON_CSAT_INPUT_TOO_LARGE
+    assert (call.conversation_metrics_data or {}).get("csat_score") is None
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert _derived_csat(call) == ("skipped", REASON_CSAT_INPUT_TOO_LARGE)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_csat_evaluator_error_that_is_not_the_refusal_still_fails_and_retries(
+    run_test,
+):
+    """Any other evaluator error keeps today's path: no score, a retry while
+    attempts remain, and the generic failure on the last one."""
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+    from simulate.services.scoring_status import REASON_CSAT_FAILED
+    from simulate.tasks import alk_sim
+
+    run, call = _alk_text_call_with_a_transcript(run_test)
+    first = SimpleNamespace(attempt=1, retry_policy=SimpleNamespace(maximum_attempts=3))
+    last = SimpleNamespace(attempt=3, retry_policy=SimpleNamespace(maximum_attempts=3))
+
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "try_activity_info", side_effect=[first, last]),
+        patch.object(AgentEvaluator, "run", side_effect=ValueError("parse failed")),
+    ):
+        with pytest.raises(RuntimeError, match="returned no result"):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+        call.refresh_from_db()
+        assert call.call_metadata["csat_status"] == "running"
+
+        with pytest.raises(RuntimeError, match="returned no result"):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+    call.refresh_from_db()
+    run.refresh_from_db()
+    assert call.call_metadata["csat_status"] == "failed"
+    assert "returned no result" in call.call_metadata["csat_error"]
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert _derived_csat(call) == ("failed", REASON_CSAT_FAILED)
+
+
+def test_csat_skipped_because_the_transcript_is_too_large_shows_its_own_reason():
+    """The too-large reason is on the shown list: a call skipped for it reads
+    as that reason, not the generic "CSAT was not scored"."""
+    from simulate.services import scoring_status as ss
+
+    scoring = ss.derive_call_scoring(
+        _inp(
+            meta={
+                **CLOSED,
+                "csat_status": "skipped",
+                "csat_error": getattr(ss, "REASON_CSAT_INPUT_TOO_LARGE", None),
+            }
+        ),
+        visible_ids=(),
+        runnable_ids=(),
+        run_status="completed",
+        now=NOW,
+    )
+
+    assert scoring.csat_status == "skipped"
+    assert scoring.csat_reason == (
+        "Not scored: the transcript is too large to grade, so nothing was sent "
+        "to the model."
+    )
+
+
 # --- an add-eval whose jobs never reach the broker ----------------------------
 
 

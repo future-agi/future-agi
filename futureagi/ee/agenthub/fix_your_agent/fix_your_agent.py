@@ -2,6 +2,7 @@ import random
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from evaluations.engine.refusals import input_too_large_refusal
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
@@ -269,6 +270,10 @@ class SimulationEvaluator(Evaluator):
 
                 all_scores = []
                 reason_parts = []
+                # Evals refused before anything was sent are not measured:
+                # they are named in the reason but never scored.
+                not_measured = []
+                refusal = None
 
                 # Run issue-based evaluation if enabled AND issues exist
                 if use_issues and self.issues:
@@ -296,29 +301,48 @@ class SimulationEvaluator(Evaluator):
                     )
                     eval_batch_start = time.time()
 
-                    eval_scores, eval_reasons = self._run_evals_batch(
+                    eval_scores, eval_reasons, eval_refusals = self._run_evals_batch(
                         transcript=transcript,
                         agent_prompt=agent_prompt,
                         scenario=scenario,
                     )
 
                     eval_batch_duration = time.time() - eval_batch_start
-                    eval_avg_score = (
-                        sum(eval_scores) / len(eval_scores) if eval_scores else 0.5
-                    )
-                    all_scores.append(eval_avg_score)
+                    measured = [s for s in eval_scores if s is not None]
+                    for cfg, refused in zip(
+                        self.user_eval_configs, eval_refusals, strict=True
+                    ):
+                        if refused is not None:
+                            refusal = refusal or refused
+                            not_measured.append(
+                                {"eval": cfg.name, "reason": str(refused)}
+                            )
 
                     # Include individual eval details in reason
                     eval_details = []
                     for i, (cfg, score, rsn) in enumerate(
                         zip(self.user_eval_configs, eval_scores, eval_reasons)
                     ):
-                        eval_details.append(f"{cfg.name}: {score:.2f}")
+                        eval_details.append(
+                            f"{cfg.name}: not measured"
+                            if score is None
+                            else f"{cfg.name}: {score:.2f}"
+                        )
 
-                    reason_parts.append(
-                        f"Evals: {eval_avg_score:.2f} [{', '.join(eval_details)}] ({eval_batch_duration:.2f}s)"
-                    )
-                    logger.info(f"[EVALUATE] Eval score: {eval_avg_score:.4f}")
+                    if measured:
+                        eval_avg_score = sum(measured) / len(measured)
+                        all_scores.append(eval_avg_score)
+                        reason_parts.append(
+                            f"Evals: {eval_avg_score:.2f} [{', '.join(eval_details)}] ({eval_batch_duration:.2f}s)"
+                        )
+                        logger.info(f"[EVALUATE] Eval score: {eval_avg_score:.4f}")
+                    else:
+                        # Every eval was refused: the eval part is left out
+                        # of the score rather than counted as 0.0 or 0.5.
+                        reason_parts.append(
+                            f"Evals: not measured [{', '.join(eval_details)}] ({eval_batch_duration:.2f}s)"
+                        )
+                        logger.info("[EVALUATE] Evals not measured: input refused")
 
                 # Compute final score
                 component_evals = {}
@@ -326,16 +350,23 @@ class SimulationEvaluator(Evaluator):
                     final_score = sum(all_scores) / len(all_scores)
                     reason = " | ".join(reason_parts)
 
-                    # Populate component_evals for metadata
+                    # Populate component_evals for metadata. A not-measured
+                    # eval has no score, so it gets no component record.
                     if self.use_evals and self.user_eval_configs:
                         for cfg, score, reason_txt in zip(
                             self.user_eval_configs, eval_scores, eval_reasons
                         ):
+                            if score is None:
+                                continue
                             component_evals[cfg.id] = {
                                 "score": score,
                                 "reason": reason_txt,
                             }
 
+                elif refusal is not None:
+                    # Nothing was measured for this scenario: stop with the
+                    # refusal rather than invent a score.
+                    raise refusal
                 else:
                     logger.info(
                         f"[EVALUATE] No issues or eval configs enabled, using default scoring"
@@ -343,21 +374,27 @@ class SimulationEvaluator(Evaluator):
                     final_score = 0
                     reason = "No issues or evals"
 
+                metadata = {
+                    "component_evals": component_evals,
+                    "input": agent_prompt,
+                    "output": transcript,
+                }
+                if not_measured:
+                    metadata["not_measured"] = not_measured
+
                 results.append(
                     EvaluationResult(
                         score=final_score,
                         reason=reason,
-                        metadata={
-                            "component_evals": component_evals,
-                            "input": agent_prompt,
-                            "output": transcript,
-                        },
+                        metadata=metadata,
                     )
                 )
 
             except EvaluationDenied:
                 raise
             except Exception as e:
+                if input_too_large_refusal(e):
+                    raise
                 logger.error(f"Evaluation failed for input {i + 1}: {e}", exc_info=True)
                 results.append(
                     EvaluationResult(score=0.0, reason=f"Evaluation failed: {str(e)}")
@@ -419,15 +456,26 @@ class SimulationEvaluator(Evaluator):
         results = []
         for tr in temporal_results:
             raise_if_evaluation_denied(tr)
+            if tr.get("refused"):
+                # Every eval of this scenario was refused unsent: raised, as
+                # the local route raises it, never scored as a zero.
+                from ee.evals.llm.agent_evaluator.evaluator import (
+                    InputTooLargeNotSent,
+                )
+
+                raise InputTooLargeNotSent()
+            metadata = {
+                "component_evals": tr.get("component_evals", {}),
+                "input": tr.get("agent_prompt", ""),
+                "output": tr.get("transcript", ""),
+            }
+            if tr.get("not_measured"):
+                metadata["not_measured"] = tr["not_measured"]
             results.append(
                 EvaluationResult(
                     score=tr.get("score", 0.0),
                     reason=tr.get("reason", ""),
-                    metadata={
-                        "component_evals": tr.get("component_evals", {}),
-                        "input": tr.get("agent_prompt", ""),
-                        "output": tr.get("transcript", ""),
-                    },
+                    metadata=metadata,
                 )
             )
 
@@ -439,17 +487,22 @@ class SimulationEvaluator(Evaluator):
         transcript: str,
         agent_prompt: str,
         scenario: Dict[str, Any],
-    ) -> Tuple[List[float], List[str]]:
+    ) -> tuple[list[float | None], list[str], list[BaseException | None]]:
         """
         Run all evaluations in parallel using ThreadPoolExecutor.
 
         Returns:
-            Tuple of (scores, reasons) lists
+            Tuple of (scores, reasons, refusals) lists, one entry per eval
+            config. An eval refused before anything was sent is not
+            measured: its score is ``None``, its reason starts with
+            "Not measured: ", and its refusal is kept so a caller with
+            nothing measured can raise it. Other entries' refusal is ``None``.
         """
         eval_scores = [0.5] * len(self.user_eval_configs)  # Default scores
         eval_reasons = ["Not evaluated"] * len(
             self.user_eval_configs
         )  # Default reasons
+        eval_refusals: list[BaseException | None] = [None] * len(self.user_eval_configs)
 
         def run_single_eval(idx_config):
             idx, eval_config = idx_config
@@ -463,12 +516,15 @@ class SimulationEvaluator(Evaluator):
                 logger.debug(
                     f"[BATCH] Eval {idx + 1} ({eval_config.name}): {score:.4f} - {reason[:100]}"
                 )
-                return idx, score, reason
+                return idx, score, reason, None
             except EvaluationDenied:
                 raise
             except Exception as e:
+                refused = input_too_large_refusal(e)
+                if refused:
+                    return idx, None, f"Not measured: {refused}", refused
                 logger.error(f"[BATCH] Eval {idx + 1} failed: {e}")
-                return idx, 0.5, f"Eval failed: {str(e)}"
+                return idx, 0.5, f"Eval failed: {str(e)}", None
 
         with ThreadPoolExecutor(max_workers=self.max_parallel_evals) as executor:
             futures = {
@@ -477,11 +533,12 @@ class SimulationEvaluator(Evaluator):
             }
 
             for future in as_completed(futures):
-                idx, score, reason = future.result()
+                idx, score, reason, refused = future.result()
                 eval_scores[idx] = score
                 eval_reasons[idx] = reason
+                eval_refusals[idx] = refused
 
-        return eval_scores, eval_reasons
+        return eval_scores, eval_reasons, eval_refusals
 
     def _run_eval_with_config(
         self, eval_config, transcript: str, agent_prompt: str, scenario: Dict[str, Any]
@@ -665,6 +722,9 @@ class SimulationEvaluator(Evaluator):
                 except EvaluationDenied:
                     raise
                 except Exception as e:
+                    # The direct eval would only run the refused eval again.
+                    if input_too_large_refusal(e):
+                        raise
                     logger.warning(
                         f"[RUN_EVAL] EvalRunner path failed, falling back to direct eval: {e}"
                     )
@@ -729,6 +789,8 @@ class SimulationEvaluator(Evaluator):
         except EvaluationDenied:
             raise
         except Exception as e:
+            if input_too_large_refusal(e):
+                raise
             logger.error(f"Evaluation with config failed: {e}", exc_info=True)
             return 0.0, f"Evaluation error: {str(e)}"
 

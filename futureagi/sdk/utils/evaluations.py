@@ -4,6 +4,10 @@ from typing import Any
 
 import structlog
 
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
 
 logger = structlog.get_logger(__name__)
@@ -27,9 +31,16 @@ except ImportError:
 
 
 class StandaloneEvaluationError(Exception):
-    """Custom exception for errors during standalone evaluation."""
+    """Custom exception for errors during standalone evaluation.
 
-    pass
+    In a batch, the loop sets ``completed_results`` (the earlier items' results,
+    already graded and charged) and ``failed_index`` (this item, not charged).
+    """
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.completed_results: list[Any] | None = None
+        self.failed_index: int | None = None
 
 
 def _log_and_deduct_cost_for_standalone_eval(
@@ -229,7 +240,14 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     except Exception as e:
         from tfc.ee_gates import jev_error_message
 
-        logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+        if input_too_large_refusal(e) is not None:
+            logger.warning(
+                "Standalone Eval | Refused: input too large to grade",
+                user_id=str(user.id),
+                error_code=INPUT_TOO_LARGE_NOT_SENT,
+            )
+        else:
+            logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
 
         if api_call_log_row is not None:
             api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -453,6 +471,33 @@ def _run_standalone_eval(
     return formatted_result
 
 
+NOT_GRADED = "not_graded"
+REFUSED_IN_BATCH_NOTE = (
+    "This item was not charged and will be refused again as it is; the batch's "
+    "other items were handled on their own."
+)
+
+
+def _refused_batch_entry(eval_template, refusal):
+    """A batch item the agent evaluator refused as too large to grade.
+
+    It has a graded entry's keys, with no output, no runtime and no stored
+    evaluation, plus ``status`` (``not_graded``; a graded entry has no status)
+    and the refusal's code under ``error_code``. Callers read each entry's
+    status inside the 200.
+    """
+    return {
+        "status": NOT_GRADED,
+        "name": eval_template.name,
+        "reason": f"{refusal} {REFUSED_IN_BATCH_NOTE}",
+        "runtime": 0,
+        "output": None,
+        "output_type": eval_template.config.get("output", "score"),
+        "eval_id": None,
+        "error_code": INPUT_TOO_LARGE_NOT_SENT,
+    }
+
+
 def _run_batched_standalone_eval(
     eval_template,
     inputs,
@@ -487,6 +532,19 @@ def _run_batched_standalone_eval(
                 custom_eval_name,
                 span_id,
             )
+        except StandaloneEvaluationError as failure:
+            refusal = input_too_large_refusal(failure)
+            if refusal is None:
+                # The batch stops here: earlier items were graded and charged,
+                # this one was not charged, and later ones are not run.
+                failure.completed_results = results
+                failure.failed_index = i
+                raise
+            # Refused before any model call and not charged: the item is its own
+            # entry and the batch goes on. A 400 would be resent by the SDK
+            # client, grading and charging the earlier items again.
+            results.append(_refused_batch_entry(eval_template, refusal))
+            continue
         except EvaluationDenied as denial:
             denial.completed_results = results
             denial.failed_index = i

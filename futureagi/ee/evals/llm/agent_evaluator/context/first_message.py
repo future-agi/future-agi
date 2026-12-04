@@ -19,6 +19,10 @@ from ee.falcon_ai.user_content import join_user_content
 # The ground-truth builder starts every example with this header block.
 GROUND_TRUTH_EXAMPLE_HEADER = "## Reference example "
 
+# The feedback producer ends every example with one label line that starts
+# with one of these (agentic_eval's EmbeddingManager.process_examples).
+FEEDBACK_LABEL_PREFIXES = ("Feedback: ", "Corrected Label: ")
+
 
 @dataclass(frozen=True)
 class FirstMessage:
@@ -28,8 +32,11 @@ class FirstMessage:
     prompt: str
     # The ground-truth blocks that go in front of the prompt.
     ground_truth_blocks: list = field(default_factory=list)
-    feedback_dropped: bool = False
+    # How many examples of each kind gave way, and how many reference
+    # examples are still sent (0 when every one gave way).
+    feedback_dropped: int = 0
     ground_truth_dropped: int = 0
+    ground_truth_kept: int = 0
     # The input alone is over the cap; nothing should be sent.
     refused: bool = False
 
@@ -40,7 +47,17 @@ class FirstMessage:
         return {
             "feedback": self.feedback_dropped,
             "ground_truth": self.ground_truth_dropped,
+            "ground_truth_kept": self.ground_truth_kept,
         }
+
+
+def count_feedback_examples(texts) -> int:
+    """How many feedback examples these few-shot text blocks hold."""
+    return sum(
+        1
+        for text in texts or []
+        if isinstance(text, str) and text.startswith(FEEDBACK_LABEL_PREFIXES)
+    )
 
 
 def split_ground_truth_examples(blocks) -> list[list]:
@@ -63,6 +80,7 @@ def fit_first_message(
     *,
     prompt: str,
     few_shot_text: str = "",
+    few_shot_count: int = 0,
     row_data: str = "",
     ground_truth_blocks=None,
     media_blocks=None,
@@ -75,6 +93,9 @@ def fit_first_message(
     Feedback few-shots give way first, as one piece; then ground-truth
     examples, the last retrieved (the least similar) first. If the prompt and
     the row data alone would still be cut, the grading is refused.
+
+    ``few_shot_count`` is how many feedback examples ``few_shot_text`` holds;
+    text given without a count is recorded as one.
     """
     examples = split_ground_truth_examples(ground_truth_blocks)
 
@@ -87,7 +108,7 @@ def fit_first_message(
     if not content_would_be_cut(joined):
         return FirstMessage(prompt=text, ground_truth_blocks=gt)
 
-    feedback_dropped = bool(few_shot_text)
+    feedback_dropped = max(few_shot_count, 1) if few_shot_text else 0
     kept = list(examples)
     while True:
         text, gt, joined = content("", kept)
@@ -97,6 +118,7 @@ def fit_first_message(
                 ground_truth_blocks=gt,
                 feedback_dropped=feedback_dropped,
                 ground_truth_dropped=len(examples) - len(kept),
+                ground_truth_kept=len(kept),
             )
         if not kept:
             return FirstMessage(

@@ -103,7 +103,7 @@ def run_row(organization, user, workspace, monkeypatch):
         model="turing_large",
     )
 
-    def run(evaluator, mapping="default"):
+    def run(evaluator, mapping="default", reason_column=False):
         if mapping == "default":
             mapping = {"response": str(input_column.id)}
         metric = UserEvalMetric.objects.create(
@@ -114,7 +114,7 @@ def run_row(organization, user, workspace, monkeypatch):
             workspace=workspace,
             organization=organization,
             model="turing_large",
-            config={"mapping": mapping, "config": {}},
+            config={"mapping": mapping, "config": {}, "reason_column": reason_column},
         )
         eval_column = Column.objects.create(
             dataset=dataset,
@@ -299,3 +299,24 @@ def test_an_input_too_large_to_grade_is_not_charged(run_row, metering):
     assert log.status == APICallStatusChoices.ERROR.value
     assert log.deducted_cost == 0
     assert metering.usage == []
+
+
+@pytest.mark.requires_ee
+def test_a_refusal_shows_its_own_reason_and_logs_a_warning(run_row, metering):
+    from structlog.testing import capture_logs
+
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    with capture_logs() as logs:
+        cell = run_row(RefusingEvaluator(), reason_column=True)
+
+    reason_cell = Cell.objects.get(
+        column__name="missing-result-eval-reason", row=cell.row, deleted=False
+    )
+    assert reason_cell.status == CellStatus.ERROR.value
+    assert reason_cell.value == str(InputTooLargeNotSent())
+    assert "rerun" not in reason_cell.value.lower()
+    row_errors = [e for e in logs if "evaluation of row" in e["event"]]
+    assert [(e["log_level"], e.get("error_code")) for e in row_errors] == [
+        ("warning", "input_too_large_not_sent")
+    ]

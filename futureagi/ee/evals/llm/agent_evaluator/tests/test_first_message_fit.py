@@ -43,13 +43,16 @@ def ground_truth(sizes):
     return blocks
 
 
-def few_shots(size):
-    """Feedback examples shaped as the feedback producer makes them."""
-    return [
-        {"type": "text", "text": "Learn from these corrected examples."},
-        {"type": "text", "text": "FEWSHOT-" + "f" * size},
-        {"type": "text", "text": "Feedback: wrong, Corrected Label: Fail"},
-    ]
+def few_shots(size, count=1):
+    """Feedback examples shaped as the feedback producer makes them.
+
+    One header block, then per example its input and its label line.
+    """
+    blocks = [{"type": "text", "text": "Learn from these corrected examples."}]
+    for i in range(1, count + 1):
+        blocks.append({"type": "text", "text": f"FEWSHOT{i}-" + "f" * size})
+        blocks.append({"type": "text", "text": "Feedback: wrong, Corrected Label: Fail"})
+    return blocks
 
 
 def first_user(call):
@@ -152,7 +155,11 @@ def test_reference_examples_give_way_before_the_input_is_cut(grade):
     assert len(sent) <= PER_MESSAGE_CHARS_CAP
     # The closest example is kept; the last retrieved went first.
     assert "GT1-" in sent and "GT3-" not in sent
-    assert dropped(run.result) == {"feedback": False, "ground_truth": 2}
+    assert dropped(run.result) == {
+        "feedback": 0,
+        "ground_truth": 2,
+        "ground_truth_kept": 1,
+    }
 
 
 def test_feedback_examples_give_way_first_as_one_piece(grade):
@@ -170,7 +177,101 @@ def test_feedback_examples_give_way_first_as_one_piece(grade):
     assert "FEWSHOT-" not in sent
     assert "Corrected Label" not in sent
     assert "GT1-" in sent
-    assert dropped(run.result) == {"feedback": True, "ground_truth": 0}
+    assert dropped(run.result) == {
+        "feedback": 1,
+        "ground_truth": 0,
+        "ground_truth_kept": 1,
+    }
+
+
+def test_the_record_counts_each_feedback_example_that_gave_way(grade):
+    run = grade(answer=answer_of(60_000), few_shots=few_shots(8_000, count=3))
+
+    assert run.error is None, run.error
+    assert "FEWSHOT" not in first_user(run.calls[0])
+    assert dropped(run.result) == {
+        "feedback": 3,
+        "ground_truth": 0,
+        "ground_truth_kept": 0,
+    }
+
+
+def test_both_kinds_give_way_in_one_grading_and_each_is_counted(grade):
+    answer = answer_of(70_000)
+    run = grade(
+        answer=answer,
+        few_shots=few_shots(4_000, count=2),
+        ground_truth_blocks=ground_truth([6_000, 6_000]),
+    )
+
+    assert run.error is None, run.error
+    sent = first_user(run.calls[0])
+    assert answer in sent and CUT_MARKER not in sent
+    assert "FEWSHOT" not in sent and "GT1-" not in sent and "GT2-" not in sent
+    assert dropped(run.result) == {
+        "feedback": 2,
+        "ground_truth": 2,
+        "ground_truth_kept": 0,
+    }
+
+
+def test_a_message_exactly_at_the_cap_is_sent_whole_once_its_example_goes(grade):
+    probe = grade(answer="x")
+    overhead = len(first_user(probe.calls[0])) - 1
+    answer = answer_of(PER_MESSAGE_CHARS_CAP - overhead)
+
+    run = grade(answer=answer, ground_truth_blocks=ground_truth([100]))
+
+    assert run.error is None, run.error
+    sent = first_user(run.calls[0])
+    assert isinstance(sent, str)
+    assert len(sent) == PER_MESSAGE_CHARS_CAP
+    assert answer in sent and "GT1-" not in sent
+    assert dropped(run.result) == {
+        "feedback": 0,
+        "ground_truth": 1,
+        "ground_truth_kept": 0,
+    }
+    one_over = grade(answer=answer + "y")
+    assert one_over.calls == []
+    assert one_over.error.code == "input_too_large_not_sent"
+
+
+def test_the_system_prompt_announces_reference_examples_only_when_one_is_sent(
+    grade,
+):
+    from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
+
+    def system_of(run):
+        return next(
+            m for m in run.calls[0]["messages"] if m.get("role") == "system"
+        )["content"]
+
+    kept = grade(answer=answer_of(1_000), ground_truth_blocks=ground_truth([100]))
+    all_gone = grade(
+        answer=answer_of(75_000), ground_truth_blocks=ground_truth([10_000])
+    )
+
+    assert GT_CALIBRATION_INSTRUCTION in system_of(kept)
+    assert all_gone.error is None, all_gone.error
+    assert "GT1-" not in first_user(all_gone.calls[0])
+    assert GT_CALIBRATION_INSTRUCTION not in system_of(all_gone)
+
+
+def test_a_dropped_example_record_reaches_the_engines_result(grade):
+    from evaluations.engine.runner import extract_raw_result
+
+    run = grade(answer=answer_of(60_000), ground_truth_blocks=ground_truth([30_000]))
+    template = SimpleNamespace(config={"output": "Pass/Fail"}, name="judge")
+
+    metadata = extract_raw_result(run.result, template)["metadata"]
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata)
+    assert metadata["examples_dropped"] == {
+        "feedback": 0,
+        "ground_truth": 1,
+        "ground_truth_kept": 0,
+    }
 
 
 def test_an_input_over_the_cap_is_refused_before_any_model_call(grade):
@@ -202,14 +303,23 @@ def test_a_refusal_leaves_one_log_line_with_its_code(grade):
 
 
 def test_an_input_over_the_cap_is_refused_even_after_every_example_goes(grade):
-    run = grade(
-        answer=answer_of(PER_MESSAGE_CHARS_CAP + 5_000),
-        few_shots=few_shots(1_000),
-        ground_truth_blocks=ground_truth([1_000]),
-    )
+    with capture_logs() as logs:
+        run = grade(
+            answer=answer_of(PER_MESSAGE_CHARS_CAP + 5_000),
+            few_shots=few_shots(1_000, count=2),
+            ground_truth_blocks=ground_truth([1_000]),
+        )
 
     assert run.calls == []
     assert run.error.code == "input_too_large_not_sent"
+    assert run.error.diagnostics["feedback_dropped"] == 2
+    assert run.error.diagnostics["ground_truth_dropped"] == 1
+    (line,) = [e for e in logs if e["event"] == "agent_eval_input_too_large_not_sent"]
+    assert (line["feedback"], line["ground_truth"], line["ground_truth_kept"]) == (
+        2,
+        1,
+        0,
+    )
 
 
 def test_a_message_under_the_cap_is_sent_exactly_as_before(grade):
@@ -360,7 +470,33 @@ def test_the_fit_keeps_todays_order_of_prompt_few_shots_and_row_data():
         row_data="ROW",
     )
     assert dropped_shots.prompt.endswith("PROW") and "S" not in dropped_shots.prompt
-    assert dropped_shots.examples_dropped == {"feedback": True, "ground_truth": 0}
+    assert dropped_shots.examples_dropped == {
+        "feedback": 1,
+        "ground_truth": 0,
+        "ground_truth_kept": 0,
+    }
+
+
+def test_feedback_examples_are_counted_by_their_label_lines():
+    from ee.evals.llm.agent_evaluator.context.first_message import (
+        count_feedback_examples,
+    )
+
+    texts = [b["text"] for b in few_shots(5, count=3)]
+    assert count_feedback_examples(texts) == 3
+    assert count_feedback_examples(["Learn.", "input", "Corrected Label: Pass"]) == 1
+    assert count_feedback_examples([]) == 0
+
+
+def test_the_fit_counts_the_feedback_examples_it_is_told_of():
+    from ee.evals.llm.agent_evaluator.context.first_message import fit_first_message
+
+    fitted = fit_first_message(
+        prompt="P" * (PER_MESSAGE_CHARS_CAP - 10),
+        few_shot_text="S" * 100,
+        few_shot_count=4,
+    )
+    assert fitted.feedback_dropped == 4
 
 
 def test_the_refusal_is_a_configuration_error_callers_show_as_it_is():

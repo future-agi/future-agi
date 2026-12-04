@@ -84,6 +84,12 @@ REASON_CSAT_NO_EVIDENCE = "Nothing to score: the call has no transcript or recor
 REASON_CSAT_NOT_CONNECTED = "Nothing to score: the call did not connect."
 REASON_CSAT_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_CSAT_CALL_ERRORED = "Not scored: the call errored."
+# The evaluator refuses a transcript over its first-message limit before any
+# model call; every retry would be refused the same way.
+REASON_CSAT_INPUT_TOO_LARGE = (
+    "Not scored: the transcript is too large to grade, so nothing was sent "
+    "to the model."
+)
 REASON_CSAT_FAILED = "CSAT could not be scored."
 REASON_CSAT_SKIPPED = "CSAT was not scored."
 CSAT_SKIPPED_REASONS = frozenset(
@@ -92,6 +98,7 @@ CSAT_SKIPPED_REASONS = frozenset(
         REASON_CSAT_NOT_CONNECTED,
         REASON_CSAT_RUN_CANCELLED,
         REASON_CSAT_CALL_ERRORED,
+        REASON_CSAT_INPUT_TOO_LARGE,
     }
 )
 CSAT_TIMED_OUT_REASONS = frozenset(

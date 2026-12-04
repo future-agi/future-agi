@@ -69156,13 +69156,13 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "",
+                        "description": "One entry per input, in order. A batch item refused as too large to grade is its own entry with status not_graded (a graded entry has no status) and error_code input_too_large_not_sent: output and eval_id null, runtime 0, and reason saying why. It was not sent to the model or charged, and the batch went on. Read each entry's status.",
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalResponse"
                         }
                     },
                     "400": {
-                        "description": "",
+                        "description": "The evaluation could not be graded; code and message say why. A single input too large to grade has code input_too_large_not_sent and was not sent or charged. In a batch, items are graded in order and the batch stops at the first that fails for another reason: completed_results holds the earlier items' entries (graded ones were charged) and failed_index the item that failed, which was not charged. Later items were not run.",
                         "schema": {
                             "$ref": "#/definitions/SDKErrorResponse"
                         }

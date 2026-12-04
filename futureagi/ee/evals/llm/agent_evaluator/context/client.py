@@ -30,6 +30,7 @@ regions and never sent to the summarizer.
 """
 
 import json
+from typing import TypeGuard
 
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
@@ -50,7 +51,7 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
 )
 
 
-def content_would_be_cut(content) -> bool:
+def content_would_be_cut(content: object) -> TypeGuard[str]:
     """Whether Layer 1 cuts a message with this content: a string over the cap.
 
     A list (multimodal) content is never cut. The evaluator's first-message
@@ -243,9 +244,11 @@ class EvalLLMClient(FalconLLMClient):
         if tokens <= soft:
             return messages
 
-        # L3a: structural strip (no LLM call)
+        # L3a: structural strip (no LLM call). The anchors (system + first
+        # user) are what is graded: they stay whole, as in L3b and L3c.
         try:
-            messages = self._CTX.light_compact(messages)
+            anchors, _, _ = split_messages(messages)
+            messages = anchors + self._CTX.light_compact(messages[len(anchors) :])
         except Exception as exc:
             safe_warning(
                 "eval_context_l3a_light_compact_failed",

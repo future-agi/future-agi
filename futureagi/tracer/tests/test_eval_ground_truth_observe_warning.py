@@ -810,3 +810,73 @@ def test_another_tenants_ground_truth_is_never_injected(
     assert retrievals == []
     assert "ground_truth_blocks" not in _engine_inputs(stub_run_eval)
     assert _gt_warnings(_latest_log(custom_eval_config)) == []
+
+
+def _stub_engine_dropping_ground_truth(monkeypatch, *, kept):
+    """The engine as the agent evaluator answers after the first-message fit."""
+    from evaluations.engine.runner import EvalResult
+
+    requests = []
+
+    def _stub(request):
+        requests.append(request)
+        return EvalResult(
+            value=True,
+            data={"stub": True},
+            reason="stubbed pass",
+            failure=None,
+            runtime=0.001,
+            model_used="stub-model",
+            metrics=None,
+            metadata={
+                "examples_dropped": {
+                    "feedback": 0,
+                    "ground_truth": 1,
+                    "ground_truth_kept": kept,
+                }
+            },
+            output_type="Pass/Fail",
+            start_time=0.0,
+            end_time=0.001,
+            duration=0.001,
+            cost={"total_cost": 0.0},
+            token_usage={"prompt_tokens": 0, "completion_tokens": 0},
+        )
+
+    monkeypatch.setattr("evaluations.engine.run_eval", _stub, raising=False)
+    monkeypatch.setattr("evaluations.engine.runner.run_eval", _stub, raising=False)
+    return requests
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("kept", "warned"),
+    [
+        pytest.param(0, True, id="every-reference-example-gave-way"),
+        pytest.param(1, False, id="one-reference-example-was-sent"),
+    ],
+)
+def test_the_warning_fires_when_the_fit_dropped_every_reference_example(
+    kept,
+    warned,
+    organization,
+    workspace,
+    project,
+    trace,
+    observation_span,
+    eval_template,
+    custom_eval_config,
+    stub_cost_log,
+    monkeypatch,
+):
+    _use_eval_type(eval_template, AGENT_EVALUATOR_TYPE_ID)
+    _make_ground_truth(eval_template, organization, workspace)
+    _stub_retrieval(monkeypatch)
+    requests = _stub_engine_dropping_ground_truth(monkeypatch, kept=kept)
+
+    _run_span_eval(observation_span, custom_eval_config)
+
+    # The blocks reached the engine, so the warning is not the pre-run one.
+    assert requests and requests[-1].inputs.get("ground_truth_blocks")
+    expected = [{"type": GT_WARNING_TYPE}] if warned else []
+    assert _gt_warnings(_latest_log(custom_eval_config)) == expected

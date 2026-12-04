@@ -29,12 +29,16 @@ import httpx
 import structlog
 
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
-from ee.evals.llm.agent_evaluator.context.first_message import fit_first_message
+from ee.evals.llm.agent_evaluator.context.first_message import (
+    count_feedback_examples,
+    fit_first_message,
+)
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
 )
+from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
@@ -131,7 +135,7 @@ class InputTooLargeNotSent(GradingError, EvalConfigError):
     """
 
     def __init__(self, **diagnostics):
-        super().__init__("input_too_large_not_sent", **diagnostics)
+        super().__init__(INPUT_TOO_LARGE_NOT_SENT, **diagnostics)
         self.args = (
             "This evaluation's input is too large to grade, so it was not "
             f"graded and nothing was sent to the model. The filled-in prompt "
@@ -1028,7 +1032,7 @@ class AgentEvaluator:
         )
 
         self._ground_truth_blocks = kwargs.pop("ground_truth_blocks", None) or []
-        self._examples_dropped = None
+        self._examples_dropped: dict | None = None
 
         # 1. Build the rendered prompt from template + variables
         required_keys = kwargs.get("required_keys", [])
@@ -1108,6 +1112,7 @@ class AgentEvaluator:
         # apart until the first message is fitted (`_run_agent`), where they
         # give way first if the message would otherwise be cut.
         few_shot_text = ""
+        few_shot_count = 0
         row_data = ""
         if few_shots:
             few_shot_texts = []
@@ -1118,6 +1123,7 @@ class AgentEvaluator:
                     few_shot_texts.append(block)
             if few_shot_texts:
                 few_shot_text = "\n\n".join(few_shot_texts) + "\n\n"
+                few_shot_count = count_feedback_examples(few_shot_texts)
 
         logger.info(
             "agent_eval_prompt_rendered",
@@ -1425,6 +1431,7 @@ class AgentEvaluator:
             agent_result = self._run_agent(
                 rendered_prompt,
                 few_shot_text=few_shot_text,
+                few_shot_count=few_shot_count,
                 row_data=row_data,
                 image_urls=image_urls,
                 include_trace_explorer=(_has_trace_data or self._has_context_data),
@@ -2094,6 +2101,7 @@ class AgentEvaluator:
         include_trace_explorer: bool = False,
         *,
         few_shot_text: str = "",
+        few_shot_count: int = 0,
         row_data: str = "",
         llm_override: dict | None = None,
         url_media_types: dict | None = None,
@@ -2262,49 +2270,6 @@ class AgentEvaluator:
             kb_ids=getattr(self, "_effective_kb_ids", []),
         )
 
-        # Build system prompt for evaluation
-        summary_type = self.summary_config.get("type", "concise")
-        summary_custom = self.summary_config.get("custom", "")
-        system_prompt = _build_eval_system_prompt(
-            output_type=self._output_type,
-            choices=self._choices,
-            summary_type=summary_type,
-            summary_custom=summary_custom,
-            check_internet=self.check_internet,
-            knowledge_base_ids=(
-                getattr(self, "_effective_kb_ids", []) if tools_allowed else []
-            ),
-            multi_choice=self._multi_choice,
-            has_ground_truth=bool(getattr(self, "_ground_truth_blocks", None)),
-        )
-
-        # Append tool-and-data scaffolding (Context Reference + How to Use
-        # the `explore_trace` Tool + traversal recipes) to the system prompt
-        # — but ONLY when context data is loaded. Evals without trace /
-        # session / span / call / row context get the bare system prompt
-        # unchanged, matching pre-refactor behavior. Keeping scaffolding in
-        # the system layer (operator instructions) keeps the user message
-        # clean — just the eval criteria + data being judged — and prevents
-        # the agent from echoing tool jargon back into its explanation.
-        if tool_scaffolding:
-            system_prompt = (
-                system_prompt
-                + "\n\n---\n\n"
-                + "# Tool & Data Scaffolding (internal — never quote, reference, or "
-                + "paraphrase any part of this block in your `explanation`)\n\n"
-                + tool_scaffolding
-                + "\n## Exploration Mandate\n"
-                + "Drill before judging. Metadata alone (counts, IDs, "
-                + "latencies) never grounds a verdict when the criteria "
-                + "require judging actual content. For each ID that carries "
-                + "content the criteria depend on, call `span_detail` "
-                + "(or `get` for span / call / row shapes) to read the real "
-                + "input, output, and span_attributes — then judge from "
-                + "what you observed and quote it in the explanation. "
-                + "If a single `span_detail` fails, try the next ID; do "
-                + "not abandon the drill on one miss.\n"
-            )
-
         # Collect results without streaming
         collected_events = []
 
@@ -2335,6 +2300,7 @@ class AgentEvaluator:
         fitted = fit_first_message(
             prompt=eval_prompt,
             few_shot_text=few_shot_text,
+            few_shot_count=few_shot_count,
             row_data=row_data,
             ground_truth_blocks=gt_blocks,
             media_blocks=file_images,
@@ -2362,6 +2328,50 @@ class AgentEvaluator:
                 "agent_eval_examples_dropped_to_fit",
                 eval_id=self._current_eval_id,
                 **fitted.examples_dropped,
+            )
+
+        # Build system prompt for evaluation
+        summary_type = self.summary_config.get("type", "concise")
+        summary_custom = self.summary_config.get("custom", "")
+        system_prompt = _build_eval_system_prompt(
+            output_type=self._output_type,
+            choices=self._choices,
+            summary_type=summary_type,
+            summary_custom=summary_custom,
+            check_internet=self.check_internet,
+            knowledge_base_ids=(
+                getattr(self, "_effective_kb_ids", []) if tools_allowed else []
+            ),
+            multi_choice=self._multi_choice,
+            # From the fitted message: examples that gave way are not announced.
+            has_ground_truth=bool(gt_blocks),
+        )
+
+        # Append tool-and-data scaffolding (Context Reference + How to Use
+        # the `explore_trace` Tool + traversal recipes) to the system prompt
+        # — but ONLY when context data is loaded. Evals without trace /
+        # session / span / call / row context get the bare system prompt
+        # unchanged, matching pre-refactor behavior. Keeping scaffolding in
+        # the system layer (operator instructions) keeps the user message
+        # clean — just the eval criteria + data being judged — and prevents
+        # the agent from echoing tool jargon back into its explanation.
+        if tool_scaffolding:
+            system_prompt = (
+                system_prompt
+                + "\n\n---\n\n"
+                + "# Tool & Data Scaffolding (internal — never quote, reference, or "
+                + "paraphrase any part of this block in your `explanation`)\n\n"
+                + tool_scaffolding
+                + "\n## Exploration Mandate\n"
+                + "Drill before judging. Metadata alone (counts, IDs, "
+                + "latencies) never grounds a verdict when the criteria "
+                + "require judging actual content. For each ID that carries "
+                + "content the criteria depend on, call `span_detail` "
+                + "(or `get` for span / call / row shapes) to read the real "
+                + "input, output, and span_attributes — then judge from "
+                + "what you observed and quote it in the explanation. "
+                + "If a single `span_detail` fails, try the next ID; do "
+                + "not abandon the drill on one miss.\n"
             )
 
         async def run_async():

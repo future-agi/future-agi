@@ -13,6 +13,10 @@ import structlog
 from django.conf import settings
 from django.db import close_old_connections
 
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
@@ -243,7 +247,7 @@ def evaluate_scenario_task(
             }
 
         result = results[0]
-        return {
+        scored = {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": agent_prompt,
             "score": result.score,
@@ -251,6 +255,9 @@ def evaluate_scenario_task(
             "transcript": result.metadata.get("output", ""),
             "component_evals": result.metadata.get("component_evals", {}),
         }
+        if result.metadata.get("not_measured"):
+            scored["not_measured"] = result.metadata["not_measured"]
+        return scored
 
     except EvaluationDenied as denial:
         # Return a serializable refusal, never a numeric failed grading. The
@@ -261,6 +268,16 @@ def evaluate_scenario_task(
             "denial": denial.as_dict(),
         }
     except Exception as e:
+        refusal = input_too_large_refusal(e)
+        if refusal is not None:
+            # Every eval of the scenario was refused before anything was sent:
+            # not measured, never a zero. The parent raises it, as the local
+            # route does.
+            return {
+                "call_execution_id": scenario.get("call_execution_id", ""),
+                "agent_prompt": scenario.get("agent_prompt", ""),
+                "refused": {"code": INPUT_TOO_LARGE_NOT_SENT, "message": str(refusal)},
+            }
         logger.exception(f"[EVAL_TASK] Scenario evaluation failed: {e}")
         return {
             "call_execution_id": scenario.get("call_execution_id", ""),
