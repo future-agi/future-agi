@@ -13,6 +13,7 @@ import {
 } from "src/api/simulate-environments/runDetail";
 import DiagnosisPane from "./DiagnosisPane";
 import ImaginePane from "./ImaginePane";
+import ToolCheckWarningNote from "./ToolCheckWarningNote";
 import {
   DEBUG_FAILURES_REFUSALS,
   debugFailuresRefusalReason,
@@ -40,7 +41,9 @@ function refusalMessage(error) {
 export default function FixMyAgentDrawer({
   open,
   onClose,
+  envId,
   executionId,
+  canRegrade = false,
   stats,
   blockedReason,
   diagnosisOnly = false,
@@ -124,6 +127,10 @@ export default function FixMyAgentDrawer({
     tab === "diagnosis" &&
     view.status === "completed" &&
     view.goals.length + view.oneOffs.length > 0;
+  const showScoringWarning =
+    tab === "diagnosis" &&
+    view.status === "completed" &&
+    Boolean(view.scoringWarning);
   const showDiagnosisOnlyNote =
     diagnosisOnly && tab === "diagnosis" && view.status === "completed";
 
@@ -205,8 +212,9 @@ export default function FixMyAgentDrawer({
           <ImaginePane />
         )}
 
-        {(canLaunch || showDiagnosisOnlyNote) && (
-          <Box
+        {(showScoringWarning || canLaunch || showDiagnosisOnlyNote) && (
+          <Stack
+            spacing={1.25}
             sx={{
               px: 2.5,
               py: 2,
@@ -215,6 +223,16 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
+            {showScoringWarning && (
+              <ToolCheckWarningNote
+                envId={envId}
+                executionId={executionId}
+                warning={view.scoringWarning}
+                canRegrade={canRegrade}
+                onViewCalls={onViewCalls}
+                onRegraded={onClose}
+              />
+            )}
             {showDiagnosisOnlyNote ? (
               <Stack
                 direction="row"
@@ -232,7 +250,7 @@ export default function FixMyAgentDrawer({
                   changes where it is hosted.
                 </Typography>
               </Stack>
-            ) : (
+            ) : canLaunch ? (
               /* Fix my agent: opens the launch form for this run. */
               <Button
                 fullWidth
@@ -245,8 +263,8 @@ export default function FixMyAgentDrawer({
               >
                 Run Epoch
               </Button>
-            )}
-          </Box>
+            ) : null}
+          </Stack>
         )}
       </Stack>
     </SideDrawer>
@@ -256,7 +274,9 @@ export default function FixMyAgentDrawer({
 FixMyAgentDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  envId: PropTypes.string,
   executionId: PropTypes.string,
+  canRegrade: PropTypes.bool,
   stats: PropTypes.shape({
     failed: PropTypes.number,
     failingCalls: PropTypes.number,

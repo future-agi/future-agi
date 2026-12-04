@@ -2770,7 +2770,7 @@
             "post": {
                 "operationId": "accounts_organization_members_reactivate_create",
                 "summary": "POST /accounts/organization/members/reactivate/",
-                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.",
+                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled, along with the membership that\nwas waiting on it.",
                 "parameters": [
                     {
                         "name": "data",
@@ -58418,6 +58418,86 @@
                 }
             ]
         },
+        "/model-hub/skills/limits/": {
+            "get": {
+                "operationId": "model-hub_skills_limits_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsLimitsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/skills/loads/": {
             "get": {
                 "operationId": "model-hub_skills_loads_list",
@@ -73095,6 +73175,178 @@
                 }
             ]
         },
+        "/simulate/api/agent-fix-runs/{id}/continue/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_continue_run",
+                "description": "Continue an out-of-budget Epoch with a higher total lineage budget.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixContinue"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/agent-fix-runs/{id}/disposition/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_disposition",
+                "description": "Mark a finished unshipped Epoch superseded or dismissed, or reopen it.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixDisposition"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/agent-fix-runs/{id}/notify/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_notify",
+                "description": "Subscribe, unsubscribe, or toggle the completion email for the current user.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixNotify"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixNotifyResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/agent-fix-runs/{id}/recheck/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_recheck",
+                "description": "Re-check a stale winner's patch on the environment's current agent version.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRecheckRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/agent-fix-runs/{id}/retry/": {
             "post": {
                 "operationId": "simulate_api_agent-fix-runs_retry",
@@ -75443,6 +75695,19 @@
                         "maxItems": 200
                     },
                     {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
                         "name": "trials",
                         "in": "query",
                         "required": false,
@@ -75544,6 +75809,19 @@
                         "name": "keys",
                         "in": "query",
                         "description": "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -77893,6 +78171,13 @@
                         "type": "string"
                     },
                     {
+                        "name": "exclude_scenario_keys",
+                        "in": "query",
+                        "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "split",
                         "in": "query",
                         "description": "The split of the locked version the run would run; absent previews the scenarios selected.",
@@ -79258,6 +79543,98 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+                "description": "One page of a suite version's members matching the search, as\n``suite_members`` lists them; ``total`` counts every match.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Matches the scenario key, name or use case, ignoring case.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size; 50 if unset.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "The previous page's next.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "description": "Only the scenarios a run of this split would run, as the run plan names them: send the run plan's environment_version_id and agent_version_id picks, absent for the defaults. Absent lists every scenario.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "test"
+                        ]
+                    },
+                    {
+                        "name": "agent_version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "environment_version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSuiteMemberPage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -101301,7 +101678,15 @@
             "get": {
                 "operationId": "tracer_project_read",
                 "description": "Get a single project by ID with sampling rate.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "include_has_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -101337,6 +101722,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "put": {
@@ -172903,6 +173289,69 @@
                 }
             }
         },
+        "SkillsHubLimits": {
+            "required": [
+                "max_tags",
+                "max_files",
+                "max_file_bytes",
+                "max_version_bytes",
+                "max_zip_bytes",
+                "max_unzipped_bytes",
+                "max_import_skills",
+                "max_loose_files"
+            ],
+            "type": "object",
+            "properties": {
+                "max_tags": {
+                    "title": "Max tags",
+                    "type": "integer"
+                },
+                "max_files": {
+                    "title": "Max files",
+                    "type": "integer"
+                },
+                "max_file_bytes": {
+                    "title": "Max file bytes",
+                    "type": "integer"
+                },
+                "max_version_bytes": {
+                    "title": "Max version bytes",
+                    "type": "integer"
+                },
+                "max_zip_bytes": {
+                    "title": "Max zip bytes",
+                    "type": "integer"
+                },
+                "max_unzipped_bytes": {
+                    "title": "Max unzipped bytes",
+                    "type": "integer"
+                },
+                "max_import_skills": {
+                    "title": "Max import skills",
+                    "type": "integer"
+                },
+                "max_loose_files": {
+                    "title": "Max loose files",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsLimitsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubLimits"
+                }
+            }
+        },
         "LoadAgent": {
             "required": [
                 "key",
@@ -187350,6 +187799,26 @@
                 }
             }
         },
+        "AgentFixStoppedAtBudget": {
+            "required": [
+                "tried",
+                "of"
+            ],
+            "type": "object",
+            "properties": {
+                "tried": {
+                    "title": "Tried",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "of": {
+                    "title": "Of",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixEngineReport": {
             "required": [
                 "stage"
@@ -187434,6 +187903,9 @@
                     "title": "Last error",
                     "type": "string",
                     "x-nullable": true
+                },
+                "stopped_at_budget": {
+                    "$ref": "#/definitions/AgentFixStoppedAtBudget"
                 }
             }
         },
@@ -187558,6 +188030,13 @@
                     "title": "Message",
                     "type": "string",
                     "minLength": 1
+                },
+                "conflicting_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             },
             "x-nullable": true
@@ -188918,6 +189397,11 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
+                },
                 "case_ids": {
                     "description": "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
                     "type": "array",
@@ -189163,6 +189647,59 @@
             },
             "x-nullable": true
         },
+        "AgentFixRecheckSpec": {
+            "required": [
+                "source_fix_run_id",
+                "source_candidate_id",
+                "target_agent_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_fix_run_id": {
+                    "title": "Source fix run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "source_fix_run_number": {
+                    "title": "Source fix run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "source_candidate_id": {
+                    "title": "Source candidate id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "target_agent_version_id": {
+                    "title": "Target agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "target_version_number": {
+                    "title": "Target version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "reused_baseline_run_id": {
+                    "title": "Reused baseline run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "rebased_candidate_version_id": {
+                    "title": "Rebased candidate version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "rebased_base_commit": {
+                    "title": "Rebased base commit",
+                    "type": "string",
+                    "default": ""
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixRequest": {
             "required": [
                 "target_scenario_keys",
@@ -189284,6 +189821,19 @@
                 "verify_change": {
                     "$ref": "#/definitions/AgentFixVerifyChangeSpec"
                 },
+                "recheck": {
+                    "$ref": "#/definitions/AgentFixRecheckSpec"
+                },
+                "continued_from_budget_credits": {
+                    "title": "Continued from budget credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "lineage_budget_credits": {
+                    "title": "Lineage budget credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
                 "diagnosis_override": {
                     "title": "Diagnosis override",
                     "type": "string",
@@ -189321,6 +189871,28 @@
                         "$ref": "#/definitions/AgentFixFlakyProtected"
                     },
                     "default": []
+                },
+                "stopped_at_budget": {
+                    "$ref": "#/definitions/AgentFixStoppedAtBudget"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessVersionPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -189396,25 +189968,6 @@
                     "x-nullable": true
                 }
             }
-        },
-        "HarnessVersionPerson": {
-            "required": [
-                "id",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                }
-            },
-            "x-nullable": true
         },
         "AgentFixOverride": {
             "required": [
@@ -189539,6 +190092,8 @@
                 "report",
                 "failure",
                 "retried_from_id",
+                "closed_at",
+                "closed_by",
                 "attempt_of_id"
             ],
             "type": "object",
@@ -189665,6 +190220,59 @@
                     "title": "Retryable",
                     "type": "boolean",
                     "readOnly": true
+                },
+                "continuable": {
+                    "title": "Continuable",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "lineage_spent_credits": {
+                    "title": "Lineage spent credits",
+                    "type": "number",
+                    "readOnly": true
+                },
+                "lineage_budget_credits": {
+                    "title": "Lineage budget credits",
+                    "type": "number",
+                    "readOnly": true
+                },
+                "estimated_seconds_remaining": {
+                    "title": "Estimated seconds remaining",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "agent_moved_on": {
+                    "title": "Agent moved on",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "current_agent_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
+                },
+                "closed_as": {
+                    "title": "Closed as",
+                    "type": "string",
+                    "enum": [
+                        "superseded",
+                        "dismissed"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "closed_at": {
+                    "title": "Closed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "closed_by": {
+                    "$ref": "#/definitions/HarnessVersionPerson"
                 },
                 "attempt_of_id": {
                     "title": "Attempt of id",
@@ -189912,6 +190520,11 @@
                     "title": "Cost limit usd",
                     "type": "number",
                     "x-nullable": true
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -190407,6 +191020,13 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "conflicting_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "cluster_id": {
                     "title": "Cluster id",
                     "description": "For issue_epoch_measuring, the issue whose epoch is starting in the environment; its page shows it. Null otherwise.",
@@ -190861,6 +191481,54 @@
                 }
             }
         },
+        "AgentFixRecheckPreview": {
+            "required": [
+                "reuses_baseline",
+                "baseline_run_id",
+                "baseline_run_number",
+                "steps",
+                "scenario_count",
+                "estimated_credits",
+                "target_agent_version"
+            ],
+            "type": "object",
+            "properties": {
+                "reuses_baseline": {
+                    "title": "Reuses baseline",
+                    "type": "boolean"
+                },
+                "baseline_run_id": {
+                    "title": "Baseline run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "baseline_run_number": {
+                    "title": "Baseline run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "steps": {
+                    "title": "Steps",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "estimated_credits": {
+                    "title": "Estimated credits",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "target_agent_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixRunDetail": {
             "required": [
                 "number",
@@ -190874,6 +191542,8 @@
                 "report",
                 "failure",
                 "retried_from_id",
+                "closed_at",
+                "closed_by",
                 "attempt_of_id"
             ],
             "type": "object",
@@ -191001,6 +191671,59 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "continuable": {
+                    "title": "Continuable",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "lineage_spent_credits": {
+                    "title": "Lineage spent credits",
+                    "type": "number",
+                    "readOnly": true
+                },
+                "lineage_budget_credits": {
+                    "title": "Lineage budget credits",
+                    "type": "number",
+                    "readOnly": true
+                },
+                "estimated_seconds_remaining": {
+                    "title": "Estimated seconds remaining",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "agent_moved_on": {
+                    "title": "Agent moved on",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "current_agent_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
+                },
+                "closed_as": {
+                    "title": "Closed as",
+                    "type": "string",
+                    "enum": [
+                        "superseded",
+                        "dismissed"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "closed_at": {
+                    "title": "Closed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "closed_by": {
+                    "$ref": "#/definitions/HarnessVersionPerson"
+                },
                 "attempt_of_id": {
                     "title": "Attempt of id",
                     "type": "string",
@@ -191099,6 +191822,9 @@
                         "minLength": 1
                     },
                     "readOnly": true
+                },
+                "recheck_preview": {
+                    "$ref": "#/definitions/AgentFixRecheckPreview"
                 }
             }
         },
@@ -191137,6 +191863,74 @@
                     "type": "string",
                     "format": "uri",
                     "minLength": 1
+                }
+            }
+        },
+        "AgentFixContinue": {
+            "required": [
+                "budget_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "AgentFixDisposition": {
+            "required": [
+                "closed_as"
+            ],
+            "type": "object",
+            "properties": {
+                "closed_as": {
+                    "title": "Closed as",
+                    "type": "string",
+                    "enum": [
+                        "superseded",
+                        "dismissed"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentFixNotify": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentFixNotifyResponse": {
+            "required": [
+                "notify_me"
+            ],
+            "type": "object",
+            "properties": {
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AgentFixRecheckRequest": {
+            "type": "object",
+            "properties": {
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -202338,9 +203132,6 @@
             }
         },
         "HarnessCapabilitySelection": {
-            "required": [
-                "scenario_ids"
-            ],
             "type": "object",
             "properties": {
                 "agent_version_id": {
@@ -202359,6 +203150,16 @@
                     "format": "uuid"
                 },
                 "scenario_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "exclude_scenario_ids": {
+                    "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -203535,6 +204336,64 @@
             },
             "x-nullable": true
         },
+        "RunRegradeEvalChange": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RunRegradeAvailable": {
+            "description": "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+            "required": [
+                "changed_evals",
+                "tool_evaluation_added",
+                "regrade_call_count",
+                "scenario_count",
+                "estimated_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "changed_evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunRegradeEvalChange"
+                    }
+                },
+                "tool_evaluation_added": {
+                    "title": "Tool evaluation added",
+                    "type": "boolean"
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "estimated_credits": {
+                    "title": "Estimated credits",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RunExecution": {
             "required": [
                 "id",
@@ -203683,6 +204542,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "regrade_available": {
+                    "$ref": "#/definitions/RunRegradeAvailable"
                 }
             }
         },
@@ -208782,6 +209644,11 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
+                },
                 "case_ids": {
                     "description": "The import's drafted cases to keep; every other case of the import is discarded.",
                     "type": "array",
@@ -209637,6 +210504,16 @@
                     },
                     "maxItems": 1000
                 },
+                "exclude_scenario_ids": {
+                    "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
                 "split": {
                     "title": "Split",
                     "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
@@ -209808,8 +210685,7 @@
                     "items": {
                         "type": "string",
                         "format": "uuid"
-                    },
-                    "minItems": 1
+                    }
                 },
                 "enable_tool_evaluation": {
                     "title": "Enable tool evaluation",
@@ -211823,6 +212699,34 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                }
+            }
+        },
+        "HarnessSuiteMemberPage": {
+            "required": [
+                "items",
+                "next",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSuiteMember"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "The cursor for the next page; null on the last.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "Every match, across all pages.",
+                    "type": "integer"
                 }
             }
         },
@@ -223253,6 +224157,46 @@
                 }
             }
         },
+        "DebugAnalysisCost": {
+            "required": [
+                "status",
+                "credits",
+                "credits_max",
+                "calls_count",
+                "already_run"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "estimated",
+                        "actual",
+                        "unavailable"
+                    ]
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credits_max": {
+                    "title": "Credits max",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "calls_count": {
+                    "title": "Calls count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "already_run": {
+                    "title": "Already run",
+                    "type": "boolean"
+                }
+            }
+        },
         "DebugAnalysisSummary": {
             "required": [
                 "measured_call_count",
@@ -223384,6 +224328,62 @@
                 }
             }
         },
+        "DebugAnalysisScoringWarning": {
+            "required": [
+                "kind",
+                "affected_call_ids",
+                "affected_call_count",
+                "affected_goals",
+                "message",
+                "estimated_regrade_credits",
+                "regrade_call_count"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "tool_evaluation_disabled"
+                    ]
+                },
+                "affected_call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "affected_call_count": {
+                    "title": "Affected call count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "affected_goals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "estimated_regrade_credits": {
+                    "title": "Estimated regrade credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionDebugAnalysisResponse": {
             "required": [
                 "test_execution_id",
@@ -223393,9 +224393,11 @@
                 "error_message",
                 "report",
                 "findings",
+                "cost",
                 "summary",
                 "goals",
-                "one_offs"
+                "one_offs",
+                "scoring_warning"
             ],
             "type": "object",
             "properties": {
@@ -223441,6 +224443,9 @@
                         "$ref": "#/definitions/DebugAnalysisFinding"
                     }
                 },
+                "cost": {
+                    "$ref": "#/definitions/DebugAnalysisCost"
+                },
                 "summary": {
                     "$ref": "#/definitions/DebugAnalysisSummary"
                 },
@@ -223455,6 +224460,9 @@
                     "items": {
                         "$ref": "#/definitions/DebugAnalysisWay"
                     }
+                },
+                "scoring_warning": {
+                    "$ref": "#/definitions/DebugAnalysisScoringWarning"
                 }
             }
         },
@@ -223632,6 +224640,20 @@
                     "title": "Completed calls",
                     "description": "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
                     "type": "integer",
+                    "readOnly": true
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "description": "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "description": "When this run started (not when its run test was made).",
+                    "type": "string",
+                    "format": "date-time",
                     "readOnly": true
                 },
                 "avg_score": {
@@ -250985,6 +252007,26 @@
                 }
             }
         },
+        "LinkedAgentRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "ProjectListItem": {
             "required": [
                 "id",
@@ -251079,6 +252121,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
                 }
             }
         },
@@ -251262,6 +252307,14 @@
                 "sampling_rate": {
                     "title": "Sampling rate",
                     "type": "number"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
+                },
+                "has_traces": {
+                    "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -257558,6 +258611,37 @@
         "UserAlertMonitorBulkMuteRequest": {
             "type": "object",
             "properties": {
+                "search_text": {
+                    "title": "Search text",
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
+                },
+                "status": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "triggered",
+                            "healthy"
+                        ]
+                    },
+                    "default": []
+                },
+                "metric_type": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "ids": {
                     "type": "array",
                     "items": {
