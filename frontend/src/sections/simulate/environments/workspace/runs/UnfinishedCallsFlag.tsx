@@ -12,6 +12,8 @@ import {
 const CustomTooltip = CustomTooltipJs as unknown as ComponentType<{
   show: boolean;
   arrow?: boolean;
+  describeChild?: boolean;
+  placement?: "top" | "bottom" | "left" | "right";
   size?: string;
   title: ReactNode;
   children: ReactElement;
@@ -40,11 +42,21 @@ export default function UnfinishedCallsFlag({
     <CustomTooltip
       show
       arrow
+      describeChild
+      placement="top"
       size="small"
       title={
         <Stack spacing={0.25}>
           {lines.map((line, index) => (
-            <Typography key={index} sx={{ typography: "s3", color: "inherit" }}>
+            <Typography
+              key={index}
+              sx={{
+                typography: "s3",
+                color: "inherit",
+                ...(index === 0 && { fontWeight: 600 }),
+                ...(index === lines.length - 1 && { pt: 0.5 }),
+              }}
+            >
               {line}
             </Typography>
           ))}

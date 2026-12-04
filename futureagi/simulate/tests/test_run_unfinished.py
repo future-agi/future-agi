@@ -11,6 +11,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
     CallExecution,
     HostedHarnessAttempt,
     HostedHarnessExecution,
@@ -65,11 +67,11 @@ def _set_state(
         HostedHarnessAttempt.no_workspace_objects.filter(
             job=job, attempt_number=job.current_attempt_number
         ).update(terminal_reason=attempt_terminal_reason)
-    TestExecution.no_workspace_objects.filter(id=job.test_execution_id).update(
-        status=run_status
-    )
+    execution_id = job.test_execution_id
+    assert execution_id is not None
+    TestExecution.no_workspace_objects.filter(id=execution_id).update(status=run_status)
     job.refresh_from_db()
-    return TestExecution.no_workspace_objects.get(id=job.test_execution_id)
+    return TestExecution.no_workspace_objects.get(id=execution_id)
 
 
 def _create_sibling_run(
@@ -693,10 +695,25 @@ def test_api_response_shape_orders_reasons_by_count_then_enum(
 @pytest.mark.django_db
 def test_constant_query_count_and_payload_not_loaded(
     auth_client,
+    user,
+    workspace,
     finished_run,  # noqa: F811
     calls,  # noqa: F811
 ):
     environment = finished_run.environment
+    agent = AgentDefinition.objects.create(
+        agent_name="Query count agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    pinned_version = agent.create_version(
+        description="v1",
+        commit_message="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
     first, _ = calls
     _result(finished_run, first, status="passed")
     first_exec = _set_state(
@@ -705,11 +722,23 @@ def test_constant_query_count_and_payload_not_loaded(
         run_status=TestExecution.ExecutionStatus.CANCELLED,
         cancel_reason="user_canceled",
     )
+    clean_job, clean_ex, clean_calls = _create_sibling_run(
+        environment,
+        job_state=HostedHarnessJob.State.COMPLETED,
+        run_status=TestExecution.ExecutionStatus.COMPLETED,
+        cancel_reason=None,
+    )
+    for call in clean_calls:
+        _result(clean_job, call, status="passed")
+    TestExecution.no_workspace_objects.filter(
+        id__in=[first_exec.id, clean_ex.id]
+    ).update(agent_definition=agent, agent_version=pinned_version)
 
     with CaptureQueriesContext(connection) as selector_one:
-        one_summary = unfinished_summaries([first_exec])
+        one_summary = unfinished_summaries([first_exec, clean_ex])
     assert len(selector_one) == 2
     assert one_summary[first_exec.id] is not None
+    assert one_summary[clean_ex.id] is None
     for query in selector_one:
         # Must never select the raw payload blob; only key-transformed extraction is allowed.
         sql = query["sql"]
@@ -722,22 +751,19 @@ def test_constant_query_count_and_payload_not_loaded(
     with CaptureQueriesContext(connection) as endpoint_one:
         resp_one = auth_client.get(url)
     assert resp_one.status_code == 200
+    assert len(resp_one.json()["results"]) == 2
 
-    # Add 3 more flagged runs + 1 fully finished (unflagged) run -> 5 runs total on the page.
-    all_execs = [first_exec]
+    # Add 3 more flagged runs -> 4 flagged + 1 unflagged (5 runs total on the page).
+    all_execs = [first_exec, clean_ex]
+    extra_ids = []
     for _ in range(3):
         run_job, ex, run_calls = _create_sibling_run(environment)
         _result(run_job, run_calls[0], status="passed")
         all_execs.append(ex)
-    clean_job, clean_ex, clean_calls = _create_sibling_run(
-        environment,
-        job_state=HostedHarnessJob.State.COMPLETED,
-        run_status=TestExecution.ExecutionStatus.COMPLETED,
-        cancel_reason=None,
+        extra_ids.append(ex.id)
+    TestExecution.no_workspace_objects.filter(id__in=extra_ids).update(
+        agent_definition=agent, agent_version=pinned_version
     )
-    for call in clean_calls:
-        _result(clean_job, call, status="passed")
-    all_execs.append(clean_ex)
 
     with CaptureQueriesContext(connection) as selector_many:
         many_summaries = unfinished_summaries(all_execs)

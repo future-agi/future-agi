@@ -124,6 +124,11 @@ describe("UnfinishedCallsFlag", () => {
       expect(
         await screen.findByText(`· 1 ${UNFINISHED_REASONS[reason].phrase}`),
       ).toBeInTheDocument();
+      // Tooltip describes the button rather than replacing its accessible label while open.
+      expect(button).not.toHaveAttribute("aria-labelledby");
+      expect(
+        screen.getByRole("button", { name: unfinishedAriaLabel(summary) }),
+      ).toBe(button);
     },
   );
 

@@ -1236,7 +1236,6 @@ def seed_run(
         total_calls=2,
         started_at=now - timedelta(minutes=2),
         completed_at=now - timedelta(minutes=1),
-        duration_seconds=60,
         scenario_ids=[str(scenarios["passed"].id), str(scenarios["unfinished"].id)],
     )
     run_job = make_job(
