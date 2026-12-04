@@ -2809,14 +2809,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
-            line["execution"] = _execution_payload(
-                run,
-                line.pop("execution_summary"),
-                ordinal=ordinals[f"run_{index}"],
-                pinned=pinned.get(str(run.id)) or {},
-                resume=resumes[run.id],
-                connected_calls=connected[str(run.id)],
-            )
+            line["execution"] = {
+                **_execution_payload(
+                    run,
+                    line.pop("execution_summary"),
+                    ordinal=ordinals[f"run_{index}"],
+                    pinned=pinned.get(str(run.id)) or {},
+                    resume=resumes[run.id],
+                    connected_calls=connected[str(run.id)],
+                ),
+                **line.pop("scenario_totals"),
+            }
         return Response(page)
 
     @validated_request(

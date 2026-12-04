@@ -85,6 +85,7 @@ from simulate.services.run_call_match import ENUM_FILTERS, TEXT_FILTERS
 from simulate.services.run_reliability_v3 import (
     NOT_COMPARABLE,
     build_reliability,
+    run_ended,
     trial_outcomes,
     trial_pass_from,
 )
@@ -1990,7 +1991,9 @@ def _run_pairs(
 
 
 def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
-    return build_reliability(run_calls_queryset(execution), execution.trials)
+    return build_reliability(
+        run_calls_queryset(execution), execution.trials, ended=run_ended(execution)
+    )
 
 
 def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
@@ -2178,7 +2181,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         }
         for sibling in reversed(siblings)
     ]
-    reliability = build_reliability(queryset, execution.trials)
+    reliability = build_reliability(
+        queryset, execution.trials, ended=run_ended(execution)
+    )
     run_trials = trial_pass_from(*trial_outcomes(queryset))
     comparison = build_run_comparison(execution, queryset, live_evals=live_evals)
     return {

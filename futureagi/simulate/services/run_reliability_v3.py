@@ -47,12 +47,21 @@ NOT_COMPARABLE = Q(
 
 # A call's ``result_outcome`` while it has not finished.
 UNFINISHED_OUTCOMES = frozenset({"queued", "in_progress"})
+# A run in one of these will start or finish no more trials.
+RUN_ENDED_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 
-def scenario_result(trial_outcomes: Iterable[str | None]) -> ScenarioResult:
+def run_ended(execution: Any) -> bool:
+    return getattr(execution, "status", None) in RUN_ENDED_STATUSES
+
+
+def scenario_result(
+    trial_outcomes: Iterable[str | None], *, ended: bool = False
+) -> ScenarioResult:
     """A scenario's result from the outcomes of all of its trials.
 
-    - running: a trial is still queued or in progress.
+    - running: a trial is still queued or in progress, in a run that has not
+      ``ended``; in one that has, such a trial never finished and is not scored.
     - passed: every trial passed.
     - failed: no trial passed and at least one failed.
     - not_scored: no trial passed or failed.
@@ -62,7 +71,7 @@ def scenario_result(trial_outcomes: Iterable[str | None]) -> ScenarioResult:
     This is the agreed product rule; every surface reads a scenario's result from here.
     """
     outcomes = list(trial_outcomes)
-    if any(outcome in UNFINISHED_OUTCOMES for outcome in outcomes):
+    if not ended and any(outcome in UNFINISHED_OUTCOMES for outcome in outcomes):
         return "running"
     passed = outcomes.count("passed")
     if not passed:
@@ -81,9 +90,113 @@ def cause_trial(trials: Iterable[tuple[str, str | None]]) -> str | None:
 
 
 def trial_cause(row: Mapping[str, Any] | None) -> str | None:
-    """A built call row's cause: its failure code, else its outcome reason."""
+    """A built call row's cause in the reader's words: its outcome reason, else
+    its failure code as words ("tool_error": "Tool error")."""
     row = row or {}
-    return row.get("failure_code") or row.get("outcome_reason")
+    if reason := row.get("outcome_reason"):
+        return str(reason)
+    code = str(row.get("failure_code") or "").replace("_", " ").strip()
+    return code[:1].upper() + code[1:] or None
+
+
+def eval_choices(value: Any) -> list[str]:
+    """The choices a choice eval's stored value picked; none for any other value."""
+    if isinstance(value, Mapping):
+        value = value.get("choices", value.get("choice"))
+        if isinstance(value, str):
+            return [value] if value else []
+    if isinstance(value, list):
+        return [str(one) for one in value if one not in (None, "")]
+    return []
+
+
+def _aggregate_status(statuses: Sequence[str | None], scored: bool) -> str | None:
+    """Pending while any trial is; else a scored trial's status; else the first's."""
+    known = [str(status).lower() for status in statuses if status]
+    if "pending" in known:
+        return "pending"
+    if scored:
+        return "succeeded"
+    return known[0] if known else None
+
+
+def _numeric(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _scored_eval(entry: Mapping[str, Any]) -> bool:
+    if str(entry.get("status") or "").lower() in UNSCORED_EVAL_STATUSES:
+        return False
+    return (
+        entry.get("passed") is not None
+        or _numeric(entry.get("score")) is not None
+        or bool(eval_choices(entry.get("value")))
+    )
+
+
+# A trial's eval in one of these has no score to count.
+UNSCORED_EVAL_STATUSES = frozenset(
+    {"pending", "failed", "error", "timed_out", "skipped"}
+)
+
+
+def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, Any]:
+    scored = [entry for entry in entries if _scored_eval(entry)]
+    passed = sum(entry.get("passed") is True for entry in scored)
+    failed = sum(entry.get("passed") is False for entry in scored)
+    scores = [
+        score for entry in scored if (score := _numeric(entry.get("score"))) is not None
+    ]
+    first = entries[0]
+    return {
+        "id": str(first["id"]),
+        "name": first.get("name") or str(first["id"]),
+        "type": next((entry["type"] for entry in entries if entry.get("type")), ""),
+        "required": any(entry.get("required") for entry in entries),
+        "passed": passed,
+        "failed": failed,
+        "scored": len(scored),
+        "total": total,
+        "score_mean": round(sum(scores) / len(scores), 4) if scores else None,
+        "status": _aggregate_status(
+            [entry.get("status") for entry in entries], bool(scored)
+        ),
+        # A tally of the choices picked, for an eval with no pass or fail.
+        "values": (
+            dict(
+                Counter(
+                    choice
+                    for entry in scored
+                    for choice in eval_choices(entry.get("value"))
+                )
+            )
+            if not passed + failed
+            else {}
+        ),
+    }
+
+
+def scenario_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """A scenario's CSAT and evals over its trials' built call rows: CSAT is the
+    mean of the scored trials; each eval counts the trials that passed, failed and
+    were scored, and is pending while any trial's is."""
+    csats = [csat for row in rows if (csat := _numeric(row.get("csat"))) is not None]
+    by_eval: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        for entry in row.get("evaluations") or []:
+            by_eval.setdefault(str(entry["id"]), []).append(entry)
+    return {
+        "csat": round(sum(csats) / len(csats), 2) if csats else None,
+        "csat_status": _aggregate_status(
+            [row.get("csat_status") for row in rows], bool(csats)
+        ),
+        "csat_scored": len(csats),
+        "evaluations": [
+            _scenario_eval(entries, len(rows)) for entries in by_eval.values()
+        ],
+    }
 
 
 class Trial(TypedDict):
@@ -135,11 +248,11 @@ def scenario_trials(calls: Iterable[tuple[Any, Any, str]]) -> list[Trial]:
     )
 
 
-def scenario_rollup(trials: list[Trial]) -> ScenarioRollup:
+def scenario_rollup(trials: list[Trial], *, ended: bool = False) -> ScenarioRollup:
     outcomes = [trial["outcome"] for trial in trials]
     passed = outcomes.count("passed")
     return {
-        "result": scenario_result(outcomes),
+        "result": scenario_result(outcomes, ended=ended),
         "trials_passed": passed,
         "trials_scored": passed + outcomes.count("failed"),
         "trials_total": len(outcomes),
@@ -162,6 +275,26 @@ def scenario_counts(results: Iterable[str]) -> ScenarioCounts:
     }
 
 
+class RunScenarioTotals(ScenarioCounts):
+    scenarios_total: int
+
+
+def run_scenario_totals(
+    rows: Iterable[Mapping[str, Any]], *, ended: bool = False
+) -> RunScenarioTotals:
+    """A run's scenarios by result from its call value rows (``result_scenario_ref``
+    and ``result_outcome``), as its runs list row counts them."""
+    by_scenario: dict[str, list[str]] = defaultdict(list)
+    for row in rows:
+        by_scenario[row["result_scenario_ref"]].append(row["result_outcome"])
+    return {
+        "scenarios_total": len(by_scenario),
+        **scenario_counts(
+            scenario_result(outcomes, ended=ended) for outcomes in by_scenario.values()
+        ),
+    }
+
+
 def scenario_ref() -> Coalesce:
     """The scenario a call is a trial of, keyed as Compare keys it: its harness key,
     its receipt's, its dataset row, its scenario, else the call itself."""
@@ -173,6 +306,28 @@ def scenario_ref() -> Coalesce:
         Cast("id", TextField()),
         output_field=TextField(),
     )
+
+
+def call_rollups(queryset: QuerySet, *, ended: bool = False) -> dict[str, ScenarioRollup]:
+    """Each call's scenario rollup over all of that scenario's trials in
+    ``queryset``, keyed by call id: a run's calls, read unfiltered."""
+    calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
+    for call_id, ref, trial_index, outcome in (
+        queryset.order_by("started_at", "id")
+        .annotate(
+            rollup_ref=scenario_ref(),
+            rollup_trial=KT("call_metadata__harness_trial_index"),
+        )
+        .values_list("id", "rollup_ref", "rollup_trial", "result_outcome")
+        .iterator(chunk_size=2000)
+    ):
+        calls[str(ref)].append((call_id, trial_index, outcome))
+    by_call: dict[str, ScenarioRollup] = {}
+    for trials in calls.values():
+        rollup = scenario_rollup(scenario_trials(trials), ended=ended)
+        for trial in rollup["trials"]:
+            by_call[trial["call_execution_id"]] = rollup
+    return by_call
 
 
 def wilson(passed: float, n: float, z: float = _Z) -> tuple[float, float] | None:
@@ -306,11 +461,13 @@ def trial_pass(execution: Any) -> TrialPass:
     return trial_passes([execution])[execution.id]
 
 
-def build_reliability(queryset: QuerySet, trials: int) -> dict[str, Any]:
+def build_reliability(
+    queryset: QuerySet, trials: int, *, ended: bool = False
+) -> dict[str, Any]:
     """Group trial verdicts by the scenario they repeated.
 
     A scenario's result reads all of its trials; the trial rates read only the
-    comparable ones (``NOT_COMPARABLE``).
+    comparable ones (``NOT_COMPARABLE``). ``ended``: the run has ended.
     """
     counts: dict[str, dict[str, int]] = defaultdict(
         lambda: dict.fromkeys(OUTCOME_LABELS, 0)
@@ -361,7 +518,7 @@ def build_reliability(queryset: QuerySet, trials: int) -> dict[str, Any]:
                 "evaluated": evaluated,
                 "pass_rate": round(passed * 100 / evaluated, 2) if evaluated else None,
                 "verdict": scenario_result(
-                    trial["outcome"] for trial in scenario_trial_list
+                    (trial["outcome"] for trial in scenario_trial_list), ended=ended
                 ),
                 "trials": scenario_trial_list,
             }
@@ -472,8 +629,11 @@ def scenario_outcomes(
 def _scenario_counts_of(
     executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
 ) -> dict[Any, ScenarioCounts]:
+    ended = {execution.id: run_ended(execution) for execution in executions}
     return {
-        run_id: scenario_counts(scenario_result(one) for one in by_scenario.values())
+        run_id: scenario_counts(
+            scenario_result(one, ended=ended[run_id]) for one in by_scenario.values()
+        )
         for run_id, by_scenario in scenario_outcomes(executions, specs).items()
     }
 
@@ -531,7 +691,8 @@ def scenario_summaries(
     counts = cached_run_values(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
-        shape="scenarios:v3",
+        # v4: a trial that never finished in an ended run is not scored.
+        shape="scenarios:v4",
     )
     trial_rates = {
         **{run_id: one["trial_pass_rate"] for run_id, one in trials.items()},

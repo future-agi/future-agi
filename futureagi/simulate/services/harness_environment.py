@@ -89,6 +89,7 @@ from simulate.services.harness_scenarios import (
 )
 from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
 from simulate.services.run_reliability_v3 import (
+    run_ended,
     scenario_rollup,
     scenario_summaries,
     scenario_trials,
@@ -742,7 +743,7 @@ def scenario_history(
             calls[run_id].append((call_id, trial_index, outcome))
     entries = []
     for run in runs:
-        rollup = scenario_rollup(scenario_trials(calls[run.id]))
+        rollup = scenario_rollup(scenario_trials(calls[run.id]), ended=run_ended(run))
         job = run.hosted_harness_job
         entries.append(
             {

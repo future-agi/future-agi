@@ -868,12 +868,17 @@ def _group_keys_of(group_by: str, row: dict[str, Any]) -> list[str]:
 
 
 def scenario_page(
-    page: dict[str, Any], query: dict[str, Any], columns: list[dict[str, str]]
+    page: dict[str, Any],
+    query: dict[str, Any],
+    columns: list[dict[str, str]],
+    *,
+    ended: bool = False,
 ) -> dict[str, Any]:
     """A calls page as scenario rows: each scenario any matching call is a trial
     of, with all of its trials and its result over the whole run.
 
-    ``page`` is ``run_calls_page`` of ``scenario_calls_query(query)``.
+    ``page`` is ``run_calls_page`` of ``scenario_calls_query(query)``; ``ended``:
+    the run has ended, so a trial that never finished is not scored.
     """
     trial_rows: dict[str, list[dict[str, Any]]] = {}
     # Oldest start first, so trials sharing an index keep their start order.
@@ -897,7 +902,8 @@ def scenario_page(
                     scenario_trials(
                         (row["id"], row["result_trial_index"], row["result_outcome"])
                         for row in rows
-                    )
+                    ),
+                    ended=ended,
                 ),
                 "metrics": {
                     name: _average([row[field] for row in rows])
@@ -927,16 +933,20 @@ def scenario_page(
     groups = []
     group_by = query.get("group_by")
     if (group_by in GROUP_FIELDS or group_by == ACTOR_GROUP) and shown:
+        kept_refs = {one["scenario_key"] for one in kept}
         members: dict[str, list[dict[str, Any]]] = {}
         refs: dict[str, set[str]] = {}
         for row in page["rows"]:
             for key in _group_keys_of(group_by, row):
-                members.setdefault(key, []).append(row)
                 refs.setdefault(key, set()).add(row["result_scenario_ref"])
+                # Like every other filter, the result filter narrows the group.
+                if row["result_scenario_ref"] in kept_refs:
+                    members.setdefault(key, []).append(row)
         for key, group_refs in refs.items():
             shown_here = [one for one in shown if one["scenario_key"] in group_refs]
             if not shown_here:
                 continue
+            matched = group_refs & kept_refs
             groups.append(
                 {
                     **group_entry(
@@ -951,9 +961,15 @@ def scenario_page(
                         columns,
                         members=members[key],
                     ),
+                    # Scenarios, over every page; the rest of the summary counts
+                    # their matching calls.
+                    "total": len(matched),
                     "scenario_keys": [one["scenario_key"] for one in shown_here],
                     # A scenario counts under every group one of its calls is in.
+                    # Under every filter but result, as the top-level chips.
                     "result_counts": counted(group_refs),
+                    # Under every filter: the group's rows, adding up to total.
+                    "matched_result_counts": counted(matched),
                 }
             )
         groups.sort(key=lambda group: (-group["total"], group["label"].lower()))

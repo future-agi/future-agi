@@ -1917,14 +1917,19 @@ def _rerun_keys(
 ) -> list[str]:
     """The run's scenarios whose result over all their trials is ``only``."""
     from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.run_reliability_v3 import scenario_outcomes, scenario_result
+    from simulate.services.run_reliability_v3 import (
+        run_ended,
+        scenario_outcomes,
+        scenario_result,
+    )
 
     execution = run.test_execution
     by_scenario = scenario_outcomes([execution])[execution.id] if execution else {}
+    ended = run_ended(execution)
     keys = sorted(
         key
         for key, outcomes in by_scenario.items()
-        if scenario_result(outcomes) == only and key not in hidden
+        if scenario_result(outcomes, ended=ended) == only and key not in hidden
     )
     if not keys:
         raise HostedHarnessError(

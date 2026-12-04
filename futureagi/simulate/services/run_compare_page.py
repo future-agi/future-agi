@@ -35,6 +35,8 @@ from simulate.services.run_call_match import (
 )
 from simulate.services.run_reliability_v3 import (
     cause_trial,
+    run_ended,
+    run_scenario_totals,
     scenario_counts,
     scenario_result,
     trial_cause,
@@ -536,6 +538,8 @@ def _scenario_result(
     call_ids: list[str],
     facts: dict[str, Any],
     values: dict[str, dict[str, Any]],
+    *,
+    ended: bool,
 ) -> dict[str, Any]:
     """A scenario's result in one run over all its trials, and the trial its cause
     is read from: the first failed trial, else the first that did not pass."""
@@ -550,7 +554,7 @@ def _scenario_result(
     passed = sum(outcome == "passed" for _, outcome in outcomes)
     return {
         "result": (
-            scenario_result(outcome for _, outcome in outcomes)
+            scenario_result((outcome for _, outcome in outcomes), ended=ended)
             if outcomes
             else "not_run"
         ),
@@ -695,10 +699,11 @@ def build_compare_page(
             entry["kept"] |= row["id"] in matched_ids[execution.id]
     kept = [entry for entry in scenario_rows.values() if entry["kept"]]
     # Each matching scenario's result in each run, over all of its trials.
+    ended = {execution.id: run_ended(execution) for execution in executions}
     scenario_results = {
         entry["row_id"]: {
             run_id: _scenario_result(
-                ids, compare_facts[run_id]["calls"], values[run_id]
+                ids, compare_facts[run_id]["calls"], values[run_id], ended=ended[run_id]
             )
             for run_id, ids in entry["calls"].items()
         }
@@ -862,7 +867,8 @@ def build_compare_page(
         # The run's scenarios by result over all their trials, as its runs list row.
         run_scenarios = scenario_counts(
             scenario_result(
-                values[execution.id][call_id]["result_outcome"] for call_id in ids
+                (values[execution.id][call_id]["result_outcome"] for call_id in ids),
+                ended=ended[execution.id],
             )
             for entry in scenario_rows.values()
             if (ids := entry["calls"][execution.id])
@@ -870,6 +876,10 @@ def build_compare_page(
         runs.append(
             {
                 "execution_summary": execution_summary,
+                # The run's unfiltered scenarios, as its calls page's execution.
+                "scenario_totals": run_scenario_totals(
+                    rows_by_run[execution.id], ended=ended[execution.id]
+                ),
                 "is_baseline": execution.id == baseline.id,
                 "comparability": comparability[execution.id],
                 "summary": {

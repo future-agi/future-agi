@@ -170,7 +170,7 @@ def test_scenario_rows_hold_every_trial_and_a_result_over_the_whole_run(
     ]
     # A scenario's cause is its first failed trial's, as Compare reads it.
     causes = {one["scenario_key"]: one["cause"] for one in body["scenarios"]}
-    assert causes[KEYS[2]] == "tool_error"
+    assert causes[KEYS[2]] == "Tool error"
     assert causes[KEYS[0]] is None
 
     # A filter picks the scenarios any trial matches; each still shows all its trials.
@@ -357,7 +357,7 @@ def test_compare_shows_each_run_s_scenario_result_and_its_cause(auth_client, gra
         "trials_passed": 0,
         "trials_scored": 3,
         "trials_run": 3,
-        "cause": "tool_error",
+        "cause": "Tool error",
     }
     assert results[KEYS[2]][str(run_b.id)]["result"] == "flaky"
     assert results[KEYS[0]][str(run_b.id)]["cause"] is None
@@ -448,6 +448,9 @@ def test_a_scenario_with_an_unfinished_trial_is_running(auth_client, graded):
     call = _key_calls(run_a, KEYS[0])[1]
     call.status = "ongoing"
     call.save(update_fields=["status"])
+    TestExecution.objects.filter(id=run_a.id).update(
+        status=TestExecution.ExecutionStatus.RUNNING
+    )
     cache.clear()
 
     rows = _scenarios(auth_client, run_a)

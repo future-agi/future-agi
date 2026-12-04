@@ -78,7 +78,16 @@ from simulate.services.harness_versioning.versions import actors_enabled
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_regrade import regrade_drift_for_execution
-from simulate.services.run_reliability_v3 import cause_trial, trial_cause
+from simulate.services.run_reliability_v3 import (
+    ScenarioRollup,
+    call_rollups,
+    cause_trial,
+    eval_choices,
+    run_ended,
+    run_scenario_totals,
+    scenario_scores,
+    trial_cause,
+)
 from simulate.services.run_results_v3 import (
     OUTCOME_LABELS,
     build_call_rows,
@@ -464,6 +473,15 @@ class RunExecutionSerializer(serializers.Serializer):
             "run was graded; null when unchanged or not re-gradable."
         ),
     )
+    # The run's scenarios with no filter, as its runs list row counts them; sent
+    # by the calls endpoint.
+    scenarios_total = serializers.IntegerField(required=False)
+    scenarios_passed = serializers.IntegerField(required=False)
+    scenarios_flaky = serializers.IntegerField(required=False)
+    scenarios_failed = serializers.IntegerField(required=False)
+    scenarios_running = serializers.IntegerField(required=False)
+    scenarios_not_scored = serializers.IntegerField(required=False)
+    scenario_pass_rate = serializers.FloatField(allow_null=True, required=False)
 
 
 class PersonaDetailsSerializer(serializers.Serializer):
@@ -659,7 +677,13 @@ class RunGroupSerializer(RunSummarySerializer):
     result_counts = ScenarioResultCountsSerializer(
         required=False,
         help_text="rows=scenarios: the group's scenarios by result, under every"
-        " filter but result.",
+        " filter but result, as the top-level result_counts.",
+    )
+    matched_result_counts = ScenarioResultCountsSerializer(
+        required=False,
+        help_text="rows=scenarios: the group's scenarios by result under every"
+        " filter, result included; they add up to total, which then counts"
+        " scenarios rather than calls.",
     )
 
 
@@ -669,6 +693,27 @@ class ScenarioMetricsSerializer(serializers.Serializer):
     turn_count = serializers.FloatField(allow_null=True)
     tokens = serializers.FloatField(allow_null=True)
     cost_cents = serializers.FloatField(allow_null=True)
+
+
+class ScenarioEvaluationSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+    type = serializers.CharField(allow_blank=True)
+    required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    passed = serializers.IntegerField(help_text="Trials that passed it.")
+    failed = serializers.IntegerField(help_text="Trials that failed it.")
+    scored = serializers.IntegerField(help_text="Trials it scored.")
+    total = serializers.IntegerField(help_text="The scenario's trials.")
+    score_mean = serializers.FloatField(
+        allow_null=True, help_text="The mean score, 0-1, of the scored trials."
+    )
+    status = serializers.CharField(
+        allow_null=True, help_text="pending while any trial's is."
+    )
+    values = serializers.DictField(
+        child=serializers.IntegerField(),
+        help_text="Trials by choice picked, for an eval with no pass or fail.",
+    )
 
 
 class RunScenarioRowSerializer(serializers.Serializer):
@@ -688,8 +733,18 @@ class RunScenarioRowSerializer(serializers.Serializer):
     metrics = ScenarioMetricsSerializer(help_text="Averages over its trials.")
     cause = serializers.CharField(
         allow_null=True,
-        help_text="The first failed trial's failure code or reason, else the first"
-        " trial's that did not pass; null when every trial passed.",
+        help_text="Why the first failed trial failed, else the first trial that did"
+        " not pass, in the reader's words; null when every trial passed.",
+    )
+    csat = serializers.FloatField(
+        allow_null=True, help_text="The mean CSAT of the scored trials."
+    )
+    csat_status = serializers.CharField(
+        allow_null=True, help_text="pending while any trial's CSAT is."
+    )
+    csat_scored = serializers.IntegerField(help_text="Trials with a CSAT.")
+    evaluations = ScenarioEvaluationSerializer(
+        many=True, help_text="Each eval over the scenario's trials."
     )
 
 
@@ -1178,7 +1233,12 @@ class RunCallsV3View(APIView):
         calls_page = run_calls_page(
             execution, calls_query, columns, base_queryset, live_evals
         )
-        scenarios = scenario_page(calls_page, query, columns) if by_scenario else None
+        ended = run_ended(execution)
+        scenarios = (
+            scenario_page(calls_page, query, columns, ended=ended)
+            if by_scenario
+            else None
+        )
         if scenarios is not None:
             page_size = scenarios["page_size"]
             # The page's calls are every trial of its scenarios, matching or not.
@@ -1232,12 +1292,15 @@ class RunCallsV3View(APIView):
             else regrade_drift_for_execution(execution, live_evals=live_evals)
         )
         response = {
-            "execution": _execution_payload(
-                execution,
-                calls_page["execution_summary"],
-                coding_agent=is_coding_agent,
-                regrade_available=regrade_available,
-            ),
+            "execution": {
+                **_execution_payload(
+                    execution,
+                    calls_page["execution_summary"],
+                    coding_agent=is_coding_agent,
+                    regrade_available=regrade_available,
+                ),
+                **run_scenario_totals(calls_page["execution_rows"], ended=ended),
+            },
             "summary": {
                 **calls_page["summary"],
                 # Counted over the pass the rest of the summary reads, so the
@@ -1276,6 +1339,13 @@ class RunCallsV3View(APIView):
             response["scenarios"] = [
                 {
                     **one,
+                    **scenario_scores(
+                        [
+                            built[trial["call_execution_id"]]
+                            for trial in one["trials"]
+                            if trial["call_execution_id"] in built
+                        ]
+                    ),
                     "cause": trial_cause(
                         built.get(
                             cause_trial(
@@ -1530,13 +1600,7 @@ def _percent(score: Any) -> str | None:
 
 
 def _choice_label(value: Any) -> str | None:
-    if isinstance(value, dict):
-        value = value.get("choices", value.get("choice"))
-        if isinstance(value, str):
-            return value or None
-    if isinstance(value, list):
-        return ", ".join(str(one) for one in value if one not in (None, "")) or None
-    return None
+    return ", ".join(eval_choices(value)) or None
 
 
 def _eval_cell(evaluation: dict[str, Any] | None) -> str:
@@ -1566,13 +1630,21 @@ def _csat_cell(row: dict[str, Any]) -> Any:
 
 
 def _csv_rows(
-    rows: list[dict[str, Any]], columns: list[dict[str, str]]
+    rows: list[dict[str, Any]],
+    columns: list[dict[str, str]],
+    rollups: dict[str, ScenarioRollup] | None = None,
 ) -> Iterator[str]:
+    """``rollups``: each call's scenario over the whole run, by call id."""
+    rollups = rollups or {}
     eval_headers = [f"evaluation:{column['name']}" for column in columns]
     headers = [
         "call_id",
         "scenario",
         "trial",
+        "scenario_result",
+        "trials_passed",
+        "trials_scored",
+        "trials_total",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -1609,6 +1681,7 @@ def _csv_rows(
                 else "inconclusive"
             )
             sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+        rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -1616,6 +1689,10 @@ def _csv_rows(
                     row["id"],
                     row.get("source_scenario_key") or row["scenario"],
                     row.get("trial_index"),
+                    rollup["result"] if rollup else None,
+                    rollup["trials_passed"] if rollup else None,
+                    rollup["trials_scored"] if rollup else None,
+                    rollup["trials_total"] if rollup else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],
@@ -1647,6 +1724,8 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
     # Read once for the whole export, not once per 500-row chunk.
     runnable_ids = set(runnable_eval_config_ids(execution.run_test_id))
     now = timezone.now()
+    # Over every trial of the run, so a filtered export reads as the table does.
+    rollups = call_rollups(run_calls_queryset(execution), ended=run_ended(execution))
     yield from _csv_rows([], columns)
     iterator = run_call_rows_queryset(queryset).iterator(chunk_size=500)
     while chunk := list(islice(iterator, 500)):
@@ -1658,7 +1737,7 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
             runnable_ids=runnable_ids,
             now=now,
         )
-        chunk_rows = _csv_rows(rows, columns)
+        chunk_rows = _csv_rows(rows, columns, rollups)
         next(chunk_rows)
         yield from chunk_rows
 
