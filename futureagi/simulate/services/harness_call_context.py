@@ -1,0 +1,217 @@
+"""A hosted harness call's scenario context, for the evals that grade it.
+
+The harness already stores, per call, what the scenario was (``row_data``), how its sub-goals were
+graded (the receipt), the tool calls the agent made (the ingested tool trace) and what the world
+recorded (the trial state). An eval bound with ``data_injection.call_context`` receives this under
+``call_context["harness"]``, so it can judge against the scenario's expected outcome and the agent's
+actual tool timeline rather than the conversation alone.
+
+Read-only and null-safe: a call with no harness receipt gets ``None`` (a native simulation keeps
+today's ``call_context`` exactly), and every piece the call did not record is left out, never
+invented and never an error.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from simulate.constants.hosted_harness import TRIAL_STATE_KEY
+
+RECEIPT_KEY = "hosted_harness_receipt"
+WORLD_ACTIONS_KEY = "harness_world_actions"
+WORKERS_KEY = "harness_workers"
+
+# Bounds so one call never floods the judge; what is cut is counted.
+MAX_TOOL_CALLS = 60
+MAX_RECORD_CHANGES = 60
+MAX_TEXT = 2000
+
+# `at` is seconds into the call (ingestion puts it on the transcript's clock): the judge can see which
+# turn a call belongs to.
+_TOOL_FIELDS = ("at", "name", "arguments", "result", "ok", "error", "refused", "agent", "delegated_to", "kind")
+_SUB_GOAL_FIELDS = ("name", "verdict", "reason", "judged", "evidence")
+
+
+def _text(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > MAX_TEXT:
+        return value[:MAX_TEXT] + f"... [{len(value)} chars]"
+    return value
+
+
+def _clipped(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _clipped(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clipped(item) for item in value]
+    return _text(value)
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _entries(value: Any) -> list[Mapping[str, Any]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    return [one for one in value if isinstance(one, Mapping)]
+
+
+def _persona(value: Any) -> Any:
+    """The persona as stored: a JSON object kept as text is read back, anything else is kept."""
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return _text(value)
+        return _clipped(parsed) if isinstance(parsed, Mapping) else _text(value)
+    return _clipped(value)
+
+
+def _scenario(metadata: Mapping[str, Any], receipt: Mapping[str, Any], channel: str | None) -> dict[str, Any]:
+    row = _mapping(metadata.get("row_data"))
+    found = {
+        "key": metadata.get("harness_scenario_key") or receipt.get("scenario_key"),
+        "situation": _text(row.get("situation")),
+        "persona": _persona(row.get("persona")),
+        "expected_outcome": _text(row.get("outcome")),
+        "channel": channel,
+    }
+    return {key: value for key, value in found.items() if value not in (None, "", {})}
+
+
+def _sub_goals(receipt: Mapping[str, Any]) -> list[dict[str, Any]]:
+    goals = []
+    for goal in _entries(receipt.get("sub_goals")):
+        shown = {field: goal[field] for field in _SUB_GOAL_FIELDS if field in goal}
+        if "judged" in shown:
+            shown["graded_by"] = "judge" if shown.pop("judged") else "check"
+        goals.append(_clipped(shown))
+    return goals
+
+
+def _tool_calls(provider_call_data: Any) -> tuple[list[dict[str, Any]], int]:
+    livekit = _mapping(_mapping(provider_call_data).get("livekit"))
+    calls = _entries(livekit.get("tool_calls"))
+    shown = [
+        _clipped({field: one[field] for field in _TOOL_FIELDS if field in one})
+        for one in calls[:MAX_TOOL_CALLS]
+    ]
+    return shown, max(len(calls) - MAX_TOOL_CALLS, 0)
+
+
+def _world(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    trial = _mapping(metadata.get(TRIAL_STATE_KEY))
+    world: dict[str, Any] = {}
+    start = trial.get("start")
+    if isinstance(start, Mapping) and start:
+        world["start"] = _clipped(dict(start))
+    records = trial.get("records")
+    if isinstance(records, Mapping):
+        changes = _entries(records.get("changes"))
+        if changes:
+            world["changes"] = [_clipped(dict(one)) for one in changes[:MAX_RECORD_CHANGES]]
+        try:
+            cut = max(int(records.get("truncated") or 0), 0) + max(len(changes) - MAX_RECORD_CHANGES, 0)
+        except (TypeError, ValueError):
+            cut = max(len(changes) - MAX_RECORD_CHANGES, 0)
+        if cut:
+            world["changes_not_shown"] = cut
+    state_changes = _entries(trial.get("state_changes"))
+    if state_changes:
+        world["state_changes"] = [_clipped(dict(one)) for one in state_changes[:MAX_RECORD_CHANGES]]
+    end_state = trial.get("end_state_artifact")
+    if isinstance(end_state, str) and end_state:
+        world["end_state_artifact"] = end_state
+    actions = _entries(metadata.get(WORLD_ACTIONS_KEY))
+    if actions:
+        world["world_actor_actions"] = [_clipped(dict(one)) for one in actions[:MAX_RECORD_CHANGES]]
+    return world
+
+
+def _workers(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    tree = _mapping(metadata.get(WORKERS_KEY))
+    found: dict[str, Any] = {}
+    coordinator = _mapping(tree.get("coordinator")).get("name")
+    if coordinator:
+        found["coordinator"] = coordinator
+    workers = _entries(tree.get("workers"))
+    if workers:
+        found["workers"] = [_clipped(dict(one)) for one in workers]
+    events = _entries(tree.get("events"))
+    if events:
+        found["events"] = [_clipped(dict(one)) for one in events[:MAX_TOOL_CALLS]]
+    return found
+
+
+def _injection(config: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    config = config or {}
+    return (config.get("run_config") or {}).get("data_injection") or config.get("data_injection") or {}
+
+
+def call_context_for(call_execution: Any, config: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The ``call_context`` an eval bound with ``config`` receives for this call, or ``None``.
+
+    Built only when the binding turns ``data_injection.call_context`` on, because the call row holds
+    personal data (``phone_number``, ``recording_url``). The fields are today's, unchanged; a hosted
+    harness call also carries its scenario context under ``harness``.
+    """
+    from common.utils.data_injection import is_enabled
+
+    if not is_enabled(_injection(config), "call_context"):
+        return None
+    context: dict[str, Any] = {
+        "id": str(call_execution.id),
+        "status": call_execution.status,
+        "call_type": call_execution.call_type,
+        "simulation_call_type": call_execution.simulation_call_type,
+        "phone_number": call_execution.phone_number,
+        "started_at": str(call_execution.started_at) if call_execution.started_at else None,
+        "ended_at": str(call_execution.ended_at) if call_execution.ended_at else None,
+        "duration_seconds": call_execution.duration_seconds,
+        "recording_url": call_execution.recording_url,
+        "call_summary": call_execution.call_summary,
+        "ended_reason": call_execution.ended_reason,
+        "error_message": call_execution.error_message,
+        "message_count": call_execution.message_count,
+        "overall_score": float(call_execution.overall_score) if call_execution.overall_score is not None else None,
+    }
+    harness = harness_call_context(call_execution)
+    if harness is not None:
+        context["harness"] = harness
+    return context
+
+
+def harness_call_context(call: Any) -> dict[str, Any] | None:
+    """The scenario context of one hosted harness call, or ``None`` for any other call."""
+    metadata = _mapping(getattr(call, "call_metadata", None))
+    receipt = metadata.get(RECEIPT_KEY)
+    if not isinstance(receipt, Mapping):
+        return None
+    channel = metadata.get("call_channel") or getattr(call, "simulation_call_type", None)
+    context: dict[str, Any] = {}
+    scenario = _scenario(metadata, receipt, str(channel) if channel else None)
+    if scenario:
+        context["scenario"] = scenario
+    goals = _sub_goals(receipt)
+    if goals:
+        context["sub_goals"] = goals
+    calls, not_shown = _tool_calls(getattr(call, "provider_call_data", None))
+    if calls:
+        context["tool_calls"] = calls
+        if not_shown:
+            context["tool_calls_not_shown"] = not_shown
+    world = _world(metadata)
+    if world:
+        context["world"] = world
+    workers = _workers(metadata)
+    if workers:
+        context["workers"] = workers
+    listed = _mapping(receipt.get("call")).get("recording_artifacts")
+    recording = [
+        one for one in (listed if isinstance(listed, list) else []) if isinstance(one, (str, Mapping))
+    ]
+    if recording:
+        context["recording_artifacts"] = recording
+    return context

@@ -7,6 +7,7 @@ deterministic checkpoints do not come through here.
 
 from __future__ import annotations
 
+import copy
 import uuid
 from typing import Any
 
@@ -605,8 +606,27 @@ class EvalSelectionFull(EvalSelectionRefused):
 FALLBACK_EVAL_MODEL = "turing_large"
 
 
+def _with_call_context(config: dict[str, Any] | None) -> dict[str, Any]:
+    """``config`` with ``data_injection.call_context`` on, where the eval reads it first.
+
+    The call-context readers take ``run_config.data_injection`` before ``data_injection``, so the
+    flag goes into the run config's when the template has one. A copy: the template is untouched.
+    """
+    bound = copy.deepcopy(dict(config or {}))
+    run_config = bound.get("run_config")
+    if isinstance(run_config, dict) and run_config.get("data_injection"):
+        run_config["data_injection"] = {**run_config["data_injection"], "call_context": True}
+    else:
+        bound["data_injection"] = {**(bound.get("data_injection") or {}), "call_context": True}
+    return bound
+
+
 def bind_eval_config(
-    run_test: RunTest, template: EvalTemplate, mapping: dict[str, str]
+    run_test: RunTest,
+    template: EvalTemplate,
+    mapping: dict[str, str],
+    *,
+    harness_context: bool = False,
 ) -> SimulateEvalConfig:
     """Bind one template to one run, reviving a binding that was removed before.
 
@@ -614,15 +634,22 @@ def bind_eval_config(
     after being removed lands on the row that already exists. That row is soft
     deleted and therefore invisible to the default manager, which would create
     rather than find it and collide on the primary key.
+
+    ``harness_context`` is for the evals the harness binds itself: the binding turns
+    ``data_injection.call_context`` on, so the eval sees each hosted call's scenario
+    (``simulate.services.harness_call_context``). A person's own binding never sets it.
     """
     config_id = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test.id}:{template.id}")
     existing = SimulateEvalConfig.all_objects.filter(id=config_id).first()
+    bound_config = (
+        _with_call_context(template.config) if harness_context else template.config or {}
+    )
     if existing is None:
         return SimulateEvalConfig.objects.create(
             id=config_id,
             eval_template=template,
             name=str(template.name),
-            config=template.config or {},
+            config=bound_config,
             mapping=mapping,
             run_test=run_test,
             filters={},
@@ -637,7 +664,7 @@ def bind_eval_config(
         # the first binding stored: the run's modality decides the sources, and
         # a contract authored since then can have changed it.
         existing.mapping = mapping
-        existing.config = template.config or {}
+        existing.config = bound_config
         existing.error_localizer = True
         existing.save(
             update_fields=["deleted", "deleted_at", "mapping", "config", "updated_at"]
@@ -805,7 +832,7 @@ def create_selected_eval_configs(
             dropped=[name for name, _template, _mapping in dropped],
         )
     return [
-        bind_eval_config(run_test, template, mapping)
+        bind_eval_config(run_test, template, mapping, harness_context=True)
         for _name, template, mapping in kept
     ]
 
