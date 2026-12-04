@@ -3060,14 +3060,32 @@ class HarnessCapabilitySelectionQuerySerializer(HarnessCapabilityQuerySerializer
         max_length=200,
         help_text="Scenario keys; more than 200 go in the POST body as scenario_ids.",
     )
+    exclude_keys = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        max_length=200,
+        help_text=(
+            "Select the whole suite but these scenario keys; more than 200 go in the"
+            " POST body as exclude_scenario_ids. Refused with keys."
+        ),
+    )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
 
 
 class HarnessCapabilitySelectionSerializer(HarnessCapabilityQuerySerializer):
-    """The pairing and a large selection of cases to read it for."""
+    """The pairing and a large selection of cases to read it for; neither list selects the whole suite."""
 
     scenario_ids = serializers.ListField(
-        child=serializers.CharField(max_length=255), max_length=1000
+        child=serializers.CharField(max_length=255), max_length=1000, required=False
+    )
+    exclude_scenario_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=1000,
+        required=False,
+        help_text=(
+            "Select the whole suite but these; empty excludes none. Refused with"
+            " scenario_ids."
+        ),
     )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
 
@@ -3269,6 +3287,12 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         allow_blank=True,
         help_text="The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     )
+    exclude_scenario_keys = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="The scenarios the run would leave out of the whole suite, comma-separated; absent or blank "
+        "excludes none. Refused with scenario_keys or a split.",
+    )
     split = serializers.ChoiceField(
         choices=TaskSplit.choices,
         required=False,
@@ -3285,6 +3309,9 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
                 f"Select at most {RUN_PLAN_MAX_SCENARIOS} scenarios."
             )
         return keys
+
+    def validate_exclude_scenario_keys(self, value: str) -> list[str] | None:
+        return self.validate_scenario_keys(value)
 
 
 class HarnessBlockedScenarioSerializer(serializers.Serializer):
@@ -3336,6 +3363,31 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     )
 
 
+class HarnessSuiteMembersQuerySerializer(serializers.Serializer):
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Matches the scenario key, name or use case, ignoring case.",
+    )
+    limit = serializers.IntegerField(
+        required=False, min_value=1, max_value=200, help_text="Page size; 50 if unset."
+    )
+    cursor = serializers.IntegerField(
+        min_value=0,
+        max_value=2**31 - 1,
+        required=False,
+        help_text="The previous page's next.",
+    )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        required=False,
+        help_text="Only the scenarios a run of this split would run, as the run plan "
+        "names them for the default environment and agent versions; with other "
+        "picks, use the run plan's scenario_keys. Absent lists every scenario.",
+    )
+
+
 class HarnessSuiteMemberSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
     number = serializers.IntegerField()
@@ -3348,6 +3400,14 @@ class HarnessSuiteMemberSerializer(serializers.Serializer):
     evidence_origin = HarnessScenarioEvidenceOriginSerializer(
         allow_null=True, required=False
     )
+
+
+class HarnessSuiteMemberPageSerializer(serializers.Serializer):
+    items = HarnessSuiteMemberSerializer(many=True)
+    next = serializers.CharField(
+        allow_null=True, help_text="The cursor for the next page; null on the last."
+    )
+    total = serializers.IntegerField(help_text="Every match, across all pages.")
 
 
 class HarnessVerifyCreateSerializer(serializers.Serializer):

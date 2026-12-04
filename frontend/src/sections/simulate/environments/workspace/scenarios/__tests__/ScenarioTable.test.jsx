@@ -83,14 +83,13 @@ describe("ScenarioTable columns", () => {
     expect(screen.queryByText("Ideal outcome")).toBeNull();
   });
 
-  it("keeps the Scenario column pinned beside the number while the table scrolls sideways", () => {
-    renderTable();
-    const header = screen.getByRole("columnheader", { name: "Scenario" });
-    expect(getComputedStyle(header).position).toBe("sticky");
-    expect(getComputedStyle(header).left).toBe("92px");
+  it("scrolls the Scenario column sideways but keeps the group heading put", () => {
+    renderTable({ groups: [{ id: "g1", label: "Group one", rows }] });
     const cell = screen.getByText(rows[0].name || rows[0].title).closest("td");
-    expect(getComputedStyle(cell).position).toBe("sticky");
-    expect(getComputedStyle(cell).left).toBe("92px");
+    expect(getComputedStyle(cell).position).not.toBe("sticky");
+    const heading = screen.getByText("Group one").parentElement;
+    expect(getComputedStyle(heading).position).toBe("sticky");
+    expect(getComputedStyle(heading).left).toBe("12px");
   });
 });
 

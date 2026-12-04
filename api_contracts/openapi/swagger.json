@@ -58418,6 +58418,86 @@
                 }
             ]
         },
+        "/model-hub/skills/limits/": {
+            "get": {
+                "operationId": "model-hub_skills_limits_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsLimitsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/skills/loads/": {
             "get": {
                 "operationId": "model-hub_skills_loads_list",
@@ -75443,6 +75523,19 @@
                         "maxItems": 200
                     },
                     {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
                         "name": "trials",
                         "in": "query",
                         "required": false,
@@ -75544,6 +75637,19 @@
                         "name": "keys",
                         "in": "query",
                         "description": "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -78173,6 +78279,13 @@
                         "type": "string"
                     },
                     {
+                        "name": "exclude_scenario_keys",
+                        "in": "query",
+                        "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "split",
                         "in": "query",
                         "description": "The split of the locked version the run would run; absent previews the scenarios selected.",
@@ -79538,6 +79651,84 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+                "description": "One page of a suite version's members matching the search, as\n``suite_members`` lists them; ``total`` counts every match.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Matches the scenario key, name or use case, ignoring case.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size; 50 if unset.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "The previous page's next.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "description": "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "test"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSuiteMemberPage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -173226,6 +173417,69 @@
                 }
             }
         },
+        "SkillsHubLimits": {
+            "required": [
+                "max_tags",
+                "max_files",
+                "max_file_bytes",
+                "max_version_bytes",
+                "max_zip_bytes",
+                "max_unzipped_bytes",
+                "max_import_skills",
+                "max_loose_files"
+            ],
+            "type": "object",
+            "properties": {
+                "max_tags": {
+                    "title": "Max tags",
+                    "type": "integer"
+                },
+                "max_files": {
+                    "title": "Max files",
+                    "type": "integer"
+                },
+                "max_file_bytes": {
+                    "title": "Max file bytes",
+                    "type": "integer"
+                },
+                "max_version_bytes": {
+                    "title": "Max version bytes",
+                    "type": "integer"
+                },
+                "max_zip_bytes": {
+                    "title": "Max zip bytes",
+                    "type": "integer"
+                },
+                "max_unzipped_bytes": {
+                    "title": "Max unzipped bytes",
+                    "type": "integer"
+                },
+                "max_import_skills": {
+                    "title": "Max import skills",
+                    "type": "integer"
+                },
+                "max_loose_files": {
+                    "title": "Max loose files",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsLimitsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubLimits"
+                }
+            }
+        },
         "LoadAgent": {
             "required": [
                 "key",
@@ -202686,9 +202940,6 @@
             }
         },
         "HarnessCapabilitySelection": {
-            "required": [
-                "scenario_ids"
-            ],
             "type": "object",
             "properties": {
                 "agent_version_id": {
@@ -202707,6 +202958,16 @@
                     "format": "uuid"
                 },
                 "scenario_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "exclude_scenario_ids": {
+                    "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -210897,6 +211158,16 @@
                     },
                     "maxItems": 1000
                 },
+                "exclude_scenario_ids": {
+                    "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
                 "split": {
                     "title": "Split",
                     "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
@@ -213148,6 +213419,34 @@
                 },
                 "evidence_origin": {
                     "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
+                }
+            }
+        },
+        "HarnessSuiteMemberPage": {
+            "required": [
+                "items",
+                "next",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSuiteMember"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "The cursor for the next page; null on the last.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "Every match, across all pages.",
+                    "type": "integer"
                 }
             }
         },
@@ -225064,6 +225363,20 @@
                     "title": "Completed calls",
                     "description": "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
                     "type": "integer",
+                    "readOnly": true
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "description": "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "description": "When this run started (not when its run test was made).",
+                    "type": "string",
+                    "format": "date-time",
                     "readOnly": true
                 },
                 "avg_score": {
