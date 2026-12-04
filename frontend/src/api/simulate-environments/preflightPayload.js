@@ -1,4 +1,7 @@
-import { parseGitHubInput, parseEgressDomains } from "src/pages/dashboard/harness/requestMapper";
+import {
+  parseGitHubInput,
+  parseEgressDomains,
+} from "src/pages/dashboard/harness/requestMapper";
 
 /**
  * Maps a redacted Phase-1 source draft to a schema-valid `HarnessPreflight`
@@ -73,7 +76,10 @@ export function e164(contact) {
   if (!local) return "";
   if (raw.startsWith("+")) return `+${local}`;
   if (!dial) return `+${local}`;
-  const national = local.startsWith("0") && !KEEPS_TRUNK_ZERO.has(dial) ? local.slice(1) : local;
+  const national =
+    local.startsWith("0") && !KEEPS_TRUNK_ZERO.has(dial)
+      ? local.slice(1)
+      : local;
   return `+${dial}${national}`;
 }
 
@@ -89,11 +95,7 @@ function callBehaviour(contact, usesPhone) {
 }
 
 const lastSegment = (value) =>
-  (value || "")
-    .replace(/\/+$/, "")
-    .split("/")
-    .filter(Boolean)
-    .at(-1) || "";
+  (value || "").replace(/\/+$/, "").split("/").filter(Boolean).at(-1) || "";
 
 export function environmentNameFor(draft) {
   if (!draft) return "agent";
@@ -102,7 +104,9 @@ export function environmentNameFor(draft) {
     return lastSegment(repository) || "agent";
   }
   if (draft.kind === "platform") {
-    return draft.agentId || (draft.agentMode === "prompt" ? "phone-agent" : "agent");
+    return (
+      draft.agentId || (draft.agentMode === "prompt" ? "phone-agent" : "agent")
+    );
   }
   // An upload is a folder, so name it after the folder — not the entry path or
   // some file inside it (which produced names like "requirements.txt").
@@ -112,22 +116,30 @@ export function environmentNameFor(draft) {
   return "agent";
 }
 
-const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+const SUBFOLDER_PATTERN =
+  /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 const SUBFOLDER_MAX_LENGTH = 512;
 
 export const normalizeSubfolder = (value) =>
-  String(value || "").trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
+  String(value || "")
+    .trim()
+    .replace(/^\.\/+/, "")
+    .replace(/\/+$/, "");
 
 export const isValidSubfolder = (value) => {
   const folder = normalizeSubfolder(value);
-  return !folder || (folder.length <= SUBFOLDER_MAX_LENGTH && SUBFOLDER_PATTERN.test(folder));
+  return (
+    !folder ||
+    (folder.length <= SUBFOLDER_MAX_LENGTH && SUBFOLDER_PATTERN.test(folder))
+  );
 };
 
 // parsed.ref (from a pasted tree URL) beats the panel's default "main"; an
 // explicitly typed non-default branch beats both. Empty on both sides → omit.
 function resolveRef(parsedRef, draftRef) {
   const typed = (draftRef || "").trim();
-  if (!typed || typed === DEFAULT_BRANCH) return parsedRef || typed || undefined;
+  if (!typed || typed === DEFAULT_BRANCH)
+    return parsedRef || typed || undefined;
   return typed;
 }
 
@@ -151,7 +163,10 @@ function envelope(draft, name) {
   );
   if (parallelism > 1) payload.runtime = { parallelism };
   // Only code sources have an agent the platform can observe once it reads it.
-  if (draft.observabilityEnabled === true && (draft.kind === "repo" || draft.kind === "upload")) {
+  if (
+    draft.observabilityEnabled === true &&
+    (draft.kind === "repo" || draft.kind === "upload")
+  ) {
     payload.metadata.observability_enabled = true;
   }
   // A browser environment's sites are its own, apart from the egress domains. Each is sent as
@@ -197,7 +212,10 @@ function repoPayload(draft, name) {
   if (/^[0-9a-f]{40}$/i.test(draft.commitSha || "")) {
     source.commit_sha = draft.commitSha;
   }
-  if (draft.visibility === "private" && String(draft.installationId || "").trim()) {
+  if (
+    draft.visibility === "private" &&
+    String(draft.installationId || "").trim()
+  ) {
     source.installation_id = String(draft.installationId).trim();
   }
 
@@ -224,10 +242,14 @@ export const OUTBOUND_PHONE_UNSUPPORTED =
 
 function platformPayload(draft, name) {
   const connector = PROVIDER_TO_CONNECTOR[draft.provider];
-  if (!connector) return { skipped: `\`${draft.provider}\` is not a preflight connector yet` };
+  if (!connector)
+    return {
+      skipped: `\`${draft.provider}\` is not a preflight connector yet`,
+    };
 
   const contact = draft.contact;
-  const usesPhone = connector === PREFLIGHT_CONNECTOR.PHONE || contact?.mode === "phone";
+  const usesPhone =
+    connector === PREFLIGHT_CONNECTOR.PHONE || contact?.mode === "phone";
   const phoneNumber = usesPhone ? e164(contact) : "";
   if (usesPhone && !phoneNumber) {
     return { skipped: "A phone call needs the agent's number" };
@@ -235,7 +257,8 @@ function platformPayload(draft, name) {
 
   if (
     phoneNumber &&
-    (connector === PREFLIGHT_CONNECTOR.VAPI || connector === PREFLIGHT_CONNECTOR.RETELL) &&
+    (connector === PREFLIGHT_CONNECTOR.VAPI ||
+      connector === PREFLIGHT_CONNECTOR.RETELL) &&
     (draft.callDirection === "outbound" || contact.inboundCalls === false)
   ) {
     return { skipped: OUTBOUND_PHONE_UNSUPPORTED };
@@ -263,7 +286,8 @@ function platformPayload(draft, name) {
           target_system_prompt: prompt,
         };
   } else {
-    const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
+    const idKey =
+      connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
     config = {
       [idKey]: draft.agentId,
       ...(phoneNumber ? { phone_number: phoneNumber } : {}),
@@ -301,7 +325,10 @@ function uploadPayload(draft, name) {
   return {
     payload: {
       ...envelope(draft, name),
-      source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
+      source: {
+        kind: "archive",
+        archive_artifact_id: draft.archive_artifact_id,
+      },
       // Source detection uses these refs to report credential readiness.
       agent: {
         connector: PREFLIGHT_CONNECTOR.AUTO,
@@ -315,11 +342,16 @@ function uploadPayload(draft, name) {
 // The auto connector launches from the source, not a file. Only rely on
 // auto-detection when a complete scan of that immutable source agrees.
 export function soleScannedEntry(scan, picked, kind) {
-  if (scan?.status !== "found" || scan.truncated || scan.agents?.length !== 1) return null;
-  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
+  if (scan?.status !== "found" || scan.truncated || scan.agents?.length !== 1)
+    return null;
+  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || ""))
+    return null;
   const [agent] = scan.agents;
-  return agent.entry && agent.entry === picked?.entry && agent.subfolder === picked.subfolder
-    ? agent.entry : null;
+  return agent.entry &&
+    agent.entry === picked?.entry &&
+    agent.subfolder === picked.subfolder
+    ? agent.entry
+    : null;
 }
 
 export function codeSelectionError({ entry, scannedEntry, standalone }) {
