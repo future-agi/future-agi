@@ -1447,3 +1447,442 @@ def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
     assert shared_fields.isdisjoint(
         {"listen", "listen_live", "listen_url", "livekit_url", "livekit_token"}
     )
+
+
+def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_authz(
+    auth_client,
+    organization,
+    workspace,
+    caplog,
+    monkeypatch,
+) -> None:
+    """LV-B5 + LV-B14 end-to-end: /live/trials/{id}/ serves Vapi WS & LiveKit JWT with Cache-Control: no-store and member authz."""
+    from rest_framework.test import APIClient
+
+    from accounts.models.user import User
+    from conftest import WorkspaceAwareAPIClient
+
+    monkeypatch.setenv("LIVEKIT_URL", _PLATFORM_LK_URL)
+    monkeypatch.setenv("LIVEKIT_API_KEY", _PLATFORM_LK_KEY)
+    monkeypatch.setenv("LIVEKIT_API_SECRET", _PLATFORM_LK_SECRET)
+
+    future_expiry = (timezone.now() + timedelta(minutes=8)).isoformat()
+    scenario_key = "cancel-subscription__t1"
+
+    # 1. Vapi run: authenticated member gets mode=vapi_ws with Cache-Control: no-store.
+    _vapi_job, vapi_exec, vapi_call, vapi_cap = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        source_kind="provider",
+        idempotency_key=f"lv-b14-http-vapi-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    ingest_event_batch(
+        vapi_cap.attempt,
+        [
+            _build_signed_event(
+                vapi_cap,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_signed_event(
+                vapi_cap,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": _SECRET_VAPI_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    vapi_trial_url = (
+        f"/simulate/v3/test-executions/{vapi_exec.id}/live/trials/{vapi_call.id}/"
+    )
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        vapi_resp = auth_client.get(vapi_trial_url)
+    assert vapi_resp.status_code == 200
+    assert vapi_resp["Cache-Control"] == "no-store"
+    vapi_listen = vapi_resp.json()["listen"]
+    assert vapi_listen == {
+        "available": True,
+        "mode": LiveListenMode.VAPI_WS.value,
+        "provider": CallMonitorProvider.VAPI.value,
+        "url": _SECRET_VAPI_URL,
+        "livekit_url": None,
+        "livekit_token": None,
+        "expires_at": future_expiry,
+        "reason": None,
+    }
+
+    # 2. Retell run: authenticated member gets mode=livekit with real subscribe-only hidden JWT.
+    _retell_job, retell_exec, retell_call, retell_cap = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.RETELL.value,
+        source_kind="provider",
+        idempotency_key=f"lv-b14-http-retell-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    ingest_event_batch(
+        retell_cap.attempt,
+        [
+            _build_signed_event(
+                retell_cap,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_signed_event(
+                retell_cap,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": f"{_PLATFORM_LK_URL}/",
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    retell_trial_url = (
+        f"/simulate/v3/test-executions/{retell_exec.id}/live/trials/{retell_call.id}/"
+    )
+    caplog.clear()
+    with (
+        caplog.at_level(logging.DEBUG),
+        override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+    ):
+        retell_resp = auth_client.get(retell_trial_url)
+    assert retell_resp.status_code == 200
+    assert retell_resp["Cache-Control"] == "no-store"
+    retell_listen = retell_resp.json()["listen"]
+    assert retell_listen["available"] is True
+    assert retell_listen["mode"] == LiveListenMode.LIVEKIT.value
+    assert retell_listen["provider"] == CallMonitorProvider.LIVEKIT.value
+    assert retell_listen["url"] is None
+    assert retell_listen["livekit_url"] == _PLATFORM_LK_URL
+    assert retell_listen["reason"] is None
+    token = retell_listen["livekit_token"]
+    assert isinstance(token, str) and token
+    decoded = jwt.decode(token, _PLATFORM_LK_SECRET, algorithms=["HS256"])
+    assert decoded["iss"] == _PLATFORM_LK_KEY
+    assert decoded["video"]["room"] == _SECRET_ROOM_NAME
+    assert decoded["video"]["roomJoin"] is True
+    assert decoded["video"]["canSubscribe"] is True
+    assert decoded["video"]["canPublish"] is False
+    assert decoded["video"]["canPublishData"] is False
+    assert decoded["video"]["hidden"] is True
+    assert decoded["exp"] - decoded["nbf"] <= LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS
+
+    all_logs = "\n".join(record.getMessage() for record in caplog.records)
+    for secret in (
+        token,
+        _SECRET_ROOM_NAME,
+        _PLATFORM_LK_KEY,
+        _PLATFORM_LK_SECRET,
+        _SECRET_VAPI_URL,
+        _SECRET_VAPI_TOKEN,
+    ):
+        assert secret not in all_logs
+
+    # 3. Access control: unauthenticated, cross-org, and wrong-workspace callers never get listen secrets.
+    anon_client = APIClient()
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        anon_vapi = anon_client.get(vapi_trial_url)
+        anon_retell = anon_client.get(retell_trial_url)
+    assert anon_vapi.status_code == 401
+    assert anon_retell.status_code == 401
+    assert _SECRET_VAPI_TOKEN not in anon_vapi.content.decode("utf-8")
+    assert _SECRET_ROOM_NAME not in anon_retell.content.decode("utf-8")
+    assert "livekit_token" not in anon_retell.content.decode("utf-8")
+
+    other_org = Organization.objects.create(name="Other Listen Org")
+    other_user = User.objects.create_user(
+        email=f"other-listen-{uuid.uuid4().hex[:8]}@example.com",
+        password="test-password-123",
+        organization=other_org,
+    )
+    other_workspace = Workspace.objects.create(
+        name="Other Listen Workspace",
+        organization=other_org,
+        created_by=other_user,
+        is_default=True,
+    )
+    other_org_client = WorkspaceAwareAPIClient()
+    other_org_client.force_authenticate(user=other_user)
+    other_org_client.set_workspace(other_workspace)
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        cross_org_resp = other_org_client.get(retell_trial_url)
+    assert cross_org_resp.status_code == 404
+    assert "livekit_token" not in cross_org_resp.content.decode("utf-8")
+
+    same_org_other_ws_user = User.objects.create_user(
+        email=f"same-org-other-ws-{uuid.uuid4().hex[:8]}@example.com",
+        password="test-password-123",
+        organization=organization,
+    )
+    other_ws_same_org = Workspace.objects.create(
+        name="Other Workspace Same Org",
+        organization=organization,
+        created_by=same_org_other_ws_user,
+        is_default=False,
+    )
+    wrong_ws_client = WorkspaceAwareAPIClient()
+    wrong_ws_client.force_authenticate(user=same_org_other_ws_user)
+    wrong_ws_client.set_workspace(other_ws_same_org)
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        cross_ws_resp = wrong_ws_client.get(vapi_trial_url)
+    assert cross_ws_resp.status_code in {403, 404}
+    assert _SECRET_VAPI_TOKEN not in cross_ws_resp.content.decode("utf-8")
+
+
+def test_scenario_retried_clears_stale_monitors_including_same_batch_replacement(
+    auth_client,
+    organization,
+    workspace,
+    monkeypatch,
+) -> None:
+    """scenario_retried evicts stale Vapi/LiveKit monitors both standalone and before same-batch replacements."""
+    monkeypatch.setenv("LIVEKIT_URL", _PLATFORM_LK_URL)
+    monkeypatch.setenv("LIVEKIT_API_KEY", _PLATFORM_LK_KEY)
+    monkeypatch.setenv("LIVEKIT_API_SECRET", _PLATFORM_LK_SECRET)
+
+    future_expiry = (timezone.now() + timedelta(minutes=8)).isoformat()
+    scenario_key = "cancel-subscription__t1"
+    _job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        source_kind="provider",
+        idempotency_key=f"lv-b14-retry-clear-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    trial_url = f"/simulate/v3/test-executions/{execution.id}/live/trials/{call.id}/"
+
+    # Attempt 1 caches both Vapi and LiveKit monitors.
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_signed_event(
+                capability,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": _SECRET_VAPI_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+            _build_signed_event(
+                capability,
+                sequence=3,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    assert (
+        get_listen_url(execution_id=execution.id, scenario_key=scenario_key)
+        == _SECRET_VAPI_URL
+    )
+    assert (
+        get_livekit_monitor(execution_id=execution.id, scenario_key=scenario_key)
+        is not None
+    )
+
+    # Standalone scenario_retried wipes both cached entries.
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=4,
+                event_type=LiveViewEventType.SCENARIO_RETRIED.value,
+                payload={"scenario_key": scenario_key, "attempt": 2},
+            ),
+        ],
+    )
+    assert get_listen_url(execution_id=execution.id, scenario_key=scenario_key) is None
+    assert (
+        get_livekit_monitor(execution_id=execution.id, scenario_key=scenario_key)
+        is None
+    )
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        after_retry = auth_client.get(trial_url)
+    assert after_retry.status_code == 200
+    assert after_retry.json()["listen"]["available"] is False
+    assert (
+        after_retry.json()["listen"]["reason"]
+        == LiveListenUnavailableReason.NOT_READY.value
+    )
+
+    # Re-populate Vapi monitor, then send [scenario_retried, call_monitor(livekit)] in ONE batch:
+    # stale Vapi monitor MUST be evicted so the endpoint serves the fresh LiveKit room, never the dead Vapi URL.
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=5,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": _SECRET_VAPI_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    fresh_room = "harness-room-attempt-3"
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=6,
+                event_type=LiveViewEventType.SCENARIO_RETRIED.value,
+                payload={"scenario_key": scenario_key, "attempt": 3},
+            ),
+            _build_signed_event(
+                capability,
+                sequence=7,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": fresh_room,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    assert get_listen_url(execution_id=execution.id, scenario_key=scenario_key) is None
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        replaced_resp = auth_client.get(trial_url)
+    assert replaced_resp.status_code == 200
+    listen = replaced_resp.json()["listen"]
+    assert listen["available"] is True
+    assert listen["mode"] == LiveListenMode.LIVEKIT.value
+    assert listen["url"] is None
+    decoded = jwt.decode(
+        listen["livekit_token"], _PLATFORM_LK_SECRET, algorithms=["HS256"]
+    )
+    assert decoded["video"]["room"] == fresh_room
+
+
+def test_t17_shared_run_http_endpoint_never_exposes_listen_fields_or_secrets(
+    auth_client,
+    organization,
+    workspace,
+    monkeypatch,
+) -> None:
+    """T17 + LV-B13: public /shared-runs/{token}/ never exposes listen fields, Vapi URLs, or LiveKit tokens."""
+    from rest_framework.test import APIClient
+
+    monkeypatch.setenv("LIVEKIT_URL", _PLATFORM_LK_URL)
+    monkeypatch.setenv("LIVEKIT_API_KEY", _PLATFORM_LK_KEY)
+    monkeypatch.setenv("LIVEKIT_API_SECRET", _PLATFORM_LK_SECRET)
+
+    future_expiry = (timezone.now() + timedelta(minutes=8)).isoformat()
+    scenario_key = "cancel-subscription__t1"
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        source_kind="provider",
+        idempotency_key=f"lv-b14-share-t17-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_signed_event(
+                capability,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": _SECRET_VAPI_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+            _build_signed_event(
+                capability,
+                sequence=3,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    # Mark run completed so LV-B13 share creation succeeds cleanly.
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.current_stage = "completed"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    execution.status = TestExecution.ExecutionStatus.COMPLETED
+    execution.save(update_fields=["status", "updated_at"])
+    call.status = CallExecution.CallStatus.COMPLETED
+    call.save(update_fields=["status", "updated_at"])
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        share_resp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/share/",
+            {},
+            format="json",
+        )
+        assert share_resp.status_code in {200, 201}, share_resp.content
+        share_token = share_resp.json()["token"]
+        public_resp = APIClient().get(f"/simulate/v3/shared-runs/{share_token}/")
+    assert public_resp.status_code == 200, public_resp.content
+    body_text = public_resp.content.decode("utf-8")
+    body_json = public_resp.json()
+    assert "listen" not in body_json
+    assert "listen_live" not in body_json
+    for trial in body_json.get("trials", []):
+        assert "listen" not in trial
+    for forbidden in (
+        "listen_url",
+        "livekit_url",
+        "livekit_token",
+        _SECRET_VAPI_URL,
+        _SECRET_VAPI_TOKEN,
+        _SECRET_ROOM_NAME,
+        _PLATFORM_LK_URL,
+        _PLATFORM_LK_KEY,
+        _PLATFORM_LK_SECRET,
+    ):
+        assert forbidden not in body_text

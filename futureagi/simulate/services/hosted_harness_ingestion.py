@@ -1094,7 +1094,7 @@ def _apply_pending_listen_ops(
             to_clear.add(scenario_key)
         elif action == "set" and scenario_key is not None and data is not None:
             if allow_store:
-                to_clear.discard(scenario_key)
+                # Keep prior clear_trial so stale keys from earlier attempts are wiped before storing new monitors.
                 to_store[(scenario_key, str(data["provider"]))] = data
     if not clear_all and not to_clear and not to_store:
         return
@@ -1347,8 +1347,13 @@ def _store_event(
                         "expires_at": payload["expires_at"],
                     },
                 )
-    if rejection is None and event["type"] == AlkV14EventType.SCENARIO_GRADING:
-        return ("clear_trial", event["payload"]["scenario_key"], None)
+    if rejection is None and event["type"] in {
+        AlkV14EventType.SCENARIO_GRADING,
+        LiveViewEventType.SCENARIO_RETRIED,
+    }:
+        scenario_key = event["payload"].get("scenario_key")
+        if isinstance(scenario_key, str) and scenario_key:
+            return ("clear_trial", scenario_key, None)
     if rejection is None and event["type"] == "terminal":
         payload = event["payload"]
         from simulate.services.hosted_harness import platform_set_failure

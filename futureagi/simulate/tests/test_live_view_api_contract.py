@@ -610,13 +610,23 @@ def test_provider_rate_limited_failure_code_is_non_agent_and_unbilled():
 
 def test_security_invariants_for_share_and_listen_url():
     shared_fields = set(SharedRunReportResponseSerializer().fields.keys())
-    forbidden_shared_fields = {"listen", "listen_live", "listen_url", "stop", "resume"}
+    forbidden_shared_fields = {
+        "listen",
+        "listen_live",
+        "listen_url",
+        "livekit_url",
+        "livekit_token",
+        "stop",
+        "resume",
+    }
     assert shared_fields.isdisjoint(forbidden_shared_fields)
 
     examples = _examples()
-    assert "listen_url" not in json.dumps(examples["events_page"])
-    assert "listen_url" not in json.dumps(examples["shared_run_report"])
-    assert "listen_url" not in json.dumps(examples["snapshot_running"])
+    for key in ("events_page", "shared_run_report", "snapshot_running"):
+        blob = json.dumps(examples[key])
+        assert "listen_url" not in blob
+        assert "livekit_token" not in blob
+        assert "livekit_url" not in blob
 
 
 def test_openapi_schema_includes_all_live_view_endpoints_with_zero_debt():
