@@ -42391,6 +42391,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 enum: ["train", "test"],
               },
             },
+            agent_version_id: {
+              required: false,
+              schema: {
+                type: "string",
+                format: "uuid",
+              },
+            },
+            environment_version_id: {
+              required: false,
+              schema: {
+                type: "string",
+                format: "uuid",
+              },
+            },
           },
           responses: {
             200: {

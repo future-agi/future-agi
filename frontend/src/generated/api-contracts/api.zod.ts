@@ -87397,8 +87397,10 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQu
       .enum(["train", "test"])
       .optional()
       .describe(
-        "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+        "Only the scenarios a run of this split would run, as the run plan names them: send the run plan's environment_version_id and agent_version_id picks, absent for the defaults. Absent lists every scenario.",
       ),
+    agent_version_id: zod.string().uuid().optional(),
+    environment_version_id: zod.string().uuid().optional(),
   });
 
 export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse =
