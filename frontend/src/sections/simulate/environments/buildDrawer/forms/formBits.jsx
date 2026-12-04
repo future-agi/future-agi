@@ -541,7 +541,10 @@ function checksOf(result) {
   const aliasesOf = (keep) =>
     new Set(probes.filter(keep).flatMap((p) => p.aliases || []));
   const accepted = aliasesOf((p) => p.ok);
-  const rejected = aliasesOf((p) => !p.ok && !p.retryable);
+  const rejected = new Set([
+    ...(result.rejected || []).map(String),
+    ...aliasesOf((p) => p.rejected),
+  ]);
   const presentWord = (name) => {
     if (rejected.has(name)) return "Rejected";
     return accepted.has(name) ? "Verified" : "Provided";
