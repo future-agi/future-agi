@@ -2508,7 +2508,7 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     keys = ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"]
     default = "the image's trust store"
     setups = ["S", "D", "H"]
-    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`."
+    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Set `SSL_CERT_FILE` (or `SSL_CERT_DIR`) whenever you set the others: connections that check the address they connect to (integration host URLs, file and model URL fetches, the pinned HTTP clients) read only those two. Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`, sets all of them."
 
     [[part.section.row]]
     keys = ["LITELLM_LOCAL_MODEL_COST_MAP"]
