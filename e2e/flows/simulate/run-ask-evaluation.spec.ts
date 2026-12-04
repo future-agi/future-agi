@@ -4,9 +4,10 @@ import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// API-level on purpose: a run's Evaluate tab has no screen yet, and this flow drives the routes it will
-// call. Scope, read it before extending: the question is a configured evaluation (an agent eval template
-// of the org, chosen BY NAME) and the run has ONE saved call whose scenario it reads (kind "scenario").
+// API-level on purpose: the run's Evaluate tab (SIM-E2E-058) offers no saved evaluation to ask with yet, and this
+// flow drives the routes that choice will call. Scope, read it before extending: the question is a configured
+// evaluation (an agent eval template of the org, chosen BY NAME) and the run has ONE saved call whose scenario it
+// reads (kind "scenario").
 // This flow does NOT claim a verdict. The stack's grading transport is not the mock model (the agent
 // evaluator reaches an outside provider with a stub key), so the ask closes without a label; the close
 // check asserts only that the ask is closed, its counts add up, one result row exists for the call with
@@ -81,7 +82,7 @@ test(
       id: 'SIM-E2E-059',
       area: 'simulate',
       userGoal:
-        'A person with a finished run asks a configured evaluation (an existing agent eval, chosen by name) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
+        'A person with a finished run asks a configured evaluation (an existing agent eval, chosen by name) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'create three evals through the endpoint the eval form uses: an agent eval with a Yes/No choice, an llm eval and a pass/fail agent eval',
@@ -97,11 +98,11 @@ test(
       ],
       backendChecks: [
         'the check on the one call with the eval named answers 200: requested 1, answers 1, a question named by the eval reading scenario with ready 1 and unmeasured 0, priced by use holds the eval name, credits_estimate null, no refusal; it writes nothing (no simulate_ask row holds the eval id, no simulate_eval_result row exists for the call)',
-        'a mapping beside kinds, an unknown key, a missing key and an invalid kind are each refused with 400 and their own code; the serializer\'s 400s are refused; an unknown eval name and a random eval_config_id are 404 not_found; an llm eval and a pass/fail agent eval are 409 eval_not_offered; none leaves an ask or a result row behind',
+        'a mapping beside kinds, an unknown key, a missing key and an invalid kind are each refused with 400 and their own code; the serializer\'s 400s are refused; an unknown eval name and a random eval_config_id are 404 not_found; an llm eval and a pass/fail agent eval are 409 eval_not_offered; none leaves an ask on the call or a result row behind',
         'launch without the accepted answers is refused with 400 answers_required; launch with them answers 201 with an id; the same body and launch_key again answers 200 with the same id and one simulate_ask row holds the key; the same key with another mapping is refused with 409 launch_key_reused',
         'the run\'s list of asks holds count 1 and the ask first, its question carrying the configured eval\'s name and its mapping, and no config id',
-        'the ask reaches pending 0 and status finished; its counts add up (requested 1, the six counted states sum to 1, nothing pending or gone) and its one row is the call\'s, question q1, in one of the terminal states',
-        'in Postgres the simulate_ask row is finished and holds one simulate_eval_result row for the call, origin ask, in a terminal state, whose question_definition holds the eval\'s id and the mapping',
+        'the ask reaches pending 0 and status finished; its question carries the eval\'s name, its labels (Yes, No) and kinds; its counts add up (requested 1, the six counted states sum to 1, nothing pending or gone) and its one row is the call\'s, question q1, in one of the terminal states',
+        'in Postgres the simulate_ask row is finished and the one simulate_eval_result row for the call is that ask\'s, origin ask, in a terminal state, whose question_definition holds the eval\'s id and the mapping',
         'stopping the closed ask is refused with 409 ask_finished and its detail is unchanged',
         'after the stop, the call\'s status and eval_outputs, the run\'s status, the eval\'s row (config, model, choice_scores) and the run test\'s simulate_eval_config count still equal the copy read before the launch',
       ],
@@ -118,7 +119,6 @@ test(
     const inputKey = `e2e_input_${suffix.replace(/-/g, '_')}`;
     const verdict = `e2e-verdict-${suffix}`;
     const launchKey = randomUUID();
-    const unknown = randomUUID();
 
     const seed = seedHarnessEnvironment({
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, trial: true,
@@ -126,6 +126,9 @@ test(
     const runId = seed.testExecutionId!;
     const runTestId = seed.runTestId!;
     const callId = seed.callExecutionId!;
+    await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
+      suffix, runId, runTestId, callId, organizationId: actor.organizationId, launchKey, inputKey,
+    }) });
 
     // The create-v2 body, pinned from model_hub/serializers/contracts.py EvalTemplateCreateV2RequestSerializer and
     // the view's agent branch (model_hub/views/separate_evals.py, eval_type "agent"); the call shape from
@@ -149,9 +152,8 @@ test(
       model: 'gpt-4o', instructions: instructions('pass_fail'),
       check_internet: false, error_localizer_enabled: false,
     })).result.id;
-    await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
-      suffix, runId, runTestId, callId, organizationId: actor.organizationId, launchKey,
-      templates: { offered, llm, passFail }, names: { tpl, tplLlm, tplPassFail }, inputKey,
+    await testInfo.attach('templates', { contentType: 'application/json', body: JSON.stringify({
+      templates: { offered, llm, passFail }, names: { tpl, tplLlm, tplPassFail },
     }) });
 
     const send = <T>(method: 'get' | 'post', path: string, data?: unknown) =>
@@ -166,6 +168,10 @@ test(
     const asksHolding = async (token: string) => Number((await probe.pg<{ n: string }>(
       'SELECT count(*)::text AS n FROM simulate_ask WHERE organization_id = $1 AND questions::text LIKE $2',
       [actor.organizationId, `%${token}%`]))[0].n);
+    // Any ask on the seeded call, whichever template it holds (FrozenSelection.as_json keeps the call ids).
+    const asksOnCall = async () => Number((await probe.pg<{ n: string }>(
+      'SELECT count(*)::text AS n FROM simulate_ask WHERE organization_id = $1 AND selection::text LIKE $2',
+      [actor.organizationId, `%${callId}%`]))[0].n);
     const resultsOfCall = async () => Number((await probe.pg<{ n: string }>(
       'SELECT count(*)::text AS n FROM simulate_eval_result WHERE call_execution_id = $1', [callId]))[0].n);
     // The run's own rows, as a person's results page reads them (simulate_call_execution and
@@ -240,8 +246,9 @@ test(
     for (const [what, body] of serializerRefusals) {
       expect((await send('post', checkRoute(runId), body)).status, what).toBe(400);
     }
-    // None of those refusals left an ask or an answer behind.
+    // None of those refusals left an ask or an answer behind, for any of the three templates.
     expect(await asksHolding(offered)).toBe(0);
+    expect(await asksOnCall()).toBe(0);
     expect(await resultsOfCall()).toBe(0);
 
     // Check 3: launch accepting what the check showed (run_ask.py AskLaunchRequestSerializer; a question priced by
@@ -315,13 +322,15 @@ test(
       'SELECT id::text, status FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
       [actor.organizationId, launchKey])).toEqual([{ id: askId, status: 'finished' }]);
     const stored = await probe.pg<{
-      call_execution_id: string; question_key: string; state: string; origin: string; template_id: string; inputs: unknown;
+      ask_id: string; call_execution_id: string; question_key: string; state: string; origin: string; template_id: string;
+      inputs: unknown;
     }>(
-      `SELECT call_execution_id::text, question_key, state, origin,
+      `SELECT ask_id::text, call_execution_id::text, question_key, state, origin,
               question_definition->>'eval_template_id' AS template_id, question_definition->'inputs' AS inputs
          FROM simulate_eval_result WHERE call_execution_id = $1`, [callId]);
     expect(stored).toEqual([expect.objectContaining({
-      call_execution_id: callId, question_key: 'q1', origin: 'ask', template_id: offered, inputs: [[inputKey, 'scenario']],
+      ask_id: askId, call_execution_id: callId, question_key: 'q1', origin: 'ask', template_id: offered,
+      inputs: [[inputKey, 'scenario']],
     })]);
     expect(TERMINAL_STATES).toContain(stored[0].state);
 
