@@ -28,7 +28,13 @@ const state = {
   selection: undefined,
   report: undefined,
   patchError: null,
+  recheckPending: false,
+  recheckError: null,
+  recheckData: undefined,
 };
+const recheckMutate = vi.fn((picks, opts) => {
+  opts?.onSettled?.();
+});
 
 const planCalls = [];
 const refetchPlan = vi.fn(() => Promise.resolve());
@@ -122,7 +128,14 @@ vi.mock("src/api/simulate-environments/readiness", () => ({
     refetch: refetchReadiness,
   })),
   useReadinessCases: vi.fn(() => ({ data: undefined })),
-  useRecheck: vi.fn(() => ({ mutate: vi.fn(), reset, isPending: false })),
+  useRecheck: vi.fn(() => ({
+    mutate: recheckMutate,
+    reset,
+    isPending: state.recheckPending,
+    isError: Boolean(state.recheckError),
+    error: state.recheckError,
+    data: state.recheckData,
+  })),
   usePatchRunPlanBlocker: vi.fn(() => ({
     mutateAsync: patchBlockerMutateAsync,
     isPending: false,
@@ -151,6 +164,13 @@ const VERSIONS = {
       label: "v4",
       status: "active",
       is_default: true,
+      pickable: true,
+    },
+    {
+      id: "a2",
+      label: "v5",
+      status: "active",
+      is_default: false,
       pickable: true,
     },
   ],
@@ -202,10 +222,14 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
     state.selection = undefined;
     state.report = undefined;
     state.patchError = null;
+    state.recheckPending = false;
+    state.recheckError = null;
+    state.recheckData = undefined;
     planCalls.length = 0;
     refetchPlan.mockClear();
     refetchReadiness.mockClear();
     patchBlockerMutateAsync.mockClear();
+    recheckMutate.mockClear();
   });
 
   it("keeps flag-off behavior completely unchanged when simulate.liveView is disabled", () => {
@@ -472,6 +496,232 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
     );
     expect(cancelLine.textContent.match(/Run can be stopped/gi)).toHaveLength(
       1,
+    );
+  });
+
+  it("posts capabilities/recheck with selected version picks, disables Run while checking, and surfaces errors", async () => {
+    const user = userEvent.setup();
+    state.report = {
+      validation: { state: "ready" },
+      areas: [{ id: "start_and_message", rows: ["start"] }],
+      rows: [
+        {
+          id: "start",
+          area: "start_and_message",
+          status: "supported",
+          measured: true,
+        },
+      ],
+    };
+    state.plans[JSON.stringify({ agent: "a2" })] = {
+      runnable: true,
+      held_back: 0,
+      conversations: 62,
+      readiness_lines: [
+        {
+          check: "cancel",
+          status: READINESS_LINE_STATUS.UNTESTED,
+          detail: "No run of this agent stopped yet.",
+        },
+      ],
+      blockers: [],
+    };
+
+    const { rerender } = renderDialog({
+      trials: 1,
+      initialPicks: { agent: "a2" },
+    });
+
+    const recheckBtn = screen.getByRole("button", { name: "Re-check" });
+    await user.click(recheckBtn);
+
+    expect(recheckMutate).toHaveBeenCalledWith(
+      { agent: "a2" },
+      expect.objectContaining({ onSettled: expect.any(Function) }),
+    );
+    expect(refetchPlan).toHaveBeenCalled();
+
+    state.recheckPending = true;
+    rerender(
+      <RunDialog
+        open
+        env={ENV}
+        trials={1}
+        initialPicks={{ agent: "a2" }}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        request={1}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Run 62 scenarios" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+
+    state.recheckPending = false;
+    state.recheckError = { detail: "Pair check temporarily throttled." };
+    rerender(
+      <RunDialog
+        open
+        env={ENV}
+        trials={1}
+        initialPicks={{ agent: "a2" }}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        request={1}
+      />,
+    );
+    expect(
+      screen.getByText(/Pair check temporarily throttled\./),
+    ).toBeVisible();
+  });
+
+  it("renders one integrated Ready to run panel when both run-plan fields and capabilities areas are populated", async () => {
+    const user = userEvent.setup();
+    state.report = {
+      validation: { state: "ready" },
+      fix_groups: true,
+      areas: [
+        { id: "start_and_message", rows: ["start"] },
+        { id: "tool_binding", rows: ["tool_routing"] },
+        { id: "reset", rows: ["reset"] },
+        { id: "evidence", rows: ["state"] },
+      ],
+      rows: [
+        {
+          id: "start",
+          area: "start_and_message",
+          status: "blocked",
+          measured: true,
+          reason: "No start command configured.",
+          fix: { type: "agent_version" },
+          fix_group: "needs_you",
+        },
+        {
+          id: "tool_routing",
+          area: "tool_binding",
+          status: "blocked",
+          measured: true,
+          affected: { count: 4 },
+          reason: "issue_refund still points at production.",
+          fix: { type: "builder_chat" },
+          fix_group: "builder",
+          fix_action: { selectable: true },
+        },
+        {
+          id: "reset",
+          area: "reset",
+          status: "partial",
+          measured: true,
+          reason: "The agent may remember earlier attempts.",
+        },
+        {
+          id: "state",
+          area: "evidence",
+          status: "supported",
+          measured: true,
+        },
+      ],
+    };
+    state.plans["{}"] = {
+      runnable: false,
+      held_back: 62,
+      conversations: 0,
+      readiness_lines: [
+        {
+          check: "tool_routing",
+          status: READINESS_LINE_STATUS.BLOCKED,
+          detail: "issue_refund still points at production.",
+        },
+        {
+          check: "cancel",
+          status: READINESS_LINE_STATUS.UNTESTED,
+          detail:
+            "Run can be stopped: untested — No run of this agent stopped yet.",
+        },
+      ],
+      blockers: [
+        {
+          code: "runtime_native_command_missing",
+          field: BLOCKER_EDITABLE_FIELD.START_COMMAND,
+          message: "No start command — we don't guess one from a file name.",
+          fix: "Add the start command on the agent.",
+        },
+      ],
+    };
+
+    renderDialog({ trials: 3 });
+
+    // Strictly ONE Ready to run panel and ONE Re-check button.
+    expect(screen.getAllByText(/^Ready to run$/)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Re-check" })).toHaveLength(1);
+    expect(screen.getByTestId("ready-to-run")).toHaveTextContent(
+      "2 blockers to fix",
+    );
+
+    // Inline start_command blocker AND capability Builder chat recovery AND cancel line coexist in one box.
+    expect(
+      screen.getByRole("textbox", { name: "Start command" }),
+    ).toBeVisible();
+    expect(screen.getByText(/Builder chat can fix/)).toBeVisible();
+    expect(
+      screen.getByTestId("run-plan-readiness-line-cancel"),
+    ).toHaveTextContent("Run can be stopped: Untested");
+    expect(screen.getByText(/World resets: Partial/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Re-check" }));
+    expect(recheckMutate).toHaveBeenCalledWith({}, expect.any(Object));
+  });
+
+  it("displays effective duration and turn execution limits without credit estimate or spend cap (F23/D5)", () => {
+    state.plans["{}"] = {
+      runnable: true,
+      held_back: 0,
+      conversations: 186,
+      readiness_lines: [
+        {
+          check: "cancel",
+          status: READINESS_LINE_STATUS.UNTESTED,
+          detail: "No run of this agent stopped yet.",
+        },
+      ],
+      blockers: [],
+    };
+
+    const { rerender } = renderDialog({
+      trials: 3,
+      executionLimits: {
+        maxDurationSeconds: 600,
+        maxTurns: 12,
+        agentType: "voice",
+      },
+    });
+
+    const limitsRow = screen.getByTestId("run-plan-limits");
+    expect(limitsRow).toHaveTextContent("Limits");
+    expect(limitsRow).toHaveTextContent("10 min a call · 12 turns");
+    expect(screen.queryByText(/estimated cost/i)).toBeNull();
+    expect(screen.queryByText(/spend cap/i)).toBeNull();
+
+    rerender(
+      <RunDialog
+        open
+        env={ENV}
+        trials={3}
+        executionLimits={{
+          maxDurationSeconds: 900,
+          maxTurns: 8,
+          agentType: "chat",
+        }}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        request={1}
+      />,
+    );
+    expect(screen.getByTestId("run-plan-limits")).toHaveTextContent(
+      "15 min a conversation · 8 turns",
     );
   });
 

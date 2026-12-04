@@ -66,7 +66,20 @@ vi.mock("../../hooks/useSimulationAccess", () => ({
   default: () => ({ canEdit: true, canRun: true }),
 }));
 vi.mock("../WorkspacePanels", () => ({
-  default: () => <div data-testid="workspace-panels-stub" />,
+  default: ({ canRun, onStartRun, runBlockedReason }) => (
+    <div
+      data-testid="workspace-panels-stub"
+      data-can-run={String(Boolean(canRun))}
+      data-blocked-reason={runBlockedReason || ""}
+    >
+      <button
+        type="button"
+        onClick={() => onStartRun?.(["s2"], 3, { seed: "999" })}
+      >
+        alternate run selection
+      </button>
+    </div>
+  ),
 }));
 vi.mock("../../buildEnvironment/console/BuilderConsole", () => ({
   default: () => null,
@@ -191,14 +204,21 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
             overview: {
               id: "job-live",
               name: "Customer Support Line",
-              status: "ready",
+              status: "completed",
               stage: "completed",
               scenario_count: 2,
               agent: { id: "agent-1", name: "Support Agent" },
               run: { run_test_id: "rt1", test_execution_id: "ex1" },
             },
-            settings: { agent: { connector: "vapi" } },
-            contract: null,
+            settings: {
+              agent: {
+                connector: "vapi",
+                config: { voice_call_timeout_seconds: 600 },
+              },
+            },
+            contract: {
+              end_conditions: { max_duration_seconds: 600, max_turns: 12 },
+            },
           },
         });
       }
@@ -298,6 +318,9 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
     const runScenariosBtn = await screen.findByRole("button", {
       name: "Run 2 scenarios",
     });
+    expect(screen.getByTestId("run-plan-limits")).toHaveTextContent(
+      "10 min a call · 12 turns",
+    );
     await waitFor(() => expect(runScenariosBtn).toBeEnabled(), {
       timeout: 5000,
     });
@@ -388,15 +411,30 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
       screen.getByRole("button", { name: "Run 2 scenarios" }),
     ).toBeDisabled();
 
-    // Closing the drawer without resolving keeps Run disabled and shows the workspace lookup banner.
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    // Clicking Open Runs after a 404 lookup preserves the unresolved key, warning banner, and disabled run controls.
+    await user.click(within(banner).getByRole("button", { name: "Open Runs" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull(),
     );
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/dashboard/simulate/environments/job-live?tab=runs",
+    );
+
     const workspaceBanner = await screen.findByTestId("run-submit-unconfirmed");
     expect(
       screen.getByRole("button", { name: /Run simulation/ }),
     ).toBeDisabled();
+    expect(screen.getByTestId("workspace-panels-stub")).toHaveAttribute(
+      "data-can-run",
+      "false",
+    );
+
+    // Attempting an alternate run entry point with different selection & seed is blocked and posts nothing.
+    await user.click(
+      screen.getByRole("button", { name: "alternate run selection" }),
+    );
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(axios.post).toHaveBeenCalledTimes(1);
 
     await user.click(
       within(workspaceBanner).getByRole("button", {

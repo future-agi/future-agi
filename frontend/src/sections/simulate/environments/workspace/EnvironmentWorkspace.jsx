@@ -83,7 +83,10 @@ import {
   isRunNotCreatedError,
   isRunSubmitUnconfirmed,
 } from "./run/runErrors";
-import { RUN_SUBMIT_OUTCOME } from "./run/liveRunPlan.constants";
+import {
+  LIVE_RUN_PLAN_COPY,
+  RUN_SUBMIT_OUTCOME,
+} from "./run/liveRunPlan.constants";
 import {
   hasConnectedAgent,
   isAgentConnectionPending,
@@ -245,6 +248,7 @@ export default function EnvironmentWorkspace() {
   );
   const [runDialog, setRunDialog] = useState(null);
   const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(null);
+  const submitUnconfirmed = liveViewEnabled && Boolean(unconfirmedSubmission);
   const runRequests = useRef(0);
   // Where runs go through the run plan.
   const planned = source === "harness" && Boolean(env?.versioning?.enabled);
@@ -362,6 +366,7 @@ export default function EnvironmentWorkspace() {
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
   const startRun = (ids, trials, { initialPicks, seed } = {}) => {
+    if (submitUnconfirmed) return;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
@@ -384,6 +389,7 @@ export default function EnvironmentWorkspace() {
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
+    if (submitUnconfirmed && !runDialog) return;
     if (!runDialog) {
       startRun(undefined, 1);
       return;
@@ -412,6 +418,20 @@ export default function EnvironmentWorkspace() {
   });
   const executionMatch = useMatch(EXECUTION_PATTERN);
   // Keyed by the re-run's versions and seed, which it reads only when it mounts.
+  const executionLimits = {
+    maxDurationSeconds:
+      evalDetailQuery.data?.settings?.agent?.config
+        ?.voice_call_timeout_seconds ??
+      evalDetailQuery.data?.contract?.end_conditions?.max_duration_seconds ??
+      env?.endConditions?.max_duration_seconds ??
+      null,
+    maxTurns:
+      evalDetailQuery.data?.contract?.end_conditions?.max_turns ??
+      env?.endConditions?.max_turns ??
+      null,
+    agentType:
+      evalDetailQuery.data?.overview?.agent_type ?? env?.agentType ?? "voice",
+  };
   const runDialogEl = runDialog && (
     <RunDialog
       key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
@@ -461,8 +481,6 @@ export default function EnvironmentWorkspace() {
       findSubmittedRunError={findSubmittedRunMutation.error}
       onOpenRunsTab={() => {
         setRunDialog(null);
-        setUnconfirmedSubmission(null);
-        findSubmittedRunMutation.reset();
         if (executionMatch) {
           navigate(
             `${paths.dashboard.simulate.environments.detail(env.id)}?tab=runs`,
@@ -473,6 +491,7 @@ export default function EnvironmentWorkspace() {
       }}
       canEdit={canEdit}
       liveViewEnabled={liveViewEnabled}
+      executionLimits={executionLimits}
     />
   );
 
@@ -932,14 +951,31 @@ export default function EnvironmentWorkspace() {
             along the same context route, so RunDetail can gate the real API
             picker on it. Its own Suspense lets the dialog close while the
             lazy run page loads. */}
+        {submitUnconfirmed && !runDialog && (
+          <Box sx={{ px: 2, pt: 1.5 }}>
+            <RunSubmitOutcomeBanner
+              unconfirmedSubmission={unconfirmedSubmission}
+              findingSubmittedRun={findSubmittedRunMutation.isPending}
+              findSubmittedRunError={findSubmittedRunMutation.error}
+              onFindSubmittedRun={(idempotencyKey) =>
+                findSubmittedRunMutation.mutate(idempotencyKey)
+              }
+              onOpenRunsTab={() => {
+                navigate(
+                  `${paths.dashboard.simulate.environments.detail(env.id)}?tab=runs`,
+                );
+              }}
+            />
+          </Box>
+        )}
         <Suspense fallback={<LoadingScreen />}>
           <Outlet
             context={{
               env: composition ? { ...env, composition } : env,
               envState,
               backed,
-              onStartRun: startRun,
-              runStarting: runMutation.isPending,
+              onStartRun: submitUnconfirmed ? undefined : startRun,
+              runStarting: runMutation.isPending || submitUnconfirmed,
               creditBanner,
             }}
           />
@@ -1119,13 +1155,15 @@ export default function EnvironmentWorkspace() {
           !buildFailed &&
           runnable &&
           !runMutation.isPending &&
-          !(liveViewEnabled && Boolean(unconfirmedSubmission)) &&
+          !submitUnconfirmed &&
           !detailBlock
         }
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
             (building && WORKSPACE_COPY.buildingTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
+            (submitUnconfirmed &&
+              LIVE_RUN_PLAN_COPY.submitUnconfirmedBlocked) ||
             detailBlock ||
             blockedReason(
               envState,
@@ -1148,7 +1186,7 @@ export default function EnvironmentWorkspace() {
       />
       {creditBanner}
       {refusalLine}
-      {liveViewEnabled && unconfirmedSubmission && !runDialog && (
+      {submitUnconfirmed && !runDialog && (
         <Box sx={{ px: 2, pt: 1.5 }}>
           <RunSubmitOutcomeBanner
             unconfirmedSubmission={unconfirmedSubmission}
@@ -1158,8 +1196,6 @@ export default function EnvironmentWorkspace() {
               findSubmittedRunMutation.mutate(idempotencyKey)
             }
             onOpenRunsTab={() => {
-              setUnconfirmedSubmission(null);
-              findSubmittedRunMutation.reset();
               setTab("runs");
             }}
           />
@@ -1302,15 +1338,17 @@ export default function EnvironmentWorkspace() {
               tabWaits={waitsByTab}
               onStartRun={startRun}
               runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
-              canRun={runnable && !runMutation.isPending}
+              canRun={runnable && !runMutation.isPending && !submitUnconfirmed}
               runBlockedReason={runReason(
-                blockedReason(
-                  envState,
-                  env,
-                  backed,
-                  runMutation.isPending,
-                  backedScenarioCount,
-                ),
+                (submitUnconfirmed &&
+                  LIVE_RUN_PLAN_COPY.submitUnconfirmedBlocked) ||
+                  blockedReason(
+                    envState,
+                    env,
+                    backed,
+                    runMutation.isPending,
+                    backedScenarioCount,
+                  ),
               )}
             />
           )}

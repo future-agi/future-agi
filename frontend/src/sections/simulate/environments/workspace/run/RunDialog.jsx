@@ -41,6 +41,7 @@ import {
 import {
   LIVE_RUN_PLAN_COPY,
   RUN_SUBMIT_OUTCOME,
+  formatExecutionLimits,
 } from "./liveRunPlan.constants";
 import RunPlanChecksSection from "./RunPlanChecksSection";
 import RunSubmitOutcomeBanner from "./RunSubmitOutcomeBanner";
@@ -106,6 +107,7 @@ export default function RunDialog({
   onOpenRunsTab,
   canEdit = true,
   liveViewEnabled: liveViewEnabledProp,
+  executionLimits = null,
   request,
   collapsed = false,
   onCollapsedChange,
@@ -409,6 +411,22 @@ export default function RunDialog({
     }
   }
 
+  const effectiveMaxDurationSeconds =
+    executionLimits?.maxDurationSeconds ??
+    env?.endConditions?.max_duration_seconds ??
+    null;
+  const effectiveMaxTurns =
+    executionLimits?.maxTurns ?? env?.endConditions?.max_turns ?? null;
+  const effectiveAgentType =
+    executionLimits?.agentType ?? env?.agentType ?? "voice";
+  const executionLimitsText = liveViewEnabled
+    ? formatExecutionLimits({
+        maxDurationSeconds: effectiveMaxDurationSeconds,
+        maxTurns: effectiveMaxTurns,
+        agentType: effectiveAgentType,
+      })
+    : null;
+
   let conversationsCount = null;
   if (liveViewEnabled) {
     if (blockedForLivePlan) {
@@ -597,6 +615,13 @@ export default function RunDialog({
   };
 
   // The held-back box names every reason, the blocked tools' among them.
+  const showIntegratedReadiness =
+    versioned &&
+    !isVersioningDisabled(readiness.error) &&
+    (Boolean(readyView) ||
+      readiness.isLoading ||
+      (readiness.isError && (!liveViewEnabled || !hasPlanChecks)));
+
   const blockedToolLines = plan.data && !selection?.held_back?.count && (
     <RunBlockedLine
       blockedTools={blockedTools}
@@ -698,15 +723,46 @@ export default function RunDialog({
             {COPY.willRun(selection.running, selection.requested)}
           </Typography>
         )}
-        {liveViewEnabled && hasPlanChecks && (
+        {showIntegratedReadiness && (
+          <ReadyToRunSection
+            envId={env?.id}
+            picks={picks}
+            keys={selectionKeys}
+            trials={trials}
+            readiness={readiness}
+            view={readyView}
+            onSendingChange={setSendingCheck}
+            onOpenAgentVersions={
+              onOpenAgentVersions &&
+              (() => {
+                onOpenAgentVersions();
+                close();
+              })
+            }
+            onGoToChat={onGoToChat}
+            planBlockers={liveViewEnabled ? planBlockers : []}
+            planReadinessLines={liveViewEnabled ? planReadinessLines : []}
+            canEdit={canEdit}
+            disabled={submitting}
+            onAfterBlockerSave={async () => {
+              await Promise.all([plan.refetch?.(), readiness.refetch?.()]);
+            }}
+            onAfterRecheck={() => {
+              plan.refetch?.();
+            }}
+          />
+        )}
+        {liveViewEnabled && hasPlanChecks && !showIntegratedReadiness && (
           <RunPlanChecksSection
             envId={env?.id}
+            picks={picks}
             readinessLines={planReadinessLines}
             blockers={planBlockers}
             rechecking={Boolean(plan.isFetching)}
             disabled={submitting}
             canEdit={canEdit}
-            onRecheck={() => {
+            onSendingChange={setSendingCheck}
+            onAfterRecheck={() => {
               plan.refetch?.();
               if (versioned) readiness.refetch?.();
             }}
@@ -725,28 +781,6 @@ export default function RunDialog({
             }
           />
         )}
-        {versioned &&
-          (!liveViewEnabled ||
-            !hasPlanChecks ||
-            Boolean(readiness.data?.areas?.length)) && (
-            <ReadyToRunSection
-              envId={env?.id}
-              picks={picks}
-              keys={selectionKeys}
-              trials={trials}
-              readiness={readiness}
-              view={readyView}
-              onSendingChange={setSendingCheck}
-              onOpenAgentVersions={
-                onOpenAgentVersions &&
-                (() => {
-                  onOpenAgentVersions();
-                  close();
-                })
-              }
-              onGoToChat={onGoToChat}
-            />
-          )}
         {liveViewEnabled &&
           conversationsCount != null &&
           runnableScenarioCount != null && (
@@ -775,6 +809,28 @@ export default function RunDialog({
               </Typography>
             </Stack>
           )}
+        {liveViewEnabled && executionLimitsText && (
+          <Stack
+            direction="row"
+            spacing={1.5}
+            alignItems="center"
+            data-testid="run-plan-limits"
+          >
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.secondary",
+                width: 96,
+                flexShrink: 0,
+              }}
+            >
+              {LIVE_RUN_PLAN_COPY.limitsLabel}
+            </Typography>
+            <Typography sx={{ typography: "s2", color: "text.primary" }}>
+              {executionLimitsText}
+            </Typography>
+          </Stack>
+        )}
         <HeldBackBox
           shownRows={readyView?.open.map((line) => line.rowId)}
           selection={selection}
@@ -940,6 +996,11 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    agentType: PropTypes.string,
+    endConditions: PropTypes.shape({
+      max_duration_seconds: PropTypes.number,
+      max_turns: PropTypes.number,
+    }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
   }),
   // Undefined runs every scenario.
@@ -970,6 +1031,11 @@ RunDialog.propTypes = {
   onOpenRunsTab: PropTypes.func,
   canEdit: PropTypes.bool,
   liveViewEnabled: PropTypes.bool,
+  executionLimits: PropTypes.shape({
+    maxDurationSeconds: PropTypes.number,
+    maxTurns: PropTypes.number,
+    agentType: PropTypes.string,
+  }),
   // Only the edge tab shows; the body stays mounted.
   // Changes each time the run plan is asked for.
   request: PropTypes.number,

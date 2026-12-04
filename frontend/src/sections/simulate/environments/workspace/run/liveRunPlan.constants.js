@@ -36,6 +36,35 @@ export const READINESS_CHECK_LABEL = Object.freeze({
   grading: "Grading coverage",
 });
 
+// Maps run-plan readiness_lines[].check ids to ReadyToRunSection capability area ids
+// so both sources integrate into one panel without duplicating rows.
+export const CHECK_TO_READINESS_AREA = Object.freeze({
+  start: "start_and_message",
+  message: "start_and_message",
+  continuity: "start_and_message",
+  streaming: "start_and_message",
+  tool_discovery: "tool_binding",
+  tool_routing: "tool_binding",
+  reset: "reset",
+  resume: "reset",
+  cancel: "cancellation",
+  state: "evidence",
+  audio: "evidence",
+  files: "evidence",
+  browser: "evidence",
+  children: "evidence",
+  hidden_material: "evidence",
+  grading: "grading",
+});
+
+export const BLOCKER_TO_READINESS_AREA = Object.freeze({
+  runtime_native_command_missing: "start_and_message",
+  continuity_session_id_missing: "start_and_message",
+  target_runtime_configuration_missing: "start_and_message",
+  engine_unsupported: "start_and_message",
+  runtime_unsupported: "start_and_message",
+});
+
 export const READINESS_LINE_STATUS_LABEL = Object.freeze({
   [READINESS_LINE_STATUS.SUPPORTED]: "Supported",
   [READINESS_LINE_STATUS.PARTIAL]: "Partial",
@@ -104,10 +133,40 @@ export const formatReadinessDetail = (check, status, detail) => {
   return text.replace(prefixPattern, "").trim();
 };
 
+const formatDurationLimit = (seconds, unitSuffix) => {
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  const roundedSeconds = Math.round(seconds);
+  if (roundedSeconds >= 60 && roundedSeconds % 60 === 0) {
+    return `${roundedSeconds / 60} min ${unitSuffix}`;
+  }
+  if (roundedSeconds >= 60) {
+    const minutes = Math.floor(roundedSeconds / 60);
+    const remainingSeconds = roundedSeconds % 60;
+    return `${minutes}m ${remainingSeconds}s ${unitSuffix}`;
+  }
+  return `${roundedSeconds} sec ${unitSuffix}`;
+};
+
+export const formatExecutionLimits = ({
+  maxDurationSeconds = null,
+  maxTurns = null,
+  agentType = "voice",
+} = {}) => {
+  const parts = [];
+  const durationSuffix = agentType === "chat" ? "a conversation" : "a call";
+  const durationText = formatDurationLimit(maxDurationSeconds, durationSuffix);
+  if (durationText) parts.push(durationText);
+  if (Number.isFinite(maxTurns) && maxTurns > 0) {
+    parts.push(plural(Math.round(maxTurns), "turn", "turns"));
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+};
+
 export const LIVE_RUN_PLAN_COPY = Object.freeze({
   conversationsLabel: "Trials per scenario",
   conversationsFormula: (trials, runnableScenarios, conversations) =>
     `${trials} × ${plural(runnableScenarios, "scenario", "scenarios")} = ${plural(conversations, "conversation", "conversations")}`,
+  limitsLabel: "Limits",
   readinessTitle: "Ready to run",
   readinessNoBlocker: "No blocker",
   readinessBlockers: (count) =>
@@ -133,6 +192,8 @@ export const LIVE_RUN_PLAN_COPY = Object.freeze({
   tryAgain: "Try again",
   submitUnconfirmedMessage:
     "Couldn't confirm the run started. Find it before starting again.",
+  submitUnconfirmedBlocked:
+    "An earlier run submission hasn't been confirmed yet. Find it before starting another run.",
   findSubmittedRun: "Find submitted run",
   findingSubmittedRun: "Finding…",
   submittedRunNotFound:
