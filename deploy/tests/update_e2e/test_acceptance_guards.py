@@ -1452,8 +1452,12 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertGreater(real.setup_timeout_seconds(policy),4*policy.stability_period_seconds)
             required=real.scheduler_wait_budget(policy,100000,now=1)
             self.assertEqual(required,policy.tick_timeout_seconds+660)
-            with self.assertRaisesRegex(TimeoutError,'remaining native job time'):
+            with self.assertRaises(TimeoutError) as refused:
                 real.scheduler_wait_budget(policy,required,now=1)
+            self.assertEqual(str(refused.exception),
+                'measured acceptance budgets exceed remaining native job time: remaining=%.0fs, '
+                'tick_timeout_seconds=%ds, scheduler_delivery_seconds=660s, scheduler_wait_budget=%ds'
+                % (required-1,policy.tick_timeout_seconds,required))
             start=datetime(2026,10,29,tzinfo=timezone.utc)
             # Positive-only production jitter can defer a nominal five-minute
             # check to the SECOND cron delivery. Cover the real due function.
@@ -1463,6 +1467,22 @@ class NativeBoundaryTests(unittest.TestCase):
             for value in (0,-1,float('nan'),float('inf'),True,4201):
                 with self.subTest(value=value),self.assertRaisesRegex(ValueError,'source boot measurement'):
                     real.acceptance_policy(proof['predecessors'],source_boot_seconds=value)
+
+    def test_scheduler_wait_refusal_names_remaining_time_and_budget_terms(self):
+        policy=SimpleNamespace(tick_timeout_seconds=1800)
+        delivery=2*real.CRON_PERIOD_SECONDS+60
+        required=1800+delivery
+        self.assertEqual(real.scheduler_wait_budget(policy,100+required+1,now=100),required)
+        # Exactly the budget left is still refused; the message carries every term.
+        for remaining in (required,required-500):
+            with self.subTest(remaining=remaining):
+                with self.assertRaises(TimeoutError) as refused:
+                    real.scheduler_wait_budget(policy,100+remaining,now=100)
+                message=str(refused.exception)
+                self.assertTrue(message.startswith('measured acceptance budgets exceed remaining native job time: '))
+                for term in ('remaining=%ds'%remaining,'tick_timeout_seconds=1800s',
+                             'scheduler_delivery_seconds=%ds'%delivery,'scheduler_wait_budget=%ds'%required):
+                    self.assertIn(term,message)
 
     def test_measured_source_boot_clamps_at_startup_policy_boundary(self):
         from deploy.update.contracts import AUTOMATIC_POLICY_BOUNDS, POLICY_BOUNDS

@@ -358,9 +358,16 @@ def acceptance_reserve_seconds(mode, scenarios=None):
 def scheduler_wait_budget(policy, deadline, *, now=None):
     """One real cron delivery, a possible not-due delivery, and protected recovery."""
     now = time.monotonic() if now is None else now
-    required = policy.tick_timeout_seconds + 2*CRON_PERIOD_SECONDS + 60
-    if deadline-now <= required:
-        raise TimeoutError('measured acceptance budgets exceed remaining native job time')
+    delivery = 2*CRON_PERIOD_SECONDS + 60
+    required = policy.tick_timeout_seconds + delivery
+    remaining = deadline-now
+    if remaining <= required:
+        # Name the terms so a refused job shows which budget outgrew the clock.
+        # %.0f keeps a non-finite remaining from masking this refusal.
+        raise TimeoutError(
+            'measured acceptance budgets exceed remaining native job time: remaining=%.0fs, '
+            'tick_timeout_seconds=%ds, scheduler_delivery_seconds=%ds, scheduler_wait_budget=%ds'
+            % (remaining, policy.tick_timeout_seconds, delivery, required))
     return required
 
 
