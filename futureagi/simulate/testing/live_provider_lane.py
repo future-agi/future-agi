@@ -803,6 +803,7 @@ _RAW_EVENTS_SELECT_SQL = (
     "WHERE j.test_execution_id = %s "
     "ORDER BY e.sequence ASC"
 )
+_RAW_EVENTS_PREFLIGHT_SQL = f"{_RAW_EVENTS_SELECT_SQL} LIMIT 0"
 
 
 class PsycopgRawEventInspector:
@@ -827,20 +828,28 @@ class PsycopgRawEventInspector:
         try:
             with self._connect() as conn:
                 with conn.cursor() as cursor:
-                    cursor.execute("SELECT 1")
-                    cursor.fetchone()
+                    cursor.execute(_RAW_EVENTS_PREFLIGHT_SQL, (uuid.UUID(int=0),))
+                    cursor.fetchall()
         except (psycopg.Error, OSError) as exc:
             raise LiveProviderLaneError(
-                "Raw DB T17 inspector failed connectivity preflight "
+                "Raw DB T17 inspector failed table/permission preflight "
                 f"({type(exc).__name__})"
-            ) from exc
+            ) from None
 
     def load_raw_events(self, test_execution_id: str) -> Sequence[Mapping[str, Any]]:
+        import psycopg
+
         execution_uuid = uuid.UUID(test_execution_id)
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(_RAW_EVENTS_SELECT_SQL, (execution_uuid,))
-                rows = cursor.fetchall()
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(_RAW_EVENTS_SELECT_SQL, (execution_uuid,))
+                    rows = cursor.fetchall()
+        except (psycopg.Error, OSError) as exc:
+            raise LiveProviderLaneError(
+                "Raw DB T17 inspector failed querying HostedHarnessEvent rows "
+                f"({type(exc).__name__})"
+            ) from None
         return [
             {
                 "event_id": row[0],
@@ -856,14 +865,21 @@ class DjangoOrmRawEventInspector:
     """Reads raw persisted HostedHarnessEvent rows directly from PostgreSQL."""
 
     def check_available(self) -> None:
-        from django.db import DatabaseError, connection
+        from django.db import DatabaseError
+
+        from simulate.models.hosted_harness import HostedHarnessEvent
 
         try:
-            connection.ensure_connection()
+            list(
+                HostedHarnessEvent.no_workspace_objects.filter(
+                    attempt__job__test_execution_id=uuid.UUID(int=0)
+                ).values("event_id", "event_type", "payload", "rejection_message")[:1]
+            )
         except DatabaseError as exc:
             raise LiveProviderLaneError(
-                f"Django ORM raw DB T17 inspector unavailable ({type(exc).__name__})"
-            ) from exc
+                "Django ORM raw DB T17 inspector failed table/permission preflight "
+                f"({type(exc).__name__})"
+            ) from None
 
     def load_raw_events(self, test_execution_id: str) -> Sequence[Mapping[str, Any]]:
         from simulate.models.hosted_harness import HostedHarnessEvent
@@ -905,7 +921,7 @@ class FileServerLogReader:
 
 
 class HttpServerLogReader:
-    """Queries a remote HTTP log endpoint (e.g. Loki/Grafana proxy) for T17 inspection."""
+    """Queries a remote HTTP JSON log endpoint returning {'lines': [...]} for T17."""
 
     def __init__(
         self,
@@ -921,10 +937,32 @@ class HttpServerLogReader:
         self._timeout_seconds = timeout_seconds
 
     def _headers(self) -> dict[str, str]:
-        headers: dict[str, str] = {"Accept": "application/json, text/plain"}
+        headers: dict[str, str] = {"Accept": "application/json"}
         if self._auth_token:
             headers["Authorization"] = f"Bearer {self._auth_token}"
         return headers
+
+    @staticmethod
+    def _parse_log_lines_payload(response: HttpResponse, *, stage: str) -> list[str]:
+        if response.status_code != 200:
+            raise LiveProviderLaneError(
+                f"Server log T17 query endpoint {stage} failed with HTTP "
+                f"{response.status_code}"
+            )
+        if not isinstance(response.body, Mapping):
+            raise LiveProviderLaneError(
+                f"Server log T17 query endpoint {stage} must return a JSON object "
+                "with a 'lines' list"
+            )
+        raw_lines = response.body.get("lines")
+        if not isinstance(raw_lines, list) or not all(
+            isinstance(item, str) for item in raw_lines
+        ):
+            raise LiveProviderLaneError(
+                f"Server log T17 query endpoint {stage} response field 'lines' "
+                "must be a list of strings"
+            )
+        return list(raw_lines)
 
     def check_available(self) -> None:
         response = self._http.request(
@@ -934,11 +972,7 @@ class HttpServerLogReader:
             params={"execution_id": "preflight"},
             timeout_seconds=self._timeout_seconds,
         )
-        if response.status_code != 200:
-            raise LiveProviderLaneError(
-                "Server log T17 query endpoint preflight failed with HTTP "
-                f"{response.status_code}"
-            )
+        self._parse_log_lines_payload(response, stage="preflight")
 
     def read_log_lines(self, test_execution_id: str) -> Sequence[str]:
         response = self._http.request(
@@ -948,15 +982,7 @@ class HttpServerLogReader:
             params={"execution_id": test_execution_id},
             timeout_seconds=self._timeout_seconds,
         )
-        if response.status_code != 200:
-            raise LiveProviderLaneError(
-                f"Server log T17 query endpoint failed with HTTP {response.status_code}"
-            )
-        if response.text:
-            return response.text.splitlines()
-        if response.body is not None:
-            return [json.dumps(response.body, sort_keys=True, default=str)]
-        return []
+        return self._parse_log_lines_payload(response, stage="query")
 
 
 def validate_wss_url(url: Any, *, field_name: str) -> str:
@@ -2196,8 +2222,20 @@ class LiveProviderLaneRunner:
 
             assert self._server_log_reader is not None
             server_log_lines = self._server_log_reader.read_log_lines(test_execution_id)
+            non_empty_server_logs = [
+                line
+                for line in server_log_lines
+                if isinstance(line, str) and line.strip()
+            ]
+            if not non_empty_server_logs or not any(
+                test_execution_id in line for line in non_empty_server_logs
+            ):
+                raise LiveProviderLaneError(
+                    "Server/worker log T17 inspection returned no log lines "
+                    f"correlated with execution_id={test_execution_id}"
+                )
             assert_no_secret_leak_in_logs(
-                server_log_lines,
+                non_empty_server_logs,
                 forbidden_secrets=observed_secrets,
                 surface="server/worker logs",
             )

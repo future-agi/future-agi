@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import traceback
 import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -206,7 +207,9 @@ class _StubRawEventInspector:
 @dataclass
 class _StubServerLogReader:
     lines: list[str] = field(
-        default_factory=lambda: ["INFO live view call monitor redacted=true"]
+        default_factory=lambda: [
+            f"INFO execution_id={TEST_EXECUTION_ID} live view call monitor redacted=true"
+        ]
     )
     available_error: Exception | None = None
     checked_available: int = 0
@@ -1918,9 +1921,20 @@ class TestLiveProviderLaneRunnerFailureDetection:
 
         class _LogApiTransport:
             def __init__(
-                self, *, preflight_code: int = 200, leak: bool = False
+                self,
+                *,
+                preflight_code: int = 200,
+                preflight_body: Any = None,
+                preflight_text: str = "",
+                query_body: Any = None,
+                query_text: str = "",
+                leak: bool = False,
             ) -> None:
                 self._preflight_code = preflight_code
+                self._preflight_body = preflight_body
+                self._preflight_text = preflight_text
+                self._query_body = query_body
+                self._query_text = query_text
                 self._leak = leak
                 self._inner = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
 
@@ -1940,14 +1954,28 @@ class TestLiveProviderLaneRunnerFailureDetection:
                     )
                     if (params or {}).get("execution_id") == "preflight":
                         return HttpResponse(
-                            status_code=self._preflight_code, body=None, text="ok"
+                            status_code=self._preflight_code,
+                            body=self._preflight_body,
+                            text=self._preflight_text,
                         )
-                    text = (
-                        f"WARN leaked={VAPI_SECRET_LISTEN_URL}\n"
+                    if self._query_body is not None or self._query_text:
+                        return HttpResponse(
+                            status_code=200,
+                            body=self._query_body,
+                            text=self._query_text,
+                        )
+                    lines = (
+                        [
+                            f"WARN execution_id={TEST_EXECUTION_ID} "
+                            f"leaked={VAPI_SECRET_LISTEN_URL}"
+                        ]
                         if self._leak
-                        else "INFO monitor redacted=true\n"
+                        else [
+                            f"INFO execution_id={TEST_EXECUTION_ID} "
+                            "monitor redacted=true"
+                        ]
                     )
-                    return HttpResponse(status_code=200, body=None, text=text)
+                    return HttpResponse(status_code=200, body={"lines": lines}, text="")
                 return self._inner.request(
                     method,
                     url,
@@ -1957,20 +1985,60 @@ class TestLiveProviderLaneRunnerFailureDetection:
                     timeout_seconds=timeout_seconds,
                 )
 
-        unhealthy_transport = _LogApiTransport(preflight_code=503)
-        with pytest.raises(LiveProviderLaneError, match="HTTP 503"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=unhealthy_transport,
-                ws_probe=_StubWebSocketProbe(),
-                raw_event_inspector=_StubRawEventInspector(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-                now_epoch_fn=lambda: FIXED_NOW_EPOCH,
-            ).run_provider(target)
-        assert unhealthy_transport._inner.run_post_bodies == []
+        # HTTP 503, empty HTTP 200, non-JSON HTTP 200, and malformed JSON fail preflight before /run/.
+        for bad_transport in (
+            _LogApiTransport(preflight_code=503, preflight_body={"lines": []}),
+            _LogApiTransport(
+                preflight_code=200, preflight_body=None, preflight_text=""
+            ),
+            _LogApiTransport(
+                preflight_code=200, preflight_body=None, preflight_text="plain text"
+            ),
+            _LogApiTransport(
+                preflight_code=200, preflight_body={"unexpected": "shape"}
+            ),
+            _LogApiTransport(preflight_code=200, preflight_body={"lines": [123]}),
+        ):
+            with pytest.raises(LiveProviderLaneError):
+                LiveProviderLaneRunner(
+                    config,
+                    http_transport=bad_transport,
+                    ws_probe=_StubWebSocketProbe(),
+                    raw_event_inspector=_StubRawEventInspector(),
+                    sleep_fn=lambda _: None,
+                    monotonic_fn=lambda: 0.0,
+                    now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+                ).run_provider(target)
+            assert bad_transport._inner.run_post_bodies == []
 
-        leaky_transport = _LogApiTransport(preflight_code=200, leak=True)
+        # Empty lines or uncorrelated log lines fail T17 audit (never mark server_logs_checked=True).
+        for empty_or_uncorrelated in (
+            {"lines": []},
+            {"lines": ["   ", ""]},
+            {"lines": ["INFO unrelated worker heartbeat without execution id"]},
+        ):
+            uncorrelated_transport = _LogApiTransport(
+                preflight_code=200,
+                preflight_body={"lines": []},
+                query_body=empty_or_uncorrelated,
+            )
+            with pytest.raises(LiveProviderLaneError, match="no log lines correlated"):
+                LiveProviderLaneRunner(
+                    config,
+                    http_transport=uncorrelated_transport,
+                    ws_probe=_StubWebSocketProbe(),
+                    raw_event_inspector=_StubRawEventInspector(),
+                    sleep_fn=lambda _: None,
+                    monotonic_fn=lambda: 0.0,
+                    now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+                ).run_provider(target)
+
+        # Leaked listen URL in correlated HTTP log lines fails with ListenLeakError (redacted).
+        leaky_transport = _LogApiTransport(
+            preflight_code=200,
+            preflight_body={"lines": []},
+            leak=True,
+        )
         with pytest.raises(ListenLeakError, match="server/worker logs") as exc_leak:
             LiveProviderLaneRunner(
                 config,
@@ -1988,7 +2056,24 @@ class TestLiveProviderLaneRunnerFailureDetection:
             for req in log_requests
         )
 
-    def test_psycopg_raw_event_inspector_readonly_and_redacted_errors(
+        # Clean correlated HTTP log lines succeed with server_logs_checked=True.
+        clean_transport = _LogApiTransport(
+            preflight_code=200,
+            preflight_body={"lines": []},
+            leak=False,
+        )
+        clean_result = LiveProviderLaneRunner(
+            config,
+            http_transport=clean_transport,
+            ws_probe=_StubWebSocketProbe(),
+            raw_event_inspector=_StubRawEventInspector(),
+            sleep_fn=lambda _: None,
+            monotonic_fn=lambda: 0.0,
+            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+        ).run_provider(target)
+        assert clean_result.t17.server_logs_checked is True
+
+    def test_psycopg_raw_event_inspector_readonly_preflight_and_traceback_redaction(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -2001,9 +2086,62 @@ class TestLiveProviderLaneRunnerFailureDetection:
             raise psycopg.OperationalError(f"failed connecting to {secret_dsn}")
 
         monkeypatch.setattr(psycopg, "connect", _failing_connect)
-        with pytest.raises(LiveProviderLaneError, match="OperationalError") as exc_err:
+        with pytest.raises(
+            LiveProviderLaneError, match="OperationalError"
+        ) as exc_preflight:
             inspector.check_available()
-        assert "super-secret-db-pass" not in str(exc_err.value)
+        formatted_preflight = "".join(traceback.format_exception(exc_preflight.value))
+        assert exc_preflight.value.__cause__ is None
+        assert secret_dsn not in formatted_preflight
+        assert "super-secret-db-pass" not in formatted_preflight
+
+        with pytest.raises(
+            LiveProviderLaneError, match="OperationalError"
+        ) as exc_query:
+            inspector.load_raw_events(TEST_EXECUTION_ID)
+        formatted_query = "".join(traceback.format_exception(exc_query.value))
+        assert exc_query.value.__cause__ is None
+        assert secret_dsn not in formatted_query
+        assert "super-secret-db-pass" not in formatted_query
+
+        # Permission/schema failure on real table preflight aborts BEFORE POST /run/.
+        class _DeniedCursor:
+            def __enter__(self) -> _DeniedCursor:
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+            def execute(self, sql: str, params: Any = None) -> None:
+                raise psycopg.errors.InsufficientPrivilege(
+                    f"permission denied for table simulate_hosted_harness_event ({secret_dsn})"
+                )
+
+        class _DeniedConn:
+            def __enter__(self) -> _DeniedConn:
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+            def cursor(self) -> _DeniedCursor:
+                return _DeniedCursor()
+
+        monkeypatch.setattr(psycopg, "connect", lambda *a, **kw: _DeniedConn())
+        config, target = _make_lane_config()
+        denied_platform = _StubLiveProviderPlatform()
+        with pytest.raises(
+            LiveProviderLaneError, match="InsufficientPrivilege"
+        ) as exc_denied:
+            _make_runner(
+                config,
+                http_transport=denied_platform,
+                raw_event_inspector=inspector,
+            ).run_provider(target)
+        assert denied_platform.run_post_bodies == []
+        assert "super-secret-db-pass" not in "".join(
+            traceback.format_exception(exc_denied.value)
+        )
 
         captured_connect: list[dict[str, Any]] = []
         captured_sql: list[tuple[str, Any]] = []
@@ -2018,10 +2156,9 @@ class TestLiveProviderLaneRunnerFailureDetection:
             def execute(self, sql: str, params: Any = None) -> None:
                 captured_sql.append((sql, params))
 
-            def fetchone(self) -> tuple[int]:
-                return (1,)
-
             def fetchall(self) -> list[tuple[Any, ...]]:
+                if "LIMIT 0" in captured_sql[-1][0]:
+                    return []
                 return [
                     (
                         "evt-1",
@@ -2054,7 +2191,12 @@ class TestLiveProviderLaneRunnerFailureDetection:
             call["kwargs"]["options"] == "-c default_transaction_read_only=on"
             for call in captured_connect
         )
-        assert captured_sql[-1][1] == (uuid.UUID(TEST_EXECUTION_ID),)
+        # Preflight executes real table/column query with bound zero UUID + LIMIT 0 (not SELECT 1).
+        preflight_sql, preflight_params = captured_sql[0]
+        assert "simulate_hosted_harness_event" in preflight_sql
+        assert "LIMIT 0" in preflight_sql
+        assert preflight_params == (uuid.UUID(int=0),)
+        assert captured_sql[1][1] == (uuid.UUID(TEST_EXECUTION_ID),)
 
     def test_post_start_validation_failure_cancels_already_created_run(self) -> None:
         config, target = _make_lane_config()
@@ -2142,7 +2284,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
     def test_t17_catches_leak_in_server_worker_logs(self, tmp_path: Path) -> None:
         log_file = tmp_path / "worker.log"
         log_file.write_text(
-            f"INFO call monitor url={VAPI_SECRET_LISTEN_URL}\n",
+            f"INFO execution_id={TEST_EXECUTION_ID} call monitor url={VAPI_SECRET_LISTEN_URL}\n",
             encoding="utf-8",
         )
         config, target = _make_lane_config()
@@ -2157,8 +2299,22 @@ class TestLiveProviderLaneRunnerFailureDetection:
         assert "server/worker logs" in str(exc_info.value)
         assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
 
+        empty_log = tmp_path / "worker_empty.log"
+        empty_log.write_text("", encoding="utf-8")
+        with pytest.raises(LiveProviderLaneError, match="no log lines correlated"):
+            _make_runner(
+                config,
+                http_transport=_StubLiveProviderPlatform(
+                    provider=LiveProviderName.VAPI
+                ),
+                server_log_reader=FileServerLogReader((str(empty_log),)),
+            ).run_provider(target)
+
         clean_log = tmp_path / "worker_clean.log"
-        clean_log.write_text("INFO call monitor redacted=true\n", encoding="utf-8")
+        clean_log.write_text(
+            f"INFO execution_id={TEST_EXECUTION_ID} call monitor redacted=true\n",
+            encoding="utf-8",
+        )
         clean_platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
         clean_result = _make_runner(
             config,
