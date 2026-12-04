@@ -60,9 +60,14 @@ test(
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByText('Attach library skill')).toBeVisible({ timeout: UI_READY });
 
-      // Pick our seeded skill from the Skill select.
-      await dialog.getByLabel('Skill').click();
-      await page.getByRole('option', { name: new RegExp(seeded.skillName) }).click();
+      // Wait for the workspace skill list to settle, then ensure our seeded skill is selected.
+      const skillSelect = dialog.getByRole('combobox', { name: 'Skill' });
+      await expect(skillSelect).toContainText(/\S/, { timeout: UI_READY });
+      if (!(await skillSelect.innerText()).includes(seeded.skillName)) {
+        await skillSelect.click();
+        await page.getByRole('option', { name: new RegExp(seeded.skillName) }).click();
+      }
+      await expect(skillSelect).toContainText(seeded.skillName, { timeout: UI_READY });
       await expect(dialog.getByText('Follows production · v1')).toBeVisible({ timeout: UI_READY });
 
       const changed = page.waitForResponse(
