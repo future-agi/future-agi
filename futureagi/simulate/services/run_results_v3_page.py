@@ -946,7 +946,7 @@ def scenario_page(
             shown_here = [one for one in shown if one["scenario_key"] in group_refs]
             if not shown_here:
                 continue
-            matched = group_refs & kept_refs
+            group_matched = group_refs & kept_refs
             groups.append(
                 {
                     **group_entry(
@@ -963,13 +963,13 @@ def scenario_page(
                     ),
                     # Scenarios, over every page; the rest of the summary counts
                     # their matching calls.
-                    "total": len(matched),
+                    "total": len(group_matched),
                     "scenario_keys": [one["scenario_key"] for one in shown_here],
                     # A scenario counts under every group one of its calls is in.
                     # Under every filter but result, as the top-level chips.
                     "result_counts": counted(group_refs),
                     # Under every filter: the group's rows, adding up to total.
-                    "matched_result_counts": counted(matched),
+                    "matched_result_counts": counted(group_matched),
                 }
             )
         groups.sort(key=lambda group: (-group["total"], group["label"].lower()))
