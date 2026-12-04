@@ -38,6 +38,7 @@ import {
 } from "../../_mock/versions";
 import { ScenarioRowContext } from "./scenarioRowContext";
 import MustPassBadge from "./MustPassBadge";
+import SplitCell from "./SplitCell";
 import {
   anyScenarioRan,
   currentVersionOf,
@@ -138,6 +139,12 @@ const COLUMNS = [
     label: "Scenario",
     w: 380,
     tip: "A status shows only when the scenario needs something",
+  },
+  {
+    id: "split",
+    label: "Split",
+    w: 72,
+    tip: "Train or test, for RL training",
   },
   ...(SHOW_TAGS
     ? [
@@ -568,6 +575,8 @@ export default function ScenarioTable({
   result = null,
   /* Opens a row; wins over the Scenarios tab's own onOpen. */
   onOpenRow,
+  /* RL environments: the split model (null elsewhere, and the column goes). */
+  split = null,
 }) {
   const readOnly = !!result;
   /* Stored env labels read as major.minor ("v3" → "v2.1"). */
@@ -685,6 +694,7 @@ export default function ScenarioTable({
     .flatMap((g) => g.rows || []);
   const runsShown = !!historyOf && anyScenarioRan(allRows, historyOf);
   const columns = (runsShown ? COLUMNS : COLUMNS.filter((c) => c.id !== "runs"))
+    .filter((c) => c.id !== "split" || (split && !readOnly))
     /* Read-only: no selection and no row menu. */
     .filter((c) => !readOnly || (c.id !== "select" && c.id !== "actions"))
     .flatMap((c) =>
@@ -946,6 +956,16 @@ export default function ScenarioTable({
                   </Typography>
                 )}
               </TableCell>
+
+              {/* SPLIT — train or test, RL environments only. */}
+              {split && !readOnly && (
+                <TableCell sx={cellSx}>
+                  <SplitCell
+                    side={archived ? null : split.of(row.id)}
+                    lockTip={split.lockTip}
+                  />
+                </TableCell>
+              )}
 
               {/* RESULT — read-only mode's one extra column. */}
               {readOnly && (
@@ -1267,6 +1287,7 @@ ScenarioTable.propTypes = {
   locked: PropTypes.bool,
   result: PropTypes.object,
   onOpenRow: PropTypes.func,
+  split: PropTypes.object,
 };
 
 /* A cell's text on one line; the whole of it on hover. */

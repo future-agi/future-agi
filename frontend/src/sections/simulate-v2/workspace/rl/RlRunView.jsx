@@ -1,0 +1,344 @@
+import PropTypes from "prop-types";
+import { useMemo, useState } from "react";
+import {
+  Box,
+  Button,
+  Stack,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TableSortLabel,
+  Typography,
+} from "@mui/material";
+import MetricStrip from "src/components/metric-strip";
+import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { SectionCard } from "../../components/primitives";
+import LogViewer from "../../components/logs/LogViewer";
+import useLogClock from "../../components/logs/useLogClock";
+import { clickable, focusRing } from "../../components/clickable";
+import { runLogOf } from "../../_mock/sandboxLogs";
+import { envLabelOf } from "../../_mock/envVersionKinds";
+import {
+  RL_WAYS,
+  deltaPts,
+  logInputsOf,
+  previousRunOf,
+  rewardTextOf,
+  stepCountOf,
+} from "../../_mock/rlRuns";
+import RlAttemptDrawer from "./RlAttemptDrawer";
+import { Dots, PassRateChart, TextLink } from "./RlParts";
+import { CELL_SX, NUM_SX, TABLE_SX, pctText, ptsText } from "./rlFormat";
+
+const PAGE = 100;
+const RESULTS = [
+  { id: "all", label: "All" },
+  { id: "failed", label: "Failed" },
+  { id: "unscored", label: "Not scored" },
+];
+const resultOf = (a) =>
+  a.reward === 1 ? "Passed" : a.reward === 0 ? "Failed" : "Not scored";
+
+function ScenariosTab({ run }) {
+  return (
+    <Table size="small" sx={TABLE_SX}>
+      <TableHead>
+        <TableRow>
+          <TableCell>Scenario</TableCell>
+          <TableCell sx={{ textAlign: "right" }}>Passed</TableCell>
+          <TableCell>Last 20</TableCell>
+          <TableCell>Most common failure</TableCell>
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {run.perScenario.map((s) => (
+          <TableRow key={s.id}>
+            <TableCell
+              sx={{ typography: "s2", color: "text.primary", maxWidth: 360 }}
+            >
+              <Typography noWrap sx={{ typography: "s2" }}>
+                {s.title}
+              </Typography>
+            </TableCell>
+            <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+              {`${s.passed}/${s.total}`}
+            </TableCell>
+            <TableCell>
+              <Dots values={s.last20} />
+            </TableCell>
+            <TableCell sx={CELL_SX}>{s.topFailure || "—"}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+ScenariosTab.propTypes = { run: PropTypes.object.isRequired };
+
+function AttemptsTab({ env, run, onOpen }) {
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState({ by: "n", dir: "desc" });
+  const [shown, setShown] = useState(PAGE);
+  const rows = useMemo(() => {
+    const list = run.attempts.filter((a) =>
+      filter === "failed"
+        ? a.reward === 0
+        : filter === "unscored"
+          ? a.reward == null
+          : true,
+    );
+    const val = {
+      n: (a) => a.n,
+      scenario: (a) => a.title,
+      result: (a) => resultOf(a),
+    }[sort.by];
+    const dir = sort.dir === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const x = val(a);
+      const y = val(b);
+      return (x < y ? -1 : x > y ? 1 : 0) * dir;
+    });
+  }, [run, filter, sort]);
+  const head = (by, label, sx) => (
+    <TableCell sx={sx} sortDirection={sort.by === by ? sort.dir : false}>
+      <TableSortLabel
+        active={sort.by === by}
+        direction={sort.by === by ? sort.dir : "asc"}
+        onClick={() =>
+          setSort((s) => ({
+            by,
+            dir: s.by === by && s.dir === "asc" ? "desc" : "asc",
+          }))
+        }
+      >
+        {label}
+      </TableSortLabel>
+    </TableCell>
+  );
+  return (
+    <Stack spacing={1.5}>
+      <Stack direction="row" alignItems="center" spacing={1.5}>
+        <SegmentedTabs
+          value={filter}
+          onChange={(_, v) => {
+            setFilter(v);
+            setShown(PAGE);
+          }}
+        >
+          {RESULTS.map((r) => (
+            <Tab key={r.id} value={r.id} label={r.label} />
+          ))}
+        </SegmentedTabs>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {`${rows.length.toLocaleString()} attempts`}
+        </Typography>
+      </Stack>
+      <Table size="small" sx={TABLE_SX}>
+        <TableHead>
+          <TableRow>
+            {head("n", "#", { width: 56 })}
+            {head("scenario", "Scenario")}
+            {head("result", "Result")}
+            <TableCell>Status</TableCell>
+            <TableCell sx={{ textAlign: "right" }}>Steps</TableCell>
+            <TableCell sx={{ textAlign: "right" }}>Credits</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.slice(0, shown).map((a) => (
+            <TableRow
+              key={a.id}
+              hover
+              {...clickable(() => onOpen(a), { label: `Open attempt ${a.n}` })}
+              sx={{ cursor: "pointer", ...focusRing }}
+            >
+              <TableCell
+                sx={{
+                  ...NUM_SX,
+                  textAlign: "left",
+                  color: "text.tertiary",
+                }}
+              >
+                {a.n}
+              </TableCell>
+              <TableCell sx={{ typography: "s2", maxWidth: 320 }}>
+                <Typography noWrap sx={{ typography: "s2" }}>
+                  {a.title}
+                </Typography>
+              </TableCell>
+              <TableCell
+                sx={{
+                  ...CELL_SX,
+                  color:
+                    a.reward === 0
+                      ? "status.danger.fg"
+                      : a.reward == null
+                        ? "text.tertiary"
+                        : "text.secondary",
+                }}
+              >
+                {a.reward == null ? rewardTextOf(a.reward) : resultOf(a)}
+              </TableCell>
+              <TableCell sx={CELL_SX}>{a.status}</TableCell>
+              <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                {stepCountOf(env, run, a)}
+              </TableCell>
+              <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                {a.credits}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {rows.length > shown && (
+        <Box>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setShown((n) => n + PAGE)}
+            sx={{ color: "text.primary", borderColor: "divider" }}
+          >
+            {`Show ${Math.min(PAGE, rows.length - shown)} more`}
+          </Button>
+        </Box>
+      )}
+    </Stack>
+  );
+}
+AttemptsTab.propTypes = {
+  env: PropTypes.object,
+  run: PropTypes.object.isRequired,
+  onOpen: PropTypes.func.isRequired,
+};
+
+function LogsTab({ env, run }) {
+  const live = run.status === "Running";
+  const now = useLogClock(live, 2000);
+  const log = useMemo(() => {
+    const { run: r, tasks } = logInputsOf(run, env);
+    return runLogOf({ run: r, agent: null, tasks, now });
+  }, [run, env, now]);
+  return <LogViewer log={log} maxHeight={560} />;
+}
+LogsTab.propTypes = {
+  env: PropTypes.object,
+  run: PropTypes.object.isRequired,
+};
+
+/* One training run: its numbers, its pass rate over time, then scenarios,
+   attempts and logs. The way back is the breadcrumb. */
+export default function RlRunView({
+  env,
+  envState,
+  run,
+  runs,
+  onBack,
+  onCompare,
+}) {
+  const [tab, setTab] = useState("scenarios");
+  const [attempt, setAttempt] = useState(null);
+  const prev = previousRunOf(runs, run);
+  const delta = deltaPts(run.passRate, prev?.passRate);
+  const version = envLabelOf(env, envState, envState.lockedRelease.version);
+  return (
+    <Stack spacing={2}>
+      <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+        <TextLink onClick={onBack} sx={{ typography: "s2", fontWeight: 400 }}>
+          Training runs
+        </TextLink>
+        {" / "}
+        <Box component="span" sx={{ color: "text.primary" }}>
+          {run.name}
+        </Box>
+      </Typography>
+
+      <Stack direction="row" alignItems="center" spacing={1.5}>
+        <Box flex={1} minWidth={0}>
+          <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
+            {run.name}
+          </Typography>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <Typography
+              noWrap
+              sx={{ typography: "s2", color: "text.secondary" }}
+            >
+              {`${env.name} ${version} · train · ${RL_WAYS[run.way]} ·`}
+            </Typography>
+            <StatusBadge status={run.status} label={run.status} />
+          </Stack>
+        </Box>
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={!prev}
+          onClick={() => onCompare(run.id, prev.id)}
+          sx={{ color: "text.primary", borderColor: "divider" }}
+        >
+          Compare
+        </Button>
+      </Stack>
+
+      <MetricStrip
+        items={[
+          {
+            label: "Pass rate",
+            value: pctText(run.passRate),
+            hint: prev
+              ? `${run.passed}/${run.scored} · vs ${prev.name}`
+              : `${run.passed}/${run.scored}`,
+            change: ptsText(delta) || null,
+            trend: delta > 0 ? "better" : delta < 0 ? "worse" : "flat",
+          },
+          { label: "Attempts", value: run.attemptCount.toLocaleString() },
+          { label: "Not scored", value: String(run.notScored) },
+          { label: "Credits", value: run.credits.toLocaleString() },
+        ]}
+      />
+
+      <SectionCard dense title="Pass rate over time">
+        <Box sx={{ p: 1.5 }}>
+          <PassRateChart
+            lines={[
+              { name: run.name, series: run.series },
+              ...(prev
+                ? [{ name: prev.name, series: prev.series, dashed: true }]
+                : []),
+            ]}
+          />
+        </Box>
+      </SectionCard>
+
+      <Box>
+        <CustomTabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 1.5 }}>
+          <Tab value="scenarios" label="Scenarios" />
+          <Tab value="attempts" label="Attempts" />
+          <Tab value="logs" label="Logs" />
+        </CustomTabs>
+        {tab === "scenarios" && <ScenariosTab run={run} />}
+        {tab === "attempts" && (
+          <AttemptsTab env={env} run={run} onOpen={setAttempt} />
+        )}
+        {tab === "logs" && <LogsTab env={env} run={run} />}
+      </Box>
+
+      <RlAttemptDrawer
+        env={env}
+        run={run}
+        attempt={attempt}
+        onClose={() => setAttempt(null)}
+      />
+    </Stack>
+  );
+}
+RlRunView.propTypes = {
+  env: PropTypes.object.isRequired,
+  envState: PropTypes.object.isRequired,
+  run: PropTypes.object.isRequired,
+  runs: PropTypes.array.isRequired,
+  onBack: PropTypes.func.isRequired,
+  onCompare: PropTypes.func.isRequired,
+};

@@ -49,6 +49,8 @@ export default function SelectionBar({
   onBulk = null,
   /* Select all matching is its own action, never a silent widening. */
   matching = null,
+  /* RL environments: { locked, toTest, toTrain, onMove(side) }. */
+  split = null,
 }) {
   const [moreAnchor, setMoreAnchor] = useState(null);
   return (
@@ -174,6 +176,33 @@ export default function SelectionBar({
         </>
       )}
 
+      {/* Split: move the selection before the environment is locked. */}
+      {split &&
+        (split.locked ? (
+          <Tooltip arrow title="Split is locked · edits make a new version">
+            <span>
+              <Button size="small" variant="outlined" disabled sx={BTN_SX}>
+                Move to test
+              </Button>
+            </span>
+          </Tooltip>
+        ) : (
+          [
+            ["test", "Move to test", split.toTest],
+            ["train", "Move to train", split.toTrain],
+          ].map(([side, label, on]) => (
+            <Button
+              key={side}
+              size="small"
+              variant="outlined"
+              disabled={!on}
+              onClick={() => split.onMove(side)}
+              sx={BTN_SX}
+            >
+              {label}
+            </Button>
+          ))
+        ))}
       {/* Must-pass: every selected scenario becomes a release blocker —
           or, when they all already are, stops being one. */}
       {onMustPass && (
@@ -288,6 +317,12 @@ SelectionBar.propTypes = {
   allMustPass: PropTypes.bool,
   onBulk: PropTypes.func,
   matching: PropTypes.object,
+  split: PropTypes.shape({
+    locked: PropTypes.bool,
+    toTest: PropTypes.bool,
+    toTrain: PropTypes.bool,
+    onMove: PropTypes.func,
+  }),
   run: PropTypes.shape({
     repeats: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
     onRun: PropTypes.func,

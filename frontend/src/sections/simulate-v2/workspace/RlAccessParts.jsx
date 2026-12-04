@@ -26,7 +26,7 @@ export function RlRewardLine({ reward, release, host }) {
   return (
     <Stack spacing={0.25}>
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {`Reward ${rewardLabelOf(reward)} · from release ${release}'s sub-goal checks and judged criteria`}
+        {`Reward ${rewardLabelOf(reward)} · release ${release}. Reward: 1 if the scenario passes, 0 if it fails.`}
       </Typography>
       <Typography sx={{ typography: "s3", color: "text.secondary" }}>
         <Box component="span" sx={{ color: "status.success.fg" }}>

@@ -1,40 +1,19 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
-import {
-  Box,
-  Button,
-  IconButton,
-  MenuItem,
-  Stack,
-  TextField,
-  Tooltip,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import { ConfirmDialog } from "src/components/custom-dialog";
 import { SectionCard } from "../components/primitives";
 import { catalogueOfEnv } from "../_mock/catalogue";
 import {
   RELEASE_CHECKS,
   checksStateOf,
-  RL_REFUSALS,
-  TOOL_FORMATS,
-  isToolFormat,
-  lockPatch,
-  orsCodeOf,
-  openSessionPatch,
+  isRlEnv,
   rewardLabelOf,
-  rlCodeOf,
-  rlKeyPatch,
   runChecksPatch,
 } from "../_mock/release";
 import { envLabelOf } from "../_mock/envVersionKinds";
-import { RlClientCode, RlScaleFacts } from "./RlScaleFacts";
-import { RlKeyRow, RlRefusal, RlRewardLine, RlSessions } from "./RlAccessParts";
-import RlGuideDrawer from "./RlGuideDrawer";
-import SideDrawer from "../components/SideDrawer";
+import RlLockDialog from "./rl/RlLockDialog";
 
 /*
   An environment release (catalogue.md, rl.md): five release checks gate
@@ -73,9 +52,6 @@ export default function ReleasePanel({
   /* Versions as the header names them, not the world's internal labels. */
   const shown = (label) => envLabelOf(env, envState, label);
   const [runningHere, setRunning] = useState(false);
-  /* RL access opens over Overview; an old /rl link lands here with it open. */
-  const { step } = useParams();
-  const [rlOpen, setRlOpen] = useState(step === "rl");
   /* The environment page starts them by itself on a new version. */
   const running =
     runningHere ||
@@ -338,50 +314,23 @@ export default function ReleasePanel({
         )}
       </Stack>
 
-      {/* ── RL access: part of the release it depends on ── */}
-      <RlAccessRow
-        env={env}
-        envState={envState}
-        unsaved={unsaved}
-        onManage={() => setRlOpen(true)}
-      />
-      {locked && (
-        <RlAccessDrawer
-          open={rlOpen}
-          onClose={() => setRlOpen(false)}
+      {/* ── RL access: one line; the tab holds the rest ── */}
+      {isRlEnv(env) && (
+        <RlAccessRow
           env={env}
           envState={envState}
-          patch={patch}
+          unsaved={unsaved}
+          onOpen={onGo ? () => onGo("rl") : null}
         />
       )}
 
       {confirmLock && (
-        <ConfirmDialog
-          open
+        <RlLockDialog
+          env={env}
+          envState={envState}
+          patch={patch}
+          version={shown(st.version)}
           onClose={() => setConfirmLock(false)}
-          PaperProps={{ sx: { maxWidth: 480 } }}
-          title={`Lock release ${shown(st.version)}?`}
-          content={
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              Fixes which scenarios are train and which are test, hides the test
-              answers, and pins the scorer. Before locking you can still move
-              scenarios between train and test or change the scorer; after, you
-              can&apos;t.
-            </Typography>
-          }
-          action={
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              onClick={() => {
-                setConfirmLock(false);
-                patch?.(lockPatch(env, envState));
-              }}
-            >
-              Lock release
-            </Button>
-          }
         />
       )}
     </SectionCard>
@@ -398,9 +347,9 @@ ReleasePanel.propTypes = {
   own: PropTypes.bool,
 };
 
-/* The release's RL access, one line: locked → open, with its keys and
-   sessions and Manage; not locked → what it needs first. */
-function RlAccessRow({ env, envState, unsaved, onManage }) {
+/* The release's RL access, one line: locked → open, with its runs and a
+   link to the tab; not locked → what it needs first, with the same link. */
+function RlAccessRow({ env, envState, unsaved, onOpen }) {
   const locked = envState.lockedRelease;
   const sessions = envState.rlSessions || [];
   const running = sessions.filter((x) => x.status === "Running").length;
@@ -415,35 +364,35 @@ function RlAccessRow({ env, envState, unsaved, onManage }) {
       <Typography sx={{ typography: "s2", fontWeight: 600 }}>
         RL access
       </Typography>
-      {locked ? (
-        <>
-          <Typography
-            noWrap
-            sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
-          >
-            {[
+      <Typography
+        noWrap
+        sx={{
+          typography: "s3",
+          color: locked ? "text.secondary" : "text.tertiary",
+          flex: 1,
+        }}
+      >
+        {locked
+          ? [
               `Open on release ${envLabelOf(env, envState, locked.version)}`,
               sessions.length ? plural(sessions.length, "session") : null,
               running ? `${running} running` : null,
             ]
               .filter(Boolean)
-              .join(" · ")}
-          </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={onManage}
-            sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
-          >
-            Manage
-          </Button>
-        </>
-      ) : (
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {unsaved
+              .join(" · ")
+          : unsaved
             ? "Save this release, then lock it, so rewards stay comparable."
             : "Lock this release first, so rewards stay comparable."}
-        </Typography>
+      </Typography>
+      {onOpen && (
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={onOpen}
+          sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
+        >
+          Open RL access
+        </Button>
       )}
     </Stack>
   );
@@ -452,205 +401,5 @@ RlAccessRow.propTypes = {
   env: PropTypes.object.isRequired,
   envState: PropTypes.object.isRequired,
   unsaved: PropTypes.bool,
-  onManage: PropTypes.func,
-};
-
-/* Everything a trainer needs on a locked release: split, tool format, the
-   reward, a workspace key, the code, and the sessions it ran. */
-function RlAccessDrawer({ open, onClose, env, envState, patch }) {
-  const [split, setSplit] = useState("train");
-  const locked = envState.lockedRelease;
-  return (
-    <SideDrawer open={open} onClose={onClose} width={720}>
-      <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1}
-          sx={{
-            px: 2.5,
-            py: 1.75,
-            borderBottom: 1,
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Box flex={1} minWidth={0}>
-            <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
-              RL access
-            </Typography>
-            <Typography
-              noWrap
-              sx={{ typography: "s2", color: "text.secondary" }}
-            >
-              {`Locked release ${envLabelOf(env, envState, locked.version)} · ${env?.name || "this environment"}`}
-            </Typography>
-          </Box>
-          <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={20} />
-          </IconButton>
-        </Stack>
-        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-          <RlAccess
-            env={env}
-            envState={envState}
-            patch={patch}
-            split={split}
-            onSplit={setSplit}
-          />
-        </Box>
-      </Box>
-    </SideDrawer>
-  );
-}
-RlAccessDrawer.propTypes = {
-  open: PropTypes.bool.isRequired,
-  onClose: PropTypes.func.isRequired,
-  env: PropTypes.object.isRequired,
-  envState: PropTypes.object.isRequired,
-  patch: PropTypes.func,
-};
-
-function RlAccess({ env, envState, patch, split, onSplit }) {
-  const locked = envState.lockedRelease;
-  const keys = envState.rlKeys || [];
-  const sessions = envState.rlSessions || [];
-  const credits = sessions.reduce((n, s) => n + (s.credits || 0), 0);
-  /* Demo: ?rl=capacity or ?rl=credits refuses new sessions; ?rl_format=x is unknown. */
-  const [params] = useSearchParams();
-  const refusal = RL_REFUSALS[params.get("rl")] || null;
-  const format = envState.rlToolFormat || params.get("rl_format") || "openai";
-  const reward = rewardLabelOf(locked.rewardVersion);
-  const badFormat = !isToolFormat(format);
-  const running = sessions.filter((s) => s.status === "Running").length;
-  const [guide, setGuide] = useState(false);
-  return (
-    <Stack spacing={1.5}>
-      <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-        Your own trainer and model; we run the world, the simulated people and
-        the reward. Sessions use the same credits as simulations.
-      </Typography>
-      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-        <TextField
-          select
-          size="small"
-          value={split}
-          onChange={(e) => onSplit(e.target.value)}
-          inputProps={{ "aria-label": "Split" }}
-          sx={{ minWidth: 200 }}
-        >
-          <MenuItem value="train">
-            {`Train · ${locked.splits.train.length} tasks`}
-          </MenuItem>
-          <MenuItem value="test">
-            {`Test · ${locked.splits.test.length} tasks`}
-          </MenuItem>
-        </TextField>
-        <Typography sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}>
-          {split === "test"
-            ? "Test tasks are listed for evaluation; their answers and hidden checks are never returned."
-            : "Train tasks are for learning; the reward comes from sub-goal checks and judged criteria."}
-        </Typography>
-      </Stack>
-
-      <RlRefusal refusal={refusal} />
-
-      <TextField
-        select
-        size="small"
-        label="Tool format"
-        value={format}
-        error={badFormat}
-        helperText={
-          badFormat
-            ? `Unknown format "${format}". Use OpenAI tools, Anthropic tools or MCP.`
-            : undefined
-        }
-        onChange={(e) => patch?.({ rlToolFormat: e.target.value })}
-        SelectProps={{
-          renderValue: (v) => TOOL_FORMATS.find((f) => f.id === v)?.label || v,
-        }}
-        sx={{ minWidth: 200, alignSelf: "flex-start" }}
-      >
-        {badFormat && (
-          <MenuItem value={format} disabled>
-            {format}
-          </MenuItem>
-        )}
-        {TOOL_FORMATS.map((f) => (
-          <MenuItem key={f.id} value={f.id}>
-            {f.label}
-          </MenuItem>
-        ))}
-      </TextField>
-      {/* The reward can't be farmed (T32): a negative control repeats an
-          action and must earn nothing more. */}
-      <RlRewardLine
-        reward={reward}
-        release={envLabelOf(env, envState, locked.version)}
-      />
-
-      <RlKeyRow
-        created={keys}
-        disabled={!patch}
-        onCreate={() => {
-          const p = rlKeyPatch(envState, split);
-          patch?.(p);
-          return p.rlKeys[0];
-        }}
-      />
-
-      <RlClientCode
-        sdk={rlCodeOf(env, envState, split, badFormat ? "openai" : format)}
-        ors={orsCodeOf(env.id, locked.version, split)}
-      />
-
-      {/* At scale (T46): many sessions, never sharing a world, on credits. */}
-      <RlScaleFacts
-        running={running}
-        credits={credits}
-        action={
-          <>
-            <Typography
-              sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
-            >
-              The full loop on this environment: many sessions at once, then the
-              test split.
-            </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => setGuide(true)}
-              startIcon={<Iconify icon="solar:book-2-linear" width={16} />}
-              sx={{ color: "text.primary", borderColor: "divider" }}
-            >
-              Read the guide
-            </Button>
-          </>
-        }
-      />
-      <RlGuideDrawer
-        open={guide}
-        onClose={() => setGuide(false)}
-        env={env}
-        envState={envState}
-      />
-
-      <RlSessions
-        sessions={sessions}
-        releaseOf={(s) =>
-          envLabelOf(env, envState, s.release || locked.version)
-        }
-        tryDisabled={!patch || !!refusal}
-        onTry={() => patch?.(openSessionPatch(envState, split, reward))}
-      />
-    </Stack>
-  );
-}
-RlAccess.propTypes = {
-  env: PropTypes.object.isRequired,
-  envState: PropTypes.object.isRequired,
-  patch: PropTypes.func,
-  split: PropTypes.string.isRequired,
-  onSplit: PropTypes.func.isRequired,
+  onOpen: PropTypes.func,
 };

@@ -200,7 +200,8 @@ import { finishBuildPatch } from "../_mock/quickBuild";
 import PrivateUpdateBanner from "./PrivateUpdateBanner";
 import { privateUpdateOf } from "../_mock/envCopy";
 import DesignReview from "../environments/DesignReview";
-import { checksStateOf, runChecksPatch } from "../_mock/release";
+import { checksStateOf, isRlEnv, runChecksPatch } from "../_mock/release";
+import RlAccessTab from "./rl/RlAccessTab";
 import useReleaseAutoSave from "./useReleaseAutoSave";
 import { useRebuildForAgent } from "./useRebuildForAgent";
 import SaveFirstRelease from "../environments/SaveFirstRelease";
@@ -303,6 +304,7 @@ const TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
+  { id: "rl", label: "RL access", icon: "solar:cpu-bolt-linear" },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
 ];
@@ -326,6 +328,7 @@ const tabHintOf = (id, env) =>
     runs: "Every simulation of this environment and how it scored. Select two or more runs to compare them scenario by scenario.",
     improvements:
       "Every epoch this environment scored, wherever it started: a run, an Error Feed issue or a goal.",
+    rl: "Train your own model or agent on this environment. We run the world and grade each attempt.",
     actors:
       "The other people in a conversation, such as a manager or colleague, each with their own goal.",
     history:
@@ -335,11 +338,7 @@ const tabHintOf = (id, env) =>
 
 const PANEL_IDS = TABS.map((t) => t.id);
 /* Tabs that need a built environment — hidden until the first build finishes. */
-const UNBUILT_HIDDEN_TABS = [
-  "runs",
-  "improvements",
-  "history",
-];
+const UNBUILT_HIDDEN_TABS = ["runs", "improvements", "rl", "history"];
 
 /* Suggested builder prompts per tab — the same console the build screen uses. */
 const CHIPS_BY_TAB = {
@@ -1515,17 +1514,20 @@ export default function EnvironmentWorkspace() {
      the environment doesn't exist yet, so there's nothing to run, improve,
      chart or version. Those tabs come back once the build finishes. */
   const firstBuildOpen = !!envState?.versionBuild?.first;
-  const visibleTabs = firstBuildOpen
-    ? TABS.filter((t) => !UNBUILT_HIDDEN_TABS.includes(t.id))
-    : TABS;
+  /* RL access is chat only: a voice or multi-agent environment has no tab. */
+  const rlTab = isRlEnv(env);
+  const visibleTabs = (
+    firstBuildOpen
+      ? TABS.filter((t) => !UNBUILT_HIDDEN_TABS.includes(t.id))
+      : TABS
+  ).filter((t) => t.id !== "rl" || rlTab);
 
-  /* Removed tabs (3 Dec): Analytics (Runs already charts pass rate) and RL
-     access (now in Overview's Release card, opened from Manage). Old links
-     land on Runs and on Overview with RL access open. */
-  const stepId =
-    step === "analytics" ? "runs" : step === "rl" ? "overview" : step;
+  /* Analytics is gone (Runs already charts pass rate): old links land on
+     Runs. RL access is a tab of its own again. */
+  const stepId = step === "analytics" ? "runs" : step;
   const panel =
     PANEL_IDS.includes(stepId) &&
+    !(stepId === "rl" && !rlTab) &&
     !(firstBuildOpen && UNBUILT_HIDDEN_TABS.includes(stepId))
       ? stepId
       : "overview";
@@ -4984,6 +4986,17 @@ export default function EnvironmentWorkspace() {
                       env={{ envId: env.id, label: env.name }}
                     />
                   </Box>
+                ) : panel === "rl" ? (
+                  <RlAccessTab
+                    env={worldEnv}
+                    envState={envState}
+                    patch={
+                      viewingOlder || (readOnlyEnv && !envState.lockedRelease)
+                        ? null
+                        : patch
+                    }
+                    onGo={go}
+                  />
                 ) : panel === "world" ? (
                   <WorldPanel
                     env={worldEnv}

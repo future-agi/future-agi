@@ -122,9 +122,8 @@ export default function WorldRlAccess({ world }) {
         ) : (
           <>
             <Row label="Reward">
-              From the same sub-goal checks and judged criteria that decide a
-              run&apos;s pass or fail. A scoring failure is a grading error,
-              never 0.
+              1 if the scenario passes, 0 if it fails. A scoring failure is a
+              grading error, never 0.
             </Row>
           </>
         )}

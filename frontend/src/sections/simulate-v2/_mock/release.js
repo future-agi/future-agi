@@ -86,14 +86,67 @@ const hash = (s) => {
   return Math.abs(h);
 };
 
-/** Lock: freeze this version, split its scenarios about 80/20 into train and test. */
-export const lockPatch = (env, envState) => {
+/* ── the split before locking (backend: versions/lock-split + choose) ──────── */
+
+/** RL access is chat only: the backend refuses voice environments (environment_not_chat). */
+export const isRlEnv = (env) => !["voice", "multi"].includes(env?.surface);
+
+/**
+ * Each scenario's split. Locked: the locked split, read-only. Not locked: a
+ * seeded ~80/20 default, with the author's moves on top
+ * (envState.rlSplitMoves = { [scenarioId]: "train" | "test" }).
+ * Returns { train: ids, test: ids, moved: n, locked: bool, of(id) }.
+ */
+export const splitOf = (envState) => {
+  const locked = envState?.lockedRelease;
+  if (locked?.splits) {
+    const test = new Set(locked.splits.test);
+    return {
+      train: locked.splits.train,
+      test: locked.splits.test,
+      moved: 0,
+      locked: true,
+      of: (id) =>
+        test.has(id) ? "test" : locked.splits.train.includes(id) ? "train" : null,
+    };
+  }
   const ids = (envState?.scenarios || [])
     .filter((s) => !s.archived)
     .map((s) => s.id);
-  const test = ids.filter((id) => hash(id) % 5 === 0);
-  const train = ids.filter((id) => !test.includes(id));
-  if (!test.length && train.length > 1) test.push(train.pop());
+  const moves = envState?.rlSplitMoves || {};
+  const seeded = (id) => (hash(id) % 5 === 0 ? "test" : "train");
+  let test = ids.filter((id) => (moves[id] || seeded(id)) === "test");
+  let train = ids.filter((id) => !test.includes(id));
+  /* A lock needs at least one of each. */
+  if (!test.length && train.length > 1) {
+    test = [train.at(-1)];
+    train = train.slice(0, -1);
+  }
+  const testSet = new Set(test);
+  return {
+    train,
+    test,
+    moved: Object.keys(moves).filter(
+      (id) => ids.includes(id) && moves[id] !== seeded(id),
+    ).length,
+    locked: false,
+    of: (id) => (testSet.has(id) ? "test" : ids.includes(id) ? "train" : null),
+  };
+};
+
+/** Move scenarios to train or test before locking. A locked split refuses (409 on the backend). */
+export const moveSplitPatch = (envState, ids, split) => {
+  if (envState?.lockedRelease) return null;
+  const moves = { ...(envState?.rlSplitMoves || {}) };
+  ids.forEach((id) => {
+    moves[id] = split;
+  });
+  return { rlSplitMoves: moves };
+};
+
+/** Lock: freeze this version and the split as it stands (the author's moves included). */
+export const lockPatch = (env, envState) => {
+  const { train, test } = splitOf(envState);
   const titleOf = (id) =>
     (envState.scenarios || []).find((s) => s.id === id)?.title || id;
   const now = Date.now();

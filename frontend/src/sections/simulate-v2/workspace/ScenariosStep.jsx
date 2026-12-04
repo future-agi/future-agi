@@ -69,6 +69,14 @@ import {
   failNextValidate,
 } from "../_mock/validating";
 import SelectionBar from "./scenarios/SelectionBar";
+import {
+  SPLIT_CHOICES,
+  matchesSplit,
+  moveOptionsOf,
+  splitModelOf,
+  splitSummary,
+} from "./scenarios/splitModel";
+import { moveSplitPatch } from "../_mock/release";
 import { PickRouteIllustration } from "./scenarios/RouteThumbs";
 import {
   publishScenarioSelection,
@@ -433,7 +441,14 @@ export default function ScenariosStep({
   const [epochFor, setEpochFor] = useState(null);
   /* Row-level facet filter — same shape the rest of the product uses
      (Runs list, Improvements list). Four dimensions, each a multi-select. */
-  const [filters, setFilters] = useState({});
+  /* `?split=train|test` (from the RL access tab) presets the Split filter;
+     `all` shows the column with no filter. */
+  const [filters, setFilters] = useState(() => {
+    const sp = searchParams.get("split");
+    return sp === "train" || sp === "test"
+      ? { split: [sp === "train" ? "Train" : "Test"] }
+      : {};
+  });
   /* Tags & groups manager, and one bulk operation awaiting its confirm. */
   const [orgOpen, setOrgOpen] = useState(false);
   const [bulk, setBulk] = useState(null);
@@ -797,6 +812,11 @@ export default function ScenariosStep({
     orgTags.filter((t) => (r.tagIds || []).includes(t.id)).map((t) => t.name);
   const groupNamesOf = (r) =>
     orgGroups.filter((g) => g.ids.includes(r.id)).map((g) => g.name);
+  /* RL split (chat environments only): train / test per scenario. */
+  const splitModel = useMemo(
+    () => splitModelOf(env, envState),
+    [env, envState],
+  );
   const matchesFilters = (r) => {
     /* Tags match any or all, as asked; a group selects its identities. */
     if (
@@ -831,6 +851,7 @@ export default function ScenariosStep({
       !scenarioMatchesSubActor(r, filters.subActor, callerPool, env)
     )
       return false;
+    if (!matchesSplit(splitModel, r, filters.split)) return false;
     if (filters.kind?.length && !filters.kind.includes(kindFacet(r)))
       return false;
     if (filters.subgoal?.length && !filters.subgoal.includes(subgoalFacet(r)))
@@ -940,6 +961,16 @@ export default function ScenariosStep({
             },
           ]
         : []),
+      ...(splitModel
+        ? [
+            {
+              value: "split",
+              label: "Split",
+              type: "enum",
+              choices: SPLIT_CHOICES,
+            },
+          ]
+        : []),
       {
         value: "subgoal",
         label: "Sub-goal",
@@ -966,12 +997,19 @@ export default function ScenariosStep({
               type: "enum",
               choices: orgTags.map((t) => t.name),
             },
+            {
+              value: "tagCat",
+              label: "Tag category",
+              type: "enum",
+              choices: TAG_CATEGORIES.map((c) => c.label),
+            },
           ]
         : []),
       // eslint-disable-next-line react-hooks/exhaustive-deps
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      splitModel,
       personaChoices,
       subActorChoices,
       keywordChoices,
@@ -1004,7 +1042,11 @@ export default function ScenariosStep({
      "which groups to show" so the interaction stays purely visual. */
   const allGroups = groupScenarios(shown, groupBy, {
     ...env,
-    __org: { tagNamesOf, groupNamesOf },
+    __org: {
+      tagNamesOf,
+      groupNamesOf,
+      splitOf: splitModel ? (r) => splitModel.of(r.id) : null,
+    },
   });
   const shownGroups = allGroups.filter((g) => !hiddenGroupIds.includes(g.id));
   const hiddenCount = allGroups.length - shownGroups.length;
@@ -2044,6 +2086,22 @@ export default function ScenariosStep({
                     onSelectAll: () =>
                       handleSelectionChange(shown.map((r) => r.id)),
                   }}
+                  split={
+                    splitModel
+                      ? {
+                          locked: splitModel.locked,
+                          ...moveOptionsOf(splitModel, selectedIds),
+                          onMove: (side) => {
+                            const p = moveSplitPatch(
+                              envState,
+                              selectedIds.filter((id) => splitModel.of(id)),
+                              side,
+                            );
+                            if (p) patch(p);
+                          },
+                        }
+                      : null
+                  }
                   onEdit={handleEditSelected}
                   onDelete={bulkDelete}
                   onMustPass={() =>
@@ -2148,6 +2206,19 @@ export default function ScenariosStep({
                       aiPlaceholder="Ask AI — e.g. 'must-pass scenarios with the impatient persona'"
                       placement="bottom-start"
                     />
+                    {splitModel && barFit !== "narrow" && (
+                      <Typography
+                        noWrap
+                        sx={{
+                          typography: "s3",
+                          color: "text.tertiary",
+                          flexShrink: 0,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {splitSummary(splitModel)}
+                      </Typography>
+                    )}
                   </>
                 )}
                 {/* Grouping is the one display choice; the shared sub-goal list
@@ -2157,7 +2228,18 @@ export default function ScenariosStep({
                     <GroupByMenu
                       value={groupBy}
                       onChange={setGroupBy}
-                      options={SCENARIO_GROUPINGS}
+                      options={
+                        splitModel
+                          ? [
+                              ...SCENARIO_GROUPINGS,
+                              {
+                                id: "split",
+                                label: "Split",
+                                icon: "solar:branching-paths-up-linear",
+                              },
+                            ]
+                          : SCENARIO_GROUPINGS
+                      }
                       compact={barFit !== "full"}
                     />
                     {barFit === "full" ? (
@@ -2669,6 +2751,7 @@ export default function ScenariosStep({
                     selectedIds,
                     onSelectionChange: handleSelectionChange,
                     locked: ro,
+                    split: splitModel,
                   }}
                   renderList={(innerGroups) => (
                     <GroupedScenarioList
@@ -3382,6 +3465,12 @@ const groupKeyOf = (row, mode, env) => {
     return g
       ? { id: `group:${g}`, label: g }
       : { id: "group:none", label: "Not in a suite" };
+  }
+  if (mode === "split") {
+    const side = env?.__org?.splitOf?.(row);
+    return side
+      ? { id: `split:${side}`, label: side === "test" ? "Test" : "Train" }
+      : { id: "split:none", label: "No split" };
   }
   if (mode === "tag") {
     const t = env?.__org?.tagNamesOf(row)?.[0];
