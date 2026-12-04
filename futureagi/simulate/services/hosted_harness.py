@@ -3776,8 +3776,9 @@ def provision_job_scenarios(
 
 
 def _bound_definition(job: HostedHarnessJob):
-    """The live agent of the environment's pinned version, in its own workspace."""
+    """The live agent of the environment's pinned version, in the job's scope."""
     from simulate.models import AgentDefinition, AgentVersion
+    from simulate.services.voice_binding import workspace_scope_q
 
     definition_id = (
         AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -3789,9 +3790,9 @@ def _bound_definition(job: HostedHarnessJob):
     if not definition_id:
         return None
     return AgentDefinition.no_workspace_objects.filter(
+        workspace_scope_q(job.workspace, job.organization_id),
         id=definition_id,
         organization_id=job.organization_id,
-        workspace_id=job.workspace_id,
         deleted=False,
     ).first()
 

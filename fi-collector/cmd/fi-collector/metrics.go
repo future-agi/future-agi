@@ -48,6 +48,21 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start 
 	writeMetric(w, "fi_collector_writer_rows_lost_total", "counter",
 		"Span rows neither confirmed inserted nor durably dead-lettered since the process started.",
 		strconv.FormatUint(stats.RowsLost, 10))
+	writeMetric(w, "fi_collector_writer_rows_accepted_total", "counter",
+		"Span rows acknowledged to clients and parked for the writer since the process started.",
+		strconv.FormatUint(stats.RowsAccepted, 10))
+	writeMetric(w, "fi_collector_writer_rows_inserted_total", "counter",
+		"Span rows whose insert ClickHouse answered with success since the process started.",
+		strconv.FormatUint(stats.RowsInserted, 10))
+	writeMetric(w, "fi_collector_writer_rows_dead_lettered_total", "counter",
+		"Span rows written to the dead-letter file since the process started.",
+		strconv.FormatUint(stats.RowsDeadLettered, 10))
+	writeMetric(w, "fi_collector_writer_curated_rows_dead_lettered_total", "counter",
+		"Curated rows written to the curated dead-letter file since the process started.",
+		strconv.FormatUint(stats.CuratedRowsDeadLettered, 10))
+	writeMetric(w, "fi_collector_writer_curated_rows_lost_total", "counter",
+		"Curated rows whose insert and dead-letter write both failed since the process started.",
+		strconv.FormatUint(stats.CuratedRowsLost, 10))
 	if usage == nil {
 		return
 	}
