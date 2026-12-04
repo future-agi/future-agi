@@ -970,6 +970,26 @@ class TestBootLimits:
         assert refused.json()["error"] == "rl_session_limit"
         assert len(provider.sandboxes) == 1
         _call(trainer, "post", "/delete_session", first)
+        # Closed, but its sandbox stands until the sweep deletes it: the place stays held.
+        again = _call(
+            trainer, "post", "/create", second, {"split": "train", "index": 0}
+        )
+        assert (again.status_code, again.json()["error"]) == (429, "rl_session_limit")
+        rl_sessions.sweep_sessions()
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_closing_and_reopening_under_the_cap_is_not_held_up(
+        self, trainer, lock, provider, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 2
+        first = _open(trainer)
+        assert (
+            _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        )
+        _call(trainer, "post", "/delete_session", first)
+        second = _open(trainer)
         assert (
             _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
         )

@@ -847,11 +847,22 @@ def _lock_organization_claims(organization_id) -> None:
 def _require_sandbox_capacity(session: RlSession) -> None:
     """Refuse a claim past the organization's cap. Called with its claims locked
     (``_lock_organization_claims``), in the transaction that makes the claim."""
-    # A lapsed session keeps its place until the sweep ends it: its sandbox stands until then.
-    held = RlSession.no_workspace_objects.filter(
-        organization_id=session.organization_id,
-        state__in=(RlSession.State.STARTING, RlSession.State.READY),
-    ).count()
+    # A place is held while its sandbox may stand: a live session (a lapsed one too, until the
+    # sweep ends it), and an ended one until the sweep deletes its sandbox or, if its boot
+    # recorded none yet, until that boot's limit has passed.
+    boot_window = timezone.now() - timedelta(seconds=BOOT_SECONDS)
+    held = (
+        RlSession.no_workspace_objects.filter(organization_id=session.organization_id)
+        .filter(
+            Q(state__in=(RlSession.State.STARTING, RlSession.State.READY))
+            | Q(
+                state__in=_TERMINAL,
+                sandbox_deleted_at__isnull=True,
+            )
+            & (~Q(provider_ref="") | Q(boot_started_at__gt=boot_window))
+        )
+        .count()
+    )
     # Per organization; a deployment may set it (RL_MAX_LIVE_SANDBOXES), e.g. by plan.
     limit = int(
         getattr(settings, "RL_MAX_LIVE_SANDBOXES", MAX_LIVE_SANDBOXES_PER_ORGANIZATION)
