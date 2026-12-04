@@ -1524,23 +1524,27 @@ class TestExecutionCancelView(APIView):
         if hosted_job is not None:
             reason = "user_canceled"
             request_cancellation(hosted_job, reason)
+            signal_sent = True
             try:
                 cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
             except Exception:
+                signal_sent = False
                 logger.exception(
                     "hosted simulation workflow cancellation signal failed job=%s",
                     hosted_job.id,
                 )
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
+                from simulate.tasks.hosted_harness_cancel import (
+                    schedule_deferred_harness_cancel,
                 )
 
-                HostedHarnessGateway(require_provider=False).cancel(
-                    hosted_job, reason=reason
-                )
+                schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason)
             return {
                 "success": True,
-                "message": "Cancellation signal sent to hosted simulation",
+                "message": (
+                    "Cancellation signal sent to hosted simulation"
+                    if signal_sent
+                    else "Cancellation recorded; cleanup deferred"
+                ),
                 "test_execution_id": test_execution_id,
             }
 

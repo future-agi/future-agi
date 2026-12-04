@@ -9,6 +9,8 @@ PROVIDER_RATE_LIMITED_DOMAIN = "connectivity"
 
 SIMULATE_LIVE_VIEW_CAPABILITY_ID = "simulate.liveView"
 
+MAX_LIVE_VIEW_TRIALS = 500
+
 
 class LiveRunStatus(models.TextChoices):
     QUEUED = "queued", "Queued"
@@ -184,7 +186,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "$id": "https://futureagi.com/schemas/harness/v1.4/events/heartbeat.json",
         "title": "AlkHeartbeatEventPayload",
         "type": "object",
-        "additionalProperties": False,
+        "additionalProperties": True,
         "required": ["active", "queued"],
         "properties": {
             "active": {
@@ -210,7 +212,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "$id": "https://futureagi.com/schemas/harness/v1.4/events/scenario_turn.json",
         "title": "AlkScenarioTurnEventPayload",
         "type": "object",
-        "additionalProperties": False,
+        "additionalProperties": True,
         "required": [
             "scenario_key",
             "turn",
@@ -274,7 +276,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
                 "maxItems": 100,
                 "items": {
                     "type": "object",
-                    "additionalProperties": False,
+                    "additionalProperties": True,
                     "required": [
                         "id",
                         "name",
@@ -316,7 +318,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
             },
             "handoff": {
                 "type": ["object", "null"],
-                "additionalProperties": False,
+                "additionalProperties": True,
                 "required": ["from", "to"],
                 "properties": {
                     "from": {
@@ -339,7 +341,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "$id": "https://futureagi.com/schemas/harness/v1.4/events/scenario_grading.json",
         "title": "AlkScenarioGradingEventPayload",
         "type": "object",
-        "additionalProperties": False,
+        "additionalProperties": True,
         "required": ["scenario_key"],
         "properties": {
             "scenario_key": {
@@ -355,7 +357,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "$id": "https://futureagi.com/schemas/harness/v1.4/events/provider_paused.json",
         "title": "AlkProviderPausedEventPayload",
         "type": "object",
-        "additionalProperties": False,
+        "additionalProperties": True,
         "required": ["provider", "status_code", "retry_after_s", "queued"],
         "properties": {
             "provider": {
@@ -387,7 +389,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "$id": "https://futureagi.com/schemas/harness/v1.4/events/provider_resumed.json",
         "title": "AlkProviderResumedEventPayload",
         "type": "object",
-        "additionalProperties": False,
+        "additionalProperties": True,
         "required": ["provider"],
         "properties": {
             "provider": {
@@ -403,7 +405,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "$id": "https://futureagi.com/schemas/harness/v1.4/events/call_monitor.json",
         "title": "AlkCallMonitorEventPayload",
         "type": "object",
-        "additionalProperties": False,
+        "additionalProperties": True,
         "required": ["scenario_key", "provider", "listen_url", "expires_at"],
         "properties": {
             "scenario_key": {

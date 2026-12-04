@@ -131,15 +131,14 @@ export const ShareDialogFrame = ({
   noticeActionDisabled = false,
   children = null,
 }) => {
-  const fallbackGeneration = useDialogGeneration(
+  const copyGeneration = useDialogGeneration(
     open,
-    `${title ?? ""}|${shareUrl ?? ""}`,
+    `${generation?.current ?? ""}|${title ?? ""}|${shareUrl ?? ""}`,
   );
-  const effectiveGeneration = generation || fallbackGeneration;
   const { copied, copy: handleCopy } = useCopyLink({
     url: shareUrl,
     ready: Boolean(copyReady),
-    generation: effectiveGeneration,
+    generation: copyGeneration,
   });
 
   return (

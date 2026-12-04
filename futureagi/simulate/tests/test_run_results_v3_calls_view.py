@@ -23,7 +23,13 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.hosted_harness import (
+    HostedHarnessAttempt,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    HostedHarnessScenario,
+)
 from simulate.models.run_test import RunTest
 from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 
@@ -722,3 +728,294 @@ def test_level_labels_name_coverage_and_sub_goal_facets() -> None:
         "account_lookup": "Account lookup",
         "privacy_pii": "Personal data",
     }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+def test_trial_scope_finished_keeps_done_unmeasured_error_receipt_and_excludes_unfinished_errors_across_pages(
+    auth_client, organization, workspace
+):
+    execution = _run(
+        organization,
+        workspace,
+        status=TestExecution.ExecutionStatus.CANCELLED,
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest="digest",
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=151,
+        current_attempt_number=1,
+        payload={},
+        run_test=execution.run_test,
+        test_execution=execution,
+    )
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=1,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+
+    finished_ids: list[str] = []
+    unfinished_ids: list[str] = []
+    grading_error_call_id = ""
+    base_time = timezone.now() - timedelta(minutes=10)
+
+    def _add_trial(
+        *,
+        idx: int,
+        goal: str,
+        call_status: str,
+        call_metadata: dict[str, Any],
+        receipt_status: str | None,
+        receipt_body: dict[str, Any] | None = None,
+        expected_finished: bool,
+    ) -> str:
+        scenario = Scenarios.no_workspace_objects.create(
+            name=f"Scenario {idx}",
+            organization=organization,
+            workspace=workspace,
+        )
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=call_status,
+            started_at=base_time + timedelta(seconds=idx),
+            call_metadata=call_metadata,
+        )
+        hh_scenario = HostedHarnessScenario.no_workspace_objects.create(
+            job=job,
+            scenario_key=f"scen-{idx}",
+            scenario=scenario,
+            call_execution=call,
+            name=f"Scenario {idx}",
+            use_case=goal,
+        )
+        hh_exec = HostedHarnessExecution.no_workspace_objects.create(
+            job=job,
+            source_scenario=hh_scenario,
+            execution_key=f"scen-{idx}__t1",
+            trial_index=1,
+            call_execution=call,
+        )
+        if receipt_status is not None:
+            HostedHarnessReceipt.no_workspace_objects.create(
+                job=job,
+                attempt=attempt,
+                scenario=hh_scenario,
+                execution=hh_exec,
+                attempt_number=1,
+                digest=f"sha256:{idx:064d}",
+                status=receipt_status,
+                body=receipt_body or {},
+            )
+        call_id = str(call.id)
+        if expected_finished:
+            finished_ids.append(call_id)
+        else:
+            unfinished_ids.append(call_id)
+        return call_id
+
+    idx = 0
+    # 20 unfinished interrupted infrastructure-error receipts (backend outcome="error")
+    for _ in range(20):
+        idx += 1
+        _add_trial(
+            idx=idx,
+            goal="Interrupted infra",
+            call_status="failed",
+            call_metadata={
+                "harness_outcome_status": "error",
+                "hosted_harness_receipt": {
+                    "failure": {
+                        "domain": "infrastructure",
+                        "code": "sandbox_unreachable",
+                    }
+                },
+            },
+            receipt_status="errored",
+            receipt_body={
+                "failure": {
+                    "domain": "infrastructure",
+                    "code": "sandbox_unreachable",
+                },
+                "call": {"turns": []},
+            },
+            expected_finished=False,
+        )
+    # 10 user_canceled errored receipts
+    for _ in range(10):
+        idx += 1
+        _add_trial(
+            idx=idx,
+            goal="Cancelled stop",
+            call_status="cancelled",
+            call_metadata={
+                "harness_outcome_status": "error",
+                "hosted_harness_receipt": {
+                    "failure": {"domain": "agent", "code": "user_canceled"}
+                },
+            },
+            receipt_status="errored",
+            receipt_body={
+                "failure": {"domain": "agent", "code": "user_canceled"},
+                "call": {"turns": []},
+            },
+            expected_finished=False,
+        )
+    # 10 skipped receipts
+    for _ in range(10):
+        idx += 1
+        _add_trial(
+            idx=idx,
+            goal="Skipped",
+            call_status="cancelled",
+            call_metadata={"harness_outcome_status": "skipped"},
+            receipt_status="skipped",
+            receipt_body={},
+            expected_finished=False,
+        )
+    # 10 receipt-less cancelled calls
+    for _ in range(10):
+        idx += 1
+        _add_trial(
+            idx=idx,
+            goal="Unstarted",
+            call_status="cancelled",
+            call_metadata={},
+            receipt_status=None,
+            expected_finished=False,
+        )
+    # 99 passed finished receipts
+    for _ in range(99):
+        idx += 1
+        _add_trial(
+            idx=idx,
+            goal="Rebooking",
+            call_status="completed",
+            call_metadata={"harness_outcome_status": "passed"},
+            receipt_status="passed",
+            receipt_body={"call": {"turns": [{"role": "caller", "text": "hi"}]}},
+            expected_finished=True,
+        )
+    # 1 agent-error finished receipt (backend outcome="failed")
+    idx += 1
+    _add_trial(
+        idx=idx,
+        goal="Rebooking",
+        call_status="completed",
+        call_metadata={
+            "harness_outcome_status": "error",
+            "hosted_harness_receipt": {
+                "failure": {"domain": "agent", "code": "agent_error"}
+            },
+        },
+        receipt_status="errored",
+        receipt_body={
+            "failure": {"domain": "agent", "code": "agent_error"},
+            "call": {"turns": []},
+        },
+        expected_finished=True,
+    )
+    # 1 finished done/unmeasured grading-error receipt (backend outcome="error", must be KEPT!)
+    idx += 1
+    grading_error_call_id = _add_trial(
+        idx=idx,
+        goal="Rebooking",
+        call_status="failed",
+        call_metadata={
+            "harness_outcome_status": "error",
+            "hosted_harness_receipt": {
+                "failure": {"domain": "grading", "code": "grading_failed"}
+            },
+        },
+        receipt_status="errored",
+        receipt_body={
+            "failure": {"domain": "grading", "code": "grading_failed"},
+            "call": {"turns": [{"role": "caller", "text": "completed call"}]},
+        },
+        expected_finished=True,
+    )
+
+    assert len(finished_ids) == 101
+    assert len(unfinished_ids) == 50
+
+    # Invalid trial_scope rejected with 400
+    bad = _get(
+        auth_client,
+        execution,
+        filters=json.dumps({"trial_scope": ["unknown"]}),
+    )
+    assert bad.status_code == status.HTTP_400_BAD_REQUEST
+
+    # Page 1 with trial_scope=["finished"] and group_by="goal"
+    page1 = _get(
+        auth_client,
+        execution,
+        page=1,
+        page_size=50,
+        group_by="goal",
+        filters=json.dumps({"trial_scope": ["finished"]}),
+    )
+    assert page1.status_code == status.HTTP_200_OK
+    body1 = page1.json()
+    assert body1["count"] == 101
+    assert body1["total_pages"] == 3
+    assert body1["summary"]["total"] == 101
+    assert body1["status_counts"]["passed"] == 99
+    assert body1["status_counts"]["failed"] == 1
+    assert body1["status_counts"]["error"] == 1
+    assert body1["status_counts"]["cancelled"] == 0
+    assert [group["label"] for group in body1["groups"]] == ["Rebooking"]
+    assert body1["groups"][0]["total"] == 101
+    facet_statuses = {
+        item["value"]: item["count"] for item in body1["facets"]["status"]
+    }
+    assert facet_statuses == {"passed": 99, "failed": 1, "error": 1}
+
+    # Page 3 reaches the 101st finished call; flat page_size=500 matches all 101 finished calls
+    page3 = _get(
+        auth_client,
+        execution,
+        page=3,
+        page_size=50,
+        filters=json.dumps({"trial_scope": ["finished"]}),
+    )
+    assert page3.status_code == status.HTTP_200_OK
+    assert len(page3.json()["results"]) == 1
+
+    all_matching = _get(
+        auth_client,
+        execution,
+        page=1,
+        page_size=500,
+        filters=json.dumps({"trial_scope": ["finished"]}),
+    )
+    assert all_matching.status_code == status.HTTP_200_OK
+    returned_ids = {row["id"] for row in all_matching.json()["results"]}
+    assert returned_ids == set(finished_ids)
+    assert grading_error_call_id in returned_ids
+    assert returned_ids.isdisjoint(unfinished_ids)
+
+    # Filtering status=["error"] under trial_scope=["finished"] returns ONLY the finished grading error
+    error_only = _get(
+        auth_client,
+        execution,
+        page=1,
+        page_size=50,
+        filters=json.dumps({"trial_scope": ["finished"], "status": ["error"]}),
+    )
+    assert error_only.status_code == status.HTTP_200_OK
+    error_body = error_only.json()
+    assert error_body["count"] == 1
+    assert [row["id"] for row in error_body["results"]] == [grading_error_call_id]
+    assert error_body["status_counts"]["error"] == 1
+    assert error_body["status_counts"]["passed"] == 99

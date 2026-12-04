@@ -29,6 +29,7 @@ from django.db.models import (
     QuerySet,
     Subquery,
     Sum,
+    TextChoices,
     TextField,
     Value,
     When,
@@ -69,6 +70,7 @@ from simulate.models import (
 from simulate.models.hosted_harness import (
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessReceipt,
     HostedHarnessScenario,
 )
 from simulate.selectors.runs import user_executions
@@ -128,6 +130,152 @@ from simulate.types import (
 )
 
 OUTCOMES = tuple(OUTCOME_LABELS)
+
+
+class RunTrialScope(TextChoices):
+    FINISHED = "finished", "Finished"
+
+
+TRIAL_SCOPES = tuple(RunTrialScope.values)
+_STOP_CANCEL_FAILURE_CODES = ("user_canceled", "ttl_exceeded")
+_COMPLETED_UNSCORABLE_DOMAINS = ("grading", "artifact")
+
+
+_CLASSIC_FINISHED_CALL_STATUSES = (
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+)
+
+
+class _JsonbTypeof(Func):
+    function = "jsonb_typeof"
+    output_field = TextField()
+
+
+def _finished_call_ids_for_job(job: HostedHarnessJob) -> set[Any]:
+    from simulate.services.hosted_harness import current_receipt_filter
+
+    empty_text = Value("", output_field=TextField())
+    receipt_status = Coalesce(
+        Lower(Trim(F("status"))), empty_text, output_field=TextField()
+    )
+    failure_code = Coalesce(
+        Lower(Trim(KeyTextTransform("code", KeyTransform("failure", "body")))),
+        empty_text,
+        output_field=TextField(),
+    )
+    failure_domain = Coalesce(
+        Lower(Trim(KeyTextTransform("domain", KeyTransform("failure", "body")))),
+        empty_text,
+        output_field=TextField(),
+    )
+    call_type = Coalesce(
+        _JsonbTypeof(KeyTransform("call", "body")),
+        empty_text,
+        output_field=TextField(),
+    )
+    is_completed_unscorable_error = (
+        Q(_receipt_domain__in=_COMPLETED_UNSCORABLE_DOMAINS)
+        & Q(_receipt_call_type="object")
+        & ~Q(body__call={})
+    )
+    is_finished_error = (
+        Q(_receipt_status="errored")
+        & ~Q(_receipt_code__in=_STOP_CANCEL_FAILURE_CODES)
+        & (Q(_receipt_domain="agent") | is_completed_unscorable_error)
+    )
+    is_finished_non_error = ~Q(_receipt_status__in=("skipped", "errored"))
+    rows: Any = (
+        HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(job))
+        .annotate(
+            _receipt_status=receipt_status,
+            _receipt_code=failure_code,
+            _receipt_domain=failure_domain,
+            _receipt_call_type=call_type,
+        )
+        .annotate(
+            _is_finished=Case(
+                When(is_finished_non_error | is_finished_error, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+        .order_by("attempt_number", "created_at", "id")
+        .values_list(
+            "execution_id",
+            "scenario_id",
+            "execution__call_execution_id",
+            "scenario__call_execution_id",
+            "_is_finished",
+        )
+    )
+    by_execution: dict[Any, tuple[Any, bool]] = {}
+    by_scenario: dict[Any, tuple[Any, bool]] = {}
+    for (
+        execution_id,
+        scenario_id,
+        execution_call_id,
+        scenario_call_id,
+        is_finished,
+    ) in rows:
+        call_id = execution_call_id or scenario_call_id
+        if execution_id is not None:
+            by_execution[execution_id] = (call_id, bool(is_finished))
+        elif scenario_id is not None:
+            by_scenario[scenario_id] = (scenario_call_id, bool(is_finished))
+
+    finished_call_ids = {
+        call_id
+        for call_id, is_finished in by_execution.values()
+        if call_id is not None and is_finished
+    }
+    execution_call_ids = {
+        call_id for call_id, _ in by_execution.values() if call_id is not None
+    }
+    for call_id, is_finished in by_scenario.values():
+        if call_id is not None and call_id not in execution_call_ids and is_finished:
+            finished_call_ids.add(call_id)
+    return finished_call_ids
+
+
+def filter_finished_trial_calls(queryset: QuerySet) -> QuerySet:
+    """Restrict call rows to authoritative finished trials (receipt-backed on hosted runs)."""
+    execution_ids = list(
+        queryset.order_by().values_list("test_execution_id", flat=True).distinct()
+    )
+    if not execution_ids:
+        return queryset.none()
+
+    jobs = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id__in=execution_ids, deleted=False
+        )
+    )
+    if not jobs:
+        return queryset.filter(status__in=_CLASSIC_FINISHED_CALL_STATUSES)
+
+    condition = Q(pk__in=[])
+    hosted_execution_ids = set()
+    for job in jobs:
+        hosted_execution_ids.add(job.test_execution_id)
+        finished_call_ids = _finished_call_ids_for_job(job)
+        if finished_call_ids:
+            condition |= Q(
+                test_execution_id=job.test_execution_id,
+                pk__in=finished_call_ids,
+            )
+
+    non_hosted_execution_ids = [
+        exec_id for exec_id in execution_ids if exec_id not in hosted_execution_ids
+    ]
+    if non_hosted_execution_ids:
+        condition |= Q(
+            test_execution_id__in=non_hosted_execution_ids,
+            status__in=_CLASSIC_FINISHED_CALL_STATUSES,
+        )
+    return queryset.filter(condition)
+
+
 # Outcomes that judge the agent. Errored and inconclusive calls never ran to a verdict,
 # so they are reported as run health rather than counted against the agent.
 EVALUATED_OUTCOMES = ("passed", "failed")
@@ -1342,6 +1490,9 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
 
     if values := filters.get("call_execution_id"):
         queryset = queryset.filter(id__in=values)
+    if values := filters.get("trial_scope"):
+        if RunTrialScope.FINISHED in values:
+            queryset = filter_finished_trial_calls(queryset)
     if values := filters.get("goal"):
         queryset = queryset.filter(result_goal__in=values)
     if values := filters.get("goal_not"):
