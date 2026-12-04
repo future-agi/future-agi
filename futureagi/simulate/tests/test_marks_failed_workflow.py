@@ -2,9 +2,9 @@
 
 The class runs the job exactly as the generic runner does. When the job ends in
 an error the job could not record itself (never started, stopped heartbeating,
-ran past its limit), a marker named after the job runs once with the job's
-arguments on the marker queue, and the job's own error is what the workflow
-raises.
+ran past its limit), a marker named after the job runs with the job's
+arguments as a local activity of the workflow's own worker, and the job's own
+error is what the workflow raises.
 """
 
 import uuid
@@ -18,10 +18,11 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from tfc.temporal.drop_in import marks_failed
-from tfc.temporal.drop_in.decorator import get_activity_by_name, get_temporal_activities
 from tfc.temporal.drop_in.marks_failed import (
-    MARKER_QUEUE,
+    MARKS_FAILED_QUEUES,
     MarksFailedTaskWorkflow,
+    failure_marker,
+    marker_activity,
     marker_name,
 )
 from tfc.temporal.drop_in.workflow import TaskRunnerInput
@@ -70,25 +71,20 @@ def _input(**overrides):
 
 
 async def _run(options, marker, job=None, **overrides):
-    """Run the class on the job queue; the marker has its own worker on its queue.
+    """Run the class on the job queue, its marker registered on the same worker.
 
-    With ``job=None`` nothing polls the job queue for activities, so the job
-    waits there the way it would behind a full queue.
+    With ``job=None`` the worker takes no activity tasks from the queue (it
+    runs local activities only), so the job waits there the way it would
+    behind a full queue.
     """
     async with await WorkflowEnvironment.start_time_skipping(**options) as env:
-        async with (
-            Worker(
-                env.client,
-                task_queue=JOB_QUEUE,
-                workflows=[MarksFailedTaskWorkflow],
-                activities=[job] if job else [],
-                workflow_runner=UnsandboxedWorkflowRunner(),
-            ),
-            Worker(
-                env.client,
-                task_queue=MARKER_QUEUE,
-                activities=[marker.activity()],
-            ),
+        async with Worker(
+            env.client,
+            task_queue=JOB_QUEUE,
+            workflows=[MarksFailedTaskWorkflow],
+            activities=[marker.activity(), *([job] if job else [])],
+            no_remote_activities=job is None,
+            workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             return await env.client.execute_workflow(
                 MarksFailedTaskWorkflow.run,
@@ -177,38 +173,143 @@ async def test_w5_a_failing_marker_leaves_the_jobs_error_raised(
 
 
 def test_w5_the_marker_has_a_short_limit():
-    assert marks_failed.MARKER_TIME_LIMIT <= timedelta(minutes=2)
+    assert marks_failed.MARKER_TIME_LIMIT <= timedelta(seconds=30)
+    assert marks_failed.MARKER_ATTEMPTS <= 5
 
 
-def test_w6_every_job_naming_the_class_has_its_marker_on_the_marker_queue():
-    from tfc.temporal.common.registry import _import_temporal_activity_modules
-
-    _import_temporal_activity_modules()
+def test_w6_every_job_naming_the_class_has_its_marker_where_it_runs():
+    from tfc.temporal.common.registry import (
+        get_activities_for_queue,
+        get_workflows_for_queue,
+    )
     from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
 
-    jobs = sorted(
-        name
+    registered = {
+        queue: get_activities_for_queue(queue) for queue in MARKS_FAILED_QUEUES
+    }
+    jobs = {
+        name: info["queue"]
         for name, info in _ACTIVITY_REGISTRY.items()
         if info.get("workflow_class") is MarksFailedTaskWorkflow
-    )
+    }
     assert {"run_eval_summary_task", "execute_optimiser_run"} <= set(jobs)
 
-    on_marker_queue = {
-        fn.__temporal_activity_definition.name
-        for fn in get_temporal_activities(queue=MARKER_QUEUE)
-    }
-    for job in jobs:
-        marker = get_activity_by_name(marker_name(job))
+    for job, queue in jobs.items():
+        assert queue in MARKS_FAILED_QUEUES, job
+        assert MarksFailedTaskWorkflow in get_workflows_for_queue(queue), job
+        marker = marker_activity(job)
         assert marker is not None, job
-        assert marker["queue"] == MARKER_QUEUE, job
-        assert marker_name(job) in on_marker_queue, job
-
-
-def test_w6_the_class_is_registered_where_the_jobs_run():
-    from tfc.temporal.common.registry import get_workflows_for_queue
-
-    assert MarksFailedTaskWorkflow in get_workflows_for_queue("tasks_l")
+        assert marker in registered[queue], job
 
 
 def test_w6_the_marker_name_rule_is_fixed():
     assert marker_name("run_eval_summary_task") == "run_eval_summary_task__mark_failed"
+
+
+# --- the marker's slot and thread (Mason's condition 3d) ----------------------
+
+POOL_JOB = "ks71_pool_job"
+L_QUEUE = "ks71-pool-l"
+S_QUEUE = "ks71-pool-s"
+
+
+def _blocker(release, started):
+    """A drop-in job that holds one of the loop's pool threads until released."""
+    from tfc.temporal.drop_in.decorator import _create_real_activity
+
+    def block():
+        started.append(True)
+        # Far longer than the test waits: no thread comes back meanwhile.
+        release.wait(600)
+
+    return _create_real_activity("ks71_pool_blocker", block)
+
+
+def _pool_wiring(calls, monkeypatch):
+    """The marker as built: a local activity of the workflow's worker, doing
+    its update on a private thread."""
+    failure_marker(POOL_JOB)(lambda *a, **k: calls.append((list(a), k)))
+    return [marker_activity(POOL_JOB)], []
+
+
+async def test_3d_the_marker_completes_while_the_pool_and_the_marker_queue_are_full(
+    temporal_test_server_options, monkeypatch
+):
+    """One process polls both queues on one loop. Drop-in jobs fill the loop's
+    pool and the job queue's slots; a drop-in job holds the other queue's only
+    slot while it waits for a thread. The job never starts; its marker must
+    still complete."""
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tfc.temporal.drop_in.workflow import TaskRunnerWorkflow
+
+    loop = asyncio.get_running_loop()
+    pool = ThreadPoolExecutor(max_workers=2)
+    loop.set_default_executor(pool)
+    release, started, calls = threading.Event(), [], []
+    blocker = _blocker(release, started)
+    on_l, on_s = _pool_wiring(calls, monkeypatch)
+    try:
+        async with await WorkflowEnvironment.start_time_skipping(
+            **temporal_test_server_options
+        ) as env:
+            async with (
+                Worker(
+                    env.client,
+                    task_queue=L_QUEUE,
+                    workflows=[MarksFailedTaskWorkflow, TaskRunnerWorkflow],
+                    activities=[blocker, *on_l],
+                    max_concurrent_activities=2,
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ),
+                Worker(
+                    env.client,
+                    task_queue=S_QUEUE,
+                    workflows=[TaskRunnerWorkflow],
+                    activities=[blocker, *on_s],
+                    max_concurrent_activities=1,
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ),
+            ):
+                for queue in (L_QUEUE, L_QUEUE, S_QUEUE):
+                    await env.client.start_workflow(
+                        TaskRunnerWorkflow.run,
+                        TaskRunnerInput(
+                            activity_name="ks71_pool_blocker",
+                            args=[],
+                            kwargs={},
+                            queue=queue,
+                            time_limit=3600,
+                            max_retries=0,
+                        ),
+                        id=f"ks71-blocker-{uuid.uuid4()}",
+                        task_queue=queue,
+                    )
+                for _ in range(100):
+                    if len(started) >= 2:
+                        break
+                    await asyncio.sleep(0.1)
+                assert len(started) == 2  # the pool is full
+
+                handle = await env.client.start_workflow(
+                    MarksFailedTaskWorkflow.run,
+                    TaskRunnerInput(
+                        activity_name=POOL_JOB,
+                        args=ARGS,
+                        kwargs=KWARGS,
+                        queue=L_QUEUE,
+                        time_limit=60,
+                        max_retries=0,
+                        schedule_to_start_timeout=2,
+                    ),
+                    id=f"ks71-pool-job-{uuid.uuid4()}",
+                    task_queue=L_QUEUE,
+                )
+                with pytest.raises(WorkflowFailureError):
+                    await asyncio.wait_for(handle.result(), timeout=20)
+                assert calls == [(ARGS, KWARGS)]
+    finally:
+        release.set()
+        pool.shutdown(wait=False)
