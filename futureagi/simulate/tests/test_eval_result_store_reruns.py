@@ -591,3 +591,34 @@ def test_a_harness_put_back_keeps_the_rows_of_both_evals(run_test, eval_template
     assert sorted(row.question_key for row in _kept_rows(call)) == sorted(
         [put_back, kept]
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_an_eval_only_rerun_keeps_the_harness_result_and_no_row_for_it(
+    auth_client, run_test, eval_template, route
+):
+    """The harness's own result stays on the call, so it is not a replaced verdict."""
+    config = _config(run_test, eval_template, name="Politeness")
+    execution = _run(run_test, TestExecution.ExecutionStatus.COMPLETED)
+    harness_result = {"source": "harness", "output": "Passed", "name": "Sub-goal"}
+    call = _call(
+        execution,
+        metadata=dict(CLOSED),
+        eval_outputs={
+            str(config.id): dict(VERDICT),
+            "harness-sub-goal": dict(harness_result),
+        },
+    )
+    url, body = _eval_only_rerun(route, run_test, execution)
+
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        return_value={"workflow_id": f"harness-{route}", "merged": False},
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == 200, response.content
+    call.refresh_from_db()
+    assert call.eval_outputs == {"harness-sub-goal": harness_result}
+    assert [row.question_key for row in _kept_rows(call)] == [str(config.id)]
