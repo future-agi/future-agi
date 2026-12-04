@@ -357,12 +357,16 @@ func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registr
 }
 
 // resolveOrgConfig extracts the org config from the tenant store based on
-// the API key's org_id metadata (set by the auth plugin).
+// the API key's org_id metadata (set by the auth plugin). The org's provider
+// credentials are recorded on rc, so that no log, span, audit event or
+// request log written for the request carries them.
 func (h *Handlers) resolveOrgConfig(rc *models.RequestContext) (string, *tenant.OrgConfig) {
 	if h.tenantStore == nil {
 		return "", nil
 	}
-	return h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	orgID, orgCfg := h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	return orgID, orgCfg
 }
 
 // lookupRequestKey returns the API key the request presented, or nil. It does
@@ -1575,6 +1579,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		var orgCfg *tenant.OrgConfig
 		if h.tenantStore != nil {
 			orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
+			rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
 		}
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
 			p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, nil)
