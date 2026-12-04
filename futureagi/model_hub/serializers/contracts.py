@@ -4,6 +4,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from model_hub.constants import MAX_EMPTY_DATASET_ROWS
+from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
 from model_hub.serializers.optimize_dataset import (
@@ -364,6 +365,11 @@ class CustomAIModelEditResponseSerializer(serializers.Serializer):
     result = CustomAIModelEditResultSerializer()
 
 
+CUSTOM_METRIC_DATASET_KEYS = frozenset({"environment", "model_version"})
+CUSTOM_METRIC_MAX_DATASETS = 100
+CUSTOM_METRIC_MODEL_VERSION_MAX_LENGTH = 255
+
+
 class CustomMetricMutationRequestSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     model_id = serializers.UUIDField(required=False)
@@ -372,6 +378,46 @@ class CustomMetricMutationRequestSerializer(serializers.Serializer):
     metric_type = serializers.CharField(required=False, allow_blank=True)
     evaluation_type = serializers.CharField(required=False, allow_blank=True)
     datasets = serializers.JSONField(required=False)
+
+    def validate_datasets(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("datasets must be a list.")
+        if len(value) > CUSTOM_METRIC_MAX_DATASETS:
+            raise serializers.ValidationError(
+                f"datasets accepts at most {CUSTOM_METRIC_MAX_DATASETS} entries."
+            )
+        allowed_environments = set(AIModel.EnvTypes.values)
+        for index, dataset in enumerate(value):
+            if not isinstance(dataset, dict):
+                raise serializers.ValidationError(
+                    f"datasets[{index}] must be an object."
+                )
+            if set(dataset.keys()) != CUSTOM_METRIC_DATASET_KEYS:
+                raise serializers.ValidationError(
+                    f"datasets[{index}] must contain exactly the keys "
+                    "environment and model_version."
+                )
+            environment = dataset["environment"]
+            if (
+                not isinstance(environment, str)
+                or environment not in allowed_environments
+            ):
+                raise serializers.ValidationError(
+                    f"datasets[{index}].environment must be one of "
+                    f"{', '.join(sorted(allowed_environments))}."
+                )
+            model_version = dataset["model_version"]
+            if (
+                not isinstance(model_version, str)
+                or not model_version
+                or len(model_version) > CUSTOM_METRIC_MODEL_VERSION_MAX_LENGTH
+            ):
+                raise serializers.ValidationError(
+                    f"datasets[{index}].model_version must be a non-empty "
+                    f"string of at most {CUSTOM_METRIC_MODEL_VERSION_MAX_LENGTH} "
+                    "characters."
+                )
+        return value
 
 
 class CustomMetricTestRequestSerializer(serializers.Serializer):
