@@ -21,13 +21,13 @@ import { paths } from "src/routes/paths";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { fDateTime } from "src/utils/format-time";
 import { modalityIcon } from "src/sections/agent-playground/connected/connectedAgentLabels";
-import FixStatusChip from "src/sections/simulate/environments/workspace/improvements/FixStatusChip";
+import { EpochRowMenu } from "src/sections/simulate/environments/workspace/improvements/EpochMoreMenu";
 import {
+  EpochStatusCell,
   FixResult,
   HandOff,
 } from "src/sections/simulate/environments/workspace/improvements/ImprovementsPanel";
 import {
-  displayState,
   fixName,
   formatCredits,
   originOf,
@@ -44,6 +44,7 @@ const COLUMNS = [
   "Result",
   "Cost",
   "Created",
+  "",
 ];
 const num = { fontVariantNumeric: "tabular-nums" };
 const quiet = { typography: "s3", color: "text.subtitle" };
@@ -145,18 +146,19 @@ function EpochRow({
   const navigate = useNavigate();
   const icon = agentType ? modalityIcon({ modality: agentType }) : null;
   const version = versionLabel(fix);
+  const backState = { back: backTo, backTo };
   return (
     <TableRow
       hover
       data-testid={`epoch-${fix.id}`}
-      onClick={() => navigate(detailPath(fix), { state: { backTo } })}
+      onClick={() => navigate(detailPath(fix), { state: backState })}
       sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
     >
       <TableCell sx={{ maxWidth: 320 }}>
         <Link
           component={RouterLink}
           href={detailPath(fix)}
-          state={{ backTo }}
+          state={backState}
           onClick={(e: React.MouseEvent) => e.stopPropagation()}
           underline="hover"
           color="text.primary"
@@ -182,9 +184,7 @@ function EpochRow({
           </Typography>
         </Stack>
       </TableCell>
-      <TableCell>
-        {fix.state ? <FixStatusChip state={displayState(fix)} /> : dash}
-      </TableCell>
+      <TableCell>{fix.state ? <EpochStatusCell fix={fix} /> : dash}</TableCell>
       <TableCell>
         {version ? (
           <Typography noWrap sx={{ typography: "s2", ...num }}>
@@ -209,6 +209,9 @@ function EpochRow({
         <Typography noWrap sx={quiet}>
           {fDateTime(fix.created_at)}
         </Typography>
+      </TableCell>
+      <TableCell align="right" sx={{ width: 48, pr: 1 }}>
+        <EpochRowMenu fix={fix} />
       </TableCell>
     </TableRow>
   );
