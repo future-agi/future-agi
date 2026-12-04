@@ -42,7 +42,7 @@ from simulate.selectors.call_workers import call_workers, scenario_trial_routes
 from simulate.selectors.debug_failures import connected_call_count
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_resume import ResumeState, resume_state
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import run_agent_version, user_executions
 from simulate.serializers.call_detail_v3 import (
     CallCallActorSerializer,
     CallParticipantSerializer,
@@ -1066,7 +1066,7 @@ def _execution_payload(
     regrade_available: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume`` and ``connected_calls`` let a caller of many runs batch them."""
-    version = execution.agent_version or execution.run_test.agent_version
+    version = run_agent_version(execution)
     if pinned is None:
         pinned = (
             run_version_labels([execution.id], readiness=True).get(str(execution.id))

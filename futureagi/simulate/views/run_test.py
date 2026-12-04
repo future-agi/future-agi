@@ -57,7 +57,11 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
-from simulate.selectors.runs import planned_scenario_count, user_executions
+from simulate.selectors.runs import (
+    planned_scenario_count,
+    run_agent_version,
+    user_executions,
+)
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
     CallExecutionStatusUpdateSerializer,
@@ -6045,12 +6049,8 @@ class RunTestExecutionsView(APIView):
                         )
                     elif agent_definition:
                         # Fallback - use agent_definition directly (legacy executions)
-                        agent_version_name = (
-                            agent_definition.latest_version.version_name
-                            if hasattr(agent_definition, "latest_version")
-                            and agent_definition.latest_version
-                            else "N/A"
-                        )
+                        named = run_agent_version(test_execution)
+                        agent_version_name = named.version_name if named else "N/A"
                         agent_definition_name = agent_definition.agent_name
                         agent_type = agent_definition.agent_type
                     else:

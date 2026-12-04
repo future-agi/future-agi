@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from django.core.cache import cache
 
-from simulate.models import TestExecution
+from simulate.models import AgentDefinition, AgentVersion, TestExecution
 from simulate.services.run_reliability_v3 import (
     scenario_result,
     scenario_scores,
@@ -321,6 +321,49 @@ def _compare(client, environment, runs, **params: Any) -> dict[str, Any]:
         page_size=50,
         **params,
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("recorded", [True, False])
+def test_every_surface_names_the_same_agent_version(
+    auth_client, graded, workspace, recorded
+):
+    environment, (run_a, run_b) = graded
+    agent = AgentDefinition.objects.create(
+        agent_name="Versioned agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=workspace.organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    first = agent.create_version(
+        "First", "First", status=AgentVersion.StatusChoices.ACTIVE
+    )
+    agent.create_version("Second", "Second", status=AgentVersion.StatusChoices.ACTIVE)
+    TestExecution.objects.filter(id__in=[run_a.id, run_b.id]).update(
+        agent_definition=agent, agent_version=first if recorded else None
+    )
+    cache.clear()
+    names = {
+        run.id: _listed(auth_client, run, 1 if run is run_b else 2)["agent_version"]
+        for run in (run_a, run_b)
+    }
+    # Recorded, it is the run's own; else the agent's latest, as the runs list read it.
+    assert set(names.values()) == {"v1" if recorded else "v2"}
+    compared = _compare(auth_client, environment, [run_a, run_b])
+    for line in compared["runs"]:
+        execution = line["execution"]
+        assert execution["agent_version"] == names[_uuid(execution["id"])]
+    for run in (run_a, run_b):
+        page = _get(auth_client, CALLS.format(run.id), page_size=1)["execution"]
+        assert page["agent_version"] == names[run.id]
+
+
+def _uuid(value: str):
+    import uuid
+
+    return uuid.UUID(value)
 
 
 def _stall(run, key: str, trial: int) -> None:
