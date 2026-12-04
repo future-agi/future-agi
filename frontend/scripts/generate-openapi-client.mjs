@@ -303,6 +303,9 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Global sample folders have no organization, workspace, parent or creator.
+  // No nested refs; listed so those fields' x-nullable keeps null.
+  PromptFolder: [],
 };
 
 function hasNullableFields(name) {
