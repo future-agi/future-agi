@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import requests
 import structlog
+from django.db import DatabaseError
 from django.db.models import Q
 from django.utils import timezone
 
@@ -15,7 +16,7 @@ from accounts.models.organization import Organization
 from tfc.temporal import temporal_activity
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import ProjectSourceChoices
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
@@ -24,7 +25,17 @@ from tracer.services.observability_providers import (
     RetellConfigurationError,
     RetellCursorRejected,
 )
-from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+    classify_provider_call_simulation,
+    is_marked_span_attributes,
+)
+from tracer.services.simulator_phones import (
+    SIMULATOR_PHONE_NUMBERS,
+    all_simulator_phone_numbers,
+)
 from tracer.utils import pii_scrubber
 from tracer.utils.bland import normalize_bland_data
 from tracer.utils.eleven_labs import normalize_eleven_labs_data
@@ -1229,16 +1240,33 @@ def _export_provider_call_to_collector(
             span_dict["status_code"] = "ERROR"
         from tracer.services.collector_ingest import emit_spans_to_collector
 
+        resource_attributes = (
+            {RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}
+            if is_marked_span_attributes(attrs)
+            else None
+        )
+        workspace_id = str(project.workspace_id) if project.workspace_id else None
+        # Send with the project's own workspace key: the org's system key
+        # can name another workspace, where the collector would file the
+        # call under (or create) a project of the same name.
+        if resource_attributes:
+            return emit_spans_to_collector(
+                [span_dict],
+                project_name=project.name,
+                project_type=project.trace_type,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                service_name="fi-provider",
+                workspace_key=True,
+                resource_attributes=resource_attributes,
+            )
         return emit_spans_to_collector(
             [span_dict],
             project_name=project.name,
             project_type=project.trace_type,
             organization_id=organization_id,
-            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+            workspace_id=workspace_id,
             service_name="fi-provider",
-            # Send with the project's own workspace key: the org's system key
-            # can name another workspace, where the collector would file the
-            # call under (or create) a project of the same name.
             workspace_key=True,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
@@ -1468,7 +1496,11 @@ def _pii_redaction_enabled(project) -> bool:
 
 
 def _masked_phone(number: str) -> str:
-    return number if number in SIMULATOR_PHONE_NUMBERS else _PHONE_TOKEN
+    return (
+        number
+        if number in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS)
+        else _PHONE_TOKEN
+    )
 
 
 def _path_value(tree, path: _RawLogPath):
@@ -1556,7 +1588,7 @@ def _scrub_raw_log(raw_log, provider: str):
         if isinstance(number, str) and number:
             _set_path(work, path, _PHONE_TOKEN)
             restore.append((path, _masked_phone(number)))
-            if number not in SIMULATOR_PHONE_NUMBERS:
+            if number not in all_simulator_phone_numbers(SIMULATOR_PHONE_NUMBERS):
                 numbers.add(number)
     if numbers:
         # Other copies of the same numbers (dynamic variables, variable values)
@@ -1706,6 +1738,61 @@ def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
         raise _PulledCallScrubFailed(type(exc).__name__) from None
 
 
+def _extract_candidate_provider_call_ids(logs: list) -> list[str]:
+    """Collect distinct provider call identifiers from a raw provider poll batch."""
+    ids: list[str] = []
+    for log in logs:
+        if not isinstance(log, dict):
+            continue
+        for key in ("id", "call_id", "c_id", "conversation_id", "sid"):
+            raw = log.get(key)
+            if isinstance(raw, str) and raw.strip():
+                ids.append(raw.strip())
+    return list(dict.fromkeys(ids))
+
+
+def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
+    """Return ``{provider_call_id: call_execution_id}`` for simulated calls in one query."""
+    if getattr(getattr(project, "_state", None), "adding", False):
+        return {}
+    organization_id = str(getattr(project, "organization_id", "") or "")
+    candidate_ids = _extract_candidate_provider_call_ids(logs)
+    if not organization_id or not candidate_ids:
+        return {}
+    try:
+        org_uuid = uuid.UUID(organization_id)
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    try:
+        from simulate.models.test_execution import CallExecution
+
+        rows = (
+            CallExecution.objects.filter(
+                test_execution__run_test__organization_id=org_uuid,
+            )
+            .filter(
+                Q(customer_call_id__in=candidate_ids)
+                | Q(service_provider_call_id__in=candidate_ids)
+            )
+            .values_list("id", "customer_call_id", "service_provider_call_id")
+        )
+        matched: dict[str, str] = {}
+        for exec_id, customer_call_id, service_provider_call_id in rows:
+            exec_id_str = str(exec_id)
+            if customer_call_id:
+                matched[str(customer_call_id)] = exec_id_str
+            if service_provider_call_id:
+                matched[str(service_provider_call_id)] = exec_id_str
+        return matched
+    except DatabaseError as exc:
+        logger.warning(
+            "provider_call_execution_lookup_failed",
+            organization_id=organization_id,
+            error_type=type(exc).__name__,
+        )
+        return {}
+
+
 def process_and_store_logs(
     logs: list,
     provider: ObservabilityProvider,
@@ -1770,6 +1857,7 @@ def process_and_store_logs(
     stored = 0
     malformed = 0
     export_failed = 0
+    sim_call_executions = _lookup_simulated_call_executions(project, list(logs))
 
     for log in logs:
         provider_log_id = None
@@ -1793,6 +1881,20 @@ def process_and_store_logs(
             malformed += 1
             continue
 
+        # Classify simulation calls BEFORE PII redaction so phone numbers,
+        # provider metadata, and CallExecution IDs are inspected intact.
+        raw_log_for_sim = (
+            log
+            if isinstance(log, dict)
+            else (normalized_data.get("span_attributes") or {}).get("raw_log")
+        )
+        is_simulated, matched_call_exec_id = classify_provider_call_simulation(
+            raw_log_for_sim,
+            provider.provider,
+            matched_call_execution_id=sim_call_executions.get(str(provider_log_id)),
+            simulator_phones=SIMULATOR_PHONE_NUMBERS,
+        )
+
         if redact:
             try:
                 _scrub_pulled_call(normalized_data, provider.provider)
@@ -1807,6 +1909,15 @@ def process_and_store_logs(
                 )
                 malformed += 1
                 continue
+
+        if is_simulated:
+            span_attrs = normalized_data.get("span_attributes")
+            if not isinstance(span_attrs, dict):
+                span_attrs = {}
+                normalized_data["span_attributes"] = span_attrs
+            span_attrs[RESOURCE_MARK_KEY] = SIMULATION_ORIGIN_VALUE
+            if matched_call_exec_id:
+                span_attrs[SIMULATION_MARK_KEY] = matched_call_exec_id
 
         metadata = {
             "provider": provider.provider,
@@ -1871,6 +1982,7 @@ def create_observability_provider(
     workspace: str,
     project_name: str,
     provider: str,
+    project: Project | None = None,
 ):
     try:
         if not enabled:
@@ -1890,14 +2002,15 @@ def create_observability_provider(
             workspace_instance = None
             workspace_id = None
 
-        project = get_or_create_project(
-            project_name=project_name,
-            organization_id=organization.id,
-            project_type="observe",
-            user_id=user_id,
-            workspace_id=workspace_id,
-            source=ProjectSourceChoices.SIMULATOR.value,
-        )
+        if project is None:
+            project = get_or_create_project(
+                project_name=project_name,
+                organization_id=organization.id,
+                project_type="observe",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                source=ProjectSourceChoices.SIMULATOR.value,
+            )
 
         serializer = ObservabilityProviderSerializer(
             data={

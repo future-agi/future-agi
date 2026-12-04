@@ -27,7 +27,9 @@ import {
 } from "src/api/harness/releases";
 import { harnessJobQuery } from "src/api/simulate-environments/environment";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
+import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
@@ -442,7 +444,36 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     persistedOnly: true,
   });
   const [agentId, setAgentId] = useState(null);
+  const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
+  const agentDetailQuery = useAgentDetail(agentId, {
+    enabled: Boolean(agentId && agent?.observeProject === undefined),
+  });
+  const resolvedAgent = agent
+    ? agentDetailQuery.data
+      ? { ...agent, ...agentDetailQuery.data }
+      : agent
+    : null;
+  const effectiveProject =
+    resolvedAgent?.observeProject ??
+    (agentId ? linkedByAgent[agentId] ?? null : null);
+  const effectiveAgent = resolvedAgent
+    ? effectiveProject
+      ? { ...resolvedAgent, observeProject: effectiveProject }
+      : resolvedAgent
+    : null;
+  const waitingForProject = Boolean(
+    agent && agent.observeProject === undefined && agentDetailQuery.isLoading,
+  );
+  const projectStateKnown = Boolean(
+    agent &&
+      (agent.observeProject !== undefined ||
+        Boolean(agentDetailQuery.data) ||
+        Boolean(agentId && linkedByAgent[agentId])),
+  );
+  const lacksTracingProject = Boolean(
+    agent && projectStateKnown && !waitingForProject && !effectiveProject,
+  );
   const {
     version,
     isLoading: versionLoading,
@@ -575,10 +606,14 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     !fitQuery.counted ||
     fitQuery.isFetching ||
     Boolean(blocked) ||
+    waitingForProject ||
+    lacksTracingProject ||
     submitting;
-  const runTip = none
-    ? "Nothing can be measured yet — pair a world tool, or choose another world"
-    : "";
+  const runTip = lacksTracingProject
+    ? "Link a tracing project first"
+    : none
+      ? "Nothing can be measured yet — pair a world tool, or choose another world"
+      : "";
 
   return (
     <StartCard title="Use it with your agent">
@@ -593,6 +628,19 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           connectHref={CONNECTED_AGENTS_PATH}
           subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent. If you connect one in Agents, return to this tab to select it.`}
         />
+        {effectiveAgent && projectStateKnown && !waitingForProject && (
+          <AgentTracingProjectNote
+            agent={effectiveAgent}
+            canEdit={canEdit}
+            showObservabilitySwitch={false}
+            onLinked={(proj) =>
+              setLinkedByAgent((prev) => ({
+                ...prev,
+                [effectiveAgent.id]: proj,
+              }))
+            }
+          />
+        )}
         {fit && (
           <WorldFitReport
             agentName={agent.name}
@@ -746,8 +794,12 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           <Tooltip
             arrow
             title={
-              canEdit && noAgentTools
-                ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
+              canEdit
+                ? lacksTracingProject
+                  ? "Link a tracing project first"
+                  : noAgentTools
+                    ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
+                    : ""
                 : ""
             }
           >

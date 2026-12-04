@@ -1,11 +1,12 @@
 import os
 import uuid
 from datetime import datetime, timedelta
+from itertools import zip_longest
 from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, F, Min, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
@@ -797,6 +798,25 @@ def sweep_stuck_scoring() -> dict[str, int]:
         return dict.fromkeys(SWEEP_COUNT_KEYS, 0)
 
 
+# Most prompt-based chat calls one dispatcher pass claims, across all organisations.
+PROMPT_SIM_DISPATCH_BATCH_SIZE = 50
+_PROMPT_SIM_ORG_FIELD = "test_execution__run_test__organization_id"
+
+
+def _one_org_at_a_time(rows: list[tuple[Any, Any]], limit: int) -> list[Any]:
+    """Up to ``limit`` ids from ``(organization, id)`` rows, taking one id from each
+    organization in turn and keeping the given order within each organization."""
+    by_organization: dict[Any, list[Any]] = {}
+    for organization_id, one in rows:
+        by_organization.setdefault(organization_id, []).append(one)
+    return [
+        one
+        for turn in zip_longest(*by_organization.values())
+        for one in turn
+        if one is not None
+    ][:limit]
+
+
 @temporal_activity(
     time_limit=3600,
     queue="tasks_s",
@@ -821,22 +841,26 @@ def process_prompt_based_chat_simulations():
 
         # Atomically claim REGISTERED CallExecutions to prevent duplicates on retry
         with transaction.atomic():
-            registered = list(
-                CallExecution.objects.select_for_update(skip_locked=True)
-                .filter(
-                    status=CallExecution.CallStatus.REGISTERED,
-                    simulation_call_type=CallExecution.SimulationCallType.TEXT,
-                    test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT,
-                )
-                .select_related("test_execution__run_test")
-                .order_by("created_at")[:50]
+            waiting = CallExecution.objects.filter(
+                status=CallExecution.CallStatus.REGISTERED,
+                simulation_call_type=CallExecution.SimulationCallType.TEXT,
+                test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT,
             )
+            # Organisations with queued calls, longest waiting first.  Calls are
+            # chosen per organisation, so one organisation's backlog can never
+            # keep another organisation's calls out of the batch.
+            oldest_first = (
+                waiting.values(_PROMPT_SIM_ORG_FIELD)
+                .annotate(oldest=Min("created_at"))
+                .order_by("oldest", _PROMPT_SIM_ORG_FIELD)
+                .values_list(_PROMPT_SIM_ORG_FIELD, "oldest")
+            )
+            org_ids = [org_id for org_id, _oldest in oldest_first]
 
-            if not registered:
+            if not org_ids:
                 return 0
 
             # Per-org ongoing counts (single query)
-            org_ids = {ce.test_execution.run_test.organization_id for ce in registered}
             org_ongoing = dict(
                 CallExecution.objects.filter(
                     status=CallExecution.CallStatus.ONGOING,
@@ -849,14 +873,27 @@ def process_prompt_based_chat_simulations():
                 .values_list("test_execution__run_test__organization_id", "cnt")
             )
 
-            # Pick calls respecting per-org limit
-            call_ids = []
-            for ce in registered:
-                org_id = ce.test_execution.run_test.organization_id
-                current = org_ongoing.get(org_id, 0)
-                if current < MAX_PER_ORG:
-                    call_ids.append(ce.id)
-                    org_ongoing[org_id] = current + 1
+            # Pick calls respecting per-org limit.  Organisations already at the
+            # cap are left out before the batch limit; each other organisation
+            # locks only as many of its own oldest calls as it has room for.
+            with_room = [
+                org_id for org_id in org_ids if org_ongoing.get(org_id, 0) < MAX_PER_ORG
+            ][:PROMPT_SIM_DISPATCH_BATCH_SIZE]
+            candidates: list[tuple[Any, Any]] = []
+            for org_id in with_room:
+                room = min(
+                    MAX_PER_ORG - org_ongoing.get(org_id, 0),
+                    PROMPT_SIM_DISPATCH_BATCH_SIZE,
+                )
+                locked = (
+                    waiting.filter(**{_PROMPT_SIM_ORG_FIELD: org_id})
+                    .select_for_update(skip_locked=True, of=("self",))
+                    .order_by("created_at", "id")
+                    .values_list("id", flat=True)[:room]
+                )
+                candidates.extend((org_id, call_id) for call_id in locked)
+            # One organisation at a time, so the batch limit is shared fairly.
+            call_ids = _one_org_at_a_time(candidates, PROMPT_SIM_DISPATCH_BATCH_SIZE)
 
             if call_ids:
                 # The claim stamps updated_at, so the chat timeout sweep times
