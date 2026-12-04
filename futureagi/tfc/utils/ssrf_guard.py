@@ -8,6 +8,7 @@ import enum
 import io
 import ipaddress
 import math
+import os
 import socket
 import threading
 import time
@@ -58,7 +59,8 @@ class IPClass(enum.Enum):
 
 # Never reachable, beyond what ipaddress flags: "this network", broadcast,
 # and the metadata services outside link-local (Alibaba's inside CGNAT, AWS
-# IMDS over IPv6 inside fc00::/7, Azure's WireServer in public space).
+# IMDS and GCE metadata over IPv6 inside fc00::/7, Azure's WireServer in
+# public space).
 _NEVER_ALLOWED_NETWORKS = tuple(
     ipaddress.ip_network(n)
     for n in (
@@ -66,6 +68,7 @@ _NEVER_ALLOWED_NETWORKS = tuple(
         "255.255.255.255/32",
         "100.100.100.200/32",
         "fd00:ec2::254/128",
+        "fd20:ce::254/128",
         "168.63.129.16/32",
     )
 )
@@ -229,23 +232,40 @@ def _resolving(host: str, allow_private: bool) -> tuple:
     return (host, True) if allow_private else (host,)
 
 
-def _resolve_before_deadline(host, deadline, allow_private=False):
-    slots = _RESOLVER_SLOTS
+def run_before_deadline(function, args, deadline, pool=None, slots=None):
+    """Return ``function(*args)`` run on ``pool``, or raise TimeoutError at
+    ``deadline`` (a time.monotonic value).
+
+    Each call holds one of ``slots`` until ``function`` really returns, so
+    calls that outlive their caller's deadline never pile up: once every slot
+    is held, a later caller waits for one only until its own deadline.
+    ``pool`` and ``slots`` default to this module's URL resolvers.
+    """
+    pool = _RESOLVERS if pool is None else pool
+    slots = _RESOLVER_SLOTS if slots is None else slots
     if not slots.acquire(timeout=_remaining(deadline)):
         raise TimeoutError("URL fetch deadline exceeded.")
     try:
         _remaining(deadline)
-        future = _RESOLVERS.submit(_resolve_pinned_ip, *_resolving(host, allow_private))
+        future = pool.submit(function, *args)
     except BaseException:
         slots.release()
         raise
-    # Keep the slot until the lookup really finishes. Cancelling a queued future
-    # does not remove its work item from ThreadPoolExecutor's unbounded queue.
+    # Keep the slot until the call really finishes. Cancelling a queued future
+    # does not remove its work item from ThreadPoolExecutor's unbounded queue,
+    # but the work item then returns without calling ``function``.
     future.add_done_callback(lambda _: slots.release())
     try:
         return future.result(timeout=_remaining(deadline))
     except TimeoutError:
+        future.cancel()
         raise TimeoutError("URL fetch deadline exceeded.") from None
+
+
+def _resolve_before_deadline(host, deadline, allow_private=False):
+    return run_before_deadline(
+        _resolve_pinned_ip, _resolving(host, allow_private), deadline
+    )
 
 
 class _DeadlineReader(io.RawIOBase):
@@ -332,8 +352,21 @@ class _DeadlineHTTPSConnection(
     """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
 
 
+def configured_ca_locations() -> tuple[str | None, str | None]:
+    """The (CA file, CA directory) pinned HTTPS pools trust, in the order the
+    httpx clients use (``tfc.utils.ssrf_httpx.tls_verify``): SSL_CERT_FILE, then
+    SSL_CERT_DIR, then certifi's bundle. A deployment CA bundle reaches the pods
+    through these variables. Verification itself is never turned off."""
+    if cafile := os.environ.get("SSL_CERT_FILE"):
+        return cafile, None
+    if capath := os.environ.get("SSL_CERT_DIR"):
+        return None, capath
+    return certifi.where(), None
+
+
 def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
     if scheme == "https":
+        ca_certs, ca_cert_dir = configured_ca_locations()
         return urllib3.HTTPSConnectionPool(
             pinned_ip,
             port=port,
@@ -342,7 +375,8 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
             assert_hostname=host,
             server_hostname=host,
             cert_reqs="CERT_REQUIRED",
-            ca_certs=certifi.where(),
+            ca_certs=ca_certs,
+            ca_cert_dir=ca_cert_dir,
         )
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False

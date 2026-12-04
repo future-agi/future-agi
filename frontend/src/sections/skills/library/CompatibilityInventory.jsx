@@ -1,6 +1,8 @@
 import PropTypes from "prop-types";
 import { Alert, Box, Checkbox, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import EmptyState from "src/components/empty-state";
+import { useSkillsLimits } from "src/api/skills";
+import { effectiveLimits } from "src/sections/skills/constants";
 import TechnicalDetails from '../components/TechnicalDetails';
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
@@ -9,11 +11,12 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 // Palette/depth/surfaces: flat table, divider and semantic warning; no capacity gauge.
 // Typography/spacing: m3/s1/s3 and shared row heights, 12px groups.
 export default function CompatibilityInventory({ items = [], selectedKeys = [], onSelectionChange, rejected = [], skipped = [], closure, readOnly = false }) {
+  const limits = effectiveLimits(useSkillsLimits().data);
   return <Stack spacing={1.5} sx={{ minWidth: 0 }}>
     <Typography variant="s1">Only supported text files can be imported.</Typography>
     {closure?.blocked && <Alert severity="error">These files exceed the context limits. Choose a smaller set before importing.</Alert>}
     <TechnicalDetails title="Import limits and details">
-      {closure ? <Typography variant="s3">Complete compiled tree: {closure.fileCount}/200 files · {closure.totalBytes}/2097152 UTF-8 bytes · {closure.linkCount}/20 links, including generated descriptor and mount prefixes.</Typography> : <Typography variant="s3">Whole-context capacity is not yet checked. A supported leaf inventory alone does not certify the compiled context.</Typography>}
+      {closure ? <Typography variant="s3">Complete compiled tree: {closure.fileCount}/{limits.MAX_FILES} files · {closure.totalBytes}/{limits.MAX_VERSION_BYTES} UTF-8 bytes · {closure.linkCount}/20 links, including generated descriptor and mount prefixes.</Typography> : <Typography variant="s3">Whole-context capacity is not yet checked. A supported leaf inventory alone does not certify the compiled context.</Typography>}
       <Typography variant="s3" color="text.secondary">Inventory does not execute source files, change production, issue credentials or certify native-agent delivery.</Typography>
     </TechnicalDetails>
     {items.length ? <TableContainer sx={{ maxWidth: "100%" }}>

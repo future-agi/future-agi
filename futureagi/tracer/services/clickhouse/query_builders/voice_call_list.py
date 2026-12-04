@@ -28,7 +28,10 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     latest_completed_eval_rows,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
 from tracer.services.simulation_visibility import (
@@ -289,8 +292,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             delegate_filters = [
                 filter_item
                 for filter_item in self.filters
-                if (filter_item.get("column_id") or filter_item.get("columnId"))
-                not in {"created_at", "start_time"}
+                if not BaseQueryBuilder.is_datetime_filter(filter_item)
                 or BaseQueryBuilder.is_datetime_complement_filter(filter_item)
             ]
             delegate_filters.append(
@@ -930,10 +932,10 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 params = {**params, "simulator_phone_numbers": tuple(phones)}
             simulator_time_scope = (
                 """
-                  AND start_time >= %(candidate_start_date)s
-                  AND start_time < %(candidate_end_date)s
+                  AND start_time >= fromUnixTimestamp64Micro(%(candidate_start_date_us)s)
+                  AND start_time < fromUnixTimestamp64Micro(%(candidate_end_date_us)s)
             """
-                if "candidate_start_date" in params
+                if "candidate_start_date_us" in params
                 else ""
             )
             simulator_call = simulator_call_sql(
@@ -1071,7 +1073,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         OFFSET %(offset)s
         """
-        return query, self.params
+        return filtered_window_statement(query, self.params, self.filters)
 
     def build_id_query(
         self,
@@ -1123,7 +1125,12 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         ORDER BY start_time DESC
         LIMIT 1 BY trace_id
         """
-        return query, self.params
+        return filtered_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -1265,7 +1272,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
           {filter_fragment}
           {simulation_filter}
         """
-        return query, params
+        return filtered_window_statement(query, params, self.filters)
 
     def _build_simulation_filter(self) -> str:
         """Build SQL fragment to exclude simulator calls.
