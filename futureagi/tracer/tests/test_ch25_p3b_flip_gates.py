@@ -112,7 +112,7 @@ def _ingest(project, org_id, workspace_id, capture, **kw):
 
     data = _otel_span(project_name=project.name, **kw)
     with capture(execute=True):
-        return create_single_otel_span(data, org_id, workspace_id)
+        return create_single_otel_span(data, org_id, None, workspace_id=workspace_id)
 
 
 # ── Gate G (PG) + STAMP ─────────────────────────────────────────────────────

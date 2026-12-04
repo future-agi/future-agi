@@ -354,6 +354,65 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
+  it.each([
+    ["release-backed (not pickable)", false, { trials: 1 }],
+    [
+      "saved (pickable)",
+      null,
+      {
+        trials: 1,
+        agent_version_id: "a1",
+        environment_version_id: "e1",
+        suite_version_id: "s1",
+      },
+    ],
+  ])(
+    "pins the default versions only when they can be pinned: %s",
+    async (_label, pickable, body) => {
+      const { default: RunDialog } = await vi.importActual("../run/RunDialog");
+      dialog.mockImplementation(RunDialog);
+      getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+      const get = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url, ...args) => {
+        if (url.endsWith("/versions/")) {
+          return Promise.resolve({
+            data: {
+              agent: [
+                { id: "a1", status: "active", is_default: true, pickable: true },
+              ],
+              environment: [
+                { id: "e1", status: "active", is_default: true, pickable },
+              ],
+              suite: [{ id: "s1", status: "active", is_default: true, pickable }],
+            },
+          });
+        }
+        if (url.endsWith("/members/")) {
+          return Promise.resolve({ data: [{ scenario_key: "k1" }] });
+        }
+        if (url.endsWith("/run-plan/")) {
+          return Promise.resolve({
+            data: { runnable: true, blocked_tools: [], warnings: [] },
+          });
+        }
+        return get(url, ...args);
+      });
+      const user = userEvent.setup();
+      renderWorkspace();
+      await user.click(await headerRun());
+      const here = screen.queryByRole("menuitem", { name: /Run here/ });
+      if (here) await user.click(here);
+      const run = await screen.findByRole("button", { name: /^Run$/ });
+      await waitFor(() => expect(run).toBeEnabled());
+      await user.click(run);
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(RUN_URL, body, {
+          headers: { "Idempotency-Key": "key-1" },
+        }),
+      );
+    },
+  );
+
   it("pins every version reviewed in the header dialog even when all were defaults", async () => {
     getHarnessJob.mockResolvedValue(VERSIONED_JOB);
     const user = userEvent.setup();

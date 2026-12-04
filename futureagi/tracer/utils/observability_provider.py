@@ -1487,8 +1487,12 @@ def _pii_redaction_enabled(project) -> bool:
     if metadata and metadata.get("pii_redaction_enabled"):
         return True
     try:
+        # The project as the batch path names it: (name, trace type) in its
+        # workspace, the organization's default one when it has none.
         enabled = get_pii_settings_for_projects(
-            {project.name}, str(project.organization_id)
+            {(project.name, project.trace_type)},
+            str(project.organization_id),
+            project.workspace_id,
         )
     except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
         logger.warning(
