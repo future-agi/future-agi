@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
+from django.db import connections
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -20,7 +22,11 @@ from simulate.constants.live_view import (
     LiveToolCallStatus,
     LiveTurnRole,
 )
-from simulate.models import HostedHarnessEvent, HostedHarnessScenario
+from simulate.models import (
+    HostedHarnessEvent,
+    HostedHarnessScenario,
+    SimulatorAgent,
+)
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     begin_scenarios,
@@ -37,6 +43,7 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_result_receipt,
 )
 from simulate.services.live_listen_cache import (
+    DEFAULT_LISTEN_CALL_LENGTH_SECONDS,
     LISTEN_URL_MAX_TTL_SECONDS,
     compute_listen_url_ttl_seconds,
     get_listen_monitor,
@@ -61,7 +68,10 @@ def _clear_django_cache():
 
 
 def _job_payload(
-    *, max_duration_seconds: int = 600, scenario_count: int = 2
+    *,
+    max_duration_seconds: int = 600,
+    scenario_count: int = 2,
+    agent_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": "futureagi.harness-job.v1",
@@ -70,7 +80,11 @@ def _job_payload(
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         },
-        "agent": {"connector": "vapi", "config": {}, "secret_refs": {}},
+        "agent": {
+            "connector": "vapi",
+            "config": dict(agent_config or {}),
+            "secret_refs": {},
+        },
         "scenario_count": scenario_count,
         "seed": 7,
         "runtime": {
@@ -118,12 +132,14 @@ def _setup_running_attempt(
     idempotency_key: str,
     scenario_keys: tuple[str, ...] = ("cancel-subscription__t1", "billing-refund__t1"),
     max_duration_seconds: int = 600,
+    agent_config: dict[str, Any] | None = None,
 ):
     job, _ = create_hosted_job(
         organization,
         _job_payload(
             max_duration_seconds=max_duration_seconds,
             scenario_count=len(scenario_keys),
+            agent_config=agent_config,
         ),
         idempotency_key=idempotency_key,
     )
@@ -1593,3 +1609,496 @@ def test_platform_assigned_live_seq_is_contiguous_across_attempts_and_excludes_n
         .values_list("live_seq", flat=True)
     )
     assert all_live_seqs == [1, 2, 3, 4]
+
+
+def test_t17_ttl_bounds_honor_call_start_time_and_exhausted_deadlines() -> None:
+    now = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    assert (
+        compute_listen_url_ttl_seconds(
+            max_call_seconds=180,
+            call_started_at=now - timedelta(seconds=30),
+            deadline_at=now + timedelta(seconds=7200),
+            now=now,
+        )
+        == 150
+    )
+    # Exhausted call length returns 0.
+    assert (
+        compute_listen_url_ttl_seconds(
+            max_call_seconds=180,
+            call_started_at=now - timedelta(seconds=180),
+            deadline_at=now + timedelta(seconds=7200),
+            now=now,
+        )
+        == 0
+    )
+    # Future-skewed call_started_at never inflates TTL past max_call_seconds.
+    assert (
+        compute_listen_url_ttl_seconds(
+            max_call_seconds=180,
+            call_started_at=now + timedelta(seconds=60),
+            deadline_at=now + timedelta(seconds=7200),
+            now=now,
+        )
+        == 180
+    )
+    # Already-expired job deadline returns 0 even if call length and provider expiry are future.
+    assert (
+        compute_listen_url_ttl_seconds(
+            max_call_seconds=180,
+            call_started_at=now,
+            deadline_at=now - timedelta(seconds=1),
+            expires_at=now + timedelta(seconds=120),
+            now=now,
+        )
+        == 0
+    )
+    assert compute_listen_url_ttl_seconds(max_call_seconds=0, now=now) == 0
+
+
+def test_t17_short_call_in_long_multi_scenario_run_bounds_ttl_to_call_length(
+    organization,
+) -> None:
+    # 1. Explicit voice_call_timeout_seconds=180 inside a 20-scenario 7200s run.
+    scenario_keys = tuple(f"multi-call-{index}__t1" for index in range(20))
+    job, capability = _setup_running_attempt(
+        organization,
+        idempotency_key="t17-short-call-long-run-voice-timeout",
+        scenario_keys=scenario_keys,
+        max_duration_seconds=7200,
+        agent_config={"voice_call_timeout_seconds": 180},
+    )
+    assert job.deadline_at > timezone.now() + timedelta(seconds=3600)
+
+    # Simulate call started 40s ago -> remaining call length is 140s.
+    reg = HostedHarnessScenario.no_workspace_objects.select_related(
+        "call_execution"
+    ).get(job=job, scenario_key=scenario_keys[0])
+    started_at = timezone.now() - timedelta(seconds=40)
+    reg.call_execution.started_at = started_at
+    reg.call_execution.save(update_fields=["started_at", "updated_at"])
+
+    with patch(
+        "simulate.services.live_listen_cache.cache.set", wraps=cache.set
+    ) as mock_set:
+        res = ingest_event_batch(
+            capability.attempt,
+            [
+                _build_event(
+                    capability,
+                    sequence=1,
+                    event_type=AlkV14EventType.CALL_MONITOR.value,
+                    payload={
+                        "scenario_key": scenario_keys[0],
+                        "provider": CallMonitorProvider.VAPI.value,
+                        "listen_url": _SECRET_LISTEN_URL,
+                        "expires_at": None,
+                    },
+                )
+            ],
+        )
+    assert res["rejected"] == []
+    assert mock_set.call_count == 1
+    assert 0 < mock_set.call_args.kwargs["timeout"] <= 140
+    assert (
+        get_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key=scenario_keys[0],
+            now=started_at + timedelta(seconds=181),
+        )
+        is None
+    )
+
+    # 2. SimulatorAgent.max_call_duration_in_minutes=3 (180s) inside a 20-scenario 7200s run.
+    job_sim, cap_sim = _setup_running_attempt(
+        organization,
+        idempotency_key="t17-short-call-long-run-sim-agent",
+        scenario_keys=scenario_keys,
+        max_duration_seconds=7200,
+    )
+    sim_agent = SimulatorAgent.objects.create(
+        organization=organization,
+        name="Short call simulator",
+        max_call_duration_in_minutes=3,
+    )
+    job_sim.test_execution.simulator_agent = sim_agent
+    job_sim.test_execution.save(update_fields=["simulator_agent", "updated_at"])
+    reg_sim = HostedHarnessScenario.no_workspace_objects.select_related(
+        "call_execution"
+    ).get(job=job_sim, scenario_key=scenario_keys[0])
+    reg_sim.call_execution.started_at = timezone.now() - timedelta(seconds=30)
+    reg_sim.call_execution.save(update_fields=["started_at", "updated_at"])
+
+    with patch(
+        "simulate.services.live_listen_cache.cache.set", wraps=cache.set
+    ) as mock_set_sim:
+        ingest_event_batch(
+            cap_sim.attempt,
+            [
+                _build_event(
+                    cap_sim,
+                    sequence=1,
+                    event_type=AlkV14EventType.CALL_MONITOR.value,
+                    payload={
+                        "scenario_key": scenario_keys[0],
+                        "provider": CallMonitorProvider.VAPI.value,
+                        "listen_url": _SECRET_LISTEN_URL,
+                        "expires_at": None,
+                    },
+                )
+            ],
+        )
+    assert mock_set_sim.call_count == 1
+    assert 0 < mock_set_sim.call_args.kwargs["timeout"] <= 150
+
+    # 3. No explicit timeout or simulator agent on a 7200s run uses default per-call timeout (480s), never 3600s.
+    job_def, cap_def = _setup_running_attempt(
+        organization,
+        idempotency_key="t17-default-call-length-long-run",
+        scenario_keys=scenario_keys,
+        max_duration_seconds=7200,
+    )
+    with patch(
+        "simulate.services.live_listen_cache.cache.set", wraps=cache.set
+    ) as mock_set_def:
+        ingest_event_batch(
+            cap_def.attempt,
+            [
+                _build_event(
+                    cap_def,
+                    sequence=1,
+                    event_type=AlkV14EventType.CALL_MONITOR.value,
+                    payload={
+                        "scenario_key": scenario_keys[0],
+                        "provider": CallMonitorProvider.VAPI.value,
+                        "listen_url": _SECRET_LISTEN_URL,
+                        "expires_at": None,
+                    },
+                )
+            ],
+        )
+    assert mock_set_def.call_count == 1
+    assert (
+        0
+        < mock_set_def.call_args.kwargs["timeout"]
+        <= DEFAULT_LISTEN_CALL_LENGTH_SECONDS
+    )
+
+
+def test_t17_expired_deadline_or_exhausted_call_duration_never_caches_listen_url(
+    organization,
+) -> None:
+    # A. Already-expired job deadline rejects caching even when provider expires_at is future.
+    job_dead, cap_dead = _setup_running_attempt(
+        organization,
+        idempotency_key="t17-expired-job-deadline",
+        max_duration_seconds=600,
+        agent_config={"voice_call_timeout_seconds": 300},
+    )
+    job_dead.deadline_at = timezone.now() - timedelta(seconds=5)
+    job_dead.save(update_fields=["deadline_at", "updated_at"])
+    future_expiry = (timezone.now() + timedelta(seconds=240)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    with patch(
+        "simulate.services.live_listen_cache.cache.set", wraps=cache.set
+    ) as mock_set_dead:
+        res_dead = ingest_event_batch(
+            cap_dead.attempt,
+            [
+                _build_event(
+                    cap_dead,
+                    sequence=1,
+                    event_type=AlkV14EventType.CALL_MONITOR.value,
+                    payload={
+                        "scenario_key": "cancel-subscription__t1",
+                        "provider": CallMonitorProvider.VAPI.value,
+                        "listen_url": _SECRET_LISTEN_URL,
+                        "expires_at": future_expiry,
+                    },
+                )
+            ],
+        )
+    assert res_dead == {"acked_through_sequence": 1, "rejected": []}
+    assert mock_set_dead.call_count == 0
+    assert (
+        get_listen_url(
+            execution_id=job_dead.test_execution_id,
+            scenario_key="cancel-subscription__t1",
+        )
+        is None
+    )
+
+    # B. Already-exhausted per-call duration (started_at + timeout <= now) never caches.
+    job_old, cap_old = _setup_running_attempt(
+        organization,
+        idempotency_key="t17-exhausted-call-duration",
+        max_duration_seconds=7200,
+        agent_config={"voice_call_timeout_seconds": 180},
+    )
+    reg_old = HostedHarnessScenario.no_workspace_objects.select_related(
+        "call_execution"
+    ).get(job=job_old, scenario_key="cancel-subscription__t1")
+    reg_old.call_execution.started_at = timezone.now() - timedelta(seconds=200)
+    reg_old.call_execution.save(update_fields=["started_at", "updated_at"])
+
+    with patch(
+        "simulate.services.live_listen_cache.cache.set", wraps=cache.set
+    ) as mock_set_old:
+        res_old = ingest_event_batch(
+            cap_old.attempt,
+            [
+                _build_event(
+                    cap_old,
+                    sequence=1,
+                    event_type=AlkV14EventType.CALL_MONITOR.value,
+                    payload={
+                        "scenario_key": "cancel-subscription__t1",
+                        "provider": CallMonitorProvider.VAPI.value,
+                        "listen_url": _SECRET_LISTEN_URL,
+                        "expires_at": None,
+                    },
+                )
+            ],
+        )
+    assert res_old == {"acked_through_sequence": 1, "rejected": []}
+    assert mock_set_old.call_count == 0
+    assert (
+        get_listen_url(
+            execution_id=job_old.test_execution_id,
+            scenario_key="cancel-subscription__t1",
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "cleanup_trigger",
+    ["scenario_grading", "receipt", "terminal", "cancel"],
+)
+def test_t17_delayed_monitor_publish_cannot_resurrect_cleared_url(
+    organization, cleanup_trigger: str
+) -> None:
+    from simulate.services import hosted_harness_ingestion as ingestion_module
+
+    job, capability = _setup_running_attempt(
+        organization,
+        idempotency_key=f"t17-delayed-publish-{cleanup_trigger}",
+    )
+    original_apply = ingestion_module._apply_pending_listen_ops
+    captured_monitor_publish: list[dict[str, Any]] = []
+
+    def defer_first_publish(**kwargs: Any) -> None:
+        if not captured_monitor_publish:
+            captured_monitor_publish.append(kwargs)
+            return
+        original_apply(**kwargs)
+
+    # Step 1: Commit call_monitor in DB, pausing before cache publication enters listen_cache_lock.
+    with patch.object(
+        ingestion_module, "_apply_pending_listen_ops", side_effect=defer_first_publish
+    ):
+        res = ingest_event_batch(
+            capability.attempt,
+            [
+                _build_event(
+                    capability,
+                    sequence=1,
+                    event_type=AlkV14EventType.CALL_MONITOR.value,
+                    payload={
+                        "scenario_key": "cancel-subscription__t1",
+                        "provider": CallMonitorProvider.VAPI.value,
+                        "listen_url": _SECRET_LISTEN_URL,
+                        "expires_at": None,
+                    },
+                )
+            ],
+        )
+    assert res == {"acked_through_sequence": 1, "rejected": []}
+    assert len(captured_monitor_publish) == 1
+
+    # Step 2: Concurrent lifecycle cleanup commits and clears cache before delayed publish resumes.
+    if cleanup_trigger == "scenario_grading":
+        ingest_event_batch(
+            capability.attempt,
+            [
+                _build_event(
+                    capability,
+                    sequence=2,
+                    event_type=AlkV14EventType.SCENARIO_GRADING.value,
+                    payload={"scenario_key": "cancel-subscription__t1"},
+                )
+            ],
+        )
+    elif cleanup_trigger == "terminal":
+        ingest_event_batch(
+            capability.attempt,
+            [
+                _build_event(
+                    capability,
+                    sequence=2,
+                    stage="completed",
+                    event_type="terminal",
+                    payload={
+                        "stage": "completed",
+                        "reason": None,
+                        "failure": None,
+                        "scenario_counts": {
+                            "passed": 1,
+                            "failed": 0,
+                            "errored": 0,
+                            "skipped": 0,
+                        },
+                    },
+                )
+            ],
+        )
+    elif cleanup_trigger == "receipt":
+        registration = HostedHarnessScenario.no_workspace_objects.get(
+            job=job, scenario_key="cancel-subscription__t1"
+        )
+        receipt_body: dict[str, Any] = {
+            "schema_version": "futureagi.harness-result.v1",
+            "job_id": str(job.id),
+            "attempt_id": str(capability.attempt.id),
+            "attempt_number": capability.attempt.attempt_number,
+            "scenario_key": "cancel-subscription__t1",
+            "scenario_id": str(registration.scenario_id),
+            "scenario_attempt": 1,
+            "world_index": 0,
+            "status": "passed",
+            "sub_goals": [],
+            "evaluations": [],
+            "call": {
+                "started_at": "2026-12-04T10:12:00.000Z",
+                "ended_at": "2026-12-04T10:12:30.000Z",
+                "duration_ms": 30000,
+                "turns": 4,
+                "transcript_artifact": None,
+                "recording_artifacts": [],
+            },
+            "failure": None,
+        }
+        receipt_body["digest"] = canonical_digest(receipt_body)
+        ingest_result_receipt(capability.attempt, receipt_body, replay_usage=False)
+    else:
+        request_cancellation(job, "user_canceled")
+
+    # Step 3: Delayed monitor publish resumes; revalidation inside listen_cache_lock refuses to restore URL.
+    with patch(
+        "simulate.services.live_listen_cache.cache.set", wraps=cache.set
+    ) as mock_set:
+        original_apply(**captured_monitor_publish[0])
+
+    assert mock_set.call_count == 0
+    assert (
+        get_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key="cancel-subscription__t1",
+        )
+        is None
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_t17_concurrent_threads_serialize_monitor_write_and_cancel_cleanup(
+    organization,
+) -> None:
+    from simulate.services import harness_agent_versions as lock_module
+    from simulate.services import live_listen_cache as listen_cache_module
+
+    job, capability = _setup_running_attempt(
+        organization, idempotency_key="t17-two-thread-lock-serialization"
+    )
+    monitor_wrote = threading.Event()
+    cancel_requesting_lock = threading.Event()
+    cancel_acquired_lock = threading.Event()
+    release_monitor_lock = threading.Event()
+    order: list[str] = []
+    errors: list[BaseException] = []
+
+    original_store = listen_cache_module.store_listen_url
+    original_advisory_lock = lock_module.advisory_xact_lock
+
+    def paused_store(**kwargs: Any) -> bool:
+        stored = original_store(**kwargs)
+        order.append("monitor_wrote")
+        monitor_wrote.set()
+        assert release_monitor_lock.wait(timeout=10)
+        return stored
+
+    def instrumented_lock(name: str) -> None:
+        is_cancel_listen_lock = (
+            threading.current_thread().name == "cancel-thread"
+            and name.startswith("live-listen:")
+        )
+        if is_cancel_listen_lock:
+            cancel_requesting_lock.set()
+        original_advisory_lock(name)
+        if is_cancel_listen_lock:
+            order.append("cancel_acquired_lock")
+            cancel_acquired_lock.set()
+
+    def run_monitor() -> None:
+        try:
+            ingest_event_batch(
+                capability.attempt,
+                [
+                    _build_event(
+                        capability,
+                        sequence=1,
+                        event_type=AlkV14EventType.CALL_MONITOR.value,
+                        payload={
+                            "scenario_key": "cancel-subscription__t1",
+                            "provider": CallMonitorProvider.VAPI.value,
+                            "listen_url": _SECRET_LISTEN_URL,
+                            "expires_at": None,
+                        },
+                    )
+                ],
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    def run_cancel() -> None:
+        try:
+            assert monitor_wrote.wait(timeout=10)
+            request_cancellation(job, "user_canceled")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.store_listen_url",
+            side_effect=paused_store,
+        ),
+        patch.object(lock_module, "advisory_xact_lock", side_effect=instrumented_lock),
+    ):
+        monitor_thread = threading.Thread(target=run_monitor, name="monitor-thread")
+        cancel_thread = threading.Thread(target=run_cancel, name="cancel-thread")
+        monitor_thread.start()
+        cancel_thread.start()
+
+        assert cancel_requesting_lock.wait(timeout=10)
+        assert not cancel_acquired_lock.is_set()
+        order.append("monitor_releasing")
+        release_monitor_lock.set()
+
+        monitor_thread.join(timeout=10)
+        cancel_thread.join(timeout=10)
+
+    assert not monitor_thread.is_alive()
+    assert not cancel_thread.is_alive()
+    assert errors == []
+    assert order == ["monitor_wrote", "monitor_releasing", "cancel_acquired_lock"]
+    assert (
+        get_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key="cancel-subscription__t1",
+        )
+        is None
+    )
