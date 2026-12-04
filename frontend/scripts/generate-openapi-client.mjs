@@ -293,6 +293,8 @@ const EVIDENCE_IMPORT_NULLABLE_REFS = {
   EvidenceImportRunEpoch: ["cost_limit_usd"],
 };
 const NULLABLE_REFS = {
+  // A checking or paused adaptation has no final proof, failure, or composition yet.
+  HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,

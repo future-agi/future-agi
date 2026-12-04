@@ -1936,6 +1936,23 @@ def open_approval(job: HostedHarnessJob) -> dict[str, Any] | None:
     return question if is_approval(question) else None
 
 
+def open_adaptation_recovery(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """A blocker is a request for a decision, never approval of an unproved binding."""
+    from simulate.models import HostedHarnessConversation
+
+    question = (
+        HostedHarnessConversation.no_workspace_objects.filter(job=job)
+        .values_list("blocking_input", flat=True)
+        .first()
+    )
+    data = (question or {}).get("data")
+    return (
+        data
+        if isinstance(data, dict) and data.get("kind") == "adaptation_recovery"
+        else None
+    )
+
+
 def record_approval(job: HostedHarnessJob, question: Any, answer: str) -> None:
     """Keep on an adaptation how its approval `question` was answered, whether with Approve and
     build or typed in the chat: yes approves what was asked, any other answer approves nothing.
