@@ -10,6 +10,7 @@
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **observe:** When a cluster analysis produced no root cause at all, its generic last-resort summary no longer replaces an earlier finished analysis or gets posted to the linked Linear issue. A synthesis the model actually wrote - including one a budget ceiling pushed it to write - still saves and notifies as before.
+- **model-hub:** Saving an AI provider key in a workspace now adds or updates that workspace's own key and leaves the organization-wide key unchanged, so other workspaces keep using it. Saving with no workspace still updates the organization-wide key. The provider list shows the workspace's own key when it has one, editing a key never moves it into another workspace, and only an organization admin can change or delete the organization-wide key.
 
 ### Epoch result labels during a rolling update
 
