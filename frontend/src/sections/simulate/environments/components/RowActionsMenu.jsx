@@ -22,6 +22,7 @@ export default function RowActionsMenu({ menuFor, onClose, onOpen, onRun, onDele
   // Nothing to run yet: it's being built, or its design waits to be approved.
   const unbuilt = [
     ENV_STATUS.AWAITING_APPROVAL,
+    ENV_STATUS.READING,
     ENV_STATUS.BUILDING,
     ENV_STATUS.FINALIZING,
     ENV_STATUS.CANCELLING,

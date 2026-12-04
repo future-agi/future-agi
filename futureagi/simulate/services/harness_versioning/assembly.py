@@ -757,9 +757,7 @@ def _fallback_predates_cast(
     cast, no such archive, or it has the actors. What the archive holds is kept on the row, so it is read once per
     row and cast."""
     cast = _cast(environment_version)
-    key = str(
-        ((job.payload or {}).get("metadata") or {}).get("authoring_object_key") or ""
-    )
+    key = archives.own_authoring_key(job)
     if cast is None or not key:
         return None
     certificate = bundle.certificate or {}
@@ -991,11 +989,10 @@ def bundle_object_key(
 
 
 def _memoised(job: HostedHarnessJob, assembly: Mapping[str, Any]) -> bool:
-    metadata = (job.payload or {}).get("metadata") or {}
     return (
         assembly.get("outcome") in {"hit", "miss"}
         and bool(assembly.get("archive_key"))
-        and assembly.get("archive_key") == metadata.get("authoring_object_key")
+        and assembly.get("archive_key") == archives.own_authoring_key(job)
     )
 
 

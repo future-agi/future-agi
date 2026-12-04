@@ -281,7 +281,7 @@ func TestResolveProjectsWithTypesReadsTraceType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got["obs"] != (ResolvedProject{obsID, "observe"}) || got["exp"] != (ResolvedProject{expID, "experiment"}) {
+	if len(got) != 2 || got["obs"] != (ResolvedProject{ID: obsID, TraceType: "observe"}) || got["exp"] != (ResolvedProject{ID: expID, TraceType: "experiment"}) {
 		t.Errorf("ResolveProjectsWithTypes = %+v", got)
 	}
 	ids, err := r.ResolveProjects(context.Background(), org, ws, []string{"obs", "exp"})

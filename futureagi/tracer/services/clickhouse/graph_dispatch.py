@@ -356,10 +356,11 @@ def _graph_parses_raw_log(filters: list[dict[str, Any]]) -> bool:
     from tracer.services.clickhouse.query_builders.voice_call_list import (
         VAPI_PHONE_NUMBERS,
     )
+    from tracer.services.simulator_phones import all_simulator_phone_numbers
 
-    # With no simulator numbers configured the leaf compiles to "0" and reads
-    # nothing (``simulator_call_root_predicate``).
-    if not VAPI_PHONE_NUMBERS:
+    # With no simulator numbers configured the leaf compiles without raw_log
+    # extraction (``simulator_call_root_predicate``).
+    if not all_simulator_phone_numbers(VAPI_PHONE_NUMBERS):
         return False
     return any(is_internal_simulator_call_filter(item) for item in filters or [])
 

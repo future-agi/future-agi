@@ -87,16 +87,24 @@ class PostHogTracker:
 
     # ---- Event Tracking (v7: event name first, distinct_id as kwarg) ----
 
-    def capture(self, user_id, event_name, properties=None, groups=None):
-        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}"""
+    def capture(
+        self, user_id, event_name, properties=None, groups=None, timestamp=None
+    ):
+        """Capture an event. groups = {"organization": org_id, "workspace": ws_id}
+
+        timestamp (a timezone-aware datetime) sets the event time; without it
+        PostHog stamps the event when it is captured.
+        """
         if not self.is_enabled:
             return
         try:
+            extra = {} if timestamp is None else {"timestamp": timestamp}
             self.client.capture(
                 event_name,
                 distinct_id=str(user_id),
                 properties=properties or {},
                 groups=groups or {},
+                **extra,
             )
         except Exception as e:
             logger.exception("PostHog capture error", error=str(e))

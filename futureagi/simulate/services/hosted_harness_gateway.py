@@ -57,13 +57,18 @@ from simulate.models import (
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services import harness_reviewed_builds as reviewed_builds
-from simulate.services.agent_contracts import store_build_contract
+from simulate.services.agent_contracts import (
+    approved_design_ignored,
+    store_build_contract,
+)
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
     stored_commit_archive,
 )
 from simulate.services.harness_credential_probes import (
+    AGENTCC_BASE_ALIASES,
+    AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     OPENAI_BASE_ALIASES,
     configured_base,
@@ -73,13 +78,22 @@ from simulate.services.harness_credentials import (
     ANY_WORKSPACE,
     staged_file_in_workspace,
 )
+from simulate.services.harness_environment_evidence import (
+    INTERNAL_TABLES,
+    _secret_safe,
+    has_verified_system_prompt,
+)
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
+    APPROVED_DESIGN_NOT_USED,
+    APPROVED_DESIGN_NOT_USED_MESSAGE,
     HostedHarnessError,
     NothingToLaunch,
     activate_attempt_capability,
     current_run_receipts,
+    design_ignored,
     executions_without_result,
+    fail_ignored_design,
     fail_lost_attempt,
     finish_deferred_delete,
     hash_secret,
@@ -132,6 +146,26 @@ from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_gateway")
+
+
+def _postgres_json_safe(value: Any) -> Any:
+    """Remove NUL bytes PostgreSQL cannot store in JSON text values."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_postgres_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_postgres_json_safe(item) for item in value)
+    if isinstance(value, dict):
+        return {
+            (key.replace("\x00", "") if isinstance(key, str) else key): (
+                _postgres_json_safe(item)
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
 structlog_logger = structlog.get_logger(__name__)
 
 HOSTED_ENGINE_CATALOG = {
@@ -729,6 +763,10 @@ def _platform_simulator_material() -> dict[str, str]:
     Every model and speech call in a hosted run (harness, simulated caller, judge) goes through
     AgentCC on its key, so no vendor's credential is placed in a sandbox. AgentCC relays speech
     for Deepgram and Cartesia only, which is why no other speech provider is accepted.
+
+    The map holds what every hosted sandbox may receive. Platform telephony is per
+    job: a launch adds :func:`sandbox_phone_telephony` for the job it runs only, and
+    only when its steps may place a call.
     """
     settings = simulator_settings()
     model = settings["SIMULATOR_LLM_MODEL"]
@@ -772,15 +810,11 @@ def _platform_simulator_material() -> dict[str, str]:
         "AGENTCC_BASE_URL": agentcc_url.rstrip("/"),
         "AGENTCC_API_KEY": agentcc_key,
     }
-    from simulate.services.phone_telephony import platform_phone_telephony
-
-    values.update(
-        {name: value for name, value in platform_phone_telephony().items() if value}
-    )
+    # Send only the credentials each job needs. The platform's Observe keys are not
+    # among them: a hosted run grades through AgentCC and the platform, so nothing in
+    # it uses them.
     for name in (
-        # Observe account of the guest: platform evals and, on opt-in, the harness's own traces.
-        "FI_API_KEY",
-        "FI_SECRET_KEY",
+        # Where the harness's own traces would go; read only when self-tracing is on.
         "FI_HARNESS_PROJECT",
         # The caller's surroundings. Without these a hosted call is always heard in the clear,
         # whatever the scenario asked for, because the simulator reads them from its environment.
@@ -792,14 +826,10 @@ def _platform_simulator_material() -> dict[str, str]:
         value = str(os.environ.get(name) or "").strip()
         if value:
             values[name] = value
-    # Keys always travel (the evals need them); self-tracing is opt-in, because a
-    # collector of another deployment refuses them on every run.
-    values["HARNESS_OBSERVABILITY"] = (
-        "on"
-        if str(os.environ.get("HARNESS_OBSERVABILITY") or "").strip().lower()
-        in {"1", "on", "true", "yes"}
-        else "off"
-    )
+    # Self-tracing stays off for hosted runs: it would need the Observe keys, which no
+    # sandbox receives. It returns when the collector accepts a credential scoped to one
+    # run. Sent explicitly, so the guest never falls back to a default of its own.
+    values["HARNESS_OBSERVABILITY"] = "off"
     catalogue = _noise_catalogue_setting()
     if catalogue:
         values["ALK_BACKGROUND_NOISE_CATALOG"] = catalogue
@@ -1872,6 +1902,7 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     from django.core.exceptions import ValidationError
 
     from simulate.models import AgentDefinition
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata")
     agent_id = (
@@ -1885,9 +1916,9 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     try:
         # The id may have come from the request, so it must belong to this job's tenant.
         agent = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(job.workspace, job.organization_id),
             id=agent_id,
             organization=job.organization,
-            workspace=job.workspace,
             deleted=False,
         ).first()
     except (ValueError, ValidationError):
@@ -2223,6 +2254,8 @@ _PRIVATE_HOST_PATTERNS = re.compile(
     r"host\.containers\.internal$)"
 )
 _GOOGLE_REGION = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+# Vertex AI multi-region locations are served from their own hosts, not "{location}-aiplatform".
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
 
 
 def _normalize_egress_domains(domains: Iterable[str]) -> set[str]:
@@ -2308,10 +2341,37 @@ def _add_livekit_host(domains: set[str], host: str | None) -> None:
         domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
 
 
+def _runs_hosted_entrypoint(
+    *, own_command: Any, release: Any, validation: bool, reviewed: Any
+) -> bool:
+    """Whether a launch's steps end with the hosted entrypoint: a release run's do, and
+    a build's that is neither a validation nor a reviewed build. An adaptation, a design
+    and a copy (``own_command``) run only their own command."""
+    if own_command is not None:
+        return False
+    return release is not None or (not validation and not reviewed)
+
+
+def _launch_may_place_calls(
+    *, runs_entrypoint: bool, own_command: Any, validation: bool, reads_only: bool
+) -> bool:
+    """Whether a launch's steps may place a call, so its sandbox may need platform
+    telephony. The hosted entrypoint places a run's calls, and a validation that
+    certifies or proves may place some. A validation that only reads its agent, an
+    adaptation, a design, a copy and a reviewed build place none."""
+    return runs_entrypoint or (own_command is None and validation and not reads_only)
+
+
 def _effective_connector(
     payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
 ) -> str:
-    """Resolve ``connector="auto"`` from the credentials present (mirrors the guest)."""
+    """The connector a launch treats the job as: the stored one.
+
+    ``auto`` still resolves to LiveKit from a LiveKit URL, as before. It never
+    resolves to Vapi or Retell from credential names: admission stores those
+    connectors (``resolve_detected_connector``), and a stored ``auto`` job that
+    carries their keys is refused at launch (``_explicit_connector_refusal``).
+    """
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "auto").strip().lower()
     if connector != "auto":
@@ -2322,11 +2382,56 @@ def _effective_connector(
     aliases = {str(name).upper() for name in secrets_map}
     if "LIVEKIT_URL" in aliases or _config_value(config, "livekit_url", "LIVEKIT_URL"):
         return "livekit"
-    if "VAPI_API_KEY" in aliases:
-        return "vapi"
-    if "RETELL_API_KEY" in aliases:
-        return "retell"
     return connector
+
+
+# Voice provider keys a launch once read a connector from, with the provider's name.
+_VOICE_PROVIDER_KEYS = {"VAPI_API_KEY": "Vapi", "RETELL_API_KEY": "Retell"}
+
+
+def _explicit_connector_refusal(
+    payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
+) -> HostedHarnessError | None:
+    """The refusal for a job stored on ``auto`` whose credentials a launch once read
+    as Vapi or Retell; ``None`` for every other job.
+
+    Such a job would get none of the telephony its calls need, so it is refused
+    before any sandbox exists. A LiveKit URL still decides first, as before, and an
+    ``auto`` job without these keys launches as it did.
+    """
+    if _effective_connector(payload, secrets_map) != "auto":
+        return None
+    aliases = {str(name).upper() for name in secrets_map}
+    for alias, provider in _VOICE_PROVIDER_KEYS.items():
+        if alias in aliases:
+            return HostedHarnessError(
+                "explicit_connector_required",
+                f"This agent has {provider} credentials, but its connector is set "
+                f"to automatic, so this run can't place {provider} calls and wasn't "
+                f"started. These agents can't run {provider} calls until an upcoming "
+                "update. Contact support if you need it sooner.",
+                status_code=422,
+                retryable=False,
+            )
+    return None
+
+
+def _provider_egress_inputs(
+    payload: Mapping[str, Any], target_secrets: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """The target credentials provider hosts are derived from.
+
+    A job stored on ``auto`` opens no Vapi or Retell host for a credential's name
+    alone. An explicit connector keeps every host its credentials imply.
+    """
+    agent = payload.get("agent") or {}
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return target_secrets
+    return {
+        name: value
+        for name, value in target_secrets.items()
+        if str(name).upper().removeprefix("SIMULATOR_") not in _VOICE_PROVIDER_KEYS
+    }
 
 
 def _webrtc_egress_cidrs(
@@ -2385,6 +2490,7 @@ def _connector_egress_domains(
                 domains.add(host)
     elif connector in {"retell", "retell_chat"}:
         domains.add("api.retellai.com")
+        domains.add("turn.retellai.com")
         api_url = _config_value(
             config, "api_url", "api_base_url", "retell_api_url", "RETELL_API_URL"
         )
@@ -2497,7 +2603,9 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             "SIMULATOR_CLOUD_ML_REGION",
         ):
             region = str(values.get(name) or "").strip().lower()
-            if _GOOGLE_REGION.fullmatch(region):
+            if region in _VERTEX_MULTI_REGION_LOCATIONS:
+                domains.add(f"aiplatform.{region}.rep.googleapis.com")
+            elif _GOOGLE_REGION.fullmatch(region):
                 domains.add(f"{region}-aiplatform.googleapis.com")
     if aliases & {"GEMINI_API_KEY", "GOOGLE_API_KEY"} and (
         not selected_llm_provider
@@ -2514,6 +2622,7 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         domains.update(
             {
                 "api.retellai.com",
+                "turn.retellai.com",
                 "*.livekit.cloud",
                 "*.turn.livekit.cloud",
             }
@@ -2536,6 +2645,14 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         domains.add(
             _base_url_host(values, ANTHROPIC_BASE_ALIASES) or "api.anthropic.com"
         )
+    if "AGENTCC_API_KEY" in aliases:
+        base_host = _base_url_host(values, AGENTCC_BASE_ALIASES)
+        if base_host:
+            domains.add(base_host)
+        elif not configured_base(values, AGENTCC_BASE_ALIASES)[0]:
+            # A configured-but-refused base (e.g. self-hosted private URL) must fail
+            # closed rather than falling back to the cloud gateway.
+            domains.add(AGENTCC_DEFAULT_HOST)
     return domains
 
 
@@ -2578,7 +2695,9 @@ def _resolved_egress_domains(
     if callback_host:
         callback_host = _hostname_from_url(callback_host)
     values: list[str] = [domain for domain in base_domains if isinstance(domain, str)]
-    values.extend(_provider_egress_domains(target_secrets))
+    values.extend(
+        _provider_egress_domains(_provider_egress_inputs(payload, target_secrets))
+    )
     values.extend(_provider_egress_domains(simulator_env))
     gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
     if gateway_host:
@@ -2595,12 +2714,9 @@ def _resolved_egress_domains(
             )
             if clip_host:
                 values.append(clip_host)
-    # The guest's Observe host, derived because a customer cannot know their run depends on it.
-    simulator_values = {str(k).upper(): v for k, v in simulator_env.items()}
-    if simulator_values.get("FI_API_KEY") and simulator_values.get("FI_SECRET_KEY"):
-        collector = _hostname_from_url(simulator_values.get("FI_BASE_URL"))
-        if collector:
-            values.append(collector)
+    # No collector host on the harness's account: the simulator material carries no
+    # Observe keys. A customer export adds its own host through its export plan.
+
     # The simulated caller rides the platform LiveKit server whenever the target connector does
     # not supply its own (Vapi/Retell); its signaling and TURN hosts are platform config, never
     # derivable from customer input. LiveKit targets share the customer's server, so skipping
@@ -2962,8 +3078,7 @@ class HostedHarnessGateway:
         # An imported provider target is part of the agent source of truth. Give the isolated
         # authoring control process only the one provider credential it needs to fetch a
         # read-only, sanitized behavioral profile. It is uploaded as a one-shot file rather than
-        # put in the model environment, and the guest deletes it before any model/source process
-        # starts.
+        # put in the model environment.
         authoring_target_secrets, connector = _provider_import_authoring_material(
             job, payload
         )
@@ -2986,10 +3101,16 @@ class HostedHarnessGateway:
         )
         # Authoring is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)
+        from simulate.services.phone_telephony import (
+            PLATFORM_DIALER_NAMES,
+            PLATFORM_LIVEKIT_NAMES,
+        )
+
+        # The shared material carries no telephony; authoring never takes any.
         authoring_env = {
             name: value
             for name, value in simulator_env.items()
-            if name not in {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+            if name not in {*PLATFORM_LIVEKIT_NAMES, *PLATFORM_DIALER_NAMES}
         }
 
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
@@ -3159,8 +3280,7 @@ class HostedHarnessGateway:
             # regenerating or re-authoring the environment.
             # umask 077: the archive holds every case, and /tmp is readable by every user.
             packed = sandbox.process.exec(
-                "umask 077; cd /work/authoring && tar -czf /tmp/authoring.tar.gz "
-                "--exclude=__pycache__ --exclude=./cost.json .",
+                "umask 077; " + _authoring_archive_command("/tmp/authoring.tar.gz"),
                 timeout=180,
             )
             if packed.exit_code:
@@ -3260,19 +3380,32 @@ class HostedHarnessGateway:
         payload["source"] = source
         # A fresh build from a version already read starts from that reading; only the
         # conversation's harness takes one.
-        seed_contract = (
-            _seed_contract_for(job)
-            if authoring_archive is None
+        seed_contract: bytes | None = None
+        seed_error: HostedHarnessError | None = None
+        if (
+            authoring_archive is None
             and customization is None
             and not (payload.get("metadata") or {}).get("simulation_only")
             and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
-            else None
-        )
+        ):
+            try:
+                seed_contract = _seed_contract_for(job)
+            except HostedHarnessError as exc:
+                seed_error = exc
+                structlog_logger.warning(
+                    "hosted_build_approved_design_not_seeded",
+                    job_id=str(job.id),
+                    code=exc.code,
+                    exc_info=True,
+                )
         if seed_contract is not None:
             payload["metadata"] = {
                 **(payload.get("metadata") or {}),
                 "seeded_contract": True,
             }
+        if authoring_archive is None:
+            _read_connected_profile(job)
+        seed_profile = _seed_profile_for(job) if seed_contract is not None else None
         if payload != job.payload:
             job.payload = payload
             job.save(update_fields=["payload", "updated_at"])
@@ -3283,6 +3416,32 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
+        # before any sandbox exists: no launch reads a connector from key names.
+        connector_error = _explicit_connector_refusal(payload, secrets_map)
+        from simulate.services.phone_telephony import sandbox_phone_telephony
+
+        # What the step list below runs, decided once here so that the telephony sent
+        # and the steps that may use it cannot disagree.
+        proves_only = validation and proving_only(job)
+        reads_only = only_reading and not certify and not proves_only
+        own_command = adaptation or design or customization
+        runs_entrypoint = _runs_hosted_entrypoint(
+            own_command=own_command,
+            release=release,
+            validation=validation,
+            reviewed=reviewed,
+        )
+        if _launch_may_place_calls(
+            runs_entrypoint=runs_entrypoint,
+            own_command=own_command,
+            validation=validation,
+            reads_only=reads_only,
+        ):
+            # Platform telephony only for a job whose simulated caller uses it, and only
+            # when its steps may place a call. Added before the egress list and the job
+            # document are derived from these values.
+            simulator_env.update(sandbox_phone_telephony(payload))
         authoring_target_secrets, _authoring_connector = (
             _provider_import_authoring_material(job, payload)
             if authoring_archive is None
@@ -3290,6 +3449,7 @@ class HostedHarnessGateway:
             and adaptation is None
             and design is None
             and customization is None
+            and seed_profile is None
             else ({}, "")
         )
         from simulate.services.harness_capacity import configured_capacity
@@ -3440,8 +3600,12 @@ class HostedHarnessGateway:
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
+            if connector_error is not None:
+                raise connector_error
             if assembly_error is not None:
                 raise assembly_error
+            if seed_error is not None:
+                raise seed_error
             if certify:
                 allowed_domains = _with_certify_egress(
                     allowed_domains,
@@ -3526,9 +3690,9 @@ class HostedHarnessGateway:
             authoring_secrets_path = "/run/futureagi/authoring-target-secrets.json"
             if authoring_target_secrets:
                 # Imported provider configuration is source material for authoring. Give the
-                # control process only the matching provider key in a one-shot file; ALK removes
-                # it before any model or source process starts. The normal target secret remains
-                # separately available to the eventual provider lifecycle process.
+                # control process only the matching provider key in a one-shot file, and only
+                # when no stored profile is handed over in its place. The normal target secret
+                # remains separately available to the eventual provider lifecycle process.
                 sandbox.fs.upload_file(
                     json.dumps(
                         authoring_target_secrets,
@@ -3584,6 +3748,8 @@ class HostedHarnessGateway:
                 sandbox.fs.upload_file(agent_document, bundle_cache.AGENT_READING_PATH)
             if seed_contract is not None:
                 sandbox.fs.upload_file(seed_contract, _SEED_CONTRACT_PATH)
+            if seed_profile is not None:
+                sandbox.fs.upload_file(seed_profile, _PROVIDER_PROFILE_PATH)
             overlay = _alk_source_overlay()
             if overlay is not None:
                 sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
@@ -3653,7 +3819,11 @@ class HostedHarnessGateway:
                 f"--target-secrets {authoring_secrets_path} "
                 "--provider-profile-cache /work/provider-import-profile.json "
                 if authoring_target_secrets
-                else ""
+                else (
+                    f"--provider-profile-cache {_PROVIDER_PROFILE_PATH} "
+                    if seed_profile is not None
+                    else ""
+                )
             )
             simulation_only = bool(
                 (dispatch_payload.get("metadata") or {}).get("simulation_only")
@@ -3708,7 +3878,7 @@ class HostedHarnessGateway:
                         deadline_at=deadline_at,
                     )
                 )
-            elif validation and proving_only(job):
+            elif proves_only:
                 if reads_agent(job):
                     bundle_steps.append(reading)
                 bundle_steps.append(
@@ -3722,7 +3892,7 @@ class HostedHarnessGateway:
                         harness=True,
                     )
                 )
-            elif only_reading:
+            elif reads_only:
                 bundle_steps.append(reading)
             else:
                 source_check = (
@@ -3750,7 +3920,7 @@ class HostedHarnessGateway:
                 steps = [SandboxCommandStep(customization.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
-                steps = [SandboxCommandStep(release.bundle_command), entrypoint]
+                steps = [SandboxCommandStep(release.bundle_command)]
             elif validation:
                 # A validation certifies the pair and runs nothing.
                 steps = bundle_steps
@@ -3778,8 +3948,10 @@ class HostedHarnessGateway:
                 if extend_command:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
-                if not reviewed:
-                    steps.append(entrypoint)
+            # Decided with the telephony above: a release run and a build that is not
+            # reviewed end with the entrypoint.
+            if runs_entrypoint:
+                steps.append(entrypoint)
             command = sandbox.process.execute_session_command(
                 _ENTRYPOINT_SESSION,
                 SandboxCommandRequest(
@@ -4989,6 +5161,16 @@ class HostedHarnessGateway:
             }.get(str((item.get("payload") or {}).get("stage") or ""), "")
 
         contract = _json("/work/authoring/contract.json")
+        if (
+            isinstance(contract, dict)
+            and approved_design_ignored(job, contract)
+            and platform_set_failure(attempt) is None
+        ):
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored", job_id=str(job.id)
+            )
+            fail_ignored_design(attempt)
+            return
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
         # output under ``environment-bundle``.  Keep reading the legacy flat artifact for cached
@@ -5005,6 +5187,10 @@ class HostedHarnessGateway:
         # Written when the world is sealed, so it appears later than the authoring
         # documents above and only once a store has actually been built.
         build_output = _json("/work/artifacts/build.json")
+        source_model = _json("/work/authoring/generic-harness/source-model.json")
+        tool_certification = _json(
+            "/work/authoring/generic-harness/tool-certification.json"
+        )
         # Read on every poll, so a sandbox deleted later still leaves its last known total.
         cli_spend = _json(_AUTHORING_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
         builder_spend = _json(_BUILDER_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
@@ -5019,6 +5205,10 @@ class HostedHarnessGateway:
                 job, attempt.attempt_number, cli=cli_spend, builder=builder_spend
             )
         from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.archives import (
+            AUTHORING_KEY_ROOTS,
+            own_key,
+        )
 
         # Certifying prunes the suite index; a run reads the suite it was assembled with.
         scenario_index = (
@@ -5048,21 +5238,22 @@ class HostedHarnessGateway:
         # A chat "add scenarios" extend re-authors the SAME RunTest up to N+delta, so it must
         # re-freeze even though a key already exists — gated on its one-shot marker.
         # freeze_authoring_archive clears that marker in the same save.
+        # A key not written for this job counts as none, so the build freezes its own.
         attempt_number = int(getattr(attempt, "attempt_number", None) or 1)
+        frozen_key = own_key(
+            job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS
+        )
         if (
             authoring_complete
-            and (
-                not metadata.get("authoring_object_key")
-                or metadata.get("scenario_extend")
-            )
+            and (not frozen_key or metadata.get("scenario_extend"))
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
             try:
                 packed = sandbox.process.exec(
-                    "umask 077; cd /work/authoring && "
-                    "[ -f contract.json ] && [ -d scenarios ] && "
-                    "tar -czf /tmp/authoring-rerun.tar.gz "
-                    "--exclude=__pycache__ --exclude=./cost.json .",
+                    "umask 077; "
+                    "[ -f /work/authoring/contract.json ] && "
+                    "[ -d /work/authoring/scenarios ] && "
+                    + _authoring_archive_command("/tmp/authoring-rerun.tar.gz"),
                 )
                 if packed.exit_code:
                     raise RuntimeError(str(packed.result or "authoring pack failed"))
@@ -5093,10 +5284,13 @@ class HostedHarnessGateway:
             coverage=coverage,
             call_actors=call_actors,
             build_yield=build_yield,
+            source_model=source_model,
+            tool_certification=tool_certification,
         )
         activities = _activity_events()
         if activities:
             outputs.append({"kind": "activity", "events": activities})
+        outputs = _postgres_json_safe(outputs)
         if isinstance(scenarios, list) and scenarios:
             from simulate.services.harness_scenarios import index_scenarios
 
@@ -5800,6 +5994,8 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
+        if exit_code is None and design_ignored(attempt):
+            return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
             attempt.save(update_fields=["heartbeat_at", "updated_at"])
@@ -6578,23 +6774,49 @@ def _safe_source_member(raw_path: str) -> str:
 def _seed_contract_for(job: HostedHarnessJob) -> bytes | None:
     """The raw contract of the version the build is tied to, when the sandbox's
     agent-learning-kit can start from one; None otherwise."""
-    if not getattr(settings, "HARNESS_SEED_CONTRACT_ENABLED", False):
-        return None
     from simulate.services.agent_contracts import (
         SEED_MAX_BYTES,
         contract_bytes,
+        read_contract,
         stored_version_contract,
     )
+    from simulate.services.harness_design_review import approved_seed_key
     from simulate.services.hosted_harness import frozen_build_pin
 
+    approved_key = approved_seed_key(job)
+    if not getattr(settings, "HARNESS_SEED_CONTRACT_ENABLED", False):
+        if approved_key:
+            raise HostedHarnessError(
+                APPROVED_DESIGN_NOT_USED,
+                APPROVED_DESIGN_NOT_USED_MESSAGE,
+                status_code=503,
+                retryable=True,
+            )
+        return None
     pinned = frozen_build_pin(job)
     version_id = pinned.id if pinned is not None else job.agent_version_id
-    if version_id is None:
-        return None
-    contract = stored_version_contract(version_id)
-    if not contract:
-        return None
+    if approved_key:
+        contract = read_contract(approved_key)
+        if not contract:
+            raise HostedHarnessError(
+                "approved_design_unreadable",
+                "The approved design could not be read; try the build again",
+                status_code=503,
+                retryable=True,
+            )
+    else:
+        if version_id is None:
+            return None
+        contract = stored_version_contract(version_id)
+        if not contract:
+            return None
     body = contract_bytes(contract)
+    if len(body) > SEED_MAX_BYTES and approved_key:
+        raise HostedHarnessError(
+            "design_too_large",
+            "The approved design is too large to build from",
+            status_code=422,
+        )
     if len(body) > SEED_MAX_BYTES:
         structlog_logger.info(
             "hosted_build_not_seeded",
@@ -6619,8 +6841,18 @@ def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
     its schema/scenarios and deterministically derives runtime topology from the newly acquired
     source. It never trusts or forwards an old manifest.
     """
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
     metadata = (job.payload or {}).get("metadata") or {}
-    object_key = str(metadata.get("authoring_object_key") or "").strip()
+    named = str(metadata.get("authoring_object_key") or "").strip()
+    object_key = own_authoring_key(job) if named else ""
+    if named and not object_key:
+        # Only an archive the platform wrote for this job or its environment is read.
+        raise HostedHarnessError(
+            "authoring_artifacts_not_found",
+            "the frozen ALK authoring artifacts could not be loaded",
+            status_code=422,
+        )
     if object_key:
         response = None
         try:
@@ -6776,6 +7008,15 @@ def _bundle_archive_for(job: HostedHarnessJob) -> tuple[bytes | None, dict | Non
     return archive.getvalue(), manifest
 
 
+def _authoring_archive_command(destination: str) -> str:
+    return (
+        "(if [ -f /work/artifacts/build.json ]; then "
+        "set -- -C /work/artifacts build.json; else set --; fi; "
+        f"tar -czf {shlex.quote(destination)} "
+        '--exclude=__pycache__ --exclude=./cost.json -C /work/authoring . "$@")'
+    )
+
+
 def pack_authoring_archive(authoring_root: Path) -> bytes:
     """Pack only the frozen ALK outputs consumed by ``bundle_author_v2``."""
     files: list[Path] = []
@@ -6787,6 +7028,7 @@ def pack_authoring_archive(authoring_root: Path) -> bytes:
         "contract.json",
         "simulator_prompt.md",
         "runtime-validation.json",
+        "build.json",
     ):
         path = authoring_root / name
         if path.is_file() and not path.is_symlink():
@@ -6862,6 +7104,27 @@ def resolve_authored_connector(payload: dict[str, Any], body: bytes) -> dict[str
     required = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
     if str(contract.get("modality") or "").lower() == "voice" and required <= aliases:
         agent["connector"] = "livekit"
+        resolved["agent"] = agent
+    return resolved
+
+
+def resolve_detected_connector(
+    payload: dict[str, Any], detected_connectors: Iterable[str]
+) -> dict[str, Any]:
+    """Settle ``auto`` to Vapi or Retell once, at admission, from the source scan.
+
+    Explicit user choices remain authoritative. The connector is stored only when the
+    scan detected that provider and the job carries its complete credential family
+    (``settled_provider_connector``); credential names alone leave ``auto``. Every
+    launch then reads the stored connector and never infers one from names.
+    """
+    from simulate.serializers.harness_job import settled_provider_connector
+
+    resolved = dict(payload)
+    agent = dict(resolved.get("agent") or {})
+    connector = settled_provider_connector(agent, detected_connectors or ())
+    if connector is not None:
+        agent["connector"] = connector
         resolved["agent"] = agent
     return resolved
 
@@ -7048,49 +7311,6 @@ def _authored_modality(job: Any) -> str:
             if authored in {"text", "voice"}:
                 return authored
     return ""
-
-
-def _secret_safe(value: Any, *, key: str = "") -> Any:
-    """Return an authoring document safe to persist and display.
-
-    Authoring outputs should normally contain references rather than secret values. This is a
-    second boundary check so a malformed/generated environment cannot leak a credential into the
-    job JSON or API response.
-    """
-    normalized = key.lower()
-    safe_secret_metadata = {
-        "secret_purposes",
-        "secret_refs",
-        "required_secrets",
-        "required_credentials",
-    }
-    secret_markers = (
-        "api_key",
-        "api_secret",
-        "password",
-        "private_key",
-        "access_token",
-        "refresh_token",
-        "client_secret",
-        "credential_json",
-        "secret_value",
-    )
-    if normalized not in safe_secret_metadata and (
-        normalized == "secrets"
-        or normalized.endswith("_secret")
-        or any(marker in normalized for marker in secret_markers)
-    ):
-        return "[redacted]"
-    if isinstance(value, dict):
-        return {
-            str(item_key): _secret_safe(item_value, key=str(item_key))
-            for item_key, item_value in value.items()
-        }
-    if isinstance(value, list):
-        return [_secret_safe(item) for item in value]
-    if isinstance(value, str | int | float | bool) or value is None:
-        return value
-    return str(value)
 
 
 _REFUSAL_FILE = "/work/authoring/failure.json"
@@ -7395,23 +7615,35 @@ def authoring_stage_outputs(
     coverage: Any = None,
     call_actors: Any = None,
     build_yield: Any = None,
+    source_model: Any = None,
+    tool_certification: Any = None,
 ) -> list[dict[str, Any]]:
     """Build the complete, secret-safe snapshots shown by the hosted-run UI."""
     outputs: list[dict[str, Any]] = []
     if isinstance(contract, dict):
         tools = contract.get("tools") or []
+        safe_contract = _secret_safe(contract)
+        prompt = contract.get("system_prompt")
+        if (
+            not has_verified_system_prompt(safe_contract)
+            or safe_contract.get("system_prompt") != prompt
+        ):
+            safe_contract.pop("system_prompt", None)
+            safe_contract.pop("system_prompt_origin", None)
         outputs.append(
             {
                 "id": "00000000-0000-0000-0000-000000000001",
                 "kind": "contract",
                 "title": "Agent contract",
                 "summary": f"{len(tools)} tools · {contract.get('modality') or 'unknown'} modality",
-                "data": _secret_safe(contract),
+                "data": safe_contract,
             }
         )
     if isinstance(environment, dict) or isinstance(bundle, dict):
         environment_data = dict(environment or {})
         if isinstance(bundle, dict):
+            for key, value in bundle.items():
+                environment_data.setdefault(key, value)
             environment_data["bundle_manifest"] = bundle
         services = environment_data.get("services") or []
         processes = (bundle or {}).get("processes") if isinstance(bundle, dict) else []
@@ -7547,6 +7779,48 @@ def authoring_stage_outputs(
                 ),
             }
         )
+    for kind, title, document, version, identifier in (
+        (
+            "source_model",
+            "Source schema",
+            source_model,
+            "futureagi.source-model.v2",
+            "a",
+        ),
+        (
+            "tool_certification",
+            "Tool certification",
+            tool_certification,
+            "futureagi.tool-certification.v1",
+            "9",
+        ),
+    ):
+        if not isinstance(document, dict) or document.get("schema_version") != version:
+            continue
+        if not isinstance(
+            document.get("tables" if kind == "source_model" else "tools"), list
+        ):
+            continue
+        content = {
+            key: value for key, value in document.items() if key != "fingerprint"
+        }
+        encoded = json.dumps(
+            content, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        if (
+            document.get("fingerprint")
+            != "sha256:" + hashlib.sha256(encoded).hexdigest()
+        ):
+            continue
+        outputs.append(
+            {
+                "id": f"00000000-0000-0000-0000-00000000000{identifier}",
+                "kind": kind,
+                "title": title,
+                "summary": "",
+                "data": _secret_safe(document),
+            }
+        )
     return outputs
 
 
@@ -7566,9 +7840,9 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
             continue
         counts = record.get("row_counts")
         tables = [
-            {"name": str(name), "rows": int(rows)}
+            {"name": str(name), "rows": rows, "internal": name in INTERNAL_TABLES}
             for name, rows in sorted((counts or {}).items())
-            if isinstance(rows, int)
+            if type(rows) is int and rows >= 0
         ]
         if not tables:
             continue
@@ -7601,6 +7875,9 @@ def authoring_stage_outputs_from_archive(
         "action-certification.json",
         "coverage.json",
         "yield.json",
+        "source-model.json",
+        "tool-certification.json",
+        "build.json",
     }
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
         for member in archive.getmembers():
@@ -7611,10 +7888,19 @@ def authoring_stage_outputs_from_archive(
                 and len(path.parts) >= 3
                 and path.parts[-3] == "scenarios"
             )
+            evidence_paths = {
+                "source-model.json": {("generic-harness", name), (name,)},
+                "tool-certification.json": {("generic-harness", name), (name,)},
+                "build.json": {("artifacts", name), (name,)},
+            }
             if (
                 (name not in wanted and not is_scenario)
                 or not member.isfile()
                 or member.size > 8 * 1024 * 1024
+                or (
+                    name in evidence_paths
+                    and _archive_parts(member.name) not in evidence_paths[name]
+                )
             ):
                 continue
             source = archive.extractfile(member)
@@ -7649,6 +7935,9 @@ def authoring_stage_outputs_from_archive(
         coverage=documents.get("coverage.json"),
         call_actors=all_actors(documents.get("actors.json")),
         build_yield=documents.get("yield.json"),
+        source_model=documents.get("source-model.json"),
+        tool_certification=documents.get("tool-certification.json"),
+        build_output=documents.get("build.json"),
     )
 
 
@@ -7798,6 +8087,26 @@ def _provider_profile_bytes(agent_version: Any) -> bytes | None:
     from simulate.services.provider_profile import profile_bytes_for_version
 
     return profile_bytes_for_version(agent_version)
+
+
+def _read_connected_profile(job: HostedHarnessJob) -> None:
+    from simulate.services.hosted_harness import frozen_build_pin
+    from simulate.services.provider_profile import profile_for_version
+
+    if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
+        return
+    version = frozen_build_pin(job) or job.agent_version
+    if version is not None:
+        profile_for_version(version, at_build=True)
+
+
+def _seed_profile_for(job: HostedHarnessJob) -> bytes | None:
+    from simulate.services.hosted_harness import frozen_build_pin
+
+    if ((job.payload or {}).get("source") or {}).get("kind") != "provider":
+        return None
+    pinned = frozen_build_pin(job)
+    return _provider_profile_bytes(pinned if pinned is not None else job.agent_version)
 
 
 def _live_sandbox_refs(job: HostedHarnessJob) -> set[str]:
@@ -8002,11 +8311,16 @@ def rewrite_authoring_scenarios(
             code=SCENARIO_EDIT_ON_RUN,
             status_code=409,
         )
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
     versioned = is_versioned(job)
     metadata = (job.payload or {}).get("metadata") or {}
-    object_key = str(metadata.get("authoring_object_key") or "").strip()
-    if not object_key:
+    if not str(metadata.get("authoring_object_key") or "").strip():
         return None
+    object_key = own_authoring_key(job)
+    if not object_key:
+        # Only an archive the platform wrote for this environment takes the edit.
+        raise AuthoringArchiveKept("the saved scenarios could not be read")
     client = get_storage_client()
     response = None
     try:
@@ -8200,7 +8514,13 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    with tarfile.open(fileobj=out, mode="w:gz") as target:
+    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
+    # database's): the same suite gives the same bytes, so the same content-keyed
+    # object, whenever it is written. A case's file keeps its own key order.
+    with (
+        gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as target,
+    ):
         for member, data in members:
             parts = _archive_parts(member.name)
             if len(parts) >= 2 and parts[0] == "scenarios" and parts[1] not in kept:
@@ -8228,7 +8548,7 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
             elif parts == ("scenarios.json",):
-                data = json.dumps(suite, indent=2).encode("utf-8")
+                data = json.dumps(suite, indent=2, sort_keys=True).encode("utf-8")
             member.size = len(data)
             target.addfile(member, io.BytesIO(data))
             written.add(parts)
