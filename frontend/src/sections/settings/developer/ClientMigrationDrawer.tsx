@@ -62,7 +62,7 @@ export default function ClientMigrationDrawer({
       sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
-          width: { xs: "100%", sm: 640 },
+          width: { xs: "100%", sm: 760 },
           maxWidth: "100%",
         },
       }}
@@ -82,14 +82,14 @@ export default function ClientMigrationDrawer({
         >
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography
-              sx={{ typography: "m1", fontWeight: 600, color: "text.primary" }}
+              sx={{ typography: "m2", fontWeight: 600, color: "text.primary" }}
             >
               {`Move off ${notice.client_name}`}
             </Typography>
             <Typography
               sx={{
-                typography: "s3",
-                color: "text.tertiary",
+                typography: "s1",
+                color: "text.secondary",
                 display: "block",
               }}
             >
@@ -126,10 +126,10 @@ export default function ClientMigrationDrawer({
           <Box>
             <Typography
               sx={{
-                typography: "m3",
+                typography: "s1",
                 fontWeight: 600,
                 color: "text.primary",
-                mb: 1,
+                mb: 0.75,
               }}
             >
               1. What changes
@@ -187,10 +187,10 @@ export default function ClientMigrationDrawer({
           <Box>
             <Typography
               sx={{
-                typography: "m3",
+                typography: "s1",
                 fontWeight: 600,
                 color: "text.primary",
-                mb: 1,
+                mb: 0.75,
               }}
             >
               2. Check compatibility
@@ -216,7 +216,7 @@ export default function ClientMigrationDrawer({
             <Box>
               <Typography
                 sx={{
-                  typography: "m3",
+                  typography: "s1",
                   fontWeight: 600,
                   color: "text.primary",
                   mb: 0.5,
