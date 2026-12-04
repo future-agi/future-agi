@@ -2,9 +2,6 @@
 
 from rest_framework import serializers
 
-from simulate.serializers.harness_benchmark import (
-    HarnessBenchmarkReleaseSummarySerializer,
-)
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
@@ -119,10 +116,9 @@ class HarnessReleaseSerializer(serializers.Serializer):
         allow_null=True,
         help_text="For a private copy, the ready environment it was customized from.",
     )
-    benchmark_release = HarnessBenchmarkReleaseSummarySerializer(
+    benchmark_release = serializers.DictField(
         allow_null=True,
         required=False,
-        help_text="Public benchmark release metadata when this release is a locked public benchmark.",
     )
 
 
