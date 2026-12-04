@@ -12,6 +12,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import F, Func, JSONField, Value
 from django.utils import timezone
 
 from simulate.models import (
@@ -322,7 +323,13 @@ def _claim_entry(row: HarnessAgentVersionRuntime, entry: str) -> bool:
         HarnessAgentVersionRuntime.no_workspace_objects.filter(id=row.id)
         .exclude(agent_payload__has_key="entry")
         .update(
-            agent_payload={**(row.agent_payload or {}), "entry": entry},
+            agent_payload=Func(
+                F("agent_payload"),
+                Value(["entry"]),
+                Value(entry, output_field=JSONField()),
+                function="jsonb_set",
+                output_field=JSONField(),
+            ),
             updated_at=timezone.now(),
         )
     )

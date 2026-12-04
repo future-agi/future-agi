@@ -12,6 +12,7 @@ from accounts.models.workspace import Workspace
 from integrations.services.github_app import GitHubAppError
 from integrations.services.source_hosts import Repository, RepositoryPage
 from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
+from simulate.services import agent_connect
 from simulate.services.agent_connect import (
     connect_agent,
     default_branch_key,
@@ -503,6 +504,35 @@ class TestOneAgentPerEntry:
         assert billing.created is True
         assert billing.definition.id != whole.definition.id
         assert again.definition.id == whole.definition.id
+
+    @pytest.mark.usefixtures("github")
+    def test_a_claim_keeps_what_was_written_to_the_agent_since_it_was_read(
+        self, organization, workspace, user
+    ):
+        whole = _connect(organization, workspace, user, entry=None)
+        claim = agent_connect._claim_entry
+
+        def requested_meanwhile(row, entry):
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(id=row.id).update(
+                agent_payload={
+                    **row.agent_payload,
+                    "requested_by_environments": ["environment-1"],
+                }
+            )
+            return claim(row, entry)
+
+        with patch(
+            "simulate.services.agent_connect._claim_entry",
+            side_effect=requested_meanwhile,
+        ):
+            support = _connect(organization, workspace, user, entry="support/agent.py")
+        payload = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=whole.version.id
+        ).agent_payload
+
+        assert support.definition.id == whole.definition.id
+        assert payload["entry"] == "support/agent.py"
+        assert payload["requested_by_environments"] == ["environment-1"]
 
     @pytest.mark.usefixtures("github")
     def test_a_legacy_agent_with_a_blank_branch_and_no_entry_is_reused(
