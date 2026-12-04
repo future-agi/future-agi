@@ -96,7 +96,9 @@ export default function CompareTableBar({
                 </MenuItem>
               ))}
             </Menu>
-            <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+            {numbersForId !== baselineRun.id && (
+              <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+            )}
           </Stack>
         ) : (
           COMPARE_COPY.tableTitle
@@ -136,7 +138,10 @@ CompareTableBar.propTypes = {
   runs: PropTypes.arrayOf(
     PropTypes.shape({ id: PropTypes.string, ordinal: PropTypes.number }),
   ).isRequired,
-  baselineRun: PropTypes.shape({ ordinal: PropTypes.number }),
+  baselineRun: PropTypes.shape({
+    id: PropTypes.string,
+    ordinal: PropTypes.number,
+  }),
   changedCount: PropTypes.number,
   numbersForId: PropTypes.string,
   onNumbersFor: PropTypes.func.isRequired,

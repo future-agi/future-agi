@@ -5,6 +5,12 @@ import { act, within } from "@testing-library/react";
 
 // The wrapper owns the network hook; feed it a fixed set of mapped tasks.
 const useRunCalls = vi.fn();
+// These tests read which groups are open; a group's rows fade in the app.
+vi.mock("@mui/material", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Fade: ({ in: shown, children }) => (shown ? children : null),
+}));
+
 vi.mock("src/api/simulate-environments/runDetail", () => ({
   useRunCalls: (...args) => useRunCalls(...args),
 }));

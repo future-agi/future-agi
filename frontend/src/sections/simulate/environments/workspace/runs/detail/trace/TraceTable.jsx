@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Box,
   Checkbox,
+  Fade,
   Stack,
   Typography,
   Table,
@@ -14,6 +15,7 @@ import {
   tableCellClasses,
   tableHeadClasses,
   tableRowClasses,
+  useMediaQuery,
 } from "@mui/material";
 
 import {
@@ -187,6 +189,7 @@ export default function TraceTable({
     activeRowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeCallId, activeGroupLabel, activeGroupCollapsed]);
 
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const renderRow = (t) => {
     const active = isActive(t);
     return (
@@ -350,7 +353,17 @@ export default function TraceTable({
                         }
                       }
                     />
-                    {isOpen(g.label) && g.rows.map(renderRow)}
+                    {g.rows.map((t) => (
+                      <Fade
+                        key={t.id}
+                        in={isOpen(g.label)}
+                        appear={false}
+                        timeout={reduceMotion ? 0 : undefined}
+                        unmountOnExit
+                      >
+                        {renderRow(t)}
+                      </Fade>
+                    ))}
                   </React.Fragment>
                 ))}
           </TableBody>

@@ -598,9 +598,11 @@ export function RunCompare({ env, envState }) {
           onRemove={(id) => setRuns(runIds.filter((r) => r !== id))}
           onAdd={(id) => setRuns([...runIds, id])}
           // The server compares every run with the first.
-          onMakeBaseline={(id) =>
-            setRuns([id, ...runIds.filter((r) => r !== id)])
-          }
+          onMakeBaseline={(id) => {
+            // Its numbers were on show: show the old baseline's against it.
+            if (id === numbersForId) setNumbersFor(baselineRun?.id ?? null);
+            setRuns([id, ...runIds.filter((r) => r !== id)]);
+          }}
         />
       </Stack>
 
