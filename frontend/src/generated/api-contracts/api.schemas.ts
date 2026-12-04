@@ -29611,7 +29611,6 @@ export interface RunCostDetailApi {
   reason?: "billing_off" | "pricing_unavailable" | null;
   by_action: RunCostByActionApi[];
   not_in_total: RunCostNotInTotalApi[];
-  /** Metered items not gated by the per-run credit limit. */
   uncounted: RunCostDetailApiUncountedItem[];
 }
 
@@ -33721,9 +33720,6 @@ export const RunCostSummaryApiState = {
   final: "final",
 } as const;
 
-/**
- * List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment; null when not applicable.
- */
 export interface RunCostSummaryApi {
   credits: number | null;
   basis: RunCostSummaryApiBasis;
@@ -36386,9 +36382,6 @@ export interface HarnessBlockedToolApi {
   scenarios: HarnessBlockedScenarioApi[];
 }
 
-/**
- * List-rate credit estimate from earlier runs of this environment, or why no estimate is available.
- */
 export interface HarnessRunCostEstimateApi {
   available: boolean;
   reason: "no_history" | "no_price" | "billing_off" | null;
@@ -36489,10 +36482,7 @@ export interface HarnessRunCreateResponseApi {
 }
 
 export interface RunLimitRefusalApi {
-  /**
-   * Refusal code such as run_limit_over_policy, run_limit_too_low, run_limit_reached, run_limit_unpriced, run_limit_unavailable, or usage_check_failed.
-   * @minLength 1
-   */
+  /** @minLength 1 */
   error: string;
   /** @minLength 1 */
   message: string;
@@ -40555,9 +40545,7 @@ export interface PersonaFieldOptionsApi {
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
-  /** Whether the current user can change the workspace run credit limit. */
   can_edit: boolean;
-  /** Whether cloud billing is active in this deployment. */
   billing_active: boolean;
 }
 
@@ -63361,7 +63349,6 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    */
   split?: SimulateApiHarnessEnvironmentsRunPlanSplit;
   /**
-   * Trials per selected scenario, used to compute the credit estimate.
    * @minimum 1
    * @maximum 20
    */

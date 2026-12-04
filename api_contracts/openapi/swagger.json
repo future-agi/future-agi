@@ -78471,7 +78471,6 @@
                     {
                         "name": "trials",
                         "in": "query",
-                        "description": "Trials per selected scenario, used to compute the credit estimate.",
                         "required": false,
                         "type": "integer",
                         "default": 1,
@@ -195465,7 +195464,6 @@
             "properties": {
                 "credits": {
                     "title": "Credits",
-                    "description": "Total list-rate credits used (provisional until final); null if unavailable.",
                     "type": "number",
                     "minimum": 0,
                     "x-nullable": true
@@ -195515,7 +195513,6 @@
                 },
                 "final_credits": {
                     "title": "Final credits",
-                    "description": "Credits locked when the run first finalized; differs from credits if late usage arrived.",
                     "type": "number",
                     "minimum": 0,
                     "x-nullable": true
@@ -195534,7 +195531,6 @@
                 },
                 "late_usage_credits": {
                     "title": "Late usage credits",
-                    "description": "Net credit adjustment from late usage arriving after cost_final_at.",
                     "type": "number",
                     "x-nullable": true
                 },
@@ -195560,7 +195556,6 @@
                     }
                 },
                 "uncounted": {
-                    "description": "Metered items not gated by the per-run credit limit.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -205524,7 +205519,6 @@
             "x-nullable": true
         },
         "RunCostSummary": {
-            "description": "List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment; null when not applicable.",
             "required": [
                 "credits",
                 "basis",
@@ -205542,7 +205536,6 @@
             "properties": {
                 "credits": {
                     "title": "Credits",
-                    "description": "Total list-rate credits used (provisional until final); null if unavailable.",
                     "type": "number",
                     "minimum": 0,
                     "x-nullable": true
@@ -205592,7 +205585,6 @@
                 },
                 "final_credits": {
                     "title": "Final credits",
-                    "description": "Credits locked when the run first finalized; differs from credits if late usage arrived.",
                     "type": "number",
                     "minimum": 0,
                     "x-nullable": true
@@ -205611,7 +205603,6 @@
                 },
                 "late_usage_credits": {
                     "title": "Late usage credits",
-                    "description": "Net credit adjustment from late usage arriving after cost_final_at.",
                     "type": "number",
                     "x-nullable": true
                 },
@@ -211664,7 +211655,6 @@
             }
         },
         "HarnessRunCostEstimate": {
-            "description": "List-rate credit estimate from earlier runs of this environment, or why no estimate is available.",
             "required": [
                 "available",
                 "reason",
@@ -211730,7 +211720,6 @@
                 },
                 "max_allowed": {
                     "title": "Max allowed",
-                    "description": "Workspace maximum credits per run, or null when unset.",
                     "type": "integer",
                     "minimum": 1,
                     "x-nullable": true
@@ -211978,7 +211967,6 @@
             "properties": {
                 "error": {
                     "title": "Error",
-                    "description": "Refusal code such as run_limit_over_policy, run_limit_too_low, run_limit_reached, run_limit_unpriced, run_limit_unavailable, or usage_check_failed.",
                     "type": "string",
                     "minLength": 1
                 },
@@ -211994,13 +211982,11 @@
                 },
                 "max_allowed": {
                     "title": "Max allowed",
-                    "description": "run_limit_over_policy: the workspace ceiling in credits.",
                     "type": "integer",
                     "x-nullable": true
                 },
                 "current_usage": {
                     "title": "Current usage",
-                    "description": "run_limit_too_low: credits already used on this run.",
                     "type": "number",
                     "x-nullable": true
                 }
@@ -220711,7 +220697,6 @@
             "properties": {
                 "max_run_credits": {
                     "title": "Max run credits",
-                    "description": "Workspace maximum credits per simulation run at list rates; null means no ceiling.",
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": 1,
@@ -220725,12 +220710,10 @@
                 },
                 "can_edit": {
                     "title": "Can edit",
-                    "description": "Whether the current user can change the workspace run credit limit.",
                     "type": "boolean"
                 },
                 "billing_active": {
                     "title": "Billing active",
-                    "description": "Whether cloud billing is active in this deployment.",
                     "type": "boolean"
                 }
             }
@@ -220743,7 +220726,6 @@
             "properties": {
                 "max_run_credits": {
                     "title": "Max run credits",
-                    "description": "Maximum credits per run at list rates; null removes the ceiling.",
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": 1,
@@ -223916,7 +223898,6 @@
                 },
                 "max_credits": {
                     "title": "Max credits",
-                    "description": "Per-run credit limit at list rates; defaults to the workspace maximum when omitted.",
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": 1,
@@ -227160,7 +227141,6 @@
                 },
                 "max_credits": {
                     "title": "Max credits",
-                    "description": "Raise this run's credit limit before resuming; allowed only with unfinished_only.",
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": 1,

@@ -12994,8 +12994,7 @@
             "type": "integer",
             "default": 1,
             "minimum": 1,
-            "maximum": 20,
-            "description": "Trials per selected scenario, used to compute the credit estimate."
+            "maximum": 20
           }
         },
         "additionalProperties": false,
