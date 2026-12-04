@@ -7,7 +7,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { palette } from "src/theme/palette";
 import { paths } from "src/routes/paths";
-import { LIVE_VIEW_IDS } from "src/api/simulate-environments/__mocks__/liveView";
+import {
+  LIVE_VIEW_FIXTURES,
+  LIVE_VIEW_IDS,
+} from "src/api/simulate-environments/__mocks__/liveView";
 import {
   LIVE_RUN_STATUS,
   RUN_GROUP_MEMBER_CREATE_STATUS,
@@ -46,32 +49,47 @@ vi.mock("src/api/simulate-environments/liveRun", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    useLiveRun: (executionId, { enabled } = {}) => ({
-      snapshot:
-        enabled && executionId
-          ? {
-              cursor: "18",
-              server_now: "2026-12-04T10:15:30.000Z",
-              run: {
-                test_execution_id: executionId,
-                status: LIVE_RUN_STATUS.RUNNING,
-                group: {
-                  id: LIVE_VIEW_IDS.groupId,
-                  member_count: 3,
-                  position:
-                    executionId === LIVE_VIEW_IDS.testExecutionId ? 1 : 2,
-                },
-              },
-              trials: [],
-            }
-          : null,
-      run: null,
-      trials: [],
-      isTerminal: false,
-      isLoading: false,
-      isFetching: false,
-      error: null,
-    }),
+    useLiveRun: (executionId, { enabled } = {}) => {
+      if (!enabled || !executionId) {
+        return {
+          snapshot: null,
+          run: null,
+          trials: [],
+          serverNow: null,
+          isTerminal: false,
+          isLoading: false,
+          isFetching: false,
+          error: null,
+        };
+      }
+      const isMember1 = executionId === LIVE_VIEW_IDS.testExecutionId;
+      const run = {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        test_execution_id: executionId,
+        status: isMember1 ? LIVE_RUN_STATUS.RUNNING : LIVE_RUN_STATUS.COMPLETED,
+        ended_at: isMember1 ? null : "2026-12-04T10:15:30.000Z",
+        group: {
+          id: LIVE_VIEW_IDS.groupId,
+          member_count: 3,
+          position: isMember1 ? 1 : 2,
+        },
+      };
+      const snapshot = {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning,
+        run,
+        trials: [],
+      };
+      return {
+        snapshot,
+        run,
+        trials: [],
+        serverNow: snapshot.server_now,
+        isTerminal: !isMember1,
+        isLoading: false,
+        isFetching: false,
+        error: null,
+      };
+    },
   };
 });
 
@@ -485,14 +503,12 @@ describe("Run group routed integration flow (F26 + F27 + T19)", () => {
     await user.click(within(picker).getByText("Billing Escalation Desk"));
     await user.click(within(picker).getByRole("button", { name: "Run in 3" }));
 
-    // Navigates automatically to Member 1 RunDetail with LiveRunGroupBar mounted above scenarios.
+    // Navigates automatically to live Member 1 (LiveRunView) with LiveRunGroupBar mounted via groupBarSlot.
+    expect(await screen.findByTestId("live-run-view")).toBeVisible();
     const bar = await screen.findByTestId("live-run-group-bar");
     expect(
       await within(bar).findByText("Run group · 3 environments"),
     ).toBeVisible();
-    expect(screen.getByTestId("mock-run-trace-table")).toHaveTextContent(
-      `trace:${EXEC_1}`,
-    );
 
     // Member 1 highlighted; Member 3 failed-to-start banner explicitly shown.
     expect(

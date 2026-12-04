@@ -122,8 +122,25 @@ describe("Live View MSW fixtures & contract parity", () => {
       expect(
         snapshot.run.critical.passed + snapshot.run.critical.failed,
       ).toBeLessThanOrEqual(snapshot.run.critical.total);
+      expect(snapshot.trials.length).toBeLessThanOrEqual(500);
+      for (const trial of snapshot.trials) {
+        if (trial.state === "done") {
+          expect(["passed", "failed", "unmeasured"]).toContain(trial.verdict);
+        } else {
+          expect(trial.verdict).toBeNull();
+        }
+      }
       expect(JSON.stringify(snapshot)).not.toContain("listen_url");
     }
+
+    const baseSeq = Number(LIVE_VIEW_FIXTURES.snapshotRunning.cursor);
+    const eventSeqs = LIVE_VIEW_FIXTURES.eventsPage.events.map(
+      (event) => event.seq,
+    );
+    expect(eventSeqs).toEqual(eventSeqs.map((_, index) => baseSeq + 1 + index));
+    expect(LIVE_VIEW_FIXTURES.eventsPage.cursor).toBe(
+      String(eventSeqs[eventSeqs.length - 1]),
+    );
 
     expect(JSON.stringify(LIVE_VIEW_FIXTURES.eventsPage)).not.toContain(
       "listen_url",

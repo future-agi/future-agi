@@ -36220,7 +36220,7 @@ export interface HarnessRunCreateResponseApi {
 }
 
 /**
- * Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out.
+ * Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out. Both return HTTP 202; clients discriminate by checking body.code === 'run_submit_unconfirmed'.
  */
 export type HarnessRunSubmitResponseApi =
   | HarnessRunCreateResponseApi
@@ -40239,17 +40239,17 @@ export interface LiveRunCountsApi {
    */
   failed: number;
   /**
-   * Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).
+   * Completed trials excluded from agent scoring (verdict='unmeasured' for unmeasured/inconclusive/no_score or post-call grading/artifact errors); counted in done and not resumable.
    * @minimum 0
    */
   not_scored: number;
   /**
-   * Trials started but interrupted by cancellation or non-agent failure.
+   * Trials that did not complete due to stop, connectivity/infra/env/simulator failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable).
    * @minimum 0
    */
   interrupted: number;
   /**
-   * Trials that never started because the run ended early.
+   * Trials that never started because the run ended early (verdict=null, outside done, resumable).
    * @minimum 0
    */
   not_started: number;
@@ -44272,7 +44272,7 @@ export const LiveTrialRowApiState = {
 } as const;
 
 /**
- * Agent verdict once done (passed, failed, unmeasured), or null while unfinished.
+ * Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state.
  */
 export type LiveTrialRowApiVerdict =
   | (typeof LiveTrialRowApiVerdict)[keyof typeof LiveTrialRowApiVerdict]
@@ -44322,7 +44322,7 @@ export interface LiveTrialEndedReasonApi {
 }
 
 /**
- * Read-only finished trial summary rows (no live listen URLs).
+ * Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1).
  */
 export interface LiveTrialRowApi {
   /** CallExecution ID for this trial. */
@@ -44355,7 +44355,7 @@ export interface LiveTrialRowApi {
   critical: boolean;
   /** Execution lifecycle state apart from verdict. */
   state: LiveTrialRowApiState;
-  /** Agent verdict once done (passed, failed, unmeasured), or null while unfinished. */
+  /** Agent verdict once state=='done' (passed, failed, or unmeasured for completed-but-unscorable trials); must be null for every non-done state. */
   verdict: LiveTrialRowApiVerdict;
   ended_reason: LiveTrialEndedReasonApi | null;
   /** Timestamp when the trial started, or null while queued/not started. */
@@ -44394,7 +44394,7 @@ export interface SharedRunReportResponseApi {
   critical: LiveRunCriticalCountsApi;
   /** Recorded stop history for this run, newest first. */
   stops: RunStopApi[];
-  /** Read-only finished trial summary rows (no live listen URLs). */
+  /** Read-only finished trial summary rows (no live listen URLs; bounded to at most 500 trials per run in v1). */
   trials: LiveTrialRowApi[];
   /** Timestamp when this share link was created. */
   shared_at: string;
@@ -45607,14 +45607,14 @@ export interface LiveRunSummaryApi {
 
 export interface LiveRunSnapshotApi {
   /**
-   * Opaque monotonic cursor for subsequent /live/events/?after= catch-up.
+   * Opaque cursor for subsequent /live/events/?after= catch-up (str(seq) of the highest platform-assigned live-view seq, or '' when empty).
    * @maxLength 128
    */
   cursor: string;
   /** Authoritative server clock used to compute stalled-heartbeat elapsed time. */
   server_now: string;
   run: LiveRunSummaryApi;
-  /** Per-trial live state and verdict rows in suite/trial order. */
+  /** Per-trial live state and verdict rows in suite/trial order (bounded to at most 500 trials per run in v1). */
   trials: LiveTrialRowApi[];
 }
 
@@ -45648,11 +45648,11 @@ export type LiveRunEventApiPayload = {
 };
 
 /**
- * Live events in ascending seq order.
+ * Live events in ascending contiguous seq order.
  */
 export interface LiveRunEventApi {
   /**
-   * Monotonic sequence number within the run's live event stream.
+   * Platform-assigned 1-based per-run sequence counter, strictly contiguous across LiveViewEventType events (assigned inside the ingest transaction via select_for_update).
    * @minimum 1
    */
   seq: number;
@@ -45671,10 +45671,10 @@ export interface LiveRunEventApi {
 }
 
 export interface LiveRunEventsResponseApi {
-  /** Live events in ascending seq order. */
+  /** Live events in ascending contiguous seq order. */
   events: LiveRunEventApi[];
   /**
-   * Opaque monotonic cursor after the last returned event.
+   * Opaque cursor after the last returned event (str(seq), or '' when empty).
    * @maxLength 128
    */
   cursor: string;
@@ -64686,7 +64686,7 @@ export const SimulateV3TestExecutionCallsGroupBy = {
 
 export type SimulateV3TestExecutionLiveEventsParams = {
   /**
-   * Opaque monotonic cursor; returns events strictly after this position.
+   * Opaque cursor from /live/ or a prior /live/events/ response (str(seq)); returns events strictly after this platform-assigned sequence number.
    * @maxLength 128
    */
   after?: string;
