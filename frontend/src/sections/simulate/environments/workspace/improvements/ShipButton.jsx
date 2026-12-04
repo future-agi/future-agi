@@ -19,6 +19,7 @@ import {
   gradingNote,
   isReadyToShip,
   isShipped,
+  isStaleForShip,
   shipLabel,
   winnerOf,
 } from "./fixRunView";
@@ -103,6 +104,15 @@ export default function ShipButton({ fix }) {
     }
   };
   const note = gradingNote(fix);
+  const stale = isStaleForShip(fix);
+  const closed = Boolean(fix.closed_as);
+  const shipDisabled =
+    busy || fix.eval_grading === "pending" || stale || closed;
+  const tooltipText = closed
+    ? "Reopen this epoch before shipping"
+    : stale
+      ? "Agent moved on. Re-check the change on the current version before shipping."
+      : shipHint(fix, winner);
   return (
     <>
       <Stack direction="row" alignItems="center" spacing={1}>
@@ -114,13 +124,13 @@ export default function ShipButton({ fix }) {
             {note}
           </Typography>
         )}
-        <CustomTooltip show title={shipHint(fix, winner)} size="small" arrow>
+        <CustomTooltip show title={tooltipText} size="small" arrow>
           <Box component="span">
             <Button
               size="small"
               variant="contained"
               color="primary"
-              disabled={busy || fix.eval_grading === "pending"}
+              disabled={shipDisabled}
               startIcon={<Iconify icon="solar:upload-linear" width={16} />}
               onClick={() => setConfirming(true)}
             >
