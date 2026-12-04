@@ -827,6 +827,7 @@ def _ensure_activities_registered() -> None:
         )
         from simulate.temporal.activities.agent_fix_verify import (
             advance_agent_fix_verify,
+            prepare_agent_fix_recheck,
         )
         from simulate.temporal.activities.agent_version import (
             check_agent_version,
@@ -861,6 +862,7 @@ def _ensure_activities_registered() -> None:
                 advance_agent_fix_variations,
                 advance_agent_fix_issue,
                 advance_agent_fix_verify,
+                prepare_agent_fix_recheck,
                 launch_agent_fix_sandbox,
                 watch_agent_fix_engine,
                 release_agent_fix_sandbox,
