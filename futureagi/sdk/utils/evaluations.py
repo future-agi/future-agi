@@ -571,7 +571,9 @@ def _run_protect(
             "name": eval_template.name,
             "reason": result.reason or "",
             "runtime": result.runtime or 0,
-            "output": result.value or "",
+            # A missing verdict stays None: "" would read as a value, not
+            # as "no verdict". Other falsy values keep the old "" shape.
+            "output": None if result.value is None else (result.value or ""),
             "output_type": result.output_type or "",
             "eval_id": sdk_uuid,
         }

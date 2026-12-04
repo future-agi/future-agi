@@ -10,6 +10,12 @@ import {
 import { readyEnvironmentFrom } from "../readyEnvironments";
 import ReadyEnvironmentPanel from "../starts/ReadyEnvironmentPanel";
 
+const mockAccess = vi.hoisted(() => ({ canEdit: true, canRun: true }));
+
+vi.mock("../../hooks/useSimulationAccess", () => ({
+  default: () => mockAccess,
+}));
+
 const mockNavigate = vi.fn();
 const mockLinkMutate = vi.fn();
 const mockFetchDetailRaw = vi.fn();
@@ -105,6 +111,8 @@ const renderPanel = () => {
 };
 
 beforeEach(() => {
+  mockAccess.canEdit = true;
+  mockAccess.canRun = true;
   mockNavigate.mockReset();
   mockLinkMutate.mockReset();
   mockFetchDetailRaw.mockReset();
@@ -128,18 +136,19 @@ beforeEach(() => {
   ];
 });
 
-describe("ReadyEnvironmentPanel Flow C tracing project gate", () => {
-  it("disables Adapt and Run when the chosen agent has no tracing project, then unlocks after inline create", async () => {
+describe("ReadyEnvironmentPanel optional tracing project prompt", () => {
+  it("keeps Adapt and Run enabled when the chosen agent has no tracing project while keeping optional inline create", async () => {
     renderPanel();
     fireEvent.click(screen.getByRole("radio", { name: "Legacy Bot" }));
 
     const note = screen.getByTestId("agent-project-note");
     expect(note).toHaveTextContent("Legacy Bot has no tracing project");
+    expect(note).toHaveTextContent("You can still build without one.");
 
     const adaptBtn = screen.getByRole("button", { name: "Adapt to my agent" });
     const runBtn = screen.getByRole("button", { name: "Run the same cases" });
-    expect(adaptBtn).toBeDisabled();
-    expect(runBtn).toBeDisabled();
+    expect(adaptBtn).toBeEnabled();
+    expect(runBtn).toBeEnabled();
 
     fireEvent.click(
       within(note).getByRole("button", { name: "Create legacy-bot" }),
@@ -160,5 +169,23 @@ describe("ReadyEnvironmentPanel Flow C tracing project gate", () => {
     );
     expect(adaptBtn).toBeEnabled();
     expect(runBtn).toBeEnabled();
+  });
+
+  it("still disables Adapt, Run, and inline link controls for viewers", () => {
+    mockAccess.canEdit = false;
+    mockAccess.canRun = false;
+    renderPanel();
+    fireEvent.click(screen.getByRole("radio", { name: "Legacy Bot" }));
+
+    const note = screen.getByTestId("agent-project-note");
+    expect(
+      within(note).getByRole("button", { name: "Create legacy-bot" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Adapt to my agent" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Run the same cases" }),
+    ).toBeDisabled();
   });
 });
