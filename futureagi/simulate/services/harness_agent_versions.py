@@ -175,6 +175,22 @@ def own_credential_set(runtime: HarnessAgentVersionRuntime) -> bool:
     return not legacy_runtime(runtime)
 
 
+LEGACY_VERSION_REFUSAL = (
+    "This agent version was saved before credentials were kept with versions, so a"
+    " new build can't use it. Build from a newer version of this agent, or change"
+    " the credentials in an environment that uses this version to save one"
+)
+
+
+def names_without_values(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
+    """The credential names a legacy row lists but holds no values for: its values
+    are another environment's stored secrets, never copied to a new build, so a
+    build bound to these names would have none of them at launch."""
+    if runtime is None or own_credential_set(runtime):
+        return []
+    return version_credential_names(runtime)
+
+
 def version_credential_names(runtime: HarnessAgentVersionRuntime) -> list[str]:
     """Every name a version answers for, its provider keys included; never a value."""
     return sorted(
@@ -3967,7 +3983,8 @@ def _bind_connected_agent(
     credential names and writes nothing to the agent; it stays pinned unless the
     creation asks to follow production. An agent ``reused`` because the creation's
     source or assistant is its own is bound whatever its check: the build checks
-    it."""
+    it. Either way, a version whose legacy row lists credential names but holds no
+    values of its own is refused."""
     payload = job.payload
     agent = dict(payload.get("agent") or {})
     version = _named_version(definition, metadata) or (
@@ -3987,6 +4004,14 @@ def _bind_connected_agent(
     if not reused:
         require_found_check(definition)
         _require_ready(runtime)
+    names = names_without_values(runtime)
+    if names:
+        raise HostedHarnessError(
+            "credential_missing",
+            LEGACY_VERSION_REFUSAL,
+            status_code=422,
+            details={"names": names},
+        )
     source = dict(payload.get("source") or {})
     if runtime is not None and runtime.source_kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,

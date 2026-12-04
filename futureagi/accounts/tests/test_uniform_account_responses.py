@@ -336,6 +336,26 @@ class TestPasswordResetForSsoAccount:
         no_outbound_email.assert_not_called()
         assert AuthToken.objects.filter(user=user).count() == tokens_before
 
+    def test_account_deactivated_by_a_row_update_gets_the_unknown_address_response(
+        self, api_client, user, no_outbound_email, oss, link_in_response
+    ):
+        from accounts.models.auth_token import AuthToken
+
+        # A direct row update skips save() and every model signal.
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        tokens_before = AuthToken.objects.filter(user=user).count()
+        mode, link, delivery = _reset_modes(oss, link_in_response)
+        with mode, link, delivery:
+            member = _reset(api_client, user.email)
+            nobody = _reset(api_client, UNKNOWN)
+
+        assert member.status_code == nobody.status_code
+        assert str(member.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(UNKNOWN, "<address>")
+        no_outbound_email.assert_not_called()
+        assert AuthToken.objects.filter(user=user).count() == tokens_before
+
     def test_account_without_sso_still_gets_a_reset_email(
         self, api_client, user, no_outbound_email, oss, link_in_response
     ):
@@ -379,3 +399,41 @@ def test_confirming_a_reset_never_reactivates_an_account(api_client, user):
     assert user.is_active is False, response.content
     if response.status_code == status.HTTP_200_OK:
         assert check_password(new_password, user.password)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_reset_link_after_a_row_update_deactivation_is_spent_unused(api_client, user):
+    from django.utils import timezone
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    # A reset link issued before the account was turned off with a direct row
+    # update, which skips save() and every model signal.
+    access = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    token = generate_encrypted_message({"user_id": str(user.id), "id": str(access.id)})
+    User.objects.filter(pk=user.pk).update(is_active=False)
+    password = User.objects.get(pk=user.pk).password
+    new_password = "Another-Pass-5517!"
+    uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+
+    response = api_client.post(
+        f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+        {"new_password": new_password, "repeat_password": new_password},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    user.refresh_from_db()
+    assert user.is_active is False
+    assert user.password == password
+    access.refresh_from_db()
+    assert access.is_active is False
