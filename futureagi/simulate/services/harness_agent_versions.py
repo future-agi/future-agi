@@ -21,17 +21,20 @@ from enum import Enum
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import JSONField, Max, Q
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.selectors.agent_environments import (
     environment_jobs,
     in_scope,
@@ -1327,7 +1330,20 @@ def create_agent_version(
         if legacy_parent and env is None:
             raise _agent_versions_unavailable()
         voice_plan = None
-        is_code = (source or {}).get("kind") in {"github", "archive", "remote"} or (
+        # A new agent's first version reached through a voice connector (LiveKit,
+        # Vapi, Retell) keeps that provider's keys and names through the voice plan,
+        # even when its code comes from a repository or an upload. Later versions
+        # and remote targets keep the code path.
+        built_from = (source or {}).get("kind")
+        voice_first_version = (
+            parent is None
+            and built_from in {"github", "archive"}
+            and bool(connector)
+            and logical(connector_provider(connector)) in STORAGE
+        )
+        is_code = (
+            built_from in {"github", "archive", "remote"} and not voice_first_version
+        ) or (
             not source
             and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )
@@ -4016,6 +4032,105 @@ def _bind_connected_agent(
     return version
 
 
+def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
+    """Whether a build's agent is its repository's own code (connector ``auto``), so
+    it shares the repository's connected agent. A build that reaches its agent
+    through a connector (LiveKit, a phone line, an assistant) keeps an agent of its
+    own, typed for that connector. Reuse and binding both decide with this."""
+    agent = payload.get("agent") or {}
+    return str(agent.get("connector") or "auto").strip().lower() == "auto"
+
+
+def agent_type_fixed(definition_id: Any, agent_type: str) -> bool:
+    """Whether an agent keeps its type against ``agent_type``: a document of another
+    type is stored for it, or it has run calls."""
+    Types = AgentDefinition.AgentTypeChoices
+    stored = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition_id=definition_id,
+        status=AgentVersionSetup.Status.STORED,
+    )
+    other = (
+        stored.exclude(agent_type=Types.VOICE)
+        if agent_type == Types.VOICE
+        else stored.filter(agent_type=Types.VOICE)
+    )
+    return (
+        other.exists()
+        or CallExecution.all_objects.filter(
+            test_execution__agent_definition_id=definition_id
+        ).exists()
+    )
+
+
+def set_agent_type(
+    definition_id: Any, agent_type: str, version_ids: Iterable[Any] | None = None
+) -> None:
+    """Give an agent ``agent_type``, with the type in its versions' snapshots (all of
+    them, or only ``version_ids``). Only the type key of a snapshot is written."""
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).exclude(
+        agent_type=agent_type
+    ).update(agent_type=agent_type, updated_at=timezone.now())
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    if version_ids is not None:
+        versions = versions.filter(id__in=list(version_ids))
+    versions.filter(
+        ~Q(configuration_snapshot__agent_type=str(agent_type))
+        | Q(configuration_snapshot__agent_type__isnull=True)
+    ).update(
+        configuration_snapshot=RawSQL(
+            "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
+            " '{agent_type}', %s::jsonb)",
+            (json.dumps(str(agent_type)),),
+            output_field=JSONField(),
+        )
+    )
+
+
+def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
+    """Give a repository agent the type its code was authored as, while nothing has
+    fixed it yet (``agent_type_fixed``). True when the agent has that type now. A
+    provider agent, an environment's own agent, or an agent whose type is fixed
+    keeps its type, so a run of another type is refused."""
+    Types = AgentDefinition.AgentTypeChoices
+    wanted = {"voice": Types.VOICE, "text": Types.TEXT}.get(modality)
+    if wanted is None:
+        return False
+    with transaction.atomic():
+        definition = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(id=definition_id, deleted=False)
+            .only("id", "agent_type", "provider")
+            .first()
+        )
+        if definition is None:
+            return False
+        if definition.agent_type == wanted:
+            return True
+        repository_agent = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id,
+            trigger=Trigger.CONNECT,
+            source_kind__in=(
+                HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            ),
+            agent_payload__definition_owner=CONNECTED_OWNER,
+        ).exists()
+        if definition.provider or not repository_agent:
+            return False
+        if agent_type_fixed(definition.id, wanted):
+            return False
+        set_agent_type(definition.id, wanted)
+    logger.info(
+        "harness_agent_type_aligned definition=%s from=%s to=%s",
+        definition.id,
+        definition.agent_type,
+        wanted,
+    )
+    return True
+
+
 def reused_agent_runtime(
     organization_id: Any, workspace_id: Any, payload: Mapping[str, Any]
 ) -> HarnessAgentVersionRuntime | None:
@@ -4039,7 +4154,7 @@ def reused_agent_runtime(
         found = provider_agent(organization_id, workspace_id, key, lock=False)
         if found is not None and not environment_owned(found.id):
             definition = found
-    elif reading_enabled():
+    elif reading_enabled() and uses_repository_agent(payload):
         source = build_connect_source(payload)
         found_pair = (
             existing_connected_agent(organization_id, workspace_id, source)
@@ -4114,6 +4229,8 @@ def _bind_source_agent(
     source = build_connect_source(payload, repository_id)
     if source is None or not reading_enabled():
         return None
+    if not uses_repository_agent(payload):
+        return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")
     connected = connect_checked_source(
@@ -4145,6 +4262,7 @@ def ensure_environment_agent(
     user: Any = None,
     repository_id: int | None = None,
     source_fingerprint: str | None = None,
+    agent_reused: bool = False,
 ) -> AgentVersion:
     """Make a new environment's agent and its first version, and pin the job to it.
 
@@ -4205,6 +4323,14 @@ def ensure_environment_agent(
         if bound is not None:
             return bound
     reused_definition = definition is not None
+    if definition is None and agent_reused:
+        # The creation was checked as reusing a connected agent (so its credentials
+        # were not), and that agent is gone now: never make one from that source.
+        raise HostedHarnessError(
+            "agent_not_found",
+            "The agent this build reuses was removed; build again",
+            status_code=409,
+        )
     if definition is None:
         name = metadata.get("agent_name") or metadata.get("name")
         definition = AgentDefinition.no_workspace_objects.create(
