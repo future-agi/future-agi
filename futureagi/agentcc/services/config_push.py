@@ -108,6 +108,24 @@ _ALERT_CHANNEL_INPUT_FIELDS = _contract_input_names(GatewayAlertChannelConfig)
 _UI_ONLY_ALERTING_KEYS = frozenset({"enabled", "severity", "severity_filter"})
 
 
+def error_log_fields(exc):
+    """Log fields for ``exc`` that repeat none of its text or input values.
+
+    Its class, its status code if it has one, and for a contract validation
+    error the location of each error. The message is left out: a validation
+    error's repeats the input, which can be a provider key.
+    """
+    fields = {"error_type": type(exc).__name__}
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        fields["status_code"] = status_code
+    if isinstance(exc, ValidationError):
+        fields["error_locations"] = [
+            [str(part) for part in error["loc"]] for error in exc.errors()
+        ]
+    return fields
+
+
 class UnsupportedProviderCredentialFields(ValueError):
     def __init__(self, provider_name, fields):
         self.provider_name = provider_name
@@ -431,11 +449,11 @@ def _inject_fi_credentials(checks, org_id):
                 "fi_credentials_not_found",
                 org_id=str(org_id),
             )
-    except Exception:
+    except Exception as e:
         logger.warning(
             "fi_credentials_inject_failed",
             org_id=str(org_id),
-            exc_info=True,
+            **error_log_fields(e),
         )
 
 
@@ -490,17 +508,7 @@ def _extra_config_secret_fallback(provider_name, extra_config, credentials):
     taking the first spelling present in the contract's order. Such a row
     still counts as holding a key, so it cannot be moved without a new one.
     """
-    if not isinstance(extra_config, dict):
-        return {}
-    fallback = {}
-    for spelling, field in CREDENTIAL_FIELD_SPELLINGS.items():
-        if spelling not in SECRET_FIELD_SPELLINGS:
-            continue
-        if field in credentials or field in fallback:
-            continue
-        value = extra_config.get(spelling)
-        if isinstance(value, str) and value.strip():
-            fallback[field] = value
+    fallback = _extra_config_secrets_for(extra_config, credentials)
     if fallback:
         logger.warning(
             "provider_extra_config_secret_fallback",
@@ -508,6 +516,38 @@ def _extra_config_secret_fallback(provider_name, extra_config, credentials):
             fields=sorted(fallback),
         )
     return fallback
+
+
+def _extra_config_secrets_for(extra_config, held):
+    """For each contract secret field not in ``held``, extra_config's value."""
+    if not isinstance(extra_config, dict):
+        return {}
+    fallback = {}
+    for spelling, field in CREDENTIAL_FIELD_SPELLINGS.items():
+        if spelling not in SECRET_FIELD_SPELLINGS:
+            continue
+        if field in held or field in fallback:
+            continue
+        value = extra_config.get(spelling)
+        if isinstance(value, str) and value.strip():
+            fallback[field] = value
+    return fallback
+
+
+def extra_config_secret_fallback(extra_config, decrypted):
+    """The secrets a config push takes from a row's extra_config, by field.
+
+    ``decrypted`` is the row's decrypted credentials as stored. A field counts
+    as held, as in the push, when any of its names holds a value other than
+    ``None`` or ``""``. Credential names outside the contract are ignored here;
+    the push refuses the row for them.
+    """
+    held = {
+        _PROVIDER_CREDENTIAL_ALIASES.get(key, key)
+        for key, value in (decrypted or {}).items()
+        if value not in (None, "")
+    }
+    return _extra_config_secrets_for(extra_config, held)
 
 
 def _assemble_providers(org_id):
@@ -1139,10 +1179,12 @@ def push_org_config(org_id, config):
         logger.info("config_push_success", org_id=org_id, version=config.version)
         return True
     except GatewayClientError as e:
-        logger.warning("config_push_failed", org_id=org_id, error=str(e))
+        logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
         return False
     except Exception as e:
-        logger.warning("config_push_error", org_id=org_id, error=str(e))
+        # The payload holds the providers' keys, and a contract validation
+        # error's text repeats the value it refused.
+        logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return False
 
 
@@ -1158,10 +1200,10 @@ def delete_org_config(org_id):
         logger.info("config_delete_success", org_id=org_id)
         return True
     except GatewayClientError as e:
-        logger.warning("config_delete_failed", org_id=org_id, error=str(e))
+        logger.warning("config_delete_failed", org_id=org_id, **error_log_fields(e))
         return False
     except Exception as e:
-        logger.warning("config_delete_error", org_id=org_id, error=str(e))
+        logger.warning("config_delete_error", org_id=org_id, **error_log_fields(e))
         return False
 
 
@@ -1181,10 +1223,10 @@ def push_all_org_configs():
             client.set_org_config(org_id, payload)
             success += 1
         except GatewayClientError as e:
-            logger.warning("config_push_failed", org_id=org_id, error=str(e))
+            logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
             failed += 1
         except Exception as e:
-            logger.warning("config_push_error", org_id=org_id, error=str(e))
+            logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
             failed += 1
 
     logger.info("config_push_all_complete", success=success, failed=failed)

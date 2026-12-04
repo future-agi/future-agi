@@ -20,7 +20,11 @@ from agentcc.serializers.provider_credential import (
     new_credentials_error,
     stated_api_path_prefix,
 )
-from agentcc.services.config_push import push_org_config
+from agentcc.services.config_push import (
+    error_log_fields,
+    extra_config_secret_fallback,
+    push_org_config,
+)
 from agentcc.services.credential_manager import secret_keys_in, without_secret_keys
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
@@ -45,6 +49,14 @@ _DEFAULT_API_PATH_PREFIX = "/v1"
 # The api_format of a structured-decision provider (TypeSafe, Perplexity
 # Decider, a custom System One endpoint), and the gateway's alias for it.
 _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
+
+_BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
+
+# The listing errors whose text is shown: the URL checks' fixed messages,
+# which carry no part of the URL or key.
+_LISTING_URL_ERRORS = frozenset(
+    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+)
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
@@ -90,8 +102,11 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             serializer = AgentccProviderCredentialSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
         except Exception as e:
-            logger.exception("provider_credential_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            # A read decrypts every row's credentials: no error text is kept.
+            logger.warning("provider_credential_list_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"Provider credentials could not be listed ({type(e).__name__})."
+            )
 
     def retrieve(self, request, *args, **kwargs):
         try:
@@ -152,8 +167,11 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.create_response(data)
         except Exception as e:
-            logger.exception("provider_credential_create_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            # Any error's text can repeat the credentials it was handed.
+            logger.warning("provider_credential_create_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider credential could not be saved ({type(e).__name__})."
+            )
 
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
@@ -290,6 +308,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 return self._gm.bad_request(
                     "credentials must be a JSON object with at least an 'api_key' field"
                 )
+            # Stored trimmed, as create and PATCH store them: a key pasted
+            # with a line break would be sent with it, and refused.
+            credentials = {
+                key: value.strip() if isinstance(value, str) else value
+                for key, value in credentials.items()
+            }
 
             with transaction.atomic():
                 # Checked on the row as it is now, not as first read.
@@ -348,18 +372,21 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if cred:
                 try:
                     decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
-                except Exception:
+                except Exception as e:
                     logger.warning(
                         "provider_credential_decrypt_failed",
                         provider_name=provider_name,
                         organization_id=str(organization.id),
-                        exc_info=True,
+                        **error_log_fields(e),
                     )
                     return self._gm.bad_request(
                         "Saved provider credential could not be decrypted. "
                         "Rotate the credential or check the encryption configuration."
                     )
-                api_key = decrypted.get("api_key", "")
+                # A row an older save left its key in extra_config for is
+                # listed with the key the config push sends for it.
+                fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
+                api_key = decrypted.get("api_key") or fallback.get("api_key", "")
                 base_url = cred.base_url.rstrip("/") if cred.base_url else ""
                 api_format = cred.api_format
                 api_path_prefix = stated_api_path_prefix(cred.extra_config)
@@ -415,10 +442,21 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
             return self._gm.success_response({"models": models})
-        except ValueError as e:
-            return self._gm.bad_request(str(e))
-        except ConnectionError as e:
-            return self._gm.bad_request(str(e))
+        except (ValueError, ConnectionError) as e:
+            # Only the URL checks' own messages are shown. Any other error's
+            # text can carry the key (an invalid header repeats its value, and
+            # the Gemini listing sends it in the URL), so its class stands in.
+            if str(e) in _LISTING_URL_ERRORS:
+                return self._gm.bad_request(str(e))
+            logger.warning(
+                "fetch_models_refused",
+                provider_name=provider_name,
+                api_format=api_format,
+                error_type=type(e).__name__,
+            )
+            return self._gm.bad_request(
+                f"Failed to fetch models from provider ({type(e).__name__})."
+            )
         except Exception as e:
             # The class and status only: an HTTP error's text carries the
             # request URL, and the Gemini listing sends the key in its query.
@@ -467,7 +505,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 private_message=PROVIDER_PRIVATE_URL_ERROR,
             )
             http = build_ssrf_safe_session(
-                "Connection to private address blocked", allow_private=allow_private
+                _BLOCKED_CONNECTION_ERROR, allow_private=allow_private
             )
         else:
             http = http_requests
@@ -580,5 +618,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
             return push_org_config(str(org.id), config)
         except Exception as e:
-            logger.warning("config_push_failed", org_id=str(org.id), error=str(e))
+            logger.warning(
+                "config_push_failed", org_id=str(org.id), **error_log_fields(e)
+            )
             return False

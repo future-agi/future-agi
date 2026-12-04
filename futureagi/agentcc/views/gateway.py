@@ -1,20 +1,17 @@
 import datetime
-import json
 import os
 import re
 import uuid
 
 import httpx
 import structlog
-from cryptography.exceptions import UnsupportedAlgorithm
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Avg, Count, Max, Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
@@ -67,11 +64,17 @@ from agentcc.serializers.provider_credential import (
     ProviderBaseURLField,
     allows_keyless_system_one,
     changes_destination,
+    credential_type_error,
+    extra_config_type_error,
     holds_saved_credentials,
     masked_value_error,
+    stated_api_path_prefix,
+    validated_service_account_json,
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
+    error_log_fields,
+    extra_config_secret_fallback,
     push_all_org_configs_activity,
     push_org_config,
     validate_org_config,
@@ -79,6 +82,7 @@ from agentcc.services.config_push import (
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
+    SECRET_FIELD_SPELLINGS,
     secret_keys_in,
 )
 from agentcc.services.gateway_client import (
@@ -124,33 +128,7 @@ def _prepare_vertex_provider_config(provider_config):
     config = dict(provider_config)
     raw_key = config.get("service_account_json")
     if raw_key is not None:
-        if not isinstance(raw_key, str) or len(raw_key) > 65536:
-            raise ValueError("Paste valid Google service-account JSON (64 KB maximum).")
-        try:
-            key = json.loads(raw_key)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Paste valid Google service-account JSON.") from exc
-        if (
-            not isinstance(key, dict)
-            or key.get("type") != "service_account"
-            or not all(
-                isinstance(key.get(field), str) and key[field]
-                for field in ("client_email", "private_key", "project_id")
-            )
-            or key.get("token_uri") != "https://oauth2.googleapis.com/token"
-        ):
-            raise ValueError(
-                "The JSON must be a Google service-account key with a project ID."
-            )
-        try:
-            private_key = serialization.load_pem_private_key(
-                key["private_key"].encode(), password=None
-            )
-        except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
-            raise ValueError("The service-account private key is invalid.") from exc
-        if not isinstance(private_key, rsa.RSAPrivateKey):
-            raise ValueError("The service-account private key must be RSA.")
-        config["service_account_json"] = json.dumps(key, separators=(",", ":"))
+        config["service_account_json"] = validated_service_account_json(raw_key)
 
     project = str(config.pop("gcp_project", "") or "").strip()
     location = str(config.pop("gcp_location", "") or "").strip()
@@ -584,14 +562,16 @@ class AgentccGatewayViewSet(ViewSet):
             )
             providers_map = {}
             for p in providers:
-                extra_config = p.get("extra_config") or {}
+                # Read under every spelling the gateway and the move check
+                # read, so the dialog sends back the prefix that is saved.
+                prefix = stated_api_path_prefix(p.get("extra_config"))
                 providers_map[p["provider_name"]] = {
                     "id": str(p["id"]),
                     "name": p["provider_name"],
                     "display_name": p["display_name"] or p["provider_name"],
                     "base_url": p["base_url"],
                     "api_format": p["api_format"],
-                    "api_path_prefix": extra_config.get("api_path_prefix", "/v1"),
+                    "api_path_prefix": "/v1" if prefix is None else prefix,
                     "models": p["models_list"] or [],
                     "is_active": p["is_active"],
                     "default_timeout": p["default_timeout_seconds"],
@@ -782,14 +762,22 @@ class AgentccGatewayViewSet(ViewSet):
             if errors := limit_errors(provider_config, existing):
                 return self._gm.bad_request(errors)
             if provider_name == "vertex":
-                provider_config = _prepare_vertex_provider_config(provider_config)
+                try:
+                    provider_config = _prepare_vertex_provider_config(provider_config)
+                except ValueError as e:
+                    # Its own fixed messages, which repeat no part of the key.
+                    return self._gm.bad_request(str(e))
             elif "service_account_json" in provider_config:
                 return self._gm.bad_request(
                     "Google service-account credentials can only be used with Vertex AI."
                 )
-            provider_config["base_url"] = ProviderBaseURLField(
-                max_length=500, allow_blank=True
-            ).run_validation(provider_config.get("base_url", ""))
+            try:
+                provider_config["base_url"] = ProviderBaseURLField(
+                    max_length=500, allow_blank=True
+                ).run_validation(provider_config.get("base_url", ""))
+            except DRFValidationError as e:
+                # The field's own fixed messages ("Enter a valid URL.").
+                return self._gm.bad_request(" ".join(str(m) for m in e.detail))
             saved_base_url = existing.base_url if existing else None
             try:
                 ensure_provider_base_url_allowed(
@@ -823,6 +811,14 @@ class AgentccGatewayViewSet(ViewSet):
             }
             if api_key is not None:
                 new_cred_values["api_key"] = api_key
+            # The push sends each credential to the gateway as stored, and a
+            # value of another type fails the whole organization's push.
+            if reason := credential_type_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            new_cred_values = {
+                k: v.strip() if isinstance(v, str) else v
+                for k, v in new_cred_values.items()
+            }
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -872,6 +868,14 @@ class AgentccGatewayViewSet(ViewSet):
                     "config cannot hold a key or other secret outside the "
                     f"credential fields ({', '.join(secret_keys)})."
                 )
+            if reason := extra_config_type_error(defaults["extra_config"]):
+                return self._gm.bad_request(reason)
+            models_list = defaults["models_list"]
+            if models_list is not None and (
+                not isinstance(models_list, list)
+                or not all(isinstance(model, str) for model in models_list)
+            ):
+                return self._gm.bad_request("models must be a list of model names.")
             with transaction.atomic():
                 try:
                     cred = providers.select_for_update().get()
@@ -917,6 +921,28 @@ class AgentccGatewayViewSet(ViewSet):
                     else {}
                 )
                 credentials.update(new_cred_values)
+                # A save that keeps the destination and sends no key keeps
+                # what an older save left under a secret name in extra_config;
+                # the body cannot carry it back, since no read shows it. A key
+                # the push takes from there moves into the encrypted
+                # credentials, for a field they lack, and pushes as before.
+                # Any other secret-named entry, which the push never sends,
+                # stays in extra_config as it was. Every other entry the body
+                # leaves out is dropped, as update-provider always did.
+                migrated = {}
+                saved_extra = cred.extra_config if cred is not None else None
+                if not moves and not sends_secret and isinstance(saved_extra, dict):
+                    migrated = extra_config_secret_fallback(saved_extra, credentials)
+                    credentials.update(migrated)
+                    defaults["extra_config"] = {
+                        **{
+                            key: value
+                            for key, value in saved_extra.items()
+                            if key not in SECRET_FIELD_SPELLINGS
+                            and secret_keys_in({key: value})
+                        },
+                        **defaults["extra_config"],
+                    }
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )
@@ -938,7 +964,7 @@ class AgentccGatewayViewSet(ViewSet):
                 if cred is not None:
                     for k, v in defaults.items():
                         setattr(cred, k, v)
-                    if new_cred_values:
+                    if new_cred_values or migrated:
                         cred.encrypted_credentials = CredentialManager.encrypt(
                             credentials
                         )
@@ -964,8 +990,13 @@ class AgentccGatewayViewSet(ViewSet):
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
         except Exception as e:
-            logger.exception("update_provider_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            # Any other error's text can repeat a credential it was handed (a
+            # contract validation error repeats its input), so neither the log
+            # nor the response carries it.
+            logger.warning("update_provider_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider could not be saved ({type(e).__name__})."
+            )
 
     @validated_request(
         request_serializer=GatewayNameRequestSerializer,
@@ -2061,5 +2092,7 @@ class AgentccGatewayViewSet(ViewSet):
                 config = self._get_or_create_org_config(org)
             return push_org_config(str(org.id), config)
         except Exception as e:
-            logger.warning("config_push_failed", org_id=str(org.id), error=str(e))
+            logger.warning(
+                "config_push_failed", org_id=str(org.id), **error_log_fields(e)
+            )
             return False

@@ -1,14 +1,21 @@
+import json
 import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.validators import URLValidator
+from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
 
 from integrations.services.credentials import CredentialManager
+from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.credential_manager import (
     SECRET_CREDENTIAL_FIELDS,
+    SECRET_FIELD_SPELLINGS,
     is_secret_name,
     mask_secret_keys,
     secret_keys_in,
@@ -19,6 +26,24 @@ from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 # secret-named extra_config value: the org-config placeholder, which carries
 # no part of the secret.
 MASKED_PLACEHOLDER = ENCRYPTED_SENTINEL
+
+# The credential settings a read shows as stored, since the edit dialog
+# prefills them: the region update-provider stores with Bedrock keys
+# (``region``, the contract's ``aws_region``) and the Google project and
+# location. Every other credential value with something in it, whatever it is
+# named, is shown as the placeholder.
+SHOWN_CREDENTIAL_SETTINGS = frozenset(
+    {
+        "region",
+        "aws_region",
+        "awsRegion",
+        "gcp_project",
+        "gcp_location",
+        "project",
+        "project_id",
+        "location",
+    }
+)
 
 
 class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
@@ -56,12 +81,14 @@ class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
         ]
 
     def get_credentials(self, obj):
-        """The saved credentials, each secret shown as the placeholder.
+        """The saved credentials, each value shown as the placeholder.
 
-        No part of a secret is shown, however short. A region, project or
-        other setting reads back as stored, since the dialog prefills it. An
-        empty value stays empty, so a read tells a cleared field from a saved
-        one.
+        No part of a value is shown, however short, except for the settings in
+        ``SHOWN_CREDENTIAL_SETTINGS`` (a region, project or location), which
+        read back as stored since the dialog prefills them. A field of any
+        other name may be a key (subscription_key, sas_token, ...), so it is
+        masked. An empty value stays empty, so a read tells a cleared field
+        from a saved one.
         """
         try:
             data = CredentialManager.decrypt(bytes(obj.encrypted_credentials))
@@ -69,9 +96,9 @@ class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
             return {}
         masked = {}
         for key, value in data.items():
-            secret = key in SECRET_CREDENTIAL_FIELDS or is_secret_name(key)
+            setting = key in SHOWN_CREDENTIAL_SETTINGS and not is_secret_name(key)
             empty = value is None or (isinstance(value, str) and not value.strip())
-            masked[key] = MASKED_PLACEHOLDER if secret and not empty else value
+            masked[key] = value if setting or empty else MASKED_PLACEHOLDER
         return masked
 
     def to_representation(self, instance):
@@ -155,13 +182,16 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
-        if reason := extra_config_secret_error(value):
+        reason = extra_config_secret_error(value) or extra_config_type_error(value)
+        if reason:
             raise serializers.ValidationError(reason)
         return value
 
     def validate(self, attrs):
         if masked_value_error(attrs["credentials"]):
             raise serializers.ValidationError({"credentials": MASKED_VALUE_ERROR})
+        if reason := service_account_json_error(attrs["credentials"]):
+            raise serializers.ValidationError({"credentials": reason})
         if allows_keyless_system_one(
             attrs["provider_name"], attrs["api_format"], attrs["base_url"]
         ):
@@ -215,6 +245,101 @@ def extra_config_secret_error(extra_config):
         f"extra_config cannot hold a key or other secret ({', '.join(keys)}). "
         "Send it in the provider's credentials, which are stored encrypted."
     )
+
+
+def _contract_names(field_name, field):
+    alias = field.validation_alias
+    choices = getattr(alias, "choices", (alias,)) if alias is not None else ()
+    return {field_name, *(c for c in choices if isinstance(c, str))}
+
+
+# The extra_config keys a config push passes to the gateway as provider
+# settings (every spelling the contract reads; secrets are refused there).
+_PROVIDER_SETTING_NAMES = (
+    frozenset(
+        name
+        for field_name, field in ProviderConfig.model_fields.items()
+        for name in _contract_names(field_name, field)
+    )
+    - SECRET_FIELD_SPELLINGS
+)
+
+
+def extra_config_type_error(extra_config):
+    """Why the gateway contract would refuse ``extra_config``, or ``None``.
+
+    The push passes each provider setting in extra_config to the gateway, and
+    one of the wrong type (an ``api_path_prefix`` of 5, say) fails the push
+    of the whole organization, so it is refused when it is saved.
+    """
+    if not isinstance(extra_config, Mapping):
+        return None
+    settings = {
+        key: value
+        for key, value in extra_config.items()
+        if key in _PROVIDER_SETTING_NAMES
+    }
+    try:
+        ProviderConfig.model_validate(settings)
+    except ContractValidationError as e:
+        # The field names only: a value is not repeated back.
+        fields = sorted({str(error["loc"][0]) for error in e.errors() if error["loc"]})
+        return (
+            "extra_config has a value of the wrong type for "
+            f"{', '.join(fields) or 'a provider setting'}."
+        )
+    return None
+
+
+def credential_type_error(credentials):
+    """Why ``credentials`` cannot be stored, as to their types, or ``None``.
+
+    Each value must be a string (or null, which the push leaves out): the
+    push sends them to the gateway, which refuses any other type, and that
+    fails the whole organization's push.
+    """
+    if not isinstance(credentials, Mapping):
+        return "credentials must be a JSON object."
+    if any(
+        value is not None and not isinstance(value, str)
+        for value in credentials.values()
+    ):
+        return "Each credential value must be a string."
+    return None
+
+
+def validated_service_account_json(raw_key):
+    """``raw_key`` as compact JSON, if it is a Google service-account key.
+
+    Raises ``ValueError`` with a message that repeats no part of it.
+    """
+    if not isinstance(raw_key, str) or len(raw_key) > 65536:
+        raise ValueError("Paste valid Google service-account JSON (64 KB maximum).")
+    try:
+        key = json.loads(raw_key)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Paste valid Google service-account JSON.") from exc
+    if (
+        not isinstance(key, dict)
+        or key.get("type") != "service_account"
+        or not all(
+            isinstance(key.get(field), str) and key[field]
+            for field in ("client_email", "private_key", "project_id")
+        )
+        or key.get("token_uri") != "https://oauth2.googleapis.com/token"
+    ):
+        raise ValueError(
+            "The JSON must be a Google service-account key with a project ID."
+        )
+    try:
+        private_key = serialization.load_pem_private_key(
+            key["private_key"].encode(), password=None
+        )
+    except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
+        raise ValueError("The service-account private key is invalid.") from exc
+    if not isinstance(private_key, rsa.RSAPrivateKey):
+        raise ValueError("The service-account private key must be RSA.")
+    return json.dumps(key, separators=(",", ":"))
 
 
 def uses_provider_secrets(provider_name, api_format):
@@ -325,7 +450,11 @@ def _shown_credentials(instance):
 
 # The shapes a read has shown a saved value in: the placeholder, and the
 # "abcd...wxyz" and "****" an older read gave, which a client may still hold.
-_MASKED_KEY = re.compile(r"\*{4}|.{4}\.\.\..{4}|" + re.escape(MASKED_PLACEHOLDER))
+# The first and last four characters of a pretty-printed service-account JSON
+# span line breaks, so "." matches them too.
+_MASKED_KEY = re.compile(
+    r"\*{4}|.{4}\.\.\..{4}|" + re.escape(MASKED_PLACEHOLDER), re.DOTALL
+)
 
 MASKED_VALUE_ERROR = "Send the full API key, not the masked value."
 
@@ -333,22 +462,46 @@ MASKED_VALUE_ERROR = "Send the full API key, not the masked value."
 def masked_value_error(credentials):
     """``MASKED_VALUE_ERROR`` if any value has a shape a read shows, or ``None``.
 
-    Such a value is a read sent back, not a key, whatever field it is in.
+    Such a value is a read sent back, not a key, whatever field it is in. It
+    is matched as sent and trimmed, since an older mask can end in a space or
+    line break.
     """
     for value in credentials.values():
-        if isinstance(value, str) and _MASKED_KEY.fullmatch(value.strip()):
+        if isinstance(value, str) and (
+            _MASKED_KEY.fullmatch(value) or _MASKED_KEY.fullmatch(value.strip())
+        ):
             return MASKED_VALUE_ERROR
+    return None
+
+
+def service_account_json_error(credentials):
+    """Why the ``service_account_json`` in ``credentials`` is refused, or ``None``.
+
+    It is checked as update-provider checks it; an empty one is not checked.
+    """
+    raw_key = credentials.get("service_account_json")
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        return None
+    try:
+        validated_service_account_json(raw_key)
+    except ValueError as e:
+        return str(e)
     return None
 
 
 def new_credentials_error(credentials, provider_name, api_format):
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
-    No value may have a masked shape. Bedrock and Vertex need one of their own
-    secret fields (or an api_key); every other provider needs a non-empty
-    api_key, so an empty one is refused too.
+    Each value must be a string. No value may have a masked shape, and a
+    service-account JSON must be a valid key. Bedrock and Vertex need one of
+    their own secret fields (or an api_key); every other provider needs a
+    non-empty api_key, so an empty one is refused too.
     """
+    if reason := credential_type_error(credentials):
+        return reason
     if reason := masked_value_error(credentials):
+        return reason
+    if reason := service_account_json_error(credentials):
         return reason
     if uses_provider_secrets(provider_name, api_format):
         if any(
@@ -419,7 +572,8 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     def validate_extra_config(self, value):
         # A whole read sent back carries the placeholder under a secret-named
         # key a row saved earlier; that is refused here too, not stored.
-        if reason := extra_config_secret_error(value):
+        reason = extra_config_secret_error(value) or extra_config_type_error(value)
+        if reason:
             raise serializers.ValidationError(reason)
         return value
 
