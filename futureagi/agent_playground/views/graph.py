@@ -99,7 +99,7 @@ class GraphViewSet(ModelViewSet):
     def _is_template_request(self):
         # only strings can be passed via query params
         is_template = self.request.query_params.get("is_template")
-        return bool(is_template) and is_template.lower() == "true"
+        return is_template is not None and is_template.lower() == "true"
 
     def get_queryset(self):
         """
