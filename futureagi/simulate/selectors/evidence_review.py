@@ -27,6 +27,7 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix_issue import IssueJobPhase
 from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
+    SessionTraces,
     _analysed,
     _case,
     _provenance,
@@ -38,6 +39,7 @@ from simulate.selectors.evidence_import import (
     is_production,
     is_simulated,
     is_transcript,
+    readable_import_cases,
     redacted_texts,
 )
 from simulate.services.harness_scenarios import call_actor_entries
@@ -122,17 +124,28 @@ def _source_issue_map(issue_ids: set[UUID]) -> dict[UUID, dict[str, Any]]:
 
 
 def import_review(
-    evidence_import: EvidenceImport, *, epoch_blocker: HostedHarnessError | None
+    evidence_import: EvidenceImport,
+    *,
+    epoch_blocker: HostedHarnessError | None,
+    readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
 ) -> dict[str, Any]:
     """The import as the review and the drafting progress show it.
-    ``epoch_blocker`` is why Run Epoch cannot start now, the caller's to judge."""
+    ``epoch_blocker`` is why Run Epoch cannot start now, the caller's to judge.
+    ``readable``: for a coding agent, the environment's cases it may read, as
+    import_bundle: a case added as a scenario it cannot read is left out of the cases
+    and every count, with every case holding the same evidence
+    (readable_import_cases). ``traces``: what Observe said this request, as
+    tied_case_ids."""
     from simulate.selectors.agent_fix_issue import issue_job_phase, launch_defaults
 
-    cases = list(
+    every = list(
         EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
         .defer("transcript", "new_sub_goals", "parts", "draft_notes")
         .order_by("position", "variant")
     )
+    cases = readable_import_cases(evidence_import, every, readable, traces=traces)
+    left_out = {case.id for case in every} - {case.id for case in cases}
     source_issues = _source_issue_map(
         {c.source_issue_id for c in cases if c.source_issue_id}
     )
@@ -171,7 +184,7 @@ def import_review(
     return {
         "id": evidence_import.id,
         "source_kind": evidence_import.source_kind,
-        "source_name": _source_name(evidence_import),
+        "source_name": _source_name(evidence_import, cases),
         "project_id": evidence_import.project_id,
         "dataset_id": evidence_import.dataset_id,
         "created_at": evidence_import.created_at,
@@ -239,7 +252,9 @@ def import_review(
                 "scenario_name": case.scenario_name,
                 "shows": case.shows,
                 "variant": case.variant,
-                "variant_of": case.variant_of_id,
+                "variant_of": (
+                    case.variant_of_id if case.variant_of_id not in left_out else None
+                ),
                 "merged_into": case.merged_into_id,
                 "sources": [
                     {
@@ -294,14 +309,19 @@ def _names(
     )
 
 
-def _source_name(evidence_import: EvidenceImport) -> str | None:
+def _source_name(
+    evidence_import: EvidenceImport, cases: list[EvidenceImportCase]
+) -> str | None:
+    """The import's project or dataset, else the first case the review shows: a
+    transcript's name. ``cases`` are in review order."""
     if source := evidence_import.project or evidence_import.dataset:
         return source.name
     if evidence_import.source_kind == EvidenceImport.SourceKind.FAILING_CASE:
         return "Failing cases"
+    if not cases:
+        return None
     return (
-        EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
-        .order_by("position", "variant")
+        EvidenceImportCase.no_workspace_objects.filter(id=cases[0].id)
         .annotate(given=KeyTextTransform("name", "transcript"))
         .values_list("given", flat=True)
         .first()

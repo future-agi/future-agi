@@ -25,6 +25,7 @@ from tracer.selectors.observe_evidence import (
     TOOL_FIELD_CHARS,
     TURN_CHARS,
     observe_evidence,
+    traces_in_sessions,
 )
 from tracer.utils.pii_scrubber import STRADDLE_CHARS
 
@@ -957,3 +958,64 @@ def test_a_late_failed_tool_call_survives_the_cap(project):
     assert (calls[-1].name, calls[-1].failed) == ("refund", True)
     assert [c.at for c in calls] == sorted(c.at for c in calls)
     assert found[session].tool_calls_truncated is True
+
+
+def _unit(session):
+    """A trace's root as ``trace_units`` reads it, in ``session`` or in none."""
+    return SimpleNamespace(observation_type="chain", session_id=session, start_time=T0)
+
+
+class TestTracesInSessions:
+    """Which of an environment's imported traces are in which of its imported
+    sessions: read from each trace's root and the sessions' consolidation, and
+    matched by id however each id is written."""
+
+    def _ask(self, units, survivors, trace_ids, session_ids):
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.trace_units.return_value = units
+        reader.remap_groups.return_value = survivors
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+            return traces_in_sessions("p", trace_ids, session_ids), reader
+
+    def test_a_trace_is_paired_only_with_its_own_session(self):
+        session, other = _id(), _id()
+        inside, elsewhere, alone = _id(), _id(), _id()
+        units = {inside: _unit(session), elsewhere: _unit(other), alone: _unit(None)}
+
+        pairs, reader = self._ask(units, {}, [inside, elsewhere, alone], [session])
+
+        assert pairs == {(inside, session)}
+        reader.trace_units.assert_called_once_with(
+            [inside, elsewhere, alone], project_id="p"
+        )
+
+    def test_ids_match_however_they_are_written(self):
+        session, trace = _id(), _id()
+
+        pairs, _ = self._ask(
+            {trace: _unit(session)}, {}, [trace.upper()], [session.upper()]
+        )
+
+        assert pairs == {(trace.upper(), session.upper())}
+
+    def test_a_session_stored_under_its_old_id_matches_its_survivor(self):
+        old, survivor, trace = _id(), _id(), _id()
+
+        pairs, reader = self._ask(
+            {trace: _unit(survivor)}, {old: survivor}, [trace], [old]
+        )
+
+        assert pairs == {(trace, old)}
+        reader.remap_groups.assert_called_once_with("trace_session_id_remap", [old])
+
+    @pytest.mark.parametrize("empty", ["traces", "sessions"])
+    def test_nothing_is_read_without_both(self, empty):
+        trace_ids = [] if empty == "traces" else [_id()]
+        session_ids = [] if empty == "sessions" else [_id()]
+
+        pairs, reader = self._ask({}, {}, trace_ids, session_ids)
+
+        assert pairs == set()
+        reader.trace_units.assert_not_called()

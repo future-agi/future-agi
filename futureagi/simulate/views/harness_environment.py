@@ -26,7 +26,11 @@ from simulate.selectors.agent_environments import (
     owned_by_any,
 )
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
-from simulate.selectors.agent_fix_outside import cases_readable, import_readable
+from simulate.selectors.agent_fix_outside import (
+    import_readable,
+    read_then_mark,
+    resolve_import_readable,
+)
 from simulate.selectors.error_feed_evidence import (
     agent_observe_project,
     error_feed_issues,
@@ -34,6 +38,7 @@ from simulate.selectors.error_feed_evidence import (
     issue_situations,
 )
 from simulate.selectors.evidence_import import (
+    SessionTraces,
     environment_evidence_import,
     evidence_dataset,
     evidence_project,
@@ -257,8 +262,8 @@ from simulate.services.harness_provider import (
     scope_jobs,
 )
 from simulate.services.harness_verify import (
+    preview_required_held_back,
     require_default_suite,
-    require_held_back,
     start_verify,
 )
 from simulate.services.harness_versioning import read as version_reads
@@ -401,14 +406,27 @@ def _uuid_or_none(value):
         return None
 
 
-def _bundle(request, job, evidence_import, evidence=None):
+def _bundle(request, job, evidence_import, evidence=None, *, traces=None):
     """An import as its caller reads it: a coding agent's read leaves out the cases its
-    environment holds back from it, and keeps the ones it reads shown (import_readable)."""
+    environment holds back from it, and keeps the ones it reads shown (import_readable).
+    ``traces``: what Observe said earlier in the request (_asked)."""
+    if traces is None:
+        traces = SessionTraces(job.id)
     return import_bundle(
         evidence_import,
         evidence,
-        readable=import_readable(request, job, evidence_import),
+        readable=import_readable(request, job, evidence_import, traces=traces),
+        traces=traces,
     )
+
+
+def _asked(request, job, evidence_import) -> SessionTraces:
+    """Observe asked now, before a call stores anything, what the read answering it
+    asks (resolve_import_readable): a call refused because Observe cannot say which
+    session a trace is in stores nothing. Pass it to that read."""
+    traces = SessionTraces(job.id)
+    resolve_import_readable(request, job, evidence_import, traces)
+    return traces
 
 
 def _editable_import(job, identifier):
@@ -1898,13 +1916,34 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         a person added, as evidence for this environment's tests; returns what
         each holds and lacks, and what redaction replaces. Nothing is drafted or
         run."""
+        from django.db import transaction
+
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
         if coding_agent_reader(request) is not None:
             # Its cases must join the cases shown to it (import_readable), which
-            # needs a suite version: refused before anything is imported.
-            require_held_back(job)
+            # needs a suite version: refused before anything is imported or marked.
+            preview_required_held_back(job)
+        traces = SessionTraces(job.id)
+        with transaction.atomic():
+            # The import and the cases its reply shows are stored together: one
+            # refused because Observe cannot say which session a trace is in
+            # (import_readable) stores neither.
+            evidence_import, evidence = self._created_import(request, job)
+            readable = import_readable(request, job, evidence_import, traces=traces)
+        return Response(
+            EvidenceImportSerializer(
+                import_bundle(
+                    evidence_import, evidence, readable=readable, traces=traces
+                )
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def _created_import(self, request, job) -> tuple[EvidenceImport, dict | None]:
+        """The import a create asks for, with the evidence it was made from when it
+        read any (None for transcripts, which are stored)."""
         body = request.validated_data
         settings = ImportSettings(
             goal=body["goal"],
@@ -1923,10 +1962,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 user=request.user,
                 settings=settings,
             )
-            return Response(
-                EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
-                status=status.HTTP_201_CREATED,
-            )
+            return evidence_import, None
         if body["source_kind"] == EvidenceImport.SourceKind.DATASET:
             # The datasets the caller may read, scoped as Observe's projects are.
             datasets = Dataset.no_workspace_objects.filter(
@@ -1935,7 +1971,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             dataset = evidence_dataset(datasets, job, body["dataset_id"])
             if dataset is None:
                 raise NotFound("Dataset not found in this environment's workspace")
-            evidence_import, evidence = create_dataset_import(
+            return create_dataset_import(
                 environment=job,
                 dataset=dataset,
                 columns=body["columns"],
@@ -1944,12 +1980,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 all_rows=body["selected_all_rows"],
                 user=request.user,
                 settings=settings,
-            )
-            return Response(
-                EvidenceImportSerializer(
-                    _bundle(request, job, evidence_import, evidence)
-                ).data,
-                status=status.HTTP_201_CREATED,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.FAILING_CASE:
             run_job = (
@@ -1967,7 +1997,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             run = run_job.test_execution if run_job is not None else None
             if run is None:
                 raise NotFound("Run not found in this environment")
-            evidence_import, evidence = create_failing_case_import(
+            return create_failing_case_import(
                 environment=job,
                 run=run,
                 scenario_keys=body["scenario_keys"],
@@ -1976,12 +2006,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 reproduce=body.get("reproduce", True),
                 settings=settings,
             )
-            return Response(
-                EvidenceImportSerializer(
-                    _bundle(request, job, evidence_import, evidence)
-                ).data,
-                status=status.HTTP_201_CREATED,
-            )
         if body["source_kind"] == EvidenceImport.SourceKind.ERROR_FEED:
             check_ee_feature(EEFeature.ERROR_FEED, org_id=str(job.organization_id))
             project = evidence_project(
@@ -1989,7 +2013,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
             if project is None:
                 raise NotFound("Project not found in this environment's workspace")
-            evidence_import, evidence = create_error_feed_import(
+            return create_error_feed_import(
                 environment=job,
                 project=project,
                 picks=[
@@ -2004,19 +2028,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 reproduce=body.get("reproduce", True),
                 settings=settings,
             )
-            return Response(
-                EvidenceImportSerializer(
-                    _bundle(request, job, evidence_import, evidence)
-                ).data,
-                status=status.HTTP_201_CREATED,
-            )
         project = evidence_project(
             project_queryset_for_request(request), job, body["project_id"]
         )
         if project is None:
             raise NotFound("Project not found in this environment's workspace")
         selection = body.get("selection")
-        evidence_import, evidence = create_evidence_import(
+        return create_evidence_import(
             environment=job,
             project=project,
             source_kind=body["source_kind"],
@@ -2035,12 +2053,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             settings=settings,
             selection=selection,
         )
-        return Response(
-            EvidenceImportSerializer(
-                _bundle(request, job, evidence_import, evidence)
-            ).data,
-            status=status.HTTP_201_CREATED,
-        )
 
     @validated_request(
         responses={200: EvidenceImportListItemSerializer(many=True)},
@@ -2054,12 +2066,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        return Response(
-            EvidenceImportListItemSerializer(
-                open_evidence_imports(job, readable=cases_readable(request, job)),
-                many=True,
-            ).data
+        traces = SessionTraces(job.id)
+        # Listed before any case is marked as read (read_then_mark): a list refused
+        # because Observe cannot say which session a trace is in marks nothing.
+        listed = read_then_mark(
+            request,
+            job,
+            lambda readable: open_evidence_imports(
+                job, readable=readable, traces=traces
+            ),
         )
+        return Response(EvidenceImportListItemSerializer(listed, many=True).data)
 
     @validated_request(
         responses={200: EvidenceImportSerializer},
@@ -2121,6 +2138,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         evidence_import = _editable_import(job, identifier)
+        if coding_agent_reader(request) is not None:
+            # The cases it drafts join the cases shown to it (import_readable), which
+            # needs a suite version: refused before any drafting starts.
+            preview_required_held_back(job)
+        traces = _asked(request, job, evidence_import)
         body = request.validated_data
         start_drafting(
             evidence_import,
@@ -2128,7 +2150,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             user=request.user,
             shows=body["shows"],
         )
-        return self._review(job, identifier, status.HTTP_202_ACCEPTED)
+        return self._review(
+            request, job, identifier, status.HTTP_202_ACCEPTED, traces=traces
+        )
 
     @validated_request(
         request_serializer=EmptyRequestSerializer,
@@ -2147,18 +2171,34 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
             return self._not_found()
-        stop_batches(_editable_import(job, identifier))
-        return self._review(job, identifier, status.HTTP_202_ACCEPTED)
+        evidence_import = _editable_import(job, identifier)
+        # Stopped first, unlike the other writes (_asked): a stop reads nothing of
+        # Observe and must take effect while Observe cannot answer. Only the reply
+        # is then refused (503), and its read marks nothing; asking again is safe.
+        stop_batches(evidence_import)
+        return self._review(request, job, identifier, status.HTTP_202_ACCEPTED)
 
-    def _review(self, job, identifier, code=status.HTTP_200_OK) -> Response:
+    def _review(
+        self, request, job, identifier, code=status.HTTP_200_OK, *, traces=None
+    ) -> Response:
+        """An import's review as its caller reads it: a coding agent's leaves out the
+        cases its environment holds back from it, and keeps the ones it reads shown
+        before the answer is sent (import_readable). ``traces``: what Observe said
+        before the call stored anything (_asked)."""
         evidence_import = review_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
+        if traces is None:
+            traces = SessionTraces(job.id)
+        epoch_blocker = import_epoch_blocker(evidence_import)
+        readable = import_readable(request, job, evidence_import, traces=traces)
         return Response(
             EvidenceImportReviewSerializer(
                 import_review(
                     evidence_import,
-                    epoch_blocker=import_epoch_blocker(evidence_import),
+                    epoch_blocker=epoch_blocker,
+                    readable=readable,
+                    traces=traces,
                 )
             ).data,
             status=code,
@@ -2180,7 +2220,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
             return self._not_found()
-        return self._review(job, identifier)
+        return self._review(request, job, identifier)
 
     @validated_request(
         responses={200: EvidenceImportCaseDetailSerializer},
@@ -2233,12 +2273,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         body = request.validated_data
+        evidence_import = _editable_import(job, identifier)
+        traces = _asked(request, job, evidence_import)
         reject_cases(
-            _editable_import(job, identifier),
+            evidence_import,
             [str(one) for one in body["case_ids"]],
             reason=body["reason"],
         )
-        return self._review(job, identifier)
+        return self._review(request, job, identifier, traces=traces)
 
     @validated_request(
         request_serializer=EvidenceCaseIdsSerializer,
@@ -2258,11 +2300,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         body = request.validated_data
+        evidence_import = _editable_import(job, identifier)
+        traces = _asked(request, job, evidence_import)
         unreject_cases(
-            _editable_import(job, identifier),
+            evidence_import,
             [str(one) for one in body["case_ids"]],
         )
-        return self._review(job, identifier)
+        return self._review(request, job, identifier, traces=traces)
 
     @validated_request(
         request_serializer=EvidenceImportMergeSerializer,
@@ -2283,12 +2327,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         body = request.validated_data
+        evidence_import = _editable_import(job, identifier)
+        traces = _asked(request, job, evidence_import)
         merge_cases(
-            _editable_import(job, identifier),
+            evidence_import,
             [str(one) for one in body["case_ids"]],
             keep=str(body["keep"]),
         )
-        return self._review(job, identifier)
+        return self._review(request, job, identifier, traces=traces)
 
     @validated_request(
         request_serializer=EvidenceImportRunEpochSerializer,
@@ -2313,13 +2359,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         body = dict(request.validated_data)
         case_ids = [str(one) for one in body.pop("case_ids")]
+        evidence_import = _editable_import(job, identifier)
+        launch = IssueLaunch.model_validate(body)
+        traces = _asked(request, job, evidence_import)
         run_import_epoch(
-            _editable_import(job, identifier),
-            case_ids=case_ids,
-            launch=IssueLaunch.model_validate(body),
-            user=request.user,
+            evidence_import, case_ids=case_ids, launch=launch, user=request.user
         )
-        return self._review(job, identifier)
+        return self._review(request, job, identifier, traces=traces)
 
     @validated_request(
         query_serializer=EvidencePeekQuerySerializer,
@@ -2503,6 +2549,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         evidence_import = _editable_import(job, identifier)
+        traces = _asked(request, job, evidence_import)
         body = request.validated_data
         saved = add_to_suite(
             evidence_import,
@@ -2521,7 +2568,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             EvidenceImportAddResponseSerializer(
                 {
                     "saved": saved,
-                    "evidence_import": _bundle(request, job, evidence_import),
+                    "evidence_import": _bundle(
+                        request, job, evidence_import, traces=traces
+                    ),
                 }
             ).data
         )

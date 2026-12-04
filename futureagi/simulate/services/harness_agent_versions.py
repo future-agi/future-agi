@@ -4078,8 +4078,11 @@ def reused_agent_runtime(
     from simulate.services.agent_version_steps import reading_enabled
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not versioning_enabled() or (payload.get("metadata") or {}).get(
-        "agent_definition_id"
+    metadata = payload.get("metadata") or {}
+    if (
+        not versioning_enabled()
+        or metadata.get("agent_definition_id")
+        or metadata.get("adaptation")
     ):
         return None
     definition = None
