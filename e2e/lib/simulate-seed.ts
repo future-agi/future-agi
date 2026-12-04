@@ -218,10 +218,12 @@ export interface HarnessEnvironmentSeed {
   scenarioKeys: string[];
   refundKeys: string[];
   lookupKeys: string[];
-  /** With `trial`: the finished run and its one trial. */
+  /** With `trial`: the finished run and its one trial. With `chatCalls`: the finished run of chat calls. */
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `chatCalls`: each call's id by its scenario key. */
+  callIds?: Record<string, string>;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -296,6 +298,12 @@ export interface HarnessEnvironmentSeedOptions {
   workers?: 'sealed' | 'not_fronted' | 'old_seal';
   // Each refund case gives the refund worker a budget, so the case relies on that worker.
   refundWorkerBudget?: boolean;
+  /**
+   * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
+   * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
+   * ended in `outcome`. Not with `trial`.
+   */
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
   /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
   completedRuns?: CompletedRunSeedInput[];
   /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
@@ -325,6 +333,7 @@ export function buildHarnessEnvironmentSeedOptions(
     tool_detail: opts.toolDetail ?? false,
     workers: opts.workers ?? null,
     refund_worker_budget: opts.refundWorkerBudget ?? false,
+    chat_calls: opts.chatCalls ?? null,
     completed_runs: opts.completedRuns
       ? opts.completedRuns.map((run) => ({
         outcomes: run.outcomes,

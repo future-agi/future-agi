@@ -469,8 +469,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "84dadb7b8d71866f11570326375b1d50fd6a4e2628d3b90e0d8da31b39837375"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "cbd81841c00b34c74347524d3a0c4c4b7ea909beccdd0be8e071fa9bf9621d91"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

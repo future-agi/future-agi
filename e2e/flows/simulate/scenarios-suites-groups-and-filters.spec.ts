@@ -37,11 +37,11 @@ type SuiteDbRow = { id: string; name: string; version: number };
 type SuiteMemberDbRow = { scenario_key: string; pinned_digest: string };
 
 test(
-  "SIM-E2E-058: a person creates a versioned suite in GroupsBar, narrows the list to it, manages it in Tags & suites, and checks Filter and Group-by options",
+  "SIM-E2E-063: a person creates a versioned suite in GroupsBar, narrows the list to it, manages it in Tags & suites, and checks Filter and Group-by options",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "SIM-E2E-058",
+      id: "SIM-E2E-063",
       area: "simulate",
       userGoal:
         "A release owner creates a versioned named suite pinned at scenario revisions, filters the Scenarios table via GroupsBar, updates the suite in Tags & suites, and verifies Filter and Group-by dimensions",
