@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 import { isTerminalLiveRunStatus } from "./liveRun.constants";
@@ -16,6 +21,11 @@ export const RUN_SHARE_EXPIRY_DAYS = Object.freeze({
   NINETY_DAYS: 90,
 });
 
+export const RUN_SHARE_MUTATION_ACTION = Object.freeze({
+  CREATE: "create",
+  REVOKE: "revoke",
+});
+
 export const SHARED_RUN_PUBLIC_PATH_PREFIX = "/shared-runs";
 
 const UNAUTHENTICATED_HEADERS = Object.freeze({
@@ -24,16 +34,29 @@ const UNAUTHENTICATED_HEADERS = Object.freeze({
   "X-Workspace-Id": null,
 });
 
-// Per-execution mutation epoch and active-mutation tracker so stale GET reads
-// started before or during a create/replace/revoke mutation can never overwrite
-// the newer committed link or revoked state in the React Query cache.
+// Per-execution mutation epoch, active count, reconciliation flag, and FIFO
+// queue so stale GETs cannot overwrite newer tokens and overlapping
+// create/replace/revoke mutations across dialog close/reopen/remount never
+// race out of order on the wire.
 const shareMutationStateByExecution = new Map();
 
 function getShareMutationState(executionId) {
-  if (!executionId) return { epoch: 0, activeMutations: 0 };
+  if (!executionId) {
+    return {
+      epoch: 0,
+      activeMutations: 0,
+      needsReconcile: false,
+      queue: Promise.resolve(),
+    };
+  }
   let state = shareMutationStateByExecution.get(executionId);
   if (!state) {
-    state = { epoch: 0, activeMutations: 0 };
+    state = {
+      epoch: 0,
+      activeMutations: 0,
+      needsReconcile: false,
+      queue: Promise.resolve(),
+    };
     shareMutationStateByExecution.set(executionId, state);
   }
   return state;
@@ -43,7 +66,7 @@ function getShareEpoch(executionId) {
   return getShareMutationState(executionId).epoch;
 }
 
-function hasActiveShareMutation(executionId) {
+export function hasActiveShareMutation(executionId) {
   return getShareMutationState(executionId).activeMutations > 0;
 }
 
@@ -57,15 +80,34 @@ function beginShareMutation(executionId) {
 function commitShareMutation(executionId, mutationEpoch) {
   const state = getShareMutationState(executionId);
   if (state.epoch !== mutationEpoch) {
+    state.needsReconcile = true;
     return false;
   }
   state.epoch += 1;
   return true;
 }
 
-function endShareMutation(executionId) {
+function markShareReconcileNeeded(executionId) {
+  const state = getShareMutationState(executionId);
+  state.needsReconcile = true;
+}
+
+function finishShareMutation(executionId) {
   const state = getShareMutationState(executionId);
   state.activeMutations = Math.max(0, state.activeMutations - 1);
+  if (state.activeMutations === 0 && state.needsReconcile) {
+    state.needsReconcile = false;
+    return true;
+  }
+  return false;
+}
+
+function enqueueShareMutation(executionId, task) {
+  if (!executionId) return task();
+  const state = getShareMutationState(executionId);
+  const next = state.queue.catch(() => {}).then(task);
+  state.queue = next.catch(() => {});
+  return next;
 }
 
 export const runSharePath = (executionId) =>
@@ -82,6 +124,14 @@ export const runShareKey = (executionId) => [
   "simulation-run-share",
   executionId,
 ];
+
+export const runShareMutationKey = (executionId, action = null) =>
+  action
+    ? ["simulation-run-share-mutation", executionId, action]
+    : ["simulation-run-share-mutation", executionId];
+
+export const runShareMutationScopeId = (executionId) =>
+  executionId ? `simulation-run-share:${executionId}` : undefined;
 
 export const sharedRunReportKey = (token) => [
   "simulation-shared-run-report",
@@ -195,13 +245,50 @@ export function useRunShare(executionId, { enabled = true } = {}) {
   };
 }
 
+export function useRunShareMutationState(executionId) {
+  const keyTarget = executionId || "__none__";
+  const creatingCount = useIsMutating({
+    mutationKey: runShareMutationKey(
+      keyTarget,
+      RUN_SHARE_MUTATION_ACTION.CREATE,
+    ),
+  });
+  const revokingCount = useIsMutating({
+    mutationKey: runShareMutationKey(
+      keyTarget,
+      RUN_SHARE_MUTATION_ACTION.REVOKE,
+    ),
+  });
+  if (!executionId) {
+    return { isCreating: false, isRevoking: false, isMutating: false };
+  }
+  const isCreating = creatingCount > 0;
+  const isRevoking = revokingCount > 0;
+  return {
+    isCreating,
+    isRevoking,
+    isMutating: isCreating || isRevoking || hasActiveShareMutation(executionId),
+  };
+}
+
 export function useCreateRunShare(executionId) {
   const queryClient = useQueryClient();
+  const scopeId = runShareMutationScopeId(executionId);
   return useMutation({
+    mutationKey: runShareMutationKey(
+      executionId,
+      RUN_SHARE_MUTATION_ACTION.CREATE,
+    ),
+    ...(scopeId ? { scope: { id: scopeId } } : {}),
     mutationFn: ({
       executionId: overrideId,
       expiresInDays = RUN_SHARE_EXPIRY_DAYS.NEVER,
-    } = {}) => createRunShare(overrideId ?? executionId, { expiresInDays }),
+    } = {}) => {
+      const targetId = overrideId ?? executionId;
+      return enqueueShareMutation(targetId, () =>
+        createRunShare(targetId, { expiresInDays }),
+      );
+    },
     meta: { errorHandled: true },
     onMutate: async (variables) => {
       const targetId = variables?.executionId ?? executionId;
@@ -222,11 +309,18 @@ export function useCreateRunShare(executionId) {
       }
       queryClient.setQueryData(runShareKey(targetId), share ?? null);
     },
-    onSettled: (_, __, variables, context) => {
+    onError: (_, variables, context) => {
       const targetId =
         context?.targetId ?? variables?.executionId ?? executionId;
       if (targetId) {
-        endShareMutation(targetId);
+        markShareReconcileNeeded(targetId);
+      }
+    },
+    onSettled: (_, __, variables, context) => {
+      const targetId =
+        context?.targetId ?? variables?.executionId ?? executionId;
+      if (targetId && finishShareMutation(targetId)) {
+        queryClient.invalidateQueries({ queryKey: runShareKey(targetId) });
       }
     },
   });
@@ -234,9 +328,17 @@ export function useCreateRunShare(executionId) {
 
 export function useRevokeRunShare(executionId) {
   const queryClient = useQueryClient();
+  const scopeId = runShareMutationScopeId(executionId);
   return useMutation({
-    mutationFn: ({ executionId: overrideId } = {}) =>
-      revokeRunShare(overrideId ?? executionId),
+    mutationKey: runShareMutationKey(
+      executionId,
+      RUN_SHARE_MUTATION_ACTION.REVOKE,
+    ),
+    ...(scopeId ? { scope: { id: scopeId } } : {}),
+    mutationFn: ({ executionId: overrideId } = {}) => {
+      const targetId = overrideId ?? executionId;
+      return enqueueShareMutation(targetId, () => revokeRunShare(targetId));
+    },
     meta: { errorHandled: true },
     onMutate: async (variables) => {
       const targetId = variables?.executionId ?? executionId;
@@ -260,11 +362,18 @@ export function useRevokeRunShare(executionId) {
         queryKey: ["simulation-shared-run-report"],
       });
     },
-    onSettled: (_, __, variables, context) => {
+    onError: (_, variables, context) => {
       const targetId =
         context?.targetId ?? variables?.executionId ?? executionId;
       if (targetId) {
-        endShareMutation(targetId);
+        markShareReconcileNeeded(targetId);
+      }
+    },
+    onSettled: (_, __, variables, context) => {
+      const targetId =
+        context?.targetId ?? variables?.executionId ?? executionId;
+      if (targetId && finishShareMutation(targetId)) {
+        queryClient.invalidateQueries({ queryKey: runShareKey(targetId) });
       }
     },
   });

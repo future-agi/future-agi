@@ -21,9 +21,11 @@ import {
   RUN_SHARE_EXPIRY_DAYS,
   isRunShareable,
   resolveRunShareUrl,
+  hasActiveShareMutation,
   useCreateRunShare,
   useRevokeRunShare,
   useRunShare,
+  useRunShareMutationState,
 } from "src/api/simulate-environments/runShare";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import { fDateLocal, fDateTimeLocal } from "src/utils/format-time";
@@ -66,20 +68,22 @@ export default function RunShareDialog({
   });
   const createMutation = useCreateRunShare(executionId);
   const revokeMutation = useRevokeRunShare(executionId);
+  const sharedMutation = useRunShareMutationState(executionId);
 
   useGenerationReset(generation, () => {
     setMutationError(null);
-    createMutation.reset?.();
-    revokeMutation.reset?.();
+    if (!sharedMutation.isMutating) {
+      createMutation.reset?.();
+      revokeMutation.reset?.();
+    }
   });
 
   const share = isFinished ? shareQuery.share : null;
   const shareUrl = isFinished ? resolveRunShareUrl(share) : null;
-  const isCreating = createMutation.isPending;
-  const isRevoking = revokeMutation.isPending;
-  const isLoading = Boolean(
-    isFinished && (shareQuery.isLoading || isCreating || isRevoking),
-  );
+  const isCreating = createMutation.isPending || sharedMutation.isCreating;
+  const isRevoking = revokeMutation.isPending || sharedMutation.isRevoking;
+  const isMutating = isCreating || isRevoking || sharedMutation.isMutating;
+  const isLoading = Boolean(isFinished && (shareQuery.isLoading || isMutating));
   const busy = isLoading || shareQuery.isFetching;
   const copyReady = Boolean(
     isFinished && shareUrl && !isLoading && !shareQuery.isError,
@@ -114,7 +118,13 @@ export default function RunShareDialog({
   }
 
   const handleCreateOrRotate = useCallback(() => {
-    if (!isFinished || !canManage || !executionId || isCreating || isRevoking) {
+    if (
+      !isFinished ||
+      !canManage ||
+      !executionId ||
+      isMutating ||
+      hasActiveShareMutation(executionId)
+    ) {
       return;
     }
     const gen = generation.current;
@@ -148,8 +158,7 @@ export default function RunShareDialog({
     isFinished,
     canManage,
     executionId,
-    isCreating,
-    isRevoking,
+    isMutating,
     generation,
     share,
     createMutation,
@@ -163,8 +172,8 @@ export default function RunShareDialog({
       !canManage ||
       !executionId ||
       !share ||
-      isCreating ||
-      isRevoking
+      isMutating ||
+      hasActiveShareMutation(executionId)
     ) {
       return;
     }
@@ -194,8 +203,7 @@ export default function RunShareDialog({
     canManage,
     executionId,
     share,
-    isCreating,
-    isRevoking,
+    isMutating,
     generation,
     revokeMutation,
     onShareChanged,
@@ -306,7 +314,7 @@ export default function RunShareDialog({
                 .join(" · ")}
             </Typography>
           </Stack>
-          {shareUrl && (
+          {shareUrl && !isMutating && (
             <Button
               component="a"
               href={shareUrl}
@@ -334,7 +342,7 @@ export default function RunShareDialog({
             label={RUN_SHARE_COPY.dialog.expiryLabel}
             value={expiryValue}
             onChange={(event) => setExpiryValue(event.target.value)}
-            disabled={isCreating || isRevoking}
+            disabled={isMutating}
             inputProps={{ "aria-label": RUN_SHARE_COPY.dialog.expiryLabel }}
           >
             {RUN_SHARE_EXPIRY_OPTIONS.map((option) => (
@@ -356,7 +364,7 @@ export default function RunShareDialog({
                 variant="outlined"
                 color="error"
                 onClick={handleRevoke}
-                disabled={isCreating || isRevoking}
+                disabled={isMutating}
                 startIcon={
                   <Iconify icon="solar:trash-bin-trash-linear" width={15} />
                 }
@@ -370,7 +378,7 @@ export default function RunShareDialog({
               size="small"
               variant={share ? "outlined" : "contained"}
               onClick={handleCreateOrRotate}
-              disabled={isCreating || isRevoking || shareQuery.isLoading}
+              disabled={isMutating || shareQuery.isLoading}
               startIcon={
                 <Iconify
                   icon={

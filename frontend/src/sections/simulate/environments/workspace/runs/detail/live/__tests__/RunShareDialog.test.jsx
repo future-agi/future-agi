@@ -507,4 +507,119 @@ describe("RunShareDialog & RunShareButton (T18)", () => {
     expect(screen.queryByText(oldShare.url)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
   });
+
+  it("keeps Revoke, Replace, and Copy disabled across close/reopen while an earlier Replace POST is still pending", async () => {
+    const oldShare = {
+      token: "shr_before_close_1",
+      url: "https://app.futureagi.com/shared/runs/shr_before_close_1",
+      expires_at: "2027-01-03T10:18:00.000Z",
+      created_at: "2026-12-04T10:18:00.000Z",
+    };
+    const newShare = {
+      token: "shr_after_reopen_2",
+      url: "https://app.futureagi.com/shared/runs/shr_after_reopen_2",
+      expires_at: "2027-01-03T10:30:00.000Z",
+      created_at: "2026-12-04T10:30:00.000Z",
+    };
+
+    let releasePost = null;
+    let deleteCalls = 0;
+    const postStarted = new Promise((resolve) => {
+      server.use(
+        http.get("*/simulate/v3/test-executions/:testExecutionId/share/", () =>
+          HttpResponse.json(oldShare),
+        ),
+        http.post(
+          "*/simulate/v3/test-executions/:testExecutionId/share/",
+          () => {
+            resolve();
+            return new Promise((resolvePost) => {
+              releasePost = () =>
+                resolvePost(HttpResponse.json(newShare, { status: 201 }));
+            });
+          },
+        ),
+        http.delete(
+          "*/simulate/v3/test-executions/:testExecutionId/share/",
+          () => {
+            deleteCalls += 1;
+            return new HttpResponse(null, { status: 204 });
+          },
+        ),
+      );
+    });
+
+    const onClose = vi.fn();
+    const { rerender } = renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={onClose}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(oldShare.url)).toBeInTheDocument(),
+    );
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.rotateButton }),
+    );
+    await postStarted;
+
+    // Close and immediately reopen while the Replace POST is still in flight.
+    rerender(
+      <RunShareDialog
+        open={false}
+        onClose={onClose}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+      />,
+    );
+    rerender(
+      <RunShareDialog
+        open
+        onClose={onClose}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+      />,
+    );
+
+    // Controls remain locked so an overlapping Revoke DELETE cannot overtake the delayed POST.
+    expect(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.revokeButton }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", {
+        name: RUN_SHARE_COPY.dialog.rotatingButton,
+      }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
+    expect(
+      screen.getByText(RUN_SHARE_COPY.dialog.creatingLabel),
+    ).toBeInTheDocument();
+    expect(deleteCalls).toBe(0);
+
+    // Once the delayed POST settles, the reopened dialog shows the new link and unlocks Revoke.
+    releasePost();
+    await waitFor(() =>
+      expect(screen.getByText(newShare.url)).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.revokeButton }),
+    ).toBeEnabled();
+
+    // Revoking after settlement cleanly removes the replacement link.
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.revokeButton }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText(RUN_SHARE_COPY.dialog.emptyLinkLabel),
+      ).toBeInTheDocument(),
+    );
+    expect(deleteCalls).toBe(1);
+  });
 });

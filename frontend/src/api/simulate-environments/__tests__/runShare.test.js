@@ -369,4 +369,79 @@ describe("runShare API helpers and hooks", () => {
       postSpy.mockRestore();
     }
   });
+
+  it("serializes overlapping Replace POST and Revoke DELETE so a delayed POST cannot commit after DELETE", async () => {
+    const newShare = {
+      ...LIVE_VIEW_FIXTURES.shareResponse,
+      token: "shr_serialized_1",
+      url: "https://app.futureagi.com/shared/runs/shr_serialized_1",
+    };
+    const events = [];
+    let releasePost = null;
+
+    const postSpy = vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          events.push("post:start");
+          releasePost = () => {
+            events.push("post:end");
+            resolve({ data: newShare });
+          };
+        }),
+    );
+    const deleteSpy = vi.spyOn(axios, "delete").mockImplementation(async () => {
+      events.push("delete:start");
+      events.push("delete:end");
+      return { data: null };
+    });
+
+    try {
+      const { Wrapper } = makeWrapper();
+      const shareHook = renderHook(
+        () => useRunShare(LIVE_VIEW_IDS.testExecutionId),
+        { wrapper: Wrapper },
+      );
+      await waitFor(() =>
+        expect(shareHook.result.current.isSuccess).toBe(true),
+      );
+
+      const createHook = renderHook(
+        () => useCreateRunShare(LIVE_VIEW_IDS.testExecutionId),
+        { wrapper: Wrapper },
+      );
+      const revokeHook = renderHook(
+        () => useRevokeRunShare(LIVE_VIEW_IDS.testExecutionId),
+        { wrapper: Wrapper },
+      );
+
+      let postPromise;
+      let deletePromise;
+      await act(async () => {
+        postPromise = createHook.result.current.mutateAsync({
+          expiresInDays: RUN_SHARE_EXPIRY_DAYS.THIRTY_DAYS,
+        });
+        deletePromise = revokeHook.result.current.mutateAsync();
+      });
+
+      await waitFor(() => expect(releasePost).toBeTypeOf("function"));
+      // DELETE must wait until POST finishes — never overtaken on the wire.
+      expect(events).toEqual(["post:start"]);
+
+      await act(async () => {
+        releasePost();
+        await Promise.all([postPromise, deletePromise]);
+      });
+
+      expect(events).toEqual([
+        "post:start",
+        "post:end",
+        "delete:start",
+        "delete:end",
+      ]);
+      expect(shareHook.result.current.share).toBeNull();
+    } finally {
+      postSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
+  });
 });
