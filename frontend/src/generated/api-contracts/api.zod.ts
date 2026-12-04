@@ -54862,7 +54862,7 @@ export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
     .max(simulateAgentDefinitionsCreateCreateBodySystemPromptMax)
     .default(simulateAgentDefinitionsCreateCreateBodySystemPromptDefault)
     .describe(
-      "The agent's system prompt, for a LiveKit or phone agent whose platform does not expose it. Scenarios are written from it; the live agent is never changed.",
+      "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
     ),
   provider: zod.string().optional(),
   api_key: zod.string().optional(),

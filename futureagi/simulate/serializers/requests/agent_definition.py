@@ -42,6 +42,8 @@ def configured_connector(attrs: Any) -> str | None:
 
 
 def connect_prompt(attrs: Any) -> str:
+    if configured_connector(attrs) is None:
+        return attrs.get("description") or ""
     return attrs.get("system_prompt") or attrs.get("description") or ""
 
 
@@ -70,9 +72,10 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         default="",
         max_length=TARGET_SYSTEM_PROMPT_MAX_CHARS,
         help_text=(
-            "The agent's system prompt, for a LiveKit or phone agent whose "
-            "platform does not expose it. Scenarios are written from it; the "
-            "live agent is never changed."
+            "The agent's system prompt, for LiveKit and phone connects only, "
+            "where it is used in place of description. Ignored for every other "
+            "agent. Scenarios are written from it; the live agent is never "
+            "changed."
         ),
     )
     provider = serializers.CharField(

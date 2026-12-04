@@ -63751,7 +63751,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         system_prompt: {
           title: "System prompt",
           description:
-            "The agent's system prompt, for a LiveKit or phone agent whose platform does not expose it. Scenarios are written from it; the live agent is never changed.",
+            "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
           type: "string",
           default: "",
           maxLength: 65536,

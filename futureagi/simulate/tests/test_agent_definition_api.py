@@ -854,6 +854,57 @@ class TestConnectMakesACheckedVersion:
         assert version.description == "New words."
         assert version.agent_definition.description == "New words."
 
+    def test_a_vapi_agent_keeps_its_description_and_ignores_a_system_prompt(
+        self, auth_client
+    ):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client,
+                    "Harbor described",
+                    description="Book rooms.",
+                    system_prompt="Not this.",
+                )
+            )
+            again = _connect_vapi(
+                auth_client,
+                "Harbor described",
+                description="Book rooms.",
+                system_prompt="Nor this.",
+            )
+
+        agent = version.agent_definition
+        agent.refresh_from_db()
+        assert agent.description == "Book rooms."
+        assert version.description == "Book rooms."
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["message"] == "This agent is already connected"
+        assert agent.latest_version.id == version.id
+
+    def test_a_text_agent_keeps_its_description_and_ignores_a_system_prompt(
+        self, auth_client
+    ):
+        version = _created_version(
+            auth_client.post(
+                CREATE_URL,
+                {
+                    "agent_name": "Text described",
+                    "agent_type": "text",
+                    "commit_message": "Initial version",
+                    "inbound": True,
+                    "languages": ["en"],
+                    "description": "A text bot",
+                    "system_prompt": "Not this.",
+                },
+                format="json",
+            )
+        )
+
+        assert version.description == "A text bot"
+        assert version.agent_definition.description == "A text bot"
+
     def test_a_phone_agent_takes_its_prompt_as_system_prompt(self, auth_client):
         version = _created_version(
             _connect_phone(
