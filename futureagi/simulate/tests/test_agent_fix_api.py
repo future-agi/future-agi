@@ -1558,7 +1558,9 @@ class TestUserApi:
 
         assert launched.status_code == 201, launched.content
         stored = AgentFixRun.no_workspace_objects.get(id=launched.json()["id"])
-        assert options["held_back_scenario_keys"] == [f"{source_run.id}|{KEYS[0]}"]
+        assert options["held_back_scenario_keys"] == [
+            f"{source_run.environment_id}|{KEYS[0]}"
+        ]
         assert (
             stored.request["held_back_scenario_keys"]
             == (options["held_back_scenario_keys"])
@@ -2136,6 +2138,7 @@ class TestUserApi:
                 "test_execution_id": str(baseline.test_execution_id),
                 "label": "baseline",
                 "state": baseline.state,
+                "cost_credits": None,
             }
         ]
         [shown] = body["candidates"]
