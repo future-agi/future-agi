@@ -6531,6 +6531,91 @@ _ALLOWLISTED_CHILD_ENV_EXACT = [
 # does not match. A manager:"setting" secret_env ref may not name them.
 _UNLISTED_SETTING_NAMES = ["DATABASES", "CLICKHOUSE", "CACHES"]
 
+# Env-passthrough secret_env refs whose source is not on the passthrough
+# allowlist. Each is paired with the worker env name the resolver would read.
+_UNLISTED_PASSTHROUGH_REFS = [
+    (
+        {"key": "SIM_VALUE", "manager": "env", "source": "AWS_SECRET_ACCESS_KEY"},
+        "AWS_SECRET_ACCESS_KEY",
+    ),
+    (
+        {
+            "key": "SIM_VALUE",
+            "manager": "env",
+            "source": "GOOGLE_APPLICATION_CREDENTIALS",
+        },
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ),
+    (
+        {"key": "SIM_VALUE", "manager": "env", "source": "DATABASE_URL"},
+        "DATABASE_URL",
+    ),
+    (
+        {"key": "SIM_VALUE", "manager": "env", "source": "SOME_UNLISTED_NAME"},
+        "SOME_UNLISTED_NAME",
+    ),
+    (
+        {
+            "key": "SIM_VALUE",
+            "manager": "env",
+            "source": "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
+        },
+        "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
+    ),
+    # No source: the key is the name read.
+    ({"key": "AWS_SECRET_ACCESS_KEY", "manager": "env"}, "AWS_SECRET_ACCESS_KEY"),
+    # No manager, and an unknown manager, both resolve as env passthrough.
+    ({"key": "SIM_VALUE", "source": "AWS_SECRET_ACCESS_KEY"}, "AWS_SECRET_ACCESS_KEY"),
+    (
+        {"key": "SIM_VALUE", "manager": "vault", "source": "AWS_SECRET_ACCESS_KEY"},
+        "AWS_SECRET_ACCESS_KEY",
+    ),
+    # A listed key does not make an unlisted source acceptable.
+    (
+        {
+            "key": "LIVEKIT_API_KEY",
+            "manager": "env",
+            "source": "AWS_SECRET_ACCESS_KEY",
+        },
+        "AWS_SECRET_ACCESS_KEY",
+    ),
+]
+
+_SIMULATOR_GOOGLE_SOURCE_NAMES = [
+    "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
+    "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT",
+    "HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION",
+    "HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI",
+]
+_SIMULATOR_GOOGLE_CHILD_NAMES = [
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+]
+
+
+def _clear_simulator_google_env(monkeypatch):
+    """Unset every HOSTED_SIMULATOR_* source and worker GOOGLE_* child name."""
+    for name in (*_SIMULATOR_GOOGLE_SOURCE_NAMES, *_SIMULATOR_GOOGLE_CHILD_NAMES):
+        monkeypatch.delenv(name, raising=False)
+
+
+class _RecordingEnviron(dict):
+    """A stand-in for os.environ that records every name looked up."""
+
+    def __init__(self, values, read_names):
+        super().__init__(values)
+        self._read_names = read_names
+
+    def get(self, name, default=None):
+        self._read_names.append(name)
+        return super().get(name, default)
+
+    def __getitem__(self, name):
+        self._read_names.append(name)
+        return super().__getitem__(name)
+
 
 def _chat_job(target_secret_refs):
     return {
@@ -7209,6 +7294,249 @@ class TestHostedChatTargetKey:
         assert excinfo.value.non_retryable
         assert "synthetic-value" not in str(excinfo.value)
         assert "synthetic-env-value" not in str(excinfo.value)
+
+    def test_passthrough_allowlist_literal(self):
+        from simulate.temporal.activities import hosted_runner as hr
+
+        assert hr._SECRET_ENV_PASSTHROUGH_NAMES == frozenset(
+            {"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+        )
+
+    @pytest.mark.parametrize(("ref", "source_name"), _UNLISTED_PASSTHROUGH_REFS)
+    def test_unlisted_passthrough_source_is_refused_and_never_read(
+        self, monkeypatch, ref, source_name
+    ):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        # Fill the provider-key cache before the worker env is replaced.
+        hr._customer_provider_env_keys()
+        read_names: list[str] = []
+        monkeypatch.setattr(
+            hr.os,
+            "environ",
+            _RecordingEnviron({source_name: "synthetic-value"}, read_names),
+        )
+        job = {"metadata": {"secret_env": [ref]}}
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr._resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        assert "synthetic-value" not in str(excinfo.value)
+        assert source_name not in read_names
+
+    @pytest.mark.parametrize(
+        "source_name",
+        [
+            "AWS_SECRET_ACCESS_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "DATABASE_URL",
+            "SOME_UNLISTED_NAME",
+        ],
+    )
+    def test_unlisted_passthrough_source_is_refused_before_the_child_starts(
+        self, monkeypatch, tmp_path, source_name
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        monkeypatch.setenv(source_name, "synthetic-value")
+        job = _chat_job({})
+        job["metadata"]["secret_env"] = [
+            {"key": "SIM_VALUE", "manager": "env", "source": source_name}
+        ]
+        exec_calls: list = []
+        state = _watch_run_state(monkeypatch, tmp_path)
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _run_chat_job(monkeypatch, state.runs, job, exec_calls)
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        assert "synthetic-value" not in str(excinfo.value)
+        _assert_no_partial_state(state, exec_calls)
+
+    def test_customer_key_passthrough_with_unlisted_source_keeps_its_rule(
+        self, monkeypatch
+    ):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        hr._customer_provider_env_keys()
+        read_names: list[str] = []
+        monkeypatch.setattr(
+            hr.os,
+            "environ",
+            _RecordingEnviron({"AWS_SECRET_ACCESS_KEY": "synthetic-value"}, read_names),
+        )
+        job = {
+            "metadata": {
+                "secret_env": [
+                    {
+                        "key": "RETELL_API_KEY",
+                        "manager": "env",
+                        "source": "AWS_SECRET_ACCESS_KEY",
+                    }
+                ]
+            }
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr._resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "provider_credentials_missing"
+        assert excinfo.value.non_retryable
+        assert "synthetic-value" not in str(excinfo.value)
+        assert "AWS_SECRET_ACCESS_KEY" not in read_names
+
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            {"key": "LIVEKIT_API_KEY", "manager": "env", "source": "LIVEKIT_API_KEY"},
+            {
+                "key": "LIVEKIT_API_SECRET",
+                "manager": "env",
+                "source": "LIVEKIT_API_SECRET",
+            },
+            {"key": "LIVEKIT_API_SECRET", "manager": "env"},
+        ],
+    )
+    def test_listed_passthrough_source_still_resolves(self, monkeypatch, ref):
+        import asyncio
+
+        from simulate.temporal.activities.hosted_runner import (
+            _resolve_voice_secret_env,
+        )
+
+        monkeypatch.setenv("LIVEKIT_API_KEY", "synthetic-lk-key")
+        monkeypatch.setenv("LIVEKIT_API_SECRET", "synthetic-lk-secret")
+        expected = {
+            "LIVEKIT_API_KEY": "synthetic-lk-key",
+            "LIVEKIT_API_SECRET": "synthetic-lk-secret",
+        }[ref["key"]]
+        job = {"metadata": {"secret_env": [ref]}}
+
+        resolved = asyncio.run(_resolve_voice_secret_env(job))
+
+        assert resolved == {ref["key"]: expected}
+
+    def test_simulator_google_overlay_sets_child_names(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS", "/tmp/test-sa.json"
+        )
+        monkeypatch.setenv("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "test-project")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert child_env["GOOGLE_APPLICATION_CREDENTIALS"] == "/tmp/test-sa.json"
+        assert child_env["GOOGLE_CLOUD_PROJECT"] == "test-project"
+        assert "GOOGLE_CLOUD_LOCATION" not in child_env
+        assert "GOOGLE_GENAI_USE_VERTEXAI" not in child_env
+        for name in _SIMULATOR_GOOGLE_SOURCE_NAMES:
+            assert name not in child_env
+
+    def test_simulator_google_overlay_sets_location_and_vertex_switch(
+        self, monkeypatch
+    ):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv("HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION", "test-location")
+        monkeypatch.setenv("HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI", "true")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert child_env["GOOGLE_CLOUD_LOCATION"] == "test-location"
+        assert child_env["GOOGLE_GENAI_USE_VERTEXAI"] == "true"
+        assert "GOOGLE_APPLICATION_CREDENTIALS" not in child_env
+        assert "GOOGLE_CLOUD_PROJECT" not in child_env
+
+    def test_simulator_google_credentials_path_is_made_absolute(self, monkeypatch):
+        import os
+
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS", "test-dir/test-sa.json"
+        )
+
+        child_env = _child_environment(_chat_job({}))
+
+        value = child_env["GOOGLE_APPLICATION_CREDENTIALS"]
+        assert os.path.isabs(value)
+        assert value == os.path.abspath("test-dir/test-sa.json")
+
+    def test_worker_google_values_are_not_a_fallback(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/worker-sa.json")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "worker-project")
+        monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "worker-location")
+        monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+
+        child_env = _child_environment(_chat_job({}))
+
+        for name in _SIMULATOR_GOOGLE_CHILD_NAMES:
+            assert name not in child_env
+
+    def test_simulator_google_values_win_over_worker_values(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/worker-sa.json")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "worker-project")
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS", "/tmp/test-sa.json"
+        )
+        monkeypatch.setenv("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "test-project")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert child_env["GOOGLE_APPLICATION_CREDENTIALS"] == "/tmp/test-sa.json"
+        assert child_env["GOOGLE_CLOUD_PROJECT"] == "test-project"
+
+    def test_empty_simulator_google_value_sets_nothing(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/worker-sa.json")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "worker-project")
+        for name in _SIMULATOR_GOOGLE_SOURCE_NAMES:
+            monkeypatch.setenv(name, "")
+
+        child_env = _child_environment(_chat_job({}))
+
+        for name in (*_SIMULATOR_GOOGLE_CHILD_NAMES, *_SIMULATOR_GOOGLE_SOURCE_NAMES):
+            assert name not in child_env
+
+    def test_simulator_google_overlay_reaches_the_started_child(
+        self, monkeypatch, tmp_path
+    ):
+        _clear_simulator_google_env(monkeypatch)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/worker-sa.json")
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS", "/tmp/test-sa.json"
+        )
+        monkeypatch.setenv("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "test-project")
+
+        seen_env = _run_chat_job(monkeypatch, tmp_path, _chat_job({}))
+
+        assert seen_env["GOOGLE_APPLICATION_CREDENTIALS"] == "/tmp/test-sa.json"
+        assert seen_env["GOOGLE_CLOUD_PROJECT"] == "test-project"
+        for name in _SIMULATOR_GOOGLE_SOURCE_NAMES:
+            assert name not in seen_env
 
     def test_target_ref_without_job_organization_is_refused(self, monkeypatch):
         import asyncio

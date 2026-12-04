@@ -414,8 +414,10 @@ def _runs_base() -> str:
 # ALK_RUNNER_TARGET_API_KEY) are overlaid after filtering and are not listed.
 # Google Cloud identity and project names (GOOGLE_APPLICATION_CREDENTIALS,
 # GOOGLE_CLOUD_PROJECT, VERTEX_PROJECT, GOOGLE_CLOUD_LOCATION, VERTEX_LOCATION)
-# are left out on purpose: the worker's cloud identity does not reach the
-# child, and Gemini voices use GEMINI_API_KEY / GOOGLE_API_KEY instead.
+# are left out on purpose: the worker's own cloud identity does not reach the
+# child. Gemini voices use GEMINI_API_KEY / GOOGLE_API_KEY, or a separate
+# simulator-speech credential the runner sets from the HOSTED_SIMULATOR_*
+# names (_SIMULATOR_GOOGLE_ENV_OVERLAY).
 _CHILD_ENV_ALLOW_EXACT = frozenset(
     {
         # runtime: interpreter lookup and import path
@@ -502,6 +504,21 @@ _CHILD_ENV_ALLOW_PREFIXES = (
 
 def _is_child_env_allowed(key: str) -> bool:
     return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
+
+
+# (worker name, child name) pairs the runner overlays after filtering. They
+# carry a credential limited to simulator speech (Gemini TTS in Vertex mode),
+# never the platform key: the worker's own GOOGLE_* values are not a fallback,
+# and the HOSTED_SIMULATOR_* names themselves stay off the allowlist.
+_SIMULATOR_GOOGLE_ENV_OVERLAY = (
+    (
+        "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ),
+    ("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT"),
+    ("HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_LOCATION"),
+    ("HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_VERTEXAI"),
+)
 
 
 # Backend-only names. The child never inherits these (none is on the allowlist
@@ -612,6 +629,13 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     run_hosted_sdk_job the voice and target secret refs and FI_RUN_ROOT) are
     overlaid after filtering, so they do not need to be on the allowlist.
 
+    The simulator-speech Google names (GOOGLE_APPLICATION_CREDENTIALS,
+    GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_GENAI_USE_VERTEXAI) are
+    overlaid the same way, each only from its non-empty HOSTED_SIMULATOR_*
+    worker name in _SIMULATOR_GOOGLE_ENV_OVERLAY, with a relative credentials
+    path made absolute. The worker's own GOOGLE_* values are never used in
+    their place, and the HOSTED_SIMULATOR_* names are not passed on.
+
     The allowlist covers what agent-learning-kit itself reads. A callable chat
     target is the operator's own module, imported inside the child; its
     environment needs are not covered here, and operators must not rely on it
@@ -651,6 +675,16 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
         env["FI_RUN_TEST_ID"] = str(sink["run_test_id"])
     if sink.get("test_execution_id"):
         env["FI_TEST_EXECUTION_ID"] = str(sink["test_execution_id"])
+
+    # Simulator-speech credential: set only from the dedicated worker names,
+    # never from the worker's own GOOGLE_* values (dropped by the filter).
+    for source_name, child_name in _SIMULATOR_GOOGLE_ENV_OVERLAY:
+        value = worker_env.get(source_name)
+        if not value:
+            continue
+        if child_name == "GOOGLE_APPLICATION_CREDENTIALS":
+            value = os.path.abspath(value)
+        env[child_name] = value
 
     for ref in (sink.get("secret_refs") or {}).values():
         value = _resolve_secret(ref)
@@ -707,9 +741,12 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
     denied name or prefix would hand the child a backend-only value that
     _child_environment never inherits. A setting ref must also name a setting on
     _SECRET_ENV_SETTING_NAMES, because other settings (DATABASES, CACHES,
-    CLICKHOUSE, ...) hold backend logins under names no denylist covers. The
-    whole list is checked before any ref resolves, and the named value is
-    never read.
+    CLICKHOUSE, ...) hold backend logins under names no denylist covers. Any
+    other ref (manager "env", missing or unknown) is an env passthrough and
+    must name a worker env var on _SECRET_ENV_PASSTHROUGH_NAMES, because the
+    worker env holds cloud and store logins under names no denylist covers
+    either. The whole list is checked before any ref resolves, and the named
+    value is never read.
     """
     for ref in (job.get("metadata") or {}).get("secret_env") or []:
         if ref.get("manager") == "provider_credentials":
@@ -725,6 +762,8 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
                 )
         if ref.get("manager") == "setting":
             _refuse_unlisted_secret_env_setting(ref)
+        else:
+            _refuse_unlisted_secret_env_passthrough(ref)
 
 
 # The backend emits no manager:"setting" secret_env refs. The only settings
@@ -732,6 +771,13 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
 # builder already passes to the child as env refs
 # (simulate.services.hosted_runner._voice_livekit_runtime). Exact names only.
 _SECRET_ENV_SETTING_NAMES = frozenset({"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"})
+
+# The only worker env vars an env-passthrough secret_env ref may read: the
+# system LiveKit runtime credentials the job builder emits as env refs
+# (simulate.services.hosted_runner._voice_livekit_runtime). The same exact
+# names as the setting allowlist. Customer provider keys are not listed; a ref
+# for one is left to the customer-key rule in _resolve_voice_secret_env.
+_SECRET_ENV_PASSTHROUGH_NAMES = _SECRET_ENV_SETTING_NAMES
 
 
 def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
@@ -748,6 +794,28 @@ def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
     label = repr(name) if isinstance(name, str) else type(name).__name__
     raise ApplicationError(
         f"secret_env ref setting {label} is not a setting the child may receive",
+        type="secret_env_source_refused",
+        non_retryable=True,
+    )
+
+
+def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
+    """Refuse an env-passthrough ref whose source is not on the allowlist.
+
+    The name checked is the one the env-passthrough branch of
+    _resolve_voice_secret_env reads: ``source``, or ``key`` when no source is
+    given. A ref for a customer provider key is left to the customer-key rule
+    there, which refuses it before any worker env var is read.
+    """
+    if str(ref.get("key") or "") in _customer_provider_env_keys():
+        return
+    name = ref.get("source") or ref.get("key")
+    if isinstance(name, str) and name in _SECRET_ENV_PASSTHROUGH_NAMES:
+        return
+    label = repr(name) if isinstance(name, str) else type(name).__name__
+    raise ApplicationError(
+        f"secret_env ref source {label} is not a worker env var the child may "
+        "receive",
         type="secret_env_source_refused",
         non_retryable=True,
     )
@@ -863,6 +931,8 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                     )
                 value = setting_value or os.environ.get(setting_name)
             else:  # env passthrough
+                # _refuse_denied_secret_env_sources already limited the source
+                # to _SECRET_ENV_PASSTHROUGH_NAMES.
                 source = str(ref.get("source") or key)
                 value = os.environ.get(source)
             if value:
