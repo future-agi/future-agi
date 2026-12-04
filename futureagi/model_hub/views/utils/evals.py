@@ -187,7 +187,6 @@ def run_eval_func(
             "is_futureagi_eval": futureagi_eval,
         }
         source_config.update(config)
-        source_config.pop("inputs_as_text", None)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         source_config.update({"mappings": mappings, "source": "eval_playground"})
