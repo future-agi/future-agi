@@ -619,6 +619,7 @@ def start_hosted_harness_gateway_workflow(
         return dispatch_fake_guest_workflow(
             job_id,
             endpoint_base_url=endpoint_base_url,
+            allow_completed_replay=allow_completed_replay,
         )
     return async_to_sync(_start_hosted_harness_gateway_workflow_async)(
         job_id,
@@ -864,6 +865,13 @@ async def _agent_fix_workflow_running_async(fix_run_id: str) -> bool:
 
 
 def hosted_harness_gateway_workflow_running(job_id: str) -> bool:
+    from simulate.testing.fake_guest.driver import (
+        is_fake_guest_driver_active,
+        is_fake_guest_workflow_running,
+    )
+
+    if is_fake_guest_driver_active():
+        return is_fake_guest_workflow_running(job_id)
     return async_to_sync(_hosted_harness_gateway_workflow_running_async)(job_id)
 
 

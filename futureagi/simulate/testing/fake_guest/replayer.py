@@ -8,8 +8,9 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -55,14 +56,15 @@ from simulate.testing.fake_guest.constants import (
 )
 from simulate.testing.fake_guest.schema import (
     ArtifactStep,
+    AwaitCancelStep,
     CleanupStep,
     DelayStep,
     EventStep,
+    FailureSpec,
     FakeGuestScript,
     ManifestStep,
     ReceiptSpec,
     ReceiptStep,
-    RequestCancelStep,
     TrialStep,
     TurnSpec,
     load_script,
@@ -100,6 +102,12 @@ class FakeGuestReplayError(RuntimeError):
     """Raised when the platform rejects a non-best-effort fake guest request."""
 
 
+class _StepOutcome(StrEnum):
+    CONTINUE = "continue"
+    CANCELLED_EXTERNALLY = "cancelled_externally"
+    AWAIT_CANCEL_TIMED_OUT = "await_cancel_timed_out"
+
+
 @dataclass(frozen=True)
 class TrialTarget:
     scenario_key: str
@@ -112,6 +120,13 @@ class UploadedArtifact:
     kind: ArtifactKind
     size: int
     scenario_key: str | None
+
+
+@dataclass
+class _ActiveTrialState:
+    step: TrialStep
+    started_at: datetime
+    emitted_turns: list[TurnSpec]
 
 
 @dataclass(frozen=True)
@@ -132,6 +147,7 @@ class ReplayReport:
     max_event_gap_s: float
     emitted_event_types: tuple[str, ...]
     stopped_externally: bool
+    cancel_received: bool
 
 
 def _rfc3339(value: datetime) -> str:
@@ -186,6 +202,11 @@ class FakeGuestReplayer:
         start_time: datetime | None = None,
         cancel_event: threading.Event | None = None,
         poll_db_cancel: bool = False,
+        on_await_cancel: Callable[[HostedHarnessJob, threading.Event], None]
+        | None = None,
+        cancel_wait_timeout_s: float = 0.0,
+        cancel_poll_interval_s: float = 0.2,
+        resume_launched: bool = True,
         auto_provision_if_empty: bool = False,
     ) -> None:
         self._job = job
@@ -199,6 +220,10 @@ class FakeGuestReplayer:
         self._now = self._start_time
         self._cancel_event = cancel_event
         self._poll_db_cancel = poll_db_cancel
+        self._on_await_cancel = on_await_cancel
+        self._cancel_wait_timeout_s = cancel_wait_timeout_s
+        self._cancel_poll_interval_s = max(0.01, cancel_poll_interval_s)
+        self._resume_launched = resume_launched
         self._auto_provision_if_empty = auto_provision_if_empty
 
         self._sequence = 0
@@ -211,7 +236,7 @@ class FakeGuestReplayer:
         self._uploaded_artifacts: dict[str, UploadedArtifact] = {}
         self._last_event_at: datetime | None = None
         self._max_event_gap_s = 0.0
-        self._active_trials: dict[int, tuple[TrialStep, datetime]] = {}
+        self._active_trials: dict[int, _ActiveTrialState] = {}
         self._completed_trials: set[int] = set()
         self._receipt_counts: dict[ReceiptStatus, int] = {
             ReceiptStatus.PASSED: 0,
@@ -221,24 +246,41 @@ class FakeGuestReplayer:
         }
         self._terminal_sent = False
         self._stopped_externally = False
-        self._script_has_cancel_step = any(
-            isinstance(step, RequestCancelStep) for step in script.steps
+        self._cancel_received = False
+        self._in_post_cancel_phase = False
+        self._script_has_await_cancel = any(
+            isinstance(step, AwaitCancelStep) for step in script.steps
         )
         self._attempt: HostedHarnessAttempt | None = None
         self._token = ""
         self._fence = ""
         self._targets: list[TrialTarget] = []
+        self._selected_trial_refs: set[int] = set()
+        self._is_rerun = False
+        self._is_resumed_stop_script = False
 
     def run(self) -> ReplayReport:
         self._prepare_attempt()
         self._targets = self._resolve_targets()
         self._validate_target_capacity()
 
-        for step in self._script.steps:
-            if not self._script_has_cancel_step and self._external_cancel_requested():
+        for step_index, step in enumerate(self._script.steps):
+            if not self._in_post_cancel_phase and self._cancel_requested():
                 self._handle_external_cancel()
                 break
-            self._execute_step(step)
+            outcome = self._execute_step(step, step_index=step_index)
+            if outcome == _StepOutcome.CANCELLED_EXTERNALLY:
+                self._handle_external_cancel()
+                break
+            if outcome == _StepOutcome.AWAIT_CANCEL_TIMED_OUT:
+                break
+
+        if (
+            self._is_resumed_stop_script
+            and not self._stopped_externally
+            and not self._in_post_cancel_phase
+        ):
+            self._complete_resumed_stop_script()
 
         self._job.refresh_from_db()
         assert self._attempt is not None
@@ -260,6 +302,7 @@ class FakeGuestReplayer:
             max_event_gap_s=self._max_event_gap_s,
             emitted_event_types=tuple(self._emitted_event_types),
             stopped_externally=self._stopped_externally,
+            cancel_received=self._cancel_received,
         )
 
     def _prepare_attempt(self) -> None:
@@ -270,6 +313,7 @@ class FakeGuestReplayer:
                 self._job.id,
                 endpoint_base_url=self._endpoint_base_url,
                 provider_ref=provider_ref,
+                resume_launched=self._resume_launched,
             )
         self._capability = capability
         self._attempt = capability.attempt
@@ -299,40 +343,58 @@ class FakeGuestReplayer:
             .select_related("source_scenario")
             .order_by("created_at", "id")
         )
-        rerun_keys = (self._job.payload.get("metadata") or {}).get(RERUN_EXECUTION_KEYS)
-        if rerun_keys:
-            allowed = set(rerun_keys)
-            executions = [item for item in executions if item.execution_key in allowed]
         if executions:
-            return [
+            all_targets = [
                 TrialTarget(
                     scenario_key=execution.execution_key,
                     scenario_id=str(execution.source_scenario.scenario_id),
                 )
                 for execution in executions
             ]
-
-        registrations = list(
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job=self._job, scenario__isnull=False
-            ).order_by("created_at", "id")
-        )
-        if registrations:
-            return [
-                TrialTarget(
-                    scenario_key=reg.scenario_key,
-                    scenario_id=str(reg.scenario_id),
+        else:
+            registrations = list(
+                HostedHarnessScenario.no_workspace_objects.filter(
+                    job=self._job, scenario__isnull=False
+                ).order_by("created_at", "id")
+            )
+            if registrations:
+                all_targets = [
+                    TrialTarget(
+                        scenario_key=reg.scenario_key,
+                        scenario_id=str(reg.scenario_id),
+                    )
+                    for reg in registrations
+                ]
+            elif self._auto_provision_if_empty:
+                all_targets = self._provision_synthetic_scenarios()
+            else:
+                raise FakeGuestReplayError(
+                    f"Job {self._job.id} has no registered HostedHarnessExecution or "
+                    "HostedHarnessScenario rows"
                 )
-                for reg in registrations
-            ]
 
-        if self._auto_provision_if_empty:
-            return self._provision_synthetic_scenarios()
+        rerun_keys = (self._job.payload.get("metadata") or {}).get(RERUN_EXECUTION_KEYS)
+        if rerun_keys:
+            allowed = set(rerun_keys)
+            present = {target.scenario_key for target in all_targets}
+            missing = sorted(allowed - present)
+            if missing:
+                raise FakeGuestReplayError(
+                    f"Job {self._job.id} rerun_execution_keys reference unknown "
+                    f"executions: {missing}"
+                )
+            self._is_rerun = True
+            self._selected_trial_refs = {
+                index
+                for index, target in enumerate(all_targets)
+                if target.scenario_key in allowed
+            }
+        else:
+            self._is_rerun = False
+            self._selected_trial_refs = set(range(len(all_targets)))
 
-        raise FakeGuestReplayError(
-            f"Job {self._job.id} has no registered HostedHarnessExecution or "
-            "HostedHarnessScenario rows"
-        )
+        self._is_resumed_stop_script = self._is_rerun and self._script_has_await_cancel
+        return all_targets
 
     def _provision_synthetic_scenarios(self) -> list[TrialTarget]:
         count = self._job.scenario_count or self._script.scenario_count
@@ -397,6 +459,23 @@ class FakeGuestReplayer:
     def _target(self, trial_ref: int) -> TrialTarget:
         return self._targets[trial_ref]
 
+    def _current_scenario_counts(self) -> dict[str, int]:
+        return {
+            "passed": self._receipt_counts[ReceiptStatus.PASSED],
+            "failed": self._receipt_counts[ReceiptStatus.FAILED],
+            "errored": self._receipt_counts[ReceiptStatus.ERRORED],
+            "skipped": self._receipt_counts[ReceiptStatus.SKIPPED],
+        }
+
+    def _configured_stop_cleanup(
+        self,
+    ) -> tuple[CleanupOutcome, StopConfirmationOutcome]:
+        if self._script_has_await_cancel:
+            for step in reversed(self._script.steps):
+                if isinstance(step, CleanupStep):
+                    return step.outcome, step.stop_confirmation
+        return CleanupOutcome.VERIFIED_ABSENT, StopConfirmationOutcome.SANDBOX_ABSENT
+
     def _advance_delay(self, seconds: float) -> None:
         if seconds <= 0:
             return
@@ -410,14 +489,13 @@ class FakeGuestReplayer:
             else:
                 self._sleep_fn(wall_seconds)
 
-    def _external_cancel_requested(self) -> bool:
+    def _cancel_requested(self, *, check_db: bool = False) -> bool:
         if self._cancel_event is not None and self._cancel_event.is_set():
             return True
-        if self._poll_db_cancel:
-            cancelled = HostedHarnessJob.no_workspace_objects.filter(
+        if check_db or self._poll_db_cancel:
+            return HostedHarnessJob.no_workspace_objects.filter(
                 id=self._job.id, cancel_requested_at__isnull=False
             ).exists()
-            return cancelled
         return False
 
     def _post_json(self, suffix: str, payload: dict[str, object]) -> TransportResponse:
@@ -447,7 +525,7 @@ class FakeGuestReplayer:
                 if len(payload_bytes) > MAX_EVENT_PAYLOAD_BYTES:
                     raise FakeGuestReplayError(
                         f"Event {event_type} payload ({len(payload_bytes)} bytes) "
-                        f"exceeds 32 KB limit"
+                        "exceeds 32 KB limit"
                     )
                 if self._last_event_at is not None:
                     gap = (self._now - self._last_event_at).total_seconds()
@@ -777,29 +855,101 @@ class FakeGuestReplayer:
         if chosen is not None:
             record_confirmation(self._job.id, chosen)
 
-    def _execute_step(self, step: Any) -> None:
+    def _projected_rerun_counts(self, step_index: int) -> dict[str, int]:
+        counts = self._current_scenario_counts()
+        status_keys = {
+            ReceiptStatus.PASSED: "passed",
+            ReceiptStatus.FAILED: "failed",
+            ReceiptStatus.ERRORED: "errored",
+            ReceiptStatus.SKIPPED: "skipped",
+        }
+        for trailing_step in self._script.steps[step_index + 1 :]:
+            if (
+                isinstance(trailing_step, ReceiptStep)
+                and trailing_step.trial_ref in self._selected_trial_refs
+                and trailing_step.trial_ref not in self._completed_trials
+            ):
+                counts[status_keys[trailing_step.receipt.status]] += 1
+        return counts
+
+    def _execute_step(self, step: Any, *, step_index: int) -> _StepOutcome:
         if isinstance(step, DelayStep):
             self._advance_delay(step.seconds)
-            return
+            if not self._in_post_cancel_phase and self._cancel_requested():
+                return _StepOutcome.CANCELLED_EXTERNALLY
+            return _StepOutcome.CONTINUE
 
         if isinstance(step, EventStep):
+            if (
+                step.trial_ref is not None
+                and step.trial_ref not in self._selected_trial_refs
+            ):
+                return _StepOutcome.CONTINUE
+            if self._is_resumed_stop_script and step.event_type == EventType.TERMINAL:
+                return _StepOutcome.CONTINUE
             self._advance_delay(step.delay_before_s)
+            if not self._in_post_cancel_phase and self._cancel_requested():
+                return _StepOutcome.CANCELLED_EXTERNALLY
             payload = dict(step.payload)
             if step.trial_ref is not None:
                 payload["scenario_key"] = self._target(step.trial_ref).scenario_key
-            if step.event_type == EventType.HEARTBEAT and step.active_trials:
-                payload["active"] = [
-                    self._target(ref).scenario_key for ref in step.active_trials
-                ]
+            if step.event_type == EventType.HEARTBEAT:
+                if step.active_trials:
+                    active_refs = [
+                        ref
+                        for ref in step.active_trials
+                        if ref in self._selected_trial_refs
+                    ]
+                    if self._is_rerun and not active_refs:
+                        return _StepOutcome.CONTINUE
+                    payload["active"] = [
+                        self._target(ref).scenario_key for ref in active_refs
+                    ]
+                if self._is_rerun and "queued" in payload:
+                    payload["queued"] = max(
+                        0,
+                        len(self._selected_trial_refs)
+                        - len(self._completed_trials)
+                        - len(self._active_trials),
+                    )
+            if step.event_type == EventType.TERMINAL and self._is_rerun:
+                payload["scenario_counts"] = self._projected_rerun_counts(step_index)
             self._emit_event(step.stage, step.event_type, payload)
-            return
+            return _StepOutcome.CONTINUE
 
         if isinstance(step, TrialStep):
-            self._execute_trial_step(step)
-            return
+            if step.trial_ref not in self._selected_trial_refs:
+                return _StepOutcome.CONTINUE
+            effective_step = step
+            if self._is_resumed_stop_script and step.receipt is None:
+                effective_step = replace(
+                    step,
+                    emit_grading=True,
+                    upload_transcript=bool(step.turns),
+                    receipt=ReceiptSpec(
+                        status=ReceiptStatus.PASSED,
+                        world_index=step.world_index,
+                        scenario_attempt=step.scenario_attempt,
+                        stop_reason="script_completed",
+                        has_call=True,
+                    ),
+                )
+            interrupted = self._execute_trial_step(effective_step)
+            return (
+                _StepOutcome.CANCELLED_EXTERNALLY
+                if interrupted
+                else _StepOutcome.CONTINUE
+            )
 
         if isinstance(step, ArtifactStep):
+            if (
+                step.trial_ref is not None
+                and step.trial_ref not in self._selected_trial_refs
+            ):
+                return _StepOutcome.CONTINUE
             self._advance_delay(step.delay_before_s)
+            if not self._in_post_cancel_phase and self._cancel_requested():
+                return _StepOutcome.CANCELLED_EXTERNALLY
             raw_bytes = (
                 step.content.encode("utf-8")
                 if isinstance(step.content, str)
@@ -816,13 +966,21 @@ class FakeGuestReplayer:
                 content_type=step.content_type,
                 scenario_key=scenario_key,
             )
-            return
+            return _StepOutcome.CONTINUE
 
         if isinstance(step, ReceiptStep):
+            if step.trial_ref not in self._selected_trial_refs:
+                return _StepOutcome.CONTINUE
+            if self._is_resumed_stop_script:
+                return _StepOutcome.CONTINUE
             self._advance_delay(step.delay_before_s)
+            if not self._in_post_cancel_phase and self._cancel_requested():
+                return _StepOutcome.CANCELLED_EXTERNALLY
             active = self._active_trials.get(step.trial_ref)
-            call_started_at = active[1] if active is not None else self._now
-            turns = step.turns or (active[0].turns if active is not None else ())
+            call_started_at = active.started_at if active is not None else self._now
+            turns = step.turns or (
+                tuple(active.emitted_turns) if active is not None else ()
+            )
             self._send_receipt(
                 trial_ref=step.trial_ref,
                 receipt_spec=step.receipt,
@@ -832,33 +990,88 @@ class FakeGuestReplayer:
                 upload_tool_trace=step.upload_tool_trace,
                 upload_recording=False,
             )
-            return
+            return _StepOutcome.CONTINUE
 
-        if isinstance(step, RequestCancelStep):
-            self._advance_delay(step.delay_before_s)
-            self._job.refresh_from_db()
-            if self._job.cancel_requested_at is None:
-                request_cancellation(self._job, str(step.reason))
-            return
+        if isinstance(step, AwaitCancelStep):
+            if self._is_rerun:
+                return _StepOutcome.CONTINUE
+            received = self._execute_await_cancel(step)
+            return (
+                _StepOutcome.CONTINUE
+                if received
+                else _StepOutcome.AWAIT_CANCEL_TIMED_OUT
+            )
 
         if isinstance(step, ManifestStep):
+            if self._is_resumed_stop_script:
+                return _StepOutcome.CONTINUE
             self._advance_delay(step.delay_before_s)
+            if not self._in_post_cancel_phase and self._cancel_requested():
+                return _StepOutcome.CANCELLED_EXTERNALLY
             self._send_manifest(complete=step.complete)
-            return
+            return _StepOutcome.CONTINUE
 
         if isinstance(step, CleanupStep):
+            if self._is_resumed_stop_script:
+                return _StepOutcome.CONTINUE
             self._advance_delay(step.delay_before_s)
             self._apply_cleanup(
                 outcome=step.outcome,
                 stop_confirmation=step.stop_confirmation,
             )
-            return
+            return _StepOutcome.CONTINUE
 
-    def _execute_trial_step(self, step: TrialStep) -> None:
+        return _StepOutcome.CONTINUE
+
+    def _execute_await_cancel(self, step: AwaitCancelStep) -> bool:
         self._advance_delay(step.delay_before_s)
+        received = self._cancel_requested(check_db=True)
+
+        if not received and self._on_await_cancel is not None:
+            if self._cancel_event is None:
+                self._cancel_event = threading.Event()
+            self._on_await_cancel(self._job, self._cancel_event)
+            received = self._cancel_requested(check_db=True)
+
+        if not received and self._cancel_wait_timeout_s > 0:
+            deadline = time.monotonic() + self._cancel_wait_timeout_s
+            while not received:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                wait_slice = min(self._cancel_poll_interval_s, remaining)
+                if self._cancel_event is not None and self._sleep_fn is time.sleep:
+                    self._cancel_event.wait(timeout=wait_slice)
+                else:
+                    self._sleep_fn(wait_slice)
+                received = self._cancel_requested(check_db=True)
+
+        if not received:
+            self._cancel_received = False
+            return False
+
+        self._cancel_received = True
+        self._in_post_cancel_phase = True
+        self._job.refresh_from_db()
+        if self._job.cancel_requested_at is None:
+            request_cancellation(self._job, str(step.reason))
+        return True
+
+    def _execute_trial_step(self, step: TrialStep) -> bool:
+        if self._cancel_requested():
+            return True
+        self._advance_delay(step.delay_before_s)
+        if self._cancel_requested():
+            return True
+
         target = self._target(step.trial_ref)
         call_started_at = self._now
-        self._active_trials[step.trial_ref] = (step, call_started_at)
+        active_state = _ActiveTrialState(
+            step=step,
+            started_at=call_started_at,
+            emitted_turns=[],
+        )
+        self._active_trials[step.trial_ref] = active_state
 
         if step.emit_started:
             self._emit_event(
@@ -898,10 +1111,10 @@ class FakeGuestReplayer:
         if step.emit_heartbeat:
             queued = (
                 step.queued_after_start
-                if step.queued_after_start is not None
+                if step.queued_after_start is not None and not self._is_rerun
                 else max(
                     0,
-                    len(self._targets)
+                    len(self._selected_trial_refs)
                     - len(self._completed_trials)
                     - len(self._active_trials),
                 )
@@ -915,8 +1128,15 @@ class FakeGuestReplayer:
                 },
             )
 
+        if self._cancel_requested():
+            return True
+
         for turn_index, turn in enumerate(step.turns):
+            if self._cancel_requested():
+                return True
             self._advance_delay(turn.delay_s)
+            if self._cancel_requested():
+                return True
             self._emit_event(
                 HarnessStage.RUNNING,
                 EventType.SCENARIO_TURN,
@@ -934,9 +1154,16 @@ class FakeGuestReplayer:
                     "handoff": turn.handoff.to_payload() if turn.handoff else None,
                 },
             )
+            active_state.emitted_turns.append(turn)
+            if self._cancel_requested():
+                return True
 
         if step.emit_grading:
+            if self._cancel_requested():
+                return True
             self._advance_delay(step.grading_delay_s)
+            if self._cancel_requested():
+                return True
             self._emit_event(
                 HarnessStage.RUNNING,
                 EventType.SCENARIO_GRADING,
@@ -944,31 +1171,116 @@ class FakeGuestReplayer:
             )
 
         if step.receipt is not None:
+            if self._cancel_requested():
+                return True
             self._send_receipt(
                 trial_ref=step.trial_ref,
                 receipt_spec=step.receipt,
                 call_started_at=call_started_at,
-                turns=step.turns,
+                turns=tuple(active_state.emitted_turns),
                 upload_transcript=step.upload_transcript,
                 upload_tool_trace=step.upload_tool_trace,
                 upload_recording=step.upload_recording,
             )
 
-    def _handle_external_cancel(self) -> None:
-        from simulate.testing.fake_guest.schema import FailureSpec
+        return False
 
+    def _build_resume_trial_step(self, trial_ref: int) -> TrialStep:
+        is_voice = self._script.modality == Modality.VOICE
+        turns = (
+            TurnSpec(
+                role=TurnRole.CALLER,
+                participant="Caller" if is_voice else "Customer",
+                start_ms=0,
+                end_ms=200,
+                text=f"Resumed scenario request for trial {trial_ref + 1}.",
+                delay_s=0.05,
+            ),
+            TurnSpec(
+                role=TurnRole.AGENT,
+                participant="Support Agent" if is_voice else "Code Agent",
+                start_ms=300,
+                end_ms=900,
+                text=f"Completed resumed scenario for trial {trial_ref + 1}.",
+                delay_s=0.05,
+            ),
+        )
+        return TrialStep(
+            trial_ref=trial_ref,
+            world_index=0,
+            scenario_attempt=1,
+            delay_before_s=0.0,
+            provider_call_id=(
+                f"fake-resume-call-{trial_ref + 1:03d}" if is_voice else None
+            ),
+            listen_url=None,
+            listen_expires_in_s=None,
+            emit_started=True,
+            emit_heartbeat=False,
+            queued_after_start=None,
+            turns=turns,
+            emit_grading=True,
+            grading_delay_s=0.05,
+            upload_transcript=True,
+            upload_tool_trace=False,
+            upload_recording=False,
+            receipt=ReceiptSpec(
+                status=ReceiptStatus.PASSED,
+                world_index=0,
+                scenario_attempt=1,
+                stop_reason="script_completed",
+                has_call=True,
+            ),
+        )
+
+    def _complete_resumed_stop_script(self) -> None:
+        for trial_ref in sorted(self._selected_trial_refs):
+            if trial_ref in self._completed_trials:
+                continue
+            if self._cancel_requested():
+                self._handle_external_cancel()
+                return
+            interrupted = self._execute_trial_step(
+                self._build_resume_trial_step(trial_ref)
+            )
+            if interrupted:
+                self._handle_external_cancel()
+                return
+
+        if not self._terminal_sent:
+            self._emit_event(
+                HarnessStage.COMPLETED,
+                EventType.TERMINAL,
+                {
+                    "stage": str(HarnessStage.COMPLETED),
+                    "reason": None,
+                    "failure": None,
+                    "scenario_counts": self._current_scenario_counts(),
+                },
+            )
+        if not self._manifest_sent:
+            self._send_manifest(complete=True)
+        self._apply_cleanup(
+            outcome=CleanupOutcome.VERIFIED_ABSENT,
+            stop_confirmation=StopConfirmationOutcome.NONE,
+        )
+
+    def _handle_external_cancel(self) -> None:
         self._stopped_externally = True
+        self._cancel_received = True
+        self._in_post_cancel_phase = True
         self._job.refresh_from_db()
         if self._job.cancel_requested_at is None:
             request_cancellation(self._job, str(CancelReason.USER_CANCELED))
 
-        for trial_ref, (trial_step, started_at) in list(self._active_trials.items()):
+        for trial_ref, active_state in list(self._active_trials.items()):
+            emitted_turns = tuple(active_state.emitted_turns)
             self._send_receipt(
                 trial_ref=trial_ref,
                 receipt_spec=ReceiptSpec(
                     status=ReceiptStatus.ERRORED,
-                    world_index=trial_step.world_index,
-                    scenario_attempt=trial_step.scenario_attempt,
+                    world_index=active_state.step.world_index,
+                    scenario_attempt=active_state.step.scenario_attempt,
                     stop_reason=str(CancelReason.USER_CANCELED),
                     failure=FailureSpec(
                         domain=FailureDomain.PLATFORM_SYNC,
@@ -976,18 +1288,18 @@ class FakeGuestReplayer:
                         code=str(CancelReason.USER_CANCELED),
                         message="Run stopped by user",
                     ),
-                    has_call=bool(trial_step.turns),
+                    has_call=True,
                 ),
-                call_started_at=started_at,
-                turns=trial_step.turns,
-                upload_transcript=bool(trial_step.turns),
-                upload_tool_trace=False,
+                call_started_at=active_state.started_at,
+                turns=emitted_turns,
+                upload_transcript=bool(emitted_turns),
+                upload_tool_trace=any(turn.tool_calls for turn in emitted_turns),
                 upload_recording=False,
             )
 
         unstarted = [
             idx
-            for idx in range(len(self._targets))
+            for idx in sorted(self._selected_trial_refs)
             if idx not in self._completed_trials
         ]
         if not self._terminal_sent:
@@ -1026,9 +1338,10 @@ class FakeGuestReplayer:
 
         if not self._manifest_sent:
             self._send_manifest(complete=False)
+        cleanup_outcome, stop_confirmation = self._configured_stop_cleanup()
         self._apply_cleanup(
-            outcome=CleanupOutcome.VERIFIED_ABSENT,
-            stop_confirmation=StopConfirmationOutcome.SANDBOX_ABSENT,
+            outcome=cleanup_outcome,
+            stop_confirmation=stop_confirmation,
         )
 
 
@@ -1045,6 +1358,10 @@ def replay_fake_guest(
     start_time: datetime | None = None,
     cancel_event: threading.Event | None = None,
     poll_db_cancel: bool = False,
+    on_await_cancel: Callable[[HostedHarnessJob, threading.Event], None] | None = None,
+    cancel_wait_timeout_s: float = 0.0,
+    cancel_poll_interval_s: float = 0.2,
+    resume_launched: bool = True,
     auto_provision_if_empty: bool = False,
 ) -> ReplayReport:
     job_obj = (
@@ -1072,5 +1389,9 @@ def replay_fake_guest(
         start_time=start_time,
         cancel_event=cancel_event,
         poll_db_cancel=poll_db_cancel,
+        on_await_cancel=on_await_cancel,
+        cancel_wait_timeout_s=cancel_wait_timeout_s,
+        cancel_poll_interval_s=cancel_poll_interval_s,
+        resume_launched=resume_launched,
         auto_provision_if_empty=auto_provision_if_empty,
     ).run()

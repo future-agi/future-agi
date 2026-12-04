@@ -29,7 +29,9 @@ from simulate.testing.fake_guest.driver import (
     dispatch_fake_guest_workflow,
     ensure_fake_guest_allowed,
     is_fake_guest_driver_active,
+    is_fake_guest_workflow_running,
     signal_fake_guest_cancel,
+    wait_for_fake_guest_workflow,
 )
 from simulate.testing.fake_guest.replayer import (
     FakeGuestReplayer,
@@ -90,10 +92,12 @@ __all__ = [
     "dispatch_fake_guest_workflow",
     "ensure_fake_guest_allowed",
     "is_fake_guest_driver_active",
+    "is_fake_guest_workflow_running",
     "list_scripts",
     "load_script",
     "parse_script_dict",
     "replay_fake_guest",
     "resolve_script_path",
     "signal_fake_guest_cancel",
+    "wait_for_fake_guest_workflow",
 ]

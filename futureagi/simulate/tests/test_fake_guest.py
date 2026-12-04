@@ -17,7 +17,9 @@ from django.test import override_settings
 from simulate.models import (
     CallExecution,
     CallTranscript,
+    HostedHarnessAttempt,
     HostedHarnessEvent,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessManifest,
     HostedHarnessReceipt,
@@ -30,25 +32,39 @@ from simulate.services.hosted_harness import (
     create_selected_harness_run,
     provision_scenarios,
     register_attempt,
+    request_cancellation,
+    resume_run,
 )
 from simulate.temporal.client import (
     cancel_hosted_harness_gateway_workflow,
+    hosted_harness_gateway_workflow_running,
     start_hosted_harness_gateway_workflow,
 )
 from simulate.testing.fake_guest import (
+    DjangoClientTransport,
     EventType,
     ExpectedJobState,
     FakeGuestDriverForbiddenError,
+    FakeGuestReplayer,
     FakeGuestReplayError,
     FakeGuestScript,
     GuestDriver,
     HttpTransport,
     ReceiptStatus,
     ScriptValidationError,
+    is_fake_guest_workflow_running,
     list_scripts,
     load_script,
     parse_script_dict,
     replay_fake_guest,
+    signal_fake_guest_cancel,
+    wait_for_fake_guest_workflow,
+)
+from simulate.testing.fake_guest.driver import (
+    _ACTIVE_RUNS,
+    _ACTIVE_RUNS_LOCK,
+    _ActiveFakeGuestRun,
+    _release_active_run,
 )
 from simulate.testing.fake_guest.schema import TrialStep
 from simulate.tests.test_harness_provider import _v1_payload
@@ -70,6 +86,69 @@ EXPECTED_SCRIPTS = (
     "voice_stop_unconfirmed",
     "voice_vapi_happy",
 )
+
+STOP_SCRIPTS = (
+    "endpoint_stop_never_confirmed",
+    "sandbox_stop_cleanup_failed",
+    "sandbox_stop_cleanup_ok",
+    "voice_stop_confirmed",
+    "voice_stop_unconfirmed",
+)
+
+
+def _trigger_real_stop(job: HostedHarnessJob, cancel_event: threading.Event) -> None:
+    request_cancellation(job, "user_canceled")
+    cancel_event.set()
+
+
+def _ordered_execution_keys(job: HostedHarnessJob) -> list[str]:
+    return list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=job)
+        .order_by("created_at", "id")
+        .values_list("execution_key", flat=True)
+    )
+
+
+class _RecordingDjangoTransport(DjangoClientTransport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.posted_events: list[dict[str, Any]] = []
+        self.uploaded_transcripts: list[dict[str, Any]] = []
+
+    def post_json(
+        self,
+        path: str,
+        payload: dict[str, object],
+        *,
+        token: str,
+        fence: str,
+    ):
+        if path.endswith("/events/"):
+            events = payload.get("events")
+            if isinstance(events, list):
+                self.posted_events.extend(events)
+        return super().post_json(path, payload, token=token, fence=fence)
+
+    def put_bytes(
+        self,
+        path: str,
+        raw_bytes: bytes,
+        *,
+        token: str,
+        fence: str,
+        content_type: str,
+        headers: dict[str, str] | None = None,
+    ):
+        if (headers or {}).get("X-Artifact-Kind") == "transcript":
+            self.uploaded_transcripts.append(json.loads(raw_bytes.decode("utf-8")))
+        return super().put_bytes(
+            path,
+            raw_bytes,
+            token=token,
+            fence=fence,
+            content_type=content_type,
+            headers=headers,
+        )
 
 
 def _forbid_sleep(seconds: float) -> None:
@@ -286,10 +365,12 @@ class TestAll13ScriptsEndToEnd:
             speed=0.0,
             sleep_fn=_forbid_sleep,
             start_time=datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC),
+            on_await_cancel=_trigger_real_stop if script_name in STOP_SCRIPTS else None,
         )
 
         run_job.refresh_from_db()
         assert report.script_name == script_name
+        assert report.cancel_received is (script_name in STOP_SCRIPTS)
         assert report.final_job_state == str(script.expected_job_state)
         assert run_job.state == str(script.expected_job_state)
         expected_cancel = (
@@ -468,44 +549,318 @@ class TestAll13ScriptsEndToEnd:
         )
         assert max_persisted_gap >= 30.0
 
-    def test_external_cancel_event_stops_running_script_cleanly(
+    def test_mid_trial_cancel_during_first_turn_stops_immediately(
         self, organization, workspace, storage
     ):
         script = load_script("chat_code_agent_happy")
         run_job = _create_run_for_script(
-            organization, workspace, script, key_prefix="ext-cancel"
+            organization, workspace, script, key_prefix="mid-trial-turn0"
         )
+        execution_keys = _ordered_execution_keys(run_job)
+        trial0_key = execution_keys[0]
+        transport = _RecordingDjangoTransport()
         cancel_event = threading.Event()
         sleep_calls = 0
 
-        def _trigger_cancel_after_first_trial(_seconds: float) -> None:
+        def _cancel_during_first_turn_delay(_seconds: float) -> None:
             nonlocal sleep_calls
             sleep_calls += 1
-            if (
-                HostedHarnessReceipt.no_workspace_objects.filter(job=run_job).count()
-                >= 1
+            if any(
+                event["type"] == str(EventType.SCENARIO_STARTED)
+                and event["payload"].get("scenario_key") == trial0_key
+                for event in transport.posted_events
             ):
                 cancel_event.set()
 
         report = replay_fake_guest(
             run_job,
             script,
+            transport=transport,
             speed=100.0,
-            sleep_fn=_trigger_cancel_after_first_trial,
+            sleep_fn=_cancel_during_first_turn_delay,
+            cancel_event=cancel_event,
+        )
+        run_job.refresh_from_db()
+        assert sleep_calls >= 1
+        assert report.stopped_externally is True
+        assert report.cancel_received is True
+        assert run_job.state == HostedHarnessJob.State.CANCELED
+        assert cancel_status(run_job) == "confirmed"
+
+        trial0_event_types = [
+            event["type"]
+            for event in transport.posted_events
+            if event["payload"].get("scenario_key") == trial0_key
+        ]
+        assert str(EventType.SCENARIO_STARTED) in trial0_event_types
+        assert str(EventType.SCENARIO_TURN) not in trial0_event_types
+        assert str(EventType.SCENARIO_GRADING) not in trial0_event_types
+        assert transport.uploaded_transcripts == []
+
+        receipts_by_key = {
+            receipt.body["scenario_key"]: receipt
+            for receipt in HostedHarnessReceipt.no_workspace_objects.filter(job=run_job)
+        }
+        assert len(receipts_by_key) == 4
+        trial0_receipt = receipts_by_key[trial0_key]
+        assert trial0_receipt.status == str(ReceiptStatus.ERRORED)
+        assert (trial0_receipt.body.get("failure") or {}).get("code") == "user_canceled"
+        assert trial0_receipt.body["call"]["turns"] == 0
+        assert trial0_receipt.body["call"]["transcript_artifact"] is None
+        for skipped_key in execution_keys[1:]:
+            assert receipts_by_key[skipped_key].status == str(ReceiptStatus.SKIPPED)
+
+    def test_mid_trial_cancel_preserves_only_emitted_turns(
+        self, organization, workspace, storage
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="mid-trial-turn1"
+        )
+        trial0_key = _ordered_execution_keys(run_job)[0]
+        transport = _RecordingDjangoTransport()
+        cancel_event = threading.Event()
+
+        def _cancel_during_second_turn_delay(_seconds: float) -> None:
+            emitted_turns = [
+                event
+                for event in transport.posted_events
+                if event["type"] == str(EventType.SCENARIO_TURN)
+                and event["payload"].get("scenario_key") == trial0_key
+            ]
+            if len(emitted_turns) >= 1:
+                cancel_event.set()
+
+        report = replay_fake_guest(
+            run_job,
+            script,
+            transport=transport,
+            speed=100.0,
+            sleep_fn=_cancel_during_second_turn_delay,
             cancel_event=cancel_event,
         )
         run_job.refresh_from_db()
         assert report.stopped_externally is True
         assert run_job.state == HostedHarnessJob.State.CANCELED
-        assert cancel_status(run_job) == "confirmed"
-        statuses = list(
+
+        trial0_turn_events = [
+            event
+            for event in transport.posted_events
+            if event["type"] == str(EventType.SCENARIO_TURN)
+            and event["payload"].get("scenario_key") == trial0_key
+        ]
+        assert len(trial0_turn_events) == 1
+        assert trial0_turn_events[0]["payload"]["turn"] == 0
+        assert not any(
+            event["type"] == str(EventType.SCENARIO_GRADING)
+            and event["payload"].get("scenario_key") == trial0_key
+            for event in transport.posted_events
+        )
+        assert len(transport.uploaded_transcripts) == 1
+        assert len(transport.uploaded_transcripts[0]["messages"]) == 1
+        assert (
+            transport.uploaded_transcripts[0]["messages"][0]["content"]
+            == trial0_turn_events[0]["payload"]["text"]
+        )
+
+        trial0_receipt = HostedHarnessReceipt.no_workspace_objects.get(
+            job=run_job, body__scenario_key=trial0_key
+        )
+        assert trial0_receipt.status == str(ReceiptStatus.ERRORED)
+        assert trial0_receipt.body["call"]["turns"] == 1
+        assert trial0_receipt.body["call"]["transcript_artifact"] is not None
+        chat_rows = list(
+            ChatMessageModel.objects.filter(
+                call_execution=trial0_receipt.execution.call_execution
+            ).order_by("created_at")
+        )
+        assert len(chat_rows) == 1
+        assert chat_rows[0].messages == [trial0_turn_events[0]["payload"]["text"]]
+
+    @pytest.mark.parametrize("script_name", STOP_SCRIPTS)
+    def test_stop_scripts_do_not_self_cancel_without_signal(
+        self, organization, workspace, storage, script_name
+    ):
+        script = load_script(script_name)
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix=f"no-self-cancel-{script_name}"
+        )
+
+        report = replay_fake_guest(
+            run_job,
+            script,
+            speed=0.0,
+            sleep_fn=_forbid_sleep,
+        )
+        run_job.refresh_from_db()
+        assert report.cancel_received is False
+        assert report.stopped_externally is False
+        assert report.manifest_sent is False
+        assert run_job.state == HostedHarnessJob.State.RUNNING
+        assert run_job.cancel_requested_at is None
+        assert cancel_status(run_job) is None
+        receipt_statuses = list(
             HostedHarnessReceipt.no_workspace_objects.filter(job=run_job).values_list(
                 "status", flat=True
             )
         )
-        assert len(statuses) == 4
-        assert statuses.count(str(ReceiptStatus.PASSED)) >= 1
-        assert statuses.count(str(ReceiptStatus.SKIPPED)) >= 1
+        assert receipt_statuses == [str(ReceiptStatus.PASSED)]
+
+    @pytest.mark.parametrize(
+        ("script_name", "expected_state", "expected_cancel_status"),
+        [
+            ("voice_stop_unconfirmed", HostedHarnessJob.State.CANCELED, "unconfirmed"),
+            (
+                "sandbox_stop_cleanup_failed",
+                HostedHarnessJob.State.CLEANING_UP,
+                "cleanup_failed",
+            ),
+            (
+                "endpoint_stop_never_confirmed",
+                HostedHarnessJob.State.CANCELED,
+                "requested",
+            ),
+        ],
+    )
+    def test_early_external_cancel_on_stop_script_preserves_configured_outcome(
+        self,
+        organization,
+        workspace,
+        storage,
+        script_name,
+        expected_state,
+        expected_cancel_status,
+    ):
+        script = load_script(script_name)
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix=f"early-stop-{script_name}"
+        )
+        trial1_key = _ordered_execution_keys(run_job)[1]
+        cancel_event = threading.Event()
+
+        def _cancel_during_trial1(_seconds: float) -> None:
+            if HostedHarnessEvent.no_workspace_objects.filter(
+                attempt__job=run_job,
+                event_type=str(EventType.SCENARIO_STARTED),
+                payload__scenario_key=trial1_key,
+            ).exists():
+                request_cancellation(run_job, "user_canceled")
+                cancel_event.set()
+
+        report = replay_fake_guest(
+            run_job,
+            script,
+            speed=100.0,
+            sleep_fn=_cancel_during_trial1,
+            cancel_event=cancel_event,
+        )
+        run_job.refresh_from_db()
+        assert report.stopped_externally is True
+        assert report.cancel_received is True
+        assert run_job.state == expected_state
+        assert cancel_status(run_job) == expected_cancel_status
+
+    def test_same_run_stop_then_resume_completes_only_unfinished_trials(
+        self, organization, workspace, storage
+    ):
+        script = load_script("sandbox_stop_cleanup_ok")
+        run_job = _create_run_for_script(
+            organization,
+            workspace,
+            script,
+            key_prefix="stop-resume",
+            extra_metadata={
+                "fake_guest_script": "sandbox_stop_cleanup_ok",
+                "fake_guest_speed": 0,
+            },
+        )
+        first_report = replay_fake_guest(
+            run_job,
+            script,
+            speed=0.0,
+            sleep_fn=_forbid_sleep,
+            on_await_cancel=_trigger_real_stop,
+        )
+        run_job.refresh_from_db()
+        run_job.test_execution.refresh_from_db()
+        assert first_report.attempt_number == 1
+        assert run_job.state == HostedHarnessJob.State.CANCELED
+        assert cancel_status(run_job) == "confirmed"
+
+        execution_keys = _ordered_execution_keys(run_job)
+        trial0_key = execution_keys[0]
+        trial0_receipt_before = HostedHarnessReceipt.no_workspace_objects.get(
+            job=run_job, attempt_number=1, body__scenario_key=trial0_key
+        )
+        trial0_call_before = CallExecution.no_workspace_objects.get(
+            id=trial0_receipt_before.execution.call_execution_id
+        )
+        trial0_messages_before = list(
+            ChatMessageModel.objects.filter(
+                call_execution=trial0_call_before
+            ).values_list("id", "messages")
+        )
+
+        with (
+            override_settings(
+                HARNESS_PUBLIC_BASE_URL=BASE_URL,
+                HARNESS_GUEST_DRIVER=str(GuestDriver.FAKE),
+                TESTING=True,
+                ENV_TYPE="test",
+                HARNESS_FAKE_GUEST_BASE_URL="",
+                HARNESS_FAKE_GUEST_SYNC=True,
+            ),
+            patch(
+                "simulate.temporal.client._start_hosted_harness_gateway_workflow_async"
+            ) as temporal_start,
+            patch(
+                "simulate.temporal.client._hosted_harness_gateway_workflow_running_async"
+            ) as temporal_running,
+        ):
+            resumed_call_ids = resume_run(run_job.test_execution, user=None)
+
+        temporal_start.assert_not_called()
+        temporal_running.assert_not_called()
+        assert len(resumed_call_ids) == 3
+
+        run_job.refresh_from_db()
+        assert run_job.state == HostedHarnessJob.State.COMPLETED
+        assert run_job.current_attempt_number == 2
+
+        assert not HostedHarnessReceipt.no_workspace_objects.filter(
+            job=run_job, attempt_number=2, body__scenario_key=trial0_key
+        ).exists()
+        assert not HostedHarnessEvent.no_workspace_objects.filter(
+            attempt__job=run_job,
+            attempt__attempt_number=2,
+            payload__scenario_key=trial0_key,
+        ).exists()
+        trial0_call_after = CallExecution.no_workspace_objects.get(
+            id=trial0_call_before.id
+        )
+        assert trial0_call_after.status == trial0_call_before.status
+        assert (
+            list(
+                ChatMessageModel.objects.filter(
+                    call_execution=trial0_call_after
+                ).values_list("id", "messages")
+            )
+            == trial0_messages_before
+        )
+
+        attempt2_receipts = {
+            receipt.body["scenario_key"]: receipt.status
+            for receipt in HostedHarnessReceipt.no_workspace_objects.filter(
+                job=run_job, attempt_number=2
+            )
+        }
+        assert attempt2_receipts == {
+            key: str(ReceiptStatus.PASSED) for key in execution_keys[1:]
+        }
+        attempt2_manifest = HostedHarnessManifest.no_workspace_objects.get(
+            attempt__job=run_job, attempt__attempt_number=2
+        )
+        assert attempt2_manifest.complete is True
 
     def test_auto_provision_if_empty_drives_bare_hosted_job(
         self, organization, workspace, storage
@@ -804,6 +1159,174 @@ class TestGuestDriverGuardAndSwitch:
                 "00000000-0000-0000-0000-000000000099"
             )
         temporal_cancel.assert_not_called()
+
+    def test_allow_completed_replay_false_does_not_relaunch_settled_job(
+        self, organization, workspace, storage
+    ):
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization,
+            workspace,
+            script,
+            key_prefix="no-replay",
+            extra_metadata={
+                "fake_guest_script": "legacy_guest_no_turns",
+                "fake_guest_speed": 0,
+            },
+        )
+        with override_settings(
+            HARNESS_GUEST_DRIVER=str(GuestDriver.FAKE),
+            TESTING=True,
+            ENV_TYPE="test",
+            HARNESS_FAKE_GUEST_BASE_URL="",
+            HARNESS_FAKE_GUEST_SYNC=True,
+        ):
+            first_wf = start_hosted_harness_gateway_workflow(
+                str(run_job.id),
+                BASE_URL,
+                2,
+                1.0,
+                15.0,
+                allow_completed_replay=False,
+            )
+            second_wf = start_hosted_harness_gateway_workflow(
+                str(run_job.id),
+                BASE_URL,
+                2,
+                1.0,
+                15.0,
+                allow_completed_replay=False,
+            )
+        assert first_wf == second_wf == f"fake-guest-{run_job.id}"
+        assert (
+            HostedHarnessAttempt.no_workspace_objects.filter(job=run_job).count() == 1
+        )
+
+    def test_owner_checked_cleanup_does_not_remove_newer_active_run(self):
+        job_key = "00000000-0000-0000-0000-000000000777"
+        newer_run = _ActiveFakeGuestRun(
+            run_token="newer-token",
+            workflow_id=f"fake-guest-{job_key}",
+            cancel_event=threading.Event(),
+            done_event=threading.Event(),
+        )
+        with _ACTIVE_RUNS_LOCK:
+            _ACTIVE_RUNS[job_key] = newer_run
+        try:
+            _release_active_run(job_key, "stale-token")
+            assert is_fake_guest_workflow_running(job_key) is True
+            assert newer_run.done_event.is_set() is False
+            assert signal_fake_guest_cancel(job_key) is True
+            assert newer_run.cancel_event.is_set() is True
+        finally:
+            _release_active_run(job_key, "newer-token")
+        assert is_fake_guest_workflow_running(job_key) is False
+        assert newer_run.done_event.is_set() is True
+
+
+@pytest.mark.django_db(transaction=True)
+class TestConcurrentFakeGuestDispatch:
+    def test_concurrent_duplicate_dispatch_is_idempotent_and_cancellable(
+        self, organization, workspace, storage
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization,
+            workspace,
+            script,
+            key_prefix="concurrent-dispatch",
+            extra_metadata={
+                "fake_guest_script": "voice_stop_confirmed",
+                "fake_guest_speed": 0,
+            },
+        )
+        entered_await_cancel = threading.Event()
+        original_await_cancel = FakeGuestReplayer._execute_await_cancel
+
+        def _track_await_cancel(replayer_self: FakeGuestReplayer, step: Any) -> bool:
+            entered_await_cancel.set()
+            return original_await_cancel(replayer_self, step)
+
+        barrier = threading.Barrier(2)
+        results: list[str] = []
+        errors: list[BaseException] = []
+
+        def _dispatch_worker() -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                results.append(
+                    start_hosted_harness_gateway_workflow(
+                        str(run_job.id), BASE_URL, 2, 1.0, 15.0
+                    )
+                )
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        with (
+            override_settings(
+                HARNESS_GUEST_DRIVER=str(GuestDriver.FAKE),
+                TESTING=True,
+                ENV_TYPE="test",
+                HARNESS_FAKE_GUEST_BASE_URL="",
+                HARNESS_FAKE_GUEST_SYNC=False,
+                HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS=10.0,
+            ),
+            patch.object(
+                FakeGuestReplayer, "_execute_await_cancel", _track_await_cancel
+            ),
+        ):
+            threads = [
+                threading.Thread(target=_dispatch_worker),
+                threading.Thread(target=_dispatch_worker),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=5.0)
+
+            try:
+                assert errors == []
+                assert results == [
+                    f"fake-guest-{run_job.id}",
+                    f"fake-guest-{run_job.id}",
+                ]
+                assert entered_await_cancel.wait(timeout=5.0)
+                assert hosted_harness_gateway_workflow_running(str(run_job.id)) is True
+                assert (
+                    HostedHarnessAttempt.no_workspace_objects.filter(
+                        job=run_job
+                    ).count()
+                    == 1
+                )
+                run_job.refresh_from_db()
+                assert run_job.state == HostedHarnessJob.State.RUNNING
+                assert cancel_status(run_job) is None
+
+                third_wf = start_hosted_harness_gateway_workflow(
+                    str(run_job.id), BASE_URL, 2, 1.0, 15.0
+                )
+                assert third_wf == f"fake-guest-{run_job.id}"
+                assert (
+                    HostedHarnessAttempt.no_workspace_objects.filter(
+                        job=run_job
+                    ).count()
+                    == 1
+                )
+
+                request_cancellation(run_job, "user_canceled")
+                cancel_hosted_harness_gateway_workflow(str(run_job.id))
+                assert wait_for_fake_guest_workflow(str(run_job.id), timeout=5.0)
+            finally:
+                cancel_hosted_harness_gateway_workflow(str(run_job.id))
+                wait_for_fake_guest_workflow(str(run_job.id), timeout=5.0)
+
+        assert is_fake_guest_workflow_running(str(run_job.id)) is False
+        assert (
+            HostedHarnessAttempt.no_workspace_objects.filter(job=run_job).count() == 1
+        )
+        run_job.refresh_from_db()
+        assert run_job.state == HostedHarnessJob.State.CANCELED
+        assert cancel_status(run_job) == "confirmed"
 
 
 @pytest.mark.django_db

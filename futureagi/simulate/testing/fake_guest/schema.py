@@ -247,7 +247,7 @@ class ReceiptStep:
 
 
 @dataclass(frozen=True)
-class RequestCancelStep:
+class AwaitCancelStep:
     reason: CancelReason = CancelReason.USER_CANCELED
     delay_before_s: float = 0.0
 
@@ -271,7 +271,7 @@ ScriptStep = (
     | TrialStep
     | ArtifactStep
     | ReceiptStep
-    | RequestCancelStep
+    | AwaitCancelStep
     | ManifestStep
     | CleanupStep
 )
@@ -1150,9 +1150,9 @@ def _parse_step(raw: Any, *, field: str, scenario_count: int) -> list[ScriptStep
             )
         ]
 
-    if action == StepAction.REQUEST_CANCEL:
+    if action == StepAction.AWAIT_CANCEL:
         return [
-            RequestCancelStep(
+            AwaitCancelStep(
                 reason=_enum_value(
                     CancelReason,
                     data.get("reason", str(CancelReason.USER_CANCELED)),

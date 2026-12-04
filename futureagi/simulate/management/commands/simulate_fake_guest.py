@@ -50,6 +50,16 @@ class Command(BaseCommand):
             help="Optional HTTP base URL (e.g. http://127.0.0.1:8000). Uses in-process Django test client when omitted.",
         )
         parser.add_argument(
+            "--cancel-timeout",
+            dest="cancel_timeout",
+            type=float,
+            default=None,
+            help=(
+                "Seconds to wait at await_cancel steps for an external Stop request "
+                "(defaults to 300 when --base-url is set, 0 otherwise)."
+            ),
+        )
+        parser.add_argument(
             "--auto-provision",
             action="store_true",
             default=False,
@@ -77,6 +87,11 @@ class Command(BaseCommand):
             raise CommandError("--script is required")
         if speed < 0:
             raise CommandError("--speed must be >= 0")
+        cancel_timeout = options["cancel_timeout"]
+        if cancel_timeout is None:
+            cancel_timeout = 300.0 if options["base_url"] else 0.0
+        if cancel_timeout < 0:
+            raise CommandError("--cancel-timeout must be >= 0")
 
         try:
             ensure_fake_guest_allowed(require_explicit_test_flag=False)
@@ -86,6 +101,7 @@ class Command(BaseCommand):
                 base_url=options["base_url"],
                 speed=speed,
                 poll_db_cancel=bool(options["base_url"]),
+                cancel_wait_timeout_s=cancel_timeout,
                 auto_provision_if_empty=bool(options["auto_provision"]),
             )
         except (
@@ -111,6 +127,7 @@ class Command(BaseCommand):
             "manifest_sent": report.manifest_sent,
             "final_job_state": report.final_job_state,
             "final_cancel_status": report.final_cancel_status,
+            "cancel_received": report.cancel_received,
             "simulated_elapsed_s": round(report.simulated_elapsed_s, 3),
         }
         self.stdout.write(json.dumps(summary))

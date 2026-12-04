@@ -117,7 +117,7 @@ class StepAction(StrEnum):
     TRIAL_GROUP = "trial_group"
     ARTIFACT = "artifact"
     RECEIPT = "receipt"
-    REQUEST_CANCEL = "request_cancel"
+    AWAIT_CANCEL = "await_cancel"
     MANIFEST = "manifest"
     CLEANUP = "cleanup"
 

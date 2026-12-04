@@ -78,7 +78,7 @@ steps:
         delay_s: 0.1
     receipt: null
 
-  - action: request_cancel
+  - action: await_cancel
     reason: user_canceled
     delay_before_s: 0.15
 
