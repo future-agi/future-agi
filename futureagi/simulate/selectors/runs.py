@@ -27,7 +27,9 @@ def user_environment_runs(environment: HostedHarnessJob) -> QuerySet[HostedHarne
 
 
 def planned_scenario_count(test_execution_id) -> int | None:
-    """How many scenarios a hosted run's job runs; None for a run no hosted job made."""
+    """How many scenarios a hosted run's job runs; None for a run no hosted job made.
+
+    Reads across workspaces: callers pass the id of a run they already resolved within the user's workspace."""
     return (
         HostedHarnessJob.no_workspace_objects.filter(
             test_execution_id=test_execution_id
