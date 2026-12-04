@@ -188,3 +188,55 @@ def test_the_language_model_reads_no_name_into_a_reference_id():
     assert ("EMAIL_ADDRESS", "jane.doe@example.com") in [
         (f.entity, f.value) for f in found
     ]
+
+
+class TestIngestRedactionIsUnchanged:
+    """The ID rule applies to ``find_pii`` only. Trace ingest redaction
+    (``scrub_pii_in_string``, used by the batch, single-span and Langfuse paths)
+    never consults it and keeps its own entity list, which has no names."""
+
+    HANDLE = "ping @JaneDoe92 or mail jane.doe92@example.com"
+
+    def _scrub(self, analyzer_results):
+        from tracer.utils import pii_scrubber
+
+        analyzer = mock.Mock()
+        analyzer.analyze.return_value = analyzer_results
+        anonymizer = mock.Mock()
+        anonymizer.anonymize.return_value = SimpleNamespace(
+            text="ping @JaneDoe92 or mail <EMAIL_ADDRESS>"
+        )
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "_analyzer", analyzer),
+            mock.patch.object(pii_scrubber, "_anonymizer", anonymizer),
+            mock.patch.object(
+                pii_scrubber,
+                "_is_reference_id",
+                side_effect=AssertionError("ingest must not use the ID rule"),
+            ),
+        ):
+            stored = pii_scrubber.scrub_pii_in_string(self.HANDLE, strict=True)
+        return analyzer, anonymizer, stored
+
+    def test_ingest_never_consults_the_id_rule(self):
+        start = self.HANDLE.index("jane.doe92@")
+        email = SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=start, end=len(self.HANDLE), score=1.0
+        )
+
+        analyzer, anonymizer, stored = self._scrub([email])
+
+        # Every analyzer result reaches the anonymizer unfiltered.
+        assert anonymizer.anonymize.call_args.kwargs["analyzer_results"] == [email]
+        assert stored == "ping @JaneDoe92 or mail <EMAIL_ADDRESS>"
+
+    def test_ingest_entity_list_is_unchanged(self):
+        from tracer.utils import pii_scrubber
+
+        analyzer, _anonymizer, _stored = self._scrub([])
+
+        requested = analyzer.analyze.call_args.kwargs["entities"]
+        assert requested == list(pii_scrubber._ENTITY_OPERATORS)
+        assert "PERSON" not in requested
+        assert "LOCATION" not in requested
