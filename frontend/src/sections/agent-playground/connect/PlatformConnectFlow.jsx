@@ -39,6 +39,7 @@ const PLATFORMS = {
   livekit: {
     provider: "livekit_bridge",
     livekit: true,
+    needsPrompt: true,
     ...rosterEntry("livekit"),
     idLabel: "LiveKit agent name",
     promptHelper:
@@ -47,6 +48,7 @@ const PLATFORMS = {
   phone: {
     provider: "others",
     phoneOnly: true,
+    needsPrompt: true,
     promptHelper:
       "We can't read the prompt of an agent behind a phone number, so paste it here. It seeds scenarios only; it never changes the live agent.",
   },
@@ -172,7 +174,7 @@ export default function PlatformConnectFlow({
       (form.contactNumber.trim() && !savable
         ? `Use ${SAVED_DIGITS.min}–${SAVED_DIGITS.max} digits with the country code`
         : "Add a valid contact number"),
-    spec.promptHelper && !form.systemPrompt.trim() && "Add the system prompt",
+    spec.needsPrompt && !form.systemPrompt.trim() && "Add the system prompt",
     projectMissing && "Pick a tracing project",
   ].filter(Boolean);
 
@@ -188,7 +190,7 @@ export default function PlatformConnectFlow({
         inbound,
         target_speaks_first: form.agentSpeaksFirst,
         contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
-        system_prompt: spec.promptHelper ? form.systemPrompt.trim() : "",
+        system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
         ...(isHostedPlatform
           ? { observability_enabled: form.observabilityEnabled }
           : {}),
@@ -334,7 +336,7 @@ export default function PlatformConnectFlow({
             inputProps={{ "aria-label": "LiveKit API secret" }}
           />
         )}
-        {spec.promptHelper && (
+        {spec.needsPrompt && (
           <Field
             label="System prompt"
             required

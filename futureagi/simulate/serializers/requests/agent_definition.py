@@ -44,7 +44,9 @@ def configured_connector(attrs: Any) -> str | None:
 def connect_prompt(attrs: Any) -> str:
     if configured_connector(attrs) is None:
         return attrs.get("description") or ""
-    return attrs.get("system_prompt") or attrs.get("description") or ""
+    return (attrs.get("system_prompt") or "").strip() or (
+        attrs.get("description") or ""
+    ).strip()
 
 
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):

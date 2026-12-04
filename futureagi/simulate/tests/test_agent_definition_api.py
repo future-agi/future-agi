@@ -27,7 +27,7 @@ from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.agent_connect import found_check_required
 from simulate.services.agent_setup import stored_agent
-from simulate.services.agent_versions import sync_version
+from simulate.services.agent_versions import set_production, sync_version
 from simulate.services.provider_profile import (
     CONNECT_SDK_VERSION,
     PLATFORM_SDK_VERSION,
@@ -944,7 +944,9 @@ class TestConnectMakesACheckedVersion:
     def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt_as_a_new_version(
         self, auth_client
     ):
-        version = _created_version(_connect_livekit(auth_client, "Front desk old"))
+        version = _created_version(
+            _connect_livekit(auth_client, "Front desk old", reserve_project=True)
+        )
         _pass_check(version)
         assert version.status == AgentVersion.StatusChoices.ACTIVE
         agent = version.agent_definition
@@ -971,7 +973,8 @@ class TestConnectMakesACheckedVersion:
         assert again.status_code == status.HTTP_200_OK, again.content
         assert again.json()["exists"] is True
         assert again.json()["message"] == (
-            "This agent is already connected; its system prompt was added"
+            "This agent is already connected; its system prompt was saved as v2."
+            " Set it as production once its check passes to build with it"
         )
         agent.refresh_from_db()
         assert agent.description == ""
@@ -1006,6 +1009,51 @@ class TestConnectMakesACheckedVersion:
         )
         assert agent.versions.count() == 2
 
+        _pass_check(latest)
+        set_production(latest)
+        agent.refresh_from_db()
+        assert agent.active_version.id == latest.id
+        assert _check_of(auth_client, latest) == (True, "v2 is ready")
+
+    def test_reconnecting_an_agent_with_description_but_no_target_prompt_adds_v2(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk notes"))
+        _pass_check(version)
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            description="Operator notes, not a prompt"
+        )
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=payload
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk notes",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was saved as v2."
+            " Set it as production once its check passes to build with it"
+        )
+        agent.refresh_from_db()
+        latest = agent.latest_version
+        assert latest.id != version.id
+        assert (
+            _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
+            == "Greet callers by name."
+        )
+
     def test_reconnecting_an_agent_with_a_prompt_keeps_it_and_says_so(
         self, auth_client
     ):
@@ -1026,6 +1074,52 @@ class TestConnectMakesACheckedVersion:
         agent.refresh_from_db()
         assert agent.description == "Greet callers."
         assert agent.latest_version.id == version.id
+
+    def test_reconnecting_a_code_sourced_livekit_agent_leaves_its_prompt_unchanged(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk code"))
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            source_kind=SourceKind.GITHUB,
+            source={"repository": "acme/agent", "ref": "main"},
+            agent_payload=payload,
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk code",
+            description="",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["agent"]["id"] == str(agent.id)
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        assert agent.versions.count() == 1
+
+    def test_connect_prompt_trims_whitespace_before_falling_back_to_description(self):
+        from simulate.serializers.requests.agent_definition import connect_prompt
+
+        attrs = {
+            "agent_type": "voice",
+            "provider": "livekit_bridge",
+            "system_prompt": "   ",
+            "description": "  Greet callers.  ",
+        }
+        assert connect_prompt(attrs) == "Greet callers."
 
     def test_a_phone_agent_gets_a_phone_version(self, auth_client):
         version = _created_version(

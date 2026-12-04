@@ -75,6 +75,7 @@ from simulate.services.agent_versions import (
 from simulate.services.configured_agent import ensure_configured_document
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
+    configured_prompt,
     connected_agent,
     create_agent_version,
     environment_owned,
@@ -196,7 +197,28 @@ def _already_connected(agent, message="This agent is already connected") -> Resp
 
 
 def _stored_prompt(agent) -> str:
-    versions = (agent.active_version, agent.latest_version)
+    versions = [v for v in (agent.active_version, agent.latest_version) if v is not None]
+    runtimes = {
+        row.agent_version_id: row
+        for row in HarnessAgentVersionRuntime.no_workspace_objects.defer(
+            "credential_blob", "diff"
+        ).filter(agent_version_id__in=[v.id for v in versions])
+    }
+    saw_configured_runtime = False
+    for version in versions:
+        runtime = runtimes.get(version.id)
+        if runtime is None:
+            continue
+        if runtime.source_kind in (
+            HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            HarnessAgentVersionRuntime.SourceKind.PHONE,
+        ):
+            saw_configured_runtime = True
+            target_prompt = configured_prompt({"agent": runtime.agent_payload or {}})
+            if target_prompt:
+                return target_prompt
+    if saw_configured_runtime:
+        return ""
     prompts = [agent.description, *(getattr(v, "description", "") for v in versions)]
     return next((_text(p) for p in prompts if _text(p)), "")
 
@@ -213,9 +235,18 @@ def _reconnected(agent, validated, user) -> Response:
             agent,
             "This agent is already connected; its system prompt was left unchanged",
         )
-    manual_version(agent, prompt=prompt, user=user)
+    try:
+        version = manual_version(agent, prompt=prompt, user=user)
+    except HostedHarnessError as exc:
+        if exc.code == "prompt_in_source":
+            return _already_connected(
+                agent,
+                "This agent is already connected; its system prompt was left unchanged",
+            )
+        raise
     return _already_connected(
-        agent, "This agent is already connected; its system prompt was added"
+        agent,
+        f"This agent is already connected; its system prompt was saved as v{version.version_number}. Set it as production once its check passes to build with it",
     )
 
 
