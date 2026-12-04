@@ -8,8 +8,10 @@ six-hour aggregate heartbeat remains the reconciliation/liveness signal.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -78,6 +80,10 @@ EVENT_PROPERTY_KEYS = frozenset(
         "version",
     }
 )
+COOLDOWN_FILENAME = "events-cooldown.json"
+_GONE_PAUSE_SECONDS = 6 * 3600
+_CLIENT_BACKOFF = (60, 6 * 3600)
+_SERVER_BACKOFF = (30, 3600)
 _flush_lock = threading.Lock()
 _flush_thread_lock = threading.Lock()
 _flush_thread: threading.Thread | None = None
@@ -162,12 +168,83 @@ def _store_event(event: dict) -> bool:
         return False
 
 
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _cooldown_path():
+    return get_telemetry_buffer_dir() / COOLDOWN_FILENAME
+
+
+def _read_cooldown() -> dict | None:
+    try:
+        state = json.loads(_cooldown_path().read_text(encoding="utf-8"))
+        datetime.fromisoformat(state["until"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _events_paused() -> bool:
+    """Cheap, lock-free check; the file is replaced atomically."""
+    state = _read_cooldown()
+    if state is None:
+        return False
+    try:
+        until = datetime.fromisoformat(state["until"])
+    except (KeyError, ValueError, TypeError):
+        return False
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return _now() < until
+
+
+def _clear_cooldown() -> None:
+    try:
+        _cooldown_path().unlink(missing_ok=True)
+    except OSError:
+        logger.warning("deployment_telemetry_cooldown_clear_failed", exc_info=True)
+
+
+def _cooldown_seconds(status: int | None, retry_after: float | None, failures: int):
+    if status in (404, 410):
+        return _GONE_PAUSE_SECONDS
+    if status == 429:
+        seconds = retry_after if retry_after and retry_after > 0 else 60
+        return min(seconds, _GONE_PAUSE_SECONDS)
+    client_error = status is not None and 400 <= status < 500
+    base, cap = _CLIENT_BACKOFF if client_error else _SERVER_BACKOFF
+    return min(base * 2 ** min(failures - 1, 20), cap)
+
+
+def _start_cooldown(response) -> None:
+    """Persist a pause after a failed POST. Caller holds the flush lock."""
+    previous = _read_cooldown() or {}
+    try:
+        failures = int(previous.get("failures", 0)) + 1
+    except (TypeError, ValueError):
+        failures = 1
+    seconds = _cooldown_seconds(response.status_code, response.retry_after, failures)
+    state = {
+        "until": (_now() + timedelta(seconds=seconds)).isoformat(),
+        "failures": failures,
+        "last_status": response.status_code,
+    }
+    path = _cooldown_path()
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        logger.warning("deployment_telemetry_cooldown_write_failed", exc_info=True)
+
+
 def _flush_events() -> int:
     if telemetry_is_disabled() or not is_self_hosted_deployment():
         return 0
     with _flush_lock:
         with event_flush_lock() as acquired:
-            if not acquired:
+            if not acquired or _events_paused():
                 return 0
             state = DeploymentTelemetryState.objects.values(
                 "instance_id", "instance_secret"
@@ -204,7 +281,9 @@ def _flush_events() -> int:
                 EVENT_ENDPOINT, payload
             )
             if not response.ok:
+                _start_cooldown(response)
                 return 0
+            _clear_cooldown()
             for path in paths:
                 delete_event(path)
             return len(paths)
@@ -239,6 +318,8 @@ def _background_flush() -> None:
 
 def _schedule_flush() -> None:
     global _flush_thread
+    if _events_paused():
+        return
     with _flush_thread_lock:
         if _flush_thread and _flush_thread.is_alive():
             return

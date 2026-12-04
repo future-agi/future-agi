@@ -823,6 +823,13 @@ sends one registration, without email addresses; block `api.futureagi.com` to
 send nothing. The installer shows what telemetry sends before it asks for the
 first account's email.
 
+If Future AGI's event endpoint rejects delivery, the install pauses event
+delivery instead of retrying on every request: six hours after a 404 or 410,
+the `Retry-After` interval after a 429, and an increasing delay (up to six
+hours for other 4xx responses, one hour for 5xx and network errors) otherwise.
+Events stay in the local outbox within its size limits, a successful delivery
+clears the pause, and the scheduled usage counts are not affected.
+
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
