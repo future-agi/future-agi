@@ -13,6 +13,7 @@ import {
   LogsDrawer,
   firstErrorOf,
 } from "src/sections/simulate/components/logs";
+import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import EmptyState from "../../components/EmptyState";
 
@@ -73,7 +74,7 @@ export default function FixRunPage({ fixId, runTestId }) {
               fix={fix}
               onReview={(candidateId) => {
                 setReviewing(candidateId);
-                setTab("changes");
+                setTab(isVerifyChange(fix) ? "scenarios" : "changes");
               }}
             />
           )

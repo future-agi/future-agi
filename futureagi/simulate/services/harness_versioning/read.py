@@ -28,6 +28,7 @@ from simulate.models import (
     RunTest,
 )
 from simulate.models.harness_versioning import DiscardReason, HashKind, VersionStatus
+from simulate.services.harness_github import short_ref
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
@@ -920,6 +921,30 @@ def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]
     ]
 
 
+def _agent_git_fields(
+    source_kind: Any,
+    runtime_source: Any,
+    run_source: Any,
+) -> dict[str, str]:
+    """Git branch/tag and commit SHA for a GitHub-backed agent version; empty for
+    other source kinds so non-GitHub labels stay compact."""
+    is_github = source_kind == HarnessAgentVersionRuntime.SourceKind.GITHUB or (
+        isinstance(run_source, Mapping) and run_source.get("kind") == "github"
+    )
+    if not is_github:
+        return {}
+    rt = runtime_source if isinstance(runtime_source, Mapping) else {}
+    rs = run_source if isinstance(run_source, Mapping) else {}
+    git_ref = short_ref(rs.get("ref") or rt.get("ref"))
+    commit_sha = str(rs.get("commit_sha") or rt.get("commit_sha") or "").strip() or None
+    fields: dict[str, str] = {}
+    if git_ref:
+        fields["git_ref"] = git_ref
+    if commit_sha:
+        fields["commit_sha"] = commit_sha
+    return fields
+
+
 def run_version_labels(
     execution_ids: Iterable[Any], *, readiness: bool = False
 ) -> dict[str, dict[str, Any]]:
@@ -957,6 +982,9 @@ def run_version_labels(
         "agent_version_id",
         "agent_version__version_name",
         "agent_version__version_number",
+        "agent_version__harness_runtime__source_kind",
+        "agent_version__harness_runtime__source",
+        "payload__source",
         "environment_version__agent_version_id",
         "split",
         "locked_version_id",
@@ -988,7 +1016,13 @@ def run_version_labels(
                 else None
             ),
             "agent_version": (
-                {"id": str(agent_id), "label": _agent_label(agent_name, agent_number)}
+                {
+                    "id": str(agent_id),
+                    "label": _agent_label(agent_name, agent_number),
+                    **_agent_git_fields(
+                        agent_source_kind, agent_runtime_source, run_source
+                    ),
+                }
                 if agent_id
                 else None
             ),
@@ -1019,6 +1053,9 @@ def run_version_labels(
             agent_id,
             agent_name,
             agent_number,
+            agent_source_kind,
+            agent_runtime_source,
+            run_source,
             built_with,
             split,
             locked_version_id,

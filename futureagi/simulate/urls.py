@@ -115,6 +115,7 @@ from .views.agent_connect import (
     ConnectedAgentView,
 )
 from .views.agent_setup import StoredAgentView
+from .views.agent_tracing_pr import AgentTracingPullRequestView
 from .views.agent_version import (
     ActivateAgentVersionView,
     AgentVersionCallExecutionView,
@@ -161,6 +162,12 @@ from .views.livekit_api import (
     ValidateLiveKitCredentialsView,
 )
 from .views.persona import PersonaDuplicateView, PersonaViewSet
+from .views.run_asks import (
+    RunAskCheckView,
+    RunAskDetailView,
+    RunAskStopView,
+    RunAsksView,
+)
 from .views.run_results_v3 import (
     CallExecutionV3DetailView,
     CallExecutionV3WorkersView,
@@ -296,6 +303,26 @@ urlpatterns = [
         "v3/call-executions/<uuid:call_execution_id>/sandbox-logs/",
         CallSandboxLogsV3View.as_view(),
         name="v3-call-execution-sandbox-logs",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/",
+        RunAsksView.as_view(),
+        name="v3-test-execution-asks",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/check/",
+        RunAskCheckView.as_view(),
+        name="v3-test-execution-ask-check",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
+        RunAskDetailView.as_view(),
+        name="v3-test-execution-ask-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/stop/",
+        RunAskStopView.as_view(),
+        name="v3-test-execution-ask-stop",
     ),
     path(
         "api/harness/ingress/<str:token>/",
@@ -453,6 +480,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/found-check/",
         AgentFoundCheckView.as_view(),
         name="agent-found-check",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/tracing-pr/",
+        AgentTracingPullRequestView.as_view(),
+        name="agent-tracing-pr",
     ),
     path("agents/scan/", AgentScanView.as_view(), name="agents-scan"),
     path(

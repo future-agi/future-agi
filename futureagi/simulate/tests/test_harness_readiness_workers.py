@@ -158,10 +158,14 @@ class TestWorkerRows:
             None,
         )
         # Not in the door's list: its deadline is not held either, so a limited worker reads Blocked.
-        assert (unlisted["status"], unlisted["reason_code"], unlisted["fix"]) == (
+        assert (
+            unlisted["status"],
+            unlisted["reason_code"],
+            unlisted["fix"]["type"],
+        ) == (
             "blocked",
             "in_process_not_held",
-            None,
+            "serve_tools",
         )
         for row in rows.values():
             assert set(_boundaries(row).values()) == {"not_enforced"}
@@ -191,17 +195,17 @@ class TestWorkerRows:
     @pytest.mark.parametrize(
         "reason", ["tool_service_not_fronted", "in_process_unbound", "no_tool_service"]
     )
-    def test_a_build_sealed_without_a_door_reads_alk_s_reason_and_offers_no_rebuild(
+    def test_a_build_sealed_without_a_door_reads_alk_s_reason_and_asks_for_a_tool_service(
         self, reason
     ):
         row = _rows(
             evidence=_evidence(door_outcome={"present": False, "reason": reason})
         )["order_lookup"]
 
-        assert (row["status"], row["reason_code"], row["fix"]) == (
+        assert (row["status"], row["reason_code"], row["fix"]["type"]) == (
             "blocked",
             reason,
-            None,
+            "serve_tools",
         )
         assert set(_boundaries(row).values()) == {"not_enforced"}
 

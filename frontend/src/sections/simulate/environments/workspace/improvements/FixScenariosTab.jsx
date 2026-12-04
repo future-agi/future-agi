@@ -17,30 +17,27 @@ import {
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
+import StatusBadge from "src/components/status-badge";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 
 import ScenarioCompare from "./ScenarioCompare";
 import { winnerOf } from "./fixRunView";
-import { scenarioOutcomes, scenarioSetOf } from "./scenarioOutcomes";
+import {
+  OUTCOME_LABEL,
+  flakyTooltip,
+  scenarioOutcomes,
+  scenarioSetOf,
+} from "./scenarioOutcomes";
 
-const OUTCOME = {
-  fixed: "Fixed",
-  broke: "Broke",
-  // A drop the verdict did not count: within the current version's noise, or
-  // never judged by the must-pass check.
-  noise: "Moved within noise",
-  dropped: "Passed less often",
-  "still-failing": "Still failing",
-  same: "Unchanged",
-  "not-measured": "Not measured",
-};
-
-// Colour only for the two results that change something.
-const OUTCOME_COLOR = {
-  broke: "status.danger.fg",
-  fixed: "status.success.fg",
+const OUTCOME_ROLE = {
+  fixed: "success",
+  broke: "danger",
+  flaky: "warning",
+  "still-failing": "neutral",
+  same: "neutral",
+  "not-measured": "neutral",
 };
 
 // The chips a scenario filters by: every scenario is in exactly one, so All is
@@ -197,16 +194,26 @@ export default function FixScenariosTab({ fix, candidateId }) {
                 </Typography>
               </TableCell>
               <TableCell>
-                <Stack direction="row" alignItems="baseline" spacing={0.75}>
-                  <Typography
-                    sx={{
-                      typography: "s2",
-                      fontWeight: 500,
-                      color: OUTCOME_COLOR[r.outcome] || "text.secondary",
-                    }}
-                  >
-                    {OUTCOME[r.outcome]}
-                  </Typography>
+                <Stack direction="row" alignItems="center" spacing={0.75}>
+                  {flakyTooltip(r) ? (
+                    <Tooltip arrow describeChild title={flakyTooltip(r)}>
+                      <span>
+                        <StatusBadge
+                          status={r.outcome}
+                          role={OUTCOME_ROLE[r.outcome] || "neutral"}
+                          label={OUTCOME_LABEL[r.outcome]}
+                          size="sm"
+                        />
+                      </span>
+                    </Tooltip>
+                  ) : (
+                    <StatusBadge
+                      status={r.outcome}
+                      role={OUTCOME_ROLE[r.outcome] || "neutral"}
+                      label={OUTCOME_LABEL[r.outcome]}
+                      size="sm"
+                    />
+                  )}
                   <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
                     {r.trials}
                   </Typography>
@@ -220,7 +227,7 @@ export default function FixScenariosTab({ fix, candidateId }) {
         row={opened}
         heading={
           opened
-            ? `${OUTCOME[opened.outcome]} · before the change and with ${name}`
+            ? `${OUTCOME_LABEL[opened.outcome]} · before the change and with ${name}`
             : ""
         }
         afterTitle={`With ${name}`}
