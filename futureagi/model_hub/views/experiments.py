@@ -203,6 +203,15 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
     )
 
 
+def _scoped_eval_template(organization, template_id):
+    """Return the eval template if it is built-in or owned by the organization."""
+    return EvalTemplate.no_workspace_objects.filter(
+        Q(organization=organization)
+        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
+        id=template_id,
+    ).first()
+
+
 def _bounded_experiment_read_error(*, status_code, code, detail):
     return Response(
         {"status": False, "code": code, "detail": detail},
@@ -1922,8 +1931,9 @@ class ExperimentListAPIView(BaseModelViewSetMixin, generics.ListAPIView):
     search_fields = ["name", "status"]
 
     def get_queryset(self):
-        # Get base queryset with automatic filtering from mixin
-        queryset = super().get_queryset()
+        # Experiments carry no organization or workspace of their own, so the
+        # mixin cannot scope them; scope through their dataset instead.
+        queryset = _scoped_experiment_queryset(self.request)
         dataset_id = self.request.query_params.get("dataset_id")
         if dataset_id:
             queryset = queryset.filter(dataset_id=dataset_id)
@@ -3461,6 +3471,10 @@ class AddExperimentEvalView(APIView):
                 return self._gm.not_found("Experiment not found")
 
             template_id = validated_data.get("template_id")
+            template = _scoped_eval_template(organization, template_id)
+            if template is None:
+                return self._gm.not_found("Eval template not found")
+
             # Save as template if requested
             if UserEvalMetric.objects.filter(
                 name=validated_data.get("name"),
@@ -3471,9 +3485,6 @@ class AddExperimentEvalView(APIView):
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
             if save_as_template:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=validated_data.get("template_id")
-                )
                 if (
                     EvalTemplate.objects.filter(
                         name=validated_data.get("name"),
@@ -3518,9 +3529,10 @@ class AddExperimentEvalView(APIView):
                 new_template.config = new_config
                 new_template.save()
                 template_id = new_template.id
+                template = new_template
 
             logger.info(f"CONFIG: {validated_data.get('config')}")
-            selected_template = EvalTemplate.no_workspace_objects.get(id=template_id)
+            selected_template = template
             try:
                 normalized_config = normalize_eval_runtime_config(
                     selected_template.config, validated_data.get("config", {})
@@ -3610,6 +3622,13 @@ class ExperimentComparisonDetailsView(APIView):
     )
     def get(self, request, experiment_id):
         try:
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            experiments = _scoped_experiment_queryset(request, organization)
+            if not experiments.filter(id=experiment_id).exists():
+                return self._gm.not_found("Experiment not found")
+
             # Get the latest comparison per dataset for this experiment
             latest_ids = (
                 ExperimentComparison.objects.filter(
@@ -3813,13 +3832,23 @@ class DownloadExperimentsView(APIView):
     )
     def get(self, request, experiment_id, *args, **kwargs):
         try:
-            # Get dataset and verify it exists
-            experiment = ExperimentsTable.objects.prefetch_related(
-                "experiments_datasets",
-                "experiments_datasets__columns",
-                "experiments_datasets__columns__cell_set",
-                "user_eval_template_ids",
-            ).get(id=experiment_id)
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            # Resolve the experiment within the caller's organization and workspace
+            experiment = (
+                _scoped_experiment_queryset(request, organization)
+                .prefetch_related(
+                    "experiments_datasets",
+                    "experiments_datasets__columns",
+                    "experiments_datasets__columns__cell_set",
+                    "user_eval_template_ids",
+                )
+                .filter(id=experiment_id)
+                .first()
+            )
+            if experiment is None:
+                return self._gm.not_found("Experiment not found")
 
             # Get all columns in the correct order
             # Allowed column source types to display from the dataset.
@@ -3896,7 +3925,6 @@ class DownloadExperimentsView(APIView):
                 for col in columns:
                     value = cell_mapping.get((str(row.id), str(col.id)), "")
                     logger.info(f"IDX: {idx}")
-                    logger.info(f"COL NAME: {value}")
                     data[col.name][idx] = value if value is not None else ""
 
             df = pd.DataFrame(data)
@@ -4032,7 +4060,8 @@ class ExperimentsTableV2View(APIView):
                     if is_agent:
                         try:
                             gv = GV.no_workspace_objects.select_related("graph").get(
-                                id=entry["agent_version"]
+                                id=entry["agent_version"],
+                                graph__organization=organization,
                             )
                         except GV.DoesNotExist:
                             return self._gm.bad_request(
@@ -4053,7 +4082,10 @@ class ExperimentsTableV2View(APIView):
                         try:
                             prompt_version = PromptVersion.objects.select_related(
                                 "original_template"
-                            ).get(id=entry["prompt_version"])
+                            ).get(
+                                id=entry["prompt_version"],
+                                original_template__organization=organization,
+                            )
                         except PromptVersion.DoesNotExist:
                             return self._gm.bad_request(
                                 f"PromptVersion {entry['prompt_version']} not found."
@@ -4073,6 +4105,15 @@ class ExperimentsTableV2View(APIView):
                         validated_prompt_versions[entry["prompt_version"]] = (
                             prompt_version
                         )
+
+            # Check every eval entry (knowledge base, template, mapping) before
+            # the experiment, its snapshot or its configs are written.
+            try:
+                _check_eval_entries_before_write(
+                    data.get("user_eval_metrics", []), organization
+                )
+            except _EvalTemplateOutOfScope:
+                return self._gm.not_found("Eval template not found")
 
             # Create experiment
             experiment = ExperimentsTable.objects.create(
@@ -4109,7 +4150,9 @@ class ExperimentsTableV2View(APIView):
                     gv = validated_agent_versions.get(entry["agent_version"])
                     if not gv:
                         gv = GV.no_workspace_objects.select_related("graph").get(
-                            id=entry["agent_version"]
+                            id=entry["agent_version"],
+                            graph_id=entry["agent_id"],
+                            graph__organization=organization,
                         )
 
                     agent_name = (
@@ -4172,7 +4215,10 @@ class ExperimentsTableV2View(APIView):
                         if not prompt_version:
                             prompt_version = PromptVersion.objects.select_related(
                                 "original_template"
-                            ).get(id=entry["prompt_version"])
+                            ).get(
+                                id=entry["prompt_version"],
+                                original_template__organization=organization,
+                            )
                         prompt_template = prompt_version.original_template
 
                     # Resolve voice_input_column for STT
@@ -4333,6 +4379,24 @@ class ExperimentsTableV2View(APIView):
             return self._gm.not_found("Experiment not found")
 
         try:
+            # Check every eval entry (knowledge base, template, mapping) before
+            # the column, config and eval writes below. A refusal raises
+            # ValueError, answered with 400, and leaves the experiment as it was.
+            if "user_eval_metrics" in data:
+                stored_metrics = {
+                    str(metric.id): metric
+                    for metric in experiment.user_eval_template_ids.all()
+                }
+                _check_eval_entries_before_write(
+                    data["user_eval_metrics"], organization, stored_metrics
+                )
+            # New or changed prompt and agent refs are checked here too, before
+            # the column change and the config writes below.
+            if "prompt_config" in data:
+                _check_config_entries_before_write(
+                    experiment, data["prompt_config"], organization
+                )
+
             # --- Update column_id with change detection ---
             column_changed = False
             if "column_id" in data:
@@ -4373,6 +4437,7 @@ class ExperimentsTableV2View(APIView):
                 rerun_prompt_ids, rerun_agent_ids = _diff_and_update_configs(
                     experiment,
                     data["prompt_config"],
+                    organization,
                 )
 
                 # Pre-create eval columns for NEW EDTs so the FE can
@@ -4623,6 +4688,157 @@ def _validate_eval_metric_mapping(template, config):
         raise ValueError(f"Missing required mapping keys: {', '.join(missing_keys)}")
 
 
+def _kb_id_in_organization(kb_id, organization):
+    """True when ``kb_id`` is empty or names a live knowledge base in the org."""
+    if not kb_id:
+        return True
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        id=kb_id, organization=organization
+    ).exists()
+
+
+class _EvalTemplateOutOfScope(ValueError):
+    """An eval template that is neither built-in nor owned by the organization."""
+
+
+def _check_eval_entries_before_write(
+    eval_entries: list[dict[str, Any]],
+    organization: Any,
+    stored_by_id: dict[str, Any] | None = None,
+) -> dict[str, EvalTemplate]:
+    """Check every eval entry before any experiment or eval metric write.
+
+    Every knowledge base must be in the organization, every template must be
+    built-in or owned by the organization, and every required mapping key must
+    be mapped. An existing metric in ``stored_by_id`` (keyed by metric id) that
+    keeps its stored kb_id is left as is, so older rows keep working.
+
+    Returns the templates keyed by template id. Raises ValueError on the first
+    refusal; a template refusal raises _EvalTemplateOutOfScope.
+    """
+    stored_by_id = stored_by_id or {}
+    for entry in eval_entries:
+        stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+        kb_id = entry.get("kb_id")
+        if stored is not None and str(stored.kb_id or "") == str(kb_id or ""):
+            continue
+        if not _kb_id_in_organization(kb_id, organization):
+            raise ValueError("Knowledge base not found")
+
+    templates: dict[str, EvalTemplate] = {}
+    for entry in eval_entries:
+        template_key = str(entry["template_id"])
+        if template_key in templates:
+            continue
+        template = _scoped_eval_template(organization, entry["template_id"])
+        if template is None:
+            raise _EvalTemplateOutOfScope("Eval template not found")
+        templates[template_key] = template
+
+    # Mapping translation to snapshot column ids keeps keys and empty values,
+    # so checking the incoming mapping gives the same answer as the helpers.
+    for entry in eval_entries:
+        _validate_eval_metric_mapping(
+            templates[str(entry["template_id"])], entry.get("config")
+        )
+    return templates
+
+
+def _check_config_entries_before_write(
+    experiment: Any,
+    config_entries: list[dict[str, Any]],
+    organization: Any,
+) -> None:
+    """Check prompt and agent refs before any V2 experiment update write.
+
+    Runs the lookups of _diff_and_update_configs ahead of the column, config
+    and eval writes, with the same messages. As there, an entry that keeps its
+    stored refs reuses them and only new or changed refs are looked up.
+    Raises ValueError on the first refusal.
+    """
+    if experiment.experiment_type != "llm":
+        return
+    from agent_playground.models.graph_version import GraphVersion as GV
+
+    stored_epc_rows = ExperimentPromptConfig.objects.filter(
+        experiment_dataset__experiment=experiment,
+        experiment_dataset__deleted=False,
+    ).select_related("prompt_template", "prompt_version")
+    stored_epcs: dict[str, Any] = {str(epc.id): epc for epc in stored_epc_rows}
+    stored_eac_rows = ExperimentAgentConfig.objects.filter(
+        experiment_dataset__experiment=experiment,
+        experiment_dataset__deleted=False,
+    )
+    stored_eacs: dict[str, Any] = {str(eac.id): eac for eac in stored_eac_rows}
+
+    for entry in config_entries:
+        entry_id = str(entry["id"]) if entry.get("id") else None
+        if entry.get("agent_id") and entry.get("agent_version"):
+            stored_eac = stored_eacs.get(entry_id) if entry_id else None
+            incoming_agent_refs = (str(entry["agent_id"]), str(entry["agent_version"]))
+            if stored_eac is not None and incoming_agent_refs == (
+                str(stored_eac.graph_id),
+                str(stored_eac.graph_version_id),
+            ):
+                continue
+            gv = (
+                GV.no_workspace_objects.select_related("graph")
+                .filter(
+                    id=entry["agent_version"],
+                    graph_id=entry["agent_id"],
+                    graph__organization=organization,
+                )
+                .first()
+            )
+            if gv is None:
+                raise ValueError(f"Agent version {entry['agent_version']} not found.")
+            if gv.status == "draft":
+                raise ValueError(
+                    f"Agent '{gv.graph.name} v{gv.version_number}' is in draft "
+                    "state and cannot be used in experiments."
+                )
+            continue
+
+        if not entry.get("prompt_id"):
+            continue
+        stored_epc = stored_epcs.get(entry_id) if entry_id else None
+        incoming_refs = (
+            str(entry.get("prompt_id") or ""),
+            str(entry.get("prompt_version") or ""),
+        )
+        prompt_template = None
+        prompt_version = None
+        if stored_epc is not None and incoming_refs == (
+            str(stored_epc.prompt_template_id or ""),
+            str(stored_epc.prompt_version_id or ""),
+        ):
+            prompt_template = stored_epc.prompt_template
+            prompt_version = stored_epc.prompt_version
+        else:
+            prompt_template = PromptTemplate.objects.filter(
+                id=entry["prompt_id"],
+                organization=organization,
+            ).first()
+            if prompt_template is None:
+                raise ValueError(f"Prompt {entry['prompt_id']} not found.")
+            prompt_version_id = entry.get("prompt_version")
+            if prompt_version_id:
+                prompt_version = PromptVersion.objects.filter(
+                    id=prompt_version_id,
+                    original_template__organization=organization,
+                ).first()
+                if prompt_version is None:
+                    raise ValueError(f"PromptVersion {prompt_version_id} not found.")
+        if prompt_version is not None and prompt_version.is_draft:
+            template_name = prompt_template.name if prompt_template else ""
+            raise ValueError(
+                f"Prompt '{template_name} {prompt_version.template_version}' is in "
+                "draft state and cannot be used in experiments."
+            )
+
+
 def _with_default_reason_column(config):
     config = dict(config or {})
     config.setdefault("reason_column", True)
@@ -4658,9 +4874,15 @@ def _create_eval_metrics_inline(
     Returns:
         List of created UserEvalMetric instances.
     """
+    # Check every knowledge base, template and mapping before any write. The
+    # view runs the same check before its own writes; this is a second line.
+    _check_eval_entries_before_write(eval_entries, organization)
+
     created = []
     for entry in eval_entries:
-        template = EvalTemplate.no_workspace_objects.get(id=entry["template_id"])
+        template = _scoped_eval_template(organization, entry["template_id"])
+        if template is None:
+            raise ValueError("Eval template not found")
 
         config = _with_default_reason_column(entry["config"])
         # Translate original column UUIDs in mapping to snapshot column UUIDs
@@ -4915,7 +5137,7 @@ def _update_epc_fields(
     epc.save()
 
 
-def _diff_and_update_configs(experiment, new_entries):
+def _diff_and_update_configs(experiment, new_entries, organization):
     """Diff old EPC/EAC configs with new entries using ID-based matching.
 
     For each entry in new_entries:
@@ -4975,9 +5197,19 @@ def _diff_and_update_configs(experiment, new_entries):
                 if changed:
                     from agent_playground.models.graph_version import GraphVersion as GV
 
-                    gv = GV.no_workspace_objects.select_related("graph").get(
-                        id=entry["agent_version"]
+                    gv = (
+                        GV.no_workspace_objects.select_related("graph")
+                        .filter(
+                            id=entry["agent_version"],
+                            graph_id=entry["agent_id"],
+                            graph__organization=organization,
+                        )
+                        .first()
                     )
+                    if gv is None:
+                        raise ValueError(
+                            f"Agent version {entry['agent_version']} not found."
+                        )
                     if gv.status == "draft":
                         raise ValueError(
                             f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
@@ -4998,9 +5230,19 @@ def _diff_and_update_configs(experiment, new_entries):
                 from agent_playground.models.graph_version import GraphVersion as GV
                 from model_hub.views.experiment_runner import ExperimentRunner
 
-                gv = GV.no_workspace_objects.select_related("graph").get(
-                    id=entry["agent_version"]
+                gv = (
+                    GV.no_workspace_objects.select_related("graph")
+                    .filter(
+                        id=entry["agent_version"],
+                        graph_id=entry["agent_id"],
+                        graph__organization=organization,
+                    )
+                    .first()
                 )
+                if gv is None:
+                    raise ValueError(
+                        f"Agent version {entry['agent_version']} not found."
+                    )
                 if gv.status == "draft":
                     raise ValueError(
                         f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
@@ -5067,12 +5309,36 @@ def _diff_and_update_configs(experiment, new_entries):
             prompt_template = None
             prompt_version = None
             if experiment_type == "llm" and entry.get("prompt_id"):
-                prompt_template = PromptTemplate.objects.filter(
-                    id=entry["prompt_id"],
-                ).first()
-                prompt_version = PromptVersion.objects.filter(
-                    id=entry["prompt_version"],
-                ).first()
+                # An existing config that keeps its stored prompt refs reuses
+                # them as-is; only new or changed refs are looked up.
+                existing_epc = old_epc_by_id.get(entry_id) if entry_id else None
+                incoming_refs = (
+                    str(entry.get("prompt_id") or ""),
+                    str(entry.get("prompt_version") or ""),
+                )
+                if existing_epc is not None and incoming_refs == (
+                    str(existing_epc.prompt_template_id or ""),
+                    str(existing_epc.prompt_version_id or ""),
+                ):
+                    prompt_template = existing_epc.prompt_template
+                    prompt_version = existing_epc.prompt_version
+                else:
+                    prompt_template = PromptTemplate.objects.filter(
+                        id=entry["prompt_id"],
+                        organization=organization,
+                    ).first()
+                    if prompt_template is None:
+                        raise ValueError(f"Prompt {entry['prompt_id']} not found.")
+                    prompt_version_id = entry.get("prompt_version")
+                    if prompt_version_id:
+                        prompt_version = PromptVersion.objects.filter(
+                            id=prompt_version_id,
+                            original_template__organization=organization,
+                        ).first()
+                        if prompt_version is None:
+                            raise ValueError(
+                                f"PromptVersion {prompt_version_id} not found."
+                            )
                 if prompt_version and prompt_version.is_draft:
                     raise ValueError(
                         f"Prompt '{prompt_template.name if prompt_template else ''} {prompt_version.template_version}' is in draft state and cannot be used in experiments."
@@ -5233,6 +5499,10 @@ def _diff_and_update_evals(
     old_metrics = list(experiment.user_eval_template_ids.all())
     old_by_id = {str(m.id): m for m in old_metrics}
 
+    # Check every knowledge base, template and mapping before any write. The
+    # view runs the same check before its own writes; this is a second line.
+    _check_eval_entries_before_write(new_eval_entries, organization, old_by_id)
+
     # Build column_mapping for translating incoming mapping UUIDs (new evals only)
     column_mapping = _build_column_mapping_from_snapshot(experiment.snapshot_dataset)
 
@@ -5252,7 +5522,9 @@ def _diff_and_update_evals(
             # FE gets snapshot UUIDs from GET detail, so incoming mapping
             # is already in snapshot UUIDs — no translation needed.
             incoming_mapping = (entry.get("config") or {}).get("mapping", {})
-            template = EvalTemplate.no_workspace_objects.get(id=entry["template_id"])
+            template = _scoped_eval_template(organization, entry["template_id"])
+            if template is None:
+                raise ValueError("Eval template not found")
             _validate_eval_metric_mapping(template, {"mapping": incoming_mapping})
 
             if _has_eval_changed(metric, entry, incoming_mapping):

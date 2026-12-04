@@ -14,10 +14,12 @@ Comprehensive tests for workspace_management.py endpoints:
 """
 
 from datetime import UTC, datetime
+from unittest.mock import ANY, Mock
 
 import pytest
 from rest_framework import status
 
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -594,29 +596,51 @@ class TestResendInviteAPIView:
 
         assert_unknown_field(response, "userId")
 
-    def test_resend_invite_as_owner(self, auth_client, inactive_user):
-        """Owner can resend invite to inactive user."""
+    def test_resend_invite_as_owner(
+        self, auth_client, organization, inactive_user, monkeypatch
+    ):
+        """Owner can resend invite to a user with a pending invite."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
         response = auth_client.post(
             "/accounts/user/resend-invite/",
             {"user_id": str(inactive_user.id)},
             format="json",
         )
-        assert response.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_400_BAD_REQUEST,  # If email sending fails
-        ]
+        assert response.status_code == status.HTTP_200_OK
+        assert len(sent) == 1
 
-    def test_resend_invite_as_admin(self, admin_client, inactive_user):
-        """Admin can resend invite."""
+    def test_resend_invite_as_admin(
+        self, admin_client, organization, inactive_user, monkeypatch
+    ):
+        """Admin can resend invite to a user with a pending invite."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
         response = admin_client.post(
             "/accounts/user/resend-invite/",
             {"user_id": str(inactive_user.id)},
             format="json",
         )
-        assert response.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_400_BAD_REQUEST,
-        ]
+        assert response.status_code == status.HTTP_200_OK
+        assert len(sent) == 1
 
     def test_resend_invite_as_member_forbidden(self, member_client, inactive_user):
         """Member cannot resend invites."""
@@ -650,6 +674,89 @@ class TestResendInviteAPIView:
             format="json",
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_resend_invite_keeps_password_of_active_user(
+        self, auth_client, member_user, monkeypatch
+    ):
+        """An active member keeps their password and gets no invite email."""
+        import accounts.views.workspace_management as wm
+
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "Invitation email sent successfully" in str(response.json())
+        member_user.refresh_from_db()
+        assert member_user.check_password("memberpassword123")
+        assert sent == []
+
+    def test_resend_invite_keeps_password_of_deactivated_user(
+        self, auth_client, organization, member_user, monkeypatch
+    ):
+        """A member who accepted and was deactivated later keeps their password."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=member_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.ACCEPTED,
+        )
+        response = auth_client.post(
+            "/accounts/user/deactivate/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        member_user.refresh_from_db()
+        assert not member_user.is_active
+
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "Invitation email sent successfully" in str(response.json())
+        member_user.refresh_from_db()
+        assert member_user.check_password("memberpassword123")
+        assert sent == []
+
+    def test_resend_invite_sets_new_password_for_pending_invitee(
+        self, auth_client, organization, inactive_user, monkeypatch
+    ):
+        """A user with a pending invite still gets a fresh password."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        inactive_user.refresh_from_db()
+        assert not inactive_user.check_password("inactivepassword123")
+        assert len(sent) == 1
 
 
 # =============================================================================
@@ -1231,6 +1338,30 @@ class TestManageTeamViewPost:
             status.HTTP_200_OK,
             status.HTTP_201_CREATED,
         ]
+
+    def test_update_org_name_is_tracked_under_the_renaming_user(
+        self, auth_client, organization, user, monkeypatch
+    ):
+        """The rename goes to analytics under the user who made it, not the org."""
+        import accounts.views.workspace_management as wm
+
+        tracker = Mock()
+        monkeypatch.setattr(wm, "mixpanel_tracker", tracker)
+        response = auth_client.post(
+            "/accounts/team/users/",
+            {"org_name": "Updated Org Name", "members": []},
+            format="json",
+        )
+        assert response.status_code in [
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ]
+        tracker.update_org_details.assert_called_once_with(
+            org_id=str(organization.id),
+            org_name="Updated Org Name",
+            subscription=ANY,
+            user_id=user.id,
+        )
 
     def test_member_specific_create_route_rejected_before_mutation(
         self, auth_client, member_user

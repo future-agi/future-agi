@@ -402,51 +402,120 @@ export function checkStackImages(records, attempts) {
 
 // A GitHub API read can fail for a moment or come back cut short: gh then says
 // "unexpected end of JSON input" (run 45334240608). Such a read is retried from
-// scratch, a few times with backoff, then fails closed with the exact error. A
-// partial response is never used.
-export const API_TRIES = 4;
+// scratch, then fails closed with the exact error. A partial response is never
+// used.
+//
+// GitHub can also answer 5xx for minutes: on 4 Dec 2026 (00:16-00:26Z) the
+// jobs listing gave HTTP 502 for longer than four tries (14 s of pauses) and
+// nine Backend merge groups were ejected. So a read is retried for a time
+// budget, not a number of tries, as in futureagi/.ci/check_collected_ids.py:
+// pauses of 2, 4, 8, 16, then 30 s each, while the time since the read's
+// first try plus the next pause stays within the budget (14 tries, 300 s of
+// pauses, when every try fails at once). Each try may take at most
+// API_ATTEMPT_TIMEOUT_SECONDS: a hung gh is killed and counts as one transient
+// failure, so one read takes at most about 300 + 60 s.
+export const API_RETRY_BUDGET_SECONDS = 300;
+// The jobs listing is read 30 to a page: on a large run GitHub answered
+// per_page=100 with HTTP 502 three times in a row while per_page=30 returned
+// every job in under 3 s (as in futureagi/.ci/check_collected_ids.py).
+export const JOBS_PAGE_SIZE = 30;
+export const API_BACKOFF_CAP_SECONDS = 30;
+export const API_ATTEMPT_TIMEOUT_SECONDS = 60;
+// `receipts` makes many reads (both listings in each settle round, then up to
+// 17 downloads), so their budgets must not add up: no retry pause may end
+// later than this many seconds after it starts (90 s of settle pauses, a 300 s
+// outage, 150 s of margin). After that a transient failure fails at once.
+// retryDeadline holds that instant (performance.now(), in ms); only `receipts`
+// sets it, so a lone read (and a unit test) has no process cutoff.
+export const API_RETRY_CUTOFF_SECONDS = 540;
+let retryDeadline = null;
 const TRANSIENT =
-  /unexpected end of JSON input|HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|connection (?:reset|refused)|\bEOF\b|TLS handshake|temporarily unavailable|Bad Gateway|Service Unavailable|Gateway Timeout/i;
+  /unexpected end of JSON input|HTTP 5\d\d|HTTP 429|rate limit|timed? ?out|connection (?:reset|refused)|\bEOF\b|TLS handshake|temporarily unavailable|Bad Gateway|Service Unavailable|Gateway Timeout|stream error: stream ID \d+|RST_STREAM|context deadline exceeded|INTERNAL_ERROR|error connecting to/i;
 
 const sleepSync = (ms) =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+const monotonic = () => performance.now();
+
+/** The pause after the attempt-th failed try, in seconds: 2, 4, 8, 16, then 30 each. */
+export const apiBackoff = (attempt) =>
+  Math.min(2 ** attempt, API_BACKOFF_CAP_SECONDS);
 
 const failure = (result) => {
   const stderr = String(result.stderr || result.error?.message || "").trim();
   return {
     error: `failed (exit ${result.status}): ${stderr}`,
-    transient: Boolean(result.error) || TRANSIENT.test(stderr),
+    // Of spawn errors only the attempt timeout (the hung gh was killed) is
+    // transient; ENOBUFS (output over maxBuffer) or ENOENT would recur.
+    transient: result.error
+      ? result.error.code === "ETIMEDOUT"
+      : TRANSIENT.test(stderr),
   };
 };
 
+/**
+ * `attempt()` until it returns { value }, read again after a transient
+ * { error, transient: true } within the budget and the process cutoff; then
+ * fails closed naming the read, its tries, the time spent and the last error.
+ */
+function withRetries(read, attempt, { sleep, now, deadline, log }) {
+  const started = now();
+  let slept = 0;
+  for (let tries = 1; ; tries++) {
+    const outcome = attempt();
+    if (!("error" in outcome)) return outcome.value;
+    // A pause sleeps at least its length, so the pauses alone bound the time
+    // spent, even under a test's clock that pauses do not move.
+    const elapsed = Math.max(now() - started, slept);
+    const delay = apiBackoff(tries) * 1000;
+    if (
+      !outcome.transient ||
+      elapsed + delay > API_RETRY_BUDGET_SECONDS * 1000 ||
+      (deadline != null && now() + delay > deadline)
+    )
+      throw new Error(
+        `${read} ${outcome.error}, after ${tries} tries in ${Math.round(elapsed / 1000)} s`,
+      );
+    log(
+      `::warning title=GitHub API read retried::${annotation(`${read} ${outcome.error.slice(-500)}; try ${tries + 1} in ${delay / 1000} s`)}`,
+    );
+    sleep(delay);
+    slept += delay;
+  }
+}
+
 /** `gh api ARGS` parsed as JSON, read again from scratch on a transient failure. */
-export function ghJson(args, { run = spawnSync, sleep = sleepSync } = {}) {
+export function ghJson(
+  args,
+  {
+    run = spawnSync,
+    sleep = sleepSync,
+    now = monotonic,
+    deadline = retryDeadline,
+    log = console.log,
+  } = {},
+) {
   const command = ["api", ...args];
-  for (let attempt = 1; attempt <= API_TRIES; attempt++) {
-    const result = run("gh", command, {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    let outcome;
-    if (result.status === 0) {
+  return withRetries(
+    `gh ${command.join(" ")}`,
+    () => {
+      const result = run("gh", command, {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: API_ATTEMPT_TIMEOUT_SECONDS * 1000,
+      });
+      if (result.status !== 0) return failure(result);
       try {
-        return JSON.parse(result.stdout);
+        return { value: JSON.parse(result.stdout) };
       } catch (cause) {
-        outcome = {
+        return {
           error: `returned cut-short JSON (${cause.message})`,
           transient: true,
         };
       }
-    } else {
-      outcome = failure(result);
-    }
-    if (!outcome.transient || attempt === API_TRIES)
-      throw new Error(
-        `gh ${command.join(" ")} ${outcome.error}, after ${attempt} tries`,
-      );
-    sleep(2 ** attempt * 1000);
-  }
-  throw new Error("unreachable");
+    },
+    { sleep, now, deadline, log },
+  );
 }
 
 function sha256File(file) {
@@ -456,41 +525,50 @@ function sha256File(file) {
 /**
  * Downloads `gh api ARGS` into `file` until its sha256 equals `digest`
  * ("sha256:<hex>"). A transient failure, or a download cut short (which cannot
- * match the digest), is fetched again from scratch; then it fails closed and
- * leaves no file behind.
+ * match the digest), is fetched again from scratch in the same retry budget as
+ * ghJson's (one loop: a mismatch is one more transient outcome); then it fails
+ * closed and leaves no file behind.
  */
 export function ghDownload(
   args,
   file,
   digest,
-  { run = spawnSync, sleep = sleepSync, hash = sha256File } = {},
+  {
+    run = spawnSync,
+    sleep = sleepSync,
+    hash = sha256File,
+    now = monotonic,
+    deadline = retryDeadline,
+    log = console.log,
+  } = {},
 ) {
   const command = ["api", ...args];
-  for (let attempt = 1; attempt <= API_TRIES; attempt++) {
+  try {
+    withRetries(
+      `gh ${command.join(" ")}`,
+      () => {
+        rmSync(file, { force: true });
+        const fd = openSync(file, "wx");
+        let result;
+        try {
+          result = run("gh", command, {
+            stdio: ["ignore", fd, "pipe"],
+            encoding: "utf8",
+            timeout: API_ATTEMPT_TIMEOUT_SECONDS * 1000,
+          });
+        } finally {
+          closeSync(fd);
+        }
+        if (result.status !== 0) return failure(result);
+        if (`sha256:${hash(file)}` === digest) return { value: undefined };
+        return { error: `does not match ${digest}`, transient: true };
+      },
+      { sleep, now, deadline, log },
+    );
+  } catch (error) {
     rmSync(file, { force: true });
-    const fd = openSync(file, "wx");
-    let result;
-    try {
-      result = run("gh", command, {
-        stdio: ["ignore", fd, "pipe"],
-        encoding: "utf8",
-      });
-    } finally {
-      closeSync(fd);
-    }
-    let outcome;
-    if (result.status !== 0) outcome = failure(result);
-    else if (`sha256:${hash(file)}` === digest) return;
-    else outcome = { error: `does not match ${digest}`, transient: true };
-    if (!outcome.transient || attempt === API_TRIES) {
-      rmSync(file, { force: true });
-      throw new Error(
-        `gh ${command.join(" ")} ${outcome.error}, after ${attempt} tries`,
-      );
-    }
-    sleep(2 ** attempt * 1000);
+    throw error;
   }
-  throw new Error("unreachable");
 }
 
 /** The one unexpired artifact with this name, or an error. */
@@ -586,7 +664,7 @@ function downloadReceipts(stack, total) {
   const { jobs, artifacts } = settledListings(
     (what) =>
       what === "jobs"
-        ? pages(`${run}/jobs?filter=all&per_page=100`, "jobs")
+        ? pages(`${run}/jobs?filter=all&per_page=${JOBS_PAGE_SIZE}`, "jobs")
         : pages(`${run}/artifacts?per_page=100`, "artifacts"),
     { stack, total, prefix, attempt: runAttempt(process.env) },
   );
@@ -677,6 +755,7 @@ function option(args, name) {
 function main([command, ...args]) {
   const read = (name) => JSON.parse(readFileSync(option(args, name), "utf8"));
   if (command === "receipts") {
+    retryDeadline = monotonic() + API_RETRY_CUTOFF_SECONDS * 1000;
     downloadReceipts(process.env.E2E_STACK, Number(process.env.SHARD_TOTAL));
     return 0;
   }
