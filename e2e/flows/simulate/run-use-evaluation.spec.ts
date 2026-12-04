@@ -185,7 +185,7 @@ test(
     const templateId = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
       name: tpl, eval_type: 'agent', mode: 'quick', output_type: 'deterministic', pass_threshold: 0.5,
       choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o',
-      instructions: `Reply with exactly this JSON: {"result": "Yes", "explanation": "${tpl} saw {{${inputKey}}}"}`,
+      instructions: `Reply with exactly this JSON: {"result": "Yes", "explanation": "${tpl} saw {{${inputKey}}} and {{${inputKey}_second}}"}`,
       check_internet: false, error_localizer_enabled: false,
     })).result.id;
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
