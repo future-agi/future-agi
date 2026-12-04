@@ -307,7 +307,7 @@
       "module": "workspace_config",
       "source_root": "workspace_config",
       "location": "backend",
-      "condition": "always",
+      "condition": "if_present",
       "migrations": true
     }
   ]
