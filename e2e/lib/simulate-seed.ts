@@ -1192,6 +1192,7 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessSuiteMember,
+    HarnessSuiteValidation,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessStageOutput,
@@ -1223,8 +1224,8 @@ def main():
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
     suffix = os.environ["SEED_SUFFIX"]
-    agent_name = f"e2e-constraints-agent-{suffix}"
-    env_name = f"e2e-constraints-env-{suffix}"
+    agent_name = os.environ.get("SEED_AGENT_NAME") or f"e2e-constraints-agent-{suffix}"
+    env_name = os.environ.get("SEED_ENV_NAME") or f"e2e-constraints-env-{suffix}"
 
     source_files = {
         "agent.py": b"PROMPT = 'Be concise and verify policy before refunding.'\\n",
@@ -1255,7 +1256,6 @@ def main():
         description="v1 archive seed",
         commit_message="Initial archive",
         status=AgentVersion.StatusChoices.ACTIVE,
-        is_active=True,
     )
     AgentVersionSetup.all_objects.create(
         agent_version=version,
@@ -1266,6 +1266,10 @@ def main():
     )
     HarnessAgentVersionRuntime.no_workspace_objects.create(
         agent_version=version,
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        hash=f"sha256:{stored['source_fingerprint']}",
         source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
         source={"archive_artifact_id": stored["source_id"]},
         source_fingerprint=stored["source_fingerprint"],
@@ -1378,7 +1382,13 @@ def main():
     environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
 
     documents = [
-        {"name": n, "scenario_key": key_of(n), "instruction": f"Ask about {n}", "tests": "t"}
+        {
+            "name": n,
+            "scenario_key": key_of(n),
+            "instruction": f"Ask about {n}",
+            "tests": "t",
+            **({"must_pass": True} if key_of(n) in passing_keys else {}),
+        }
         for n in all_names
     ]
     authoring_files = {
@@ -1401,10 +1411,32 @@ def main():
     environment.refresh_from_db()
 
     # Mark the 2 passing scenarios as must-pass so Constraints tab shows real must-pass summary.
-    HarnessSuiteMember.no_workspace_objects.filter(
+    for member in HarnessSuiteMember.no_workspace_objects.filter(
         suite_version=environment.suite_version,
         scenario_key__in=passing_keys,
-    ).update(must_pass=True)
+    ):
+        member.content = {**(member.content or {}), "must_pass": True}
+        member.save(update_fields=["content"])
+
+    # Mark the suite/environment pair as validated so create_selected_harness_run admits immediately.
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=environment.suite_version,
+        environment_version=environment.environment_version,
+        defaults={
+            "status": "passed",
+            "proved_at": timezone.now(),
+            "proofs": {
+                key: {
+                    "format": 2,
+                    "holds": True,
+                    "proved": True,
+                    "assumed": [],
+                    "blocked_reason": None,
+                }
+                for key in failing_keys + passing_keys
+            },
+        },
+    )
 
     pinned = pinned_stage_outputs(environment.environment_version, environment.suite_version)
     for output in [*pinned.values(), {"kind": "environment", "title": "Execution environment", "data": {"a": 1}}]:
@@ -1432,7 +1464,7 @@ def main():
     HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
         state=HostedHarnessJob.State.COMPLETED,
         current_stage="completed",
-        completed_at=now,
+        terminal_at=now,
         agent_version=version,
     )
     TestExecution.objects.filter(id=source_run.test_execution_id).update(
@@ -1487,10 +1519,23 @@ main()
 export function seedAgentConstraintsJourney(opts: {
   organizationId: string;
   workspaceId: string;
+  agentName?: string;
+  environmentName?: string;
 }): AgentConstraintsJourneySeed {
-  return runInlineSeed<AgentConstraintsJourneySeed>(
-    'e2e-agent-constraints-',
-    AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT,
-    opts,
-  );
+  const container = resolveBackendContainer();
+  const suffix = `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-agent-constraints-'));
+  const scriptPath = join(dir, `seed-${suffix}.py`);
+  writeFileSync(scriptPath, AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT);
+  try {
+    return runSeedScript(container, scriptPath, `seed-${suffix}.py`, {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+      ...(opts.agentName ? { SEED_AGENT_NAME: opts.agentName } : {}),
+      ...(opts.environmentName ? { SEED_ENV_NAME: opts.environmentName } : {}),
+    }) as AgentConstraintsJourneySeed;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
