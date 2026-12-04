@@ -30,7 +30,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -191,12 +191,13 @@ def served_releases(lock: HarnessLockedVersion) -> tuple[Any, Any]:
     )
 
 
-def _name(lock: HarnessLockedVersion, environment_release: Any) -> str:
-    return (
-        environment_release.name
-        if environment_release is not None
-        else environment_name(lock.environment)
-    )
+def _name(lock: HarnessLockedVersion | None, environment_release: Any) -> str:
+    if environment_release is not None:
+        return str(environment_release.name)
+    if lock is None:
+        # A ready environment is always served from its release.
+        raise ValueError("a playable environment has a lock or a release")
+    return environment_name(lock.environment)
 
 
 def served_name(lock: HarnessLockedVersion) -> str:
@@ -274,7 +275,14 @@ class Playable:
     def built(self) -> bool:
         """Whether a sandbox serves it from the authoring archive of an environment built
         from the user's agent, rather than from sealed releases."""
-        return self.lock is not None and rl_built.is_built(self.lock)
+        return self.built_lock is not None
+
+    @property
+    def built_lock(self) -> HarnessLockedVersion | None:
+        """The lock when it is ``built``, else None."""
+        if self.lock is not None and rl_built.is_built(self.lock):
+            return self.lock
+        return None
 
     @property
     def servable(self) -> bool:
@@ -298,13 +306,17 @@ class Playable:
         """What it serves, by name and digest: its sealed releases, or for a built lock, which
         has none, the environment's own name and its locked versions' tree digests. So is any
         lock whose versions index no sealed release."""
-        if self.built or None in (self.environment_release, self.suite_release):
+        lock = self.lock
+        # A ready environment (no lock) always has both releases.
+        if lock is not None and (
+            self.built or None in (self.environment_release, self.suite_release)
+        ):
             return {
                 "environment": {
                     "name": self.name,
-                    "digest": self.lock.environment_version.hash,
+                    "digest": lock.environment_version.hash,
                 },
-                "suite": {"name": self.name, "digest": self.lock.suite_version.hash},
+                "suite": {"name": self.name, "digest": lock.suite_version.hash},
             }
         return {
             part: {"name": release.name, "digest": release.digest}
@@ -663,7 +675,7 @@ def session_of(request, session_id: str | None) -> RlSession:
         key = uuid.UUID(session_id)
     except ValueError:
         key = None
-    session = (
+    session: RlSession | None = (
         rl_scope(
             request,
             RlSession.no_workspace_objects.select_related(
@@ -987,10 +999,9 @@ def _staged_archives(playable: Playable) -> list[tuple[str, str, bytes]]:
     """What the sandbox unpacks to serve a lock, each as (part, directory under BUNDLE_ROOT,
     tar.gz). A built lock's authoring tree is BUNDLE_ROOT itself, and its source archive is
     rooted at `source/`."""
-    if playable.built:
-        return [
-            (part, "", body) for part, body in rl_built.staged_archives(playable.lock)
-        ]
+    built = playable.built_lock
+    if built is not None:
+        return [(part, "", body) for part, body in rl_built.staged_archives(built)]
     if not playable.servable:
         raise rl_built.not_built()
     return [(part, part, body) for part, body in _release_archives(playable)]
@@ -1112,7 +1123,8 @@ def _boot(session_id) -> None:
     name = playable.name
     staged = _staged_archives(playable)
     # Resolved before a sandbox exists, so a secret that cannot be read starts none.
-    secrets = rl_built.serve_secrets(playable.lock) if playable.built else {}
+    built_lock = playable.built_lock
+    secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
     token = session.bearer()
     provider = hosted_sandbox.get_sandbox_provider()
     simulator_env = _platform_simulator_material()
@@ -1209,7 +1221,7 @@ def _boot(session_id) -> None:
     )
     _wait_until_up(preview)
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
-    built = playable.built
+    built = built_lock is not None
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
@@ -1245,9 +1257,9 @@ def _boot(session_id) -> None:
         raise _refuse(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
-    if built:
+    if built_lock is not None:
         unserved = served.json().get("unserved") or {}
-        rl_built.remember_unserved(playable.lock, unserved)
+        rl_built.remember_unserved(built_lock, unserved)
         if unserved:
             logger.info(
                 "rl built scenarios not served session=%s %s", session.id, unserved
@@ -1391,16 +1403,21 @@ def _too_large() -> HostedHarnessError:
     )
 
 
+def _next_chunk(chunks: Iterator[bytes]) -> bytes | None:
+    """The upstream's next chunk, or None once it has ended."""
+    return next(chunks, None)
+
+
 async def _chunks(
     upstream: requests.Response, *, event_stream: bool, on_done=None
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
-    read = sync_to_async(next, thread_sensitive=False)
+    read = sync_to_async(_next_chunk, thread_sensitive=False)
     chunks = upstream.iter_content(chunk_size=None)
     sent = 0
     seen: list[bytes] = []
     try:
-        while (chunk := await read(chunks, None)) is not None:
+        while (chunk := await read(chunks)) is not None:
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
