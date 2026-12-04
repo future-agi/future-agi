@@ -809,6 +809,9 @@ describe("EnvironmentWorkspace route shell", () => {
       if (url.endsWith("/versions/")) {
         return { data: { agent: [], environment: [], suite: [] } };
       }
+      if (url.endsWith("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
       if (url.endsWith("/run-plan/")) {
         return {
           data: {
@@ -831,9 +834,7 @@ describe("EnvironmentWorkspace route shell", () => {
     const [, first, second] = within(table).getAllByRole("checkbox");
     await user.click(first);
     await user.click(second);
-    await user.click(
-      screen.getByText("Run simulation (2)", { selector: "button" }),
-    );
+    await user.click(screen.getByText("Run selected", { selector: "button" }));
     const plan = await screen.findByRole("complementary", { name: "Run plan" });
     expect(
       await within(plan).findByText("Runs 2 selected scenarios."),
@@ -860,7 +861,7 @@ describe("EnvironmentWorkspace route shell", () => {
     await user.click(first);
     await user.click(second);
     const runSelection = () =>
-      screen.getByText("Run simulation (2)", { selector: "button" });
+      screen.getByText("Run selected", { selector: "button" });
     await user.click(runSelection());
 
     const plan = () =>

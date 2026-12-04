@@ -117,9 +117,7 @@ describe("ScenariosStep — unsaved changes", () => {
     fireEvent.click(screen.getAllByRole("checkbox")[0]);
     expect(added).not.toBeChecked();
     expect(within(rowOf(CHANGED_NAME)).getByRole("checkbox")).toBeChecked();
-    expect(
-      screen.getByText("scenarios selected").previousElementSibling,
-    ).toHaveTextContent(/^3$/);
+    expect(screen.getByText("3 scenarios selected")).toBeInTheDocument();
   });
 
   it("keeps an added row out of the list view's selection too", async () => {
@@ -167,7 +165,7 @@ describe("ScenariosStep — unsaved changes", () => {
       screen.getByRole("button", { name: /Select all 30 matching/ }),
     );
     // Only the added rows stay selected.
-    const saved = screen
+    const saved = within(screen.getByRole("table"))
       .getAllByRole("checkbox")
       .slice(1)
       .find((box) => !box.disabled);
@@ -190,8 +188,11 @@ describe("ScenariosStep — unsaved changes", () => {
     await screen.findByRole("table");
     fireEvent.click(
       within(rowOf(CHANGED_NAME)).getByRole("button", {
-        name: /^Remove .* from this environment$/,
+        name: /^More actions for /,
       }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -205,8 +206,11 @@ describe("ScenariosStep — unsaved changes", () => {
     await screen.findByRole("table");
     fireEvent.click(
       within(rowOf(CHANGED_NAME)).getByRole("button", {
-        name: /^Remove .* from this environment$/,
+        name: /^More actions for /,
       }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
