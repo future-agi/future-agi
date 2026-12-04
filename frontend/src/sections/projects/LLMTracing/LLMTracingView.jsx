@@ -133,7 +133,7 @@ const convertGraphSelectionsToFilters = (
   return filters;
 };
 import { ShowComponent } from "src/components/show";
-import { useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -275,6 +275,7 @@ import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulate
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { enqueueSnackbar } from "notistack";
+import { useSpanAnnotationSave } from "./useSpanAnnotationSave";
 import {
   useUpdateSavedView,
   useCreateSavedView,
@@ -819,17 +820,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
-  const { mutate: addAnnotationValues } = useMutation({
-    mutationFn: (data) =>
-      axios.post(endpoints.project.addAnnotationValuesForSpan(), data),
-    onSuccess: () => {
-      enqueueSnackbar("Annotation saved", { variant: "success" });
-      setOpenAnnotateDrawer(false);
-    },
-    onError: () => {
-      enqueueSnackbar("Failed to save annotation", { variant: "error" });
-    },
-  });
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
   // A link's chip scope seeds extraFilters synchronously, so the trace list's
   // first request already carries it. Seeding it from an effect left a first
@@ -927,6 +917,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
+  const { mutate: addAnnotationValues } = useSpanAnnotationSave({
+    projectId: observeId,
+    onSaved: () => setOpenAnnotateDrawer(false),
+  });
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
   const { canEdit: canAddScenarios } = useSimulationAccess();
