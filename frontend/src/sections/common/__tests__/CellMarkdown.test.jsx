@@ -57,17 +57,18 @@ describe("CellMarkdown images, links and inline styles", () => {
 
     const span = screen.getByText("note");
     expect(span.getAttribute("style") || "").not.toMatch(/url/i);
-    expect(span).toHaveStyle({ color: "red" });
+    // jsdom reports computed colours as rgb().
+    expect(span).toHaveStyle({ color: "rgb(255, 0, 0)" });
   });
 
   it("keeps the highlight span styles callers pass in", () => {
     render(
-      <CellMarkdown text='Found <span style="background-color: yellow; font-weight: bold;">match</span> here' />,
+      <CellMarkdown text='Found <span style="background-color: yellow; font-weight: 600;">match</span> here' />,
     );
 
     expect(screen.getByText("match")).toHaveStyle({
-      backgroundColor: "yellow",
-      fontWeight: "bold",
+      backgroundColor: "rgb(255, 255, 0)",
+      fontWeight: "600",
     });
   });
 
