@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, TypedDict, cast
 from urllib.parse import urlsplit
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import connection, transaction
 from django.db.models import F
 
 from simulate.constants.live_view import (
@@ -53,11 +55,12 @@ from simulate.selectors.live_run import (
 )
 from simulate.services.hosted_harness_ingestion import (
     UNVERIFIED_KEY,
+    WORLD_ACTIONS_KEY,
     graded_call_receipt,
     graded_receipt,
     sub_goal_result,
 )
-from simulate.services.run_results_v3 import eval_rows, recorded_calls
+from simulate.services.run_results_v3 import eval_rows
 from simulate.services.run_results_v3_scoring import EvalScoringSpec
 from simulate.services.scoring_status import EVAL_STATUSES, normalize_eval_entry
 from simulate.utils.eval_summary import iter_live_eval_outputs
@@ -72,6 +75,7 @@ _MAX_TOOL_CALL_ID_LENGTH = 128
 _MAX_TOOL_CALL_NAME_LENGTH = 255
 _MAX_TOOL_PREVIEW_LENGTH = 500
 _MAX_NAME_LENGTH = 255
+_MAX_SNAPSHOT_RELOADS = 2
 
 _TRIAL_LIVE_EVENT_TYPES: tuple[str, ...] = (
     LiveViewEventType.SCENARIO_STARTED.value,
@@ -105,6 +109,7 @@ _SUB_GOAL_RESULT_MAP: dict[str, LiveTrialSubGoalResult] = {
 }
 _HARNESS_EVAL_NAMESPACE = uuid.UUID("72a9069a-293c-4f7c-b3a4-d2d2a799f49e")
 _HTTP_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
+_AGENT_ACTOR_ID = "agent"
 
 LiveTurnHandoff = TypedDict("LiveTurnHandoff", {"from": str, "to": str})
 
@@ -172,6 +177,20 @@ class LiveTrialEvidence(TypedDict):
     recording: LiveTrialRecording | None
     listen: LiveTrialListen
     final: bool
+
+
+@contextmanager
+def consistent_live_trial_read() -> Iterator[None]:
+    """Read trial, receipt, and transcript rows from one repeatable-read DB snapshot."""
+    if connection.vendor == "postgresql" and not connection.in_atomic_block:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+                )
+            yield
+        return
+    yield
 
 
 def scoped_live_trial_call(
@@ -260,14 +279,27 @@ def get_live_trial_evidence(
     call_execution: CallExecution,
 ) -> LiveTrialEvidence:
     """Build strictly read-only live or receipt-authoritative evidence for one trial."""
+    with consistent_live_trial_read():
+        return _build_live_trial_evidence(execution, call_execution)
+
+
+def _build_live_trial_evidence(
+    execution: TestExecution,
+    call_execution: CallExecution,
+) -> LiveTrialEvidence:
     job = _related_harness_job(execution)
-    call_metadata = _as_mapping(call_execution.call_metadata)
-    harness_execution, registration = _resolve_trial_allocations(call_execution, job)
-    scenario_key = _resolve_scenario_key(
+    (
+        job,
+        call_execution,
+        call_metadata,
+        harness_execution,
+        registration,
+        scenario_key,
+        receipt,
+    ) = _load_consistent_trial_and_receipt(
+        execution=execution,
+        job=job,
         call_execution=call_execution,
-        call_metadata=call_metadata,
-        harness_execution=harness_execution,
-        registration=registration,
     )
     authored_persona = (
         harness_execution.source_scenario.persona
@@ -276,16 +308,6 @@ def get_live_trial_evidence(
     )
     persona_label = _extract_persona_label(authored_persona, call_execution)
 
-    receipt = (
-        _load_current_trial_receipt(
-            job=job,
-            harness_execution=harness_execution,
-            registration=registration,
-            scenario_key=scenario_key,
-        )
-        if job is not None
-        else None
-    )
     is_final = (
         receipt is not None
         if job is not None
@@ -418,6 +440,138 @@ def get_live_trial_evidence(
     }
 
 
+def _load_consistent_trial_and_receipt(
+    *,
+    execution: TestExecution,
+    job: HostedHarnessJob | None,
+    call_execution: CallExecution,
+) -> tuple[
+    HostedHarnessJob | None,
+    CallExecution,
+    Mapping[str, Any],
+    HostedHarnessExecution | None,
+    HostedHarnessScenario | None,
+    str,
+    HostedHarnessReceipt | None,
+]:
+    """Ensure CallExecution metadata/fields match the receipt even across concurrent ingestion."""
+    current_job = job
+    current_call = call_execution
+    for attempt_index in range(_MAX_SNAPSHOT_RELOADS):
+        call_metadata = _as_mapping(current_call.call_metadata)
+        harness_execution, registration = _resolve_trial_allocations(
+            current_call, current_job
+        )
+        scenario_key = _resolve_scenario_key(
+            call_execution=current_call,
+            call_metadata=call_metadata,
+            harness_execution=harness_execution,
+            registration=registration,
+        )
+        receipt = (
+            _load_current_trial_receipt(
+                job=current_job,
+                harness_execution=harness_execution,
+                registration=registration,
+                scenario_key=scenario_key,
+            )
+            if current_job is not None
+            else None
+        )
+        if (
+            receipt is None
+            or not _call_is_stale_for_receipt(current_call, call_metadata, receipt)
+            or attempt_index + 1 >= _MAX_SNAPSHOT_RELOADS
+        ):
+            return (
+                current_job,
+                current_call,
+                call_metadata,
+                harness_execution,
+                registration,
+                scenario_key,
+                receipt,
+            )
+
+        reloaded_call = scoped_live_trial_call(
+            execution=execution,
+            call_execution_id=current_call.id,
+        )
+        if reloaded_call is None:
+            return (
+                current_job,
+                current_call,
+                call_metadata,
+                harness_execution,
+                registration,
+                scenario_key,
+                receipt,
+            )
+        current_call = reloaded_call
+        if current_job is not None:
+            reloaded_job = (
+                HostedHarnessJob.no_workspace_objects.select_related(
+                    "environment",
+                    "agent_version",
+                    "environment_version",
+                    "suite_version",
+                    "environment__environment_version",
+                )
+                .filter(id=current_job.id)
+                .first()
+            )
+            if reloaded_job is not None:
+                current_job = reloaded_job
+
+    call_metadata = _as_mapping(current_call.call_metadata)
+    harness_execution, registration = _resolve_trial_allocations(
+        current_call, current_job
+    )
+    scenario_key = _resolve_scenario_key(
+        call_execution=current_call,
+        call_metadata=call_metadata,
+        harness_execution=harness_execution,
+        registration=registration,
+    )
+    return (
+        current_job,
+        current_call,
+        call_metadata,
+        harness_execution,
+        registration,
+        scenario_key,
+        None,
+    )
+
+
+def _call_is_stale_for_receipt(
+    call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
+    receipt: HostedHarnessReceipt,
+) -> bool:
+    if not _metadata_matches_receipt(call_metadata, receipt):
+        return True
+    if (
+        call_execution.updated_at is not None
+        and receipt.updated_at is not None
+        and call_execution.updated_at < receipt.updated_at
+    ):
+        return True
+    return False
+
+
+def _metadata_matches_receipt(
+    call_metadata: Mapping[str, Any],
+    receipt: HostedHarnessReceipt,
+) -> bool:
+    stored_receipt = _as_mapping(call_metadata.get("hosted_harness_receipt"))
+    stored_digest = stored_receipt.get("digest")
+    receipt_digest = receipt.digest
+    if isinstance(receipt_digest, str) and receipt_digest:
+        return stored_digest == receipt_digest
+    return True
+
+
 def _as_mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
@@ -483,9 +637,11 @@ def _load_current_trial_receipt(
                 "execution_id",
                 "scenario_id",
                 "attempt_number",
+                "digest",
                 "status",
                 "body",
                 "created_at",
+                "updated_at",
             )
             .order_by("-attempt_number", "-created_at", "-id")
             .first()
@@ -502,9 +658,11 @@ def _load_current_trial_receipt(
                 "execution_id",
                 "scenario_id",
                 "attempt_number",
+                "digest",
                 "status",
                 "body",
                 "created_at",
+                "updated_at",
             )
             .order_by("-attempt_number", "-created_at", "-id")
             .first()
@@ -677,12 +835,14 @@ def _normalize_single_tool_call(
     raw_call: Mapping[str, Any],
     *,
     index: int,
+    id_prefix: str = "tool",
 ) -> tuple[LiveTurnToolCall, bool]:
-    raw_id = raw_call.get("id") or raw_call.get("call_id") or f"tool-{index}"
-    tool_id = str(raw_id).strip()[:_MAX_TOOL_CALL_ID_LENGTH] or f"tool-{index}"
+    raw_id = raw_call.get("id") or raw_call.get("call_id") or f"{id_prefix}-{index}"
+    tool_id = str(raw_id).strip()[:_MAX_TOOL_CALL_ID_LENGTH] or f"{id_prefix}-{index}"
     raw_name = (
         raw_call.get("name")
         or raw_call.get("tool")
+        or raw_call.get("action")
         or raw_call.get("function")
         or "tool"
     )
@@ -711,7 +871,11 @@ def _normalize_single_tool_call(
             else (
                 raw_call.get("output")
                 if raw_call.get("output") is not None
-                else raw_call.get("error")
+                else (
+                    raw_call.get("error")
+                    if raw_call.get("error") is not None
+                    else raw_call.get("refusal_code")
+                )
             )
         )
     )
@@ -740,7 +904,11 @@ def _normalize_tool_call_status(raw_call: Mapping[str, Any]) -> str:
             return LiveToolCallStatus.ERROR.value
         if lowered in {"succeeded", "completed", "committed", "success"}:
             return LiveToolCallStatus.OK.value
-    if raw_call.get("error"):
+    if (
+        raw_call.get("error")
+        or raw_call.get("refused") is True
+        or raw_call.get("refusal_code")
+    ):
         return LiveToolCallStatus.ERROR.value
     outcome = str(raw_call.get("outcome") or "").strip().lower()
     if outcome in {"failed", "faulted", "refused", "error"}:
@@ -796,14 +964,14 @@ def _project_final_turns(
     is_hosted_call = receipt is not None or "hosted_harness_receipt" in call_metadata
 
     if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
-        turns = _turns_from_chat_messages(
+        turns, turn_actor_ids = _turns_from_chat_messages(
             call_execution=call_execution,
             scenario_key=scenario_key,
             caller_label=caller_label,
             agent_label=agent_label,
         )
         if not turns:
-            turns = _turns_from_call_transcripts(
+            turns, turn_actor_ids = _turns_from_call_transcripts(
                 call_execution=call_execution,
                 scenario_key=scenario_key,
                 caller_label=caller_label,
@@ -811,7 +979,7 @@ def _project_final_turns(
                 is_hosted_call=is_hosted_call,
             )
     else:
-        turns = _turns_from_call_transcripts(
+        turns, turn_actor_ids = _turns_from_call_transcripts(
             call_execution=call_execution,
             scenario_key=scenario_key,
             caller_label=caller_label,
@@ -819,16 +987,18 @@ def _project_final_turns(
             is_hosted_call=is_hosted_call,
         )
         if not turns:
-            turns = _turns_from_chat_messages(
+            turns, turn_actor_ids = _turns_from_chat_messages(
                 call_execution=call_execution,
                 scenario_key=scenario_key,
                 caller_label=caller_label,
                 agent_label=agent_label,
             )
 
-    _attach_recorded_tool_calls(
+    _attach_recorded_tool_calls_and_world_actions(
         turns=turns,
+        turn_actor_ids=turn_actor_ids,
         call_execution=call_execution,
+        call_metadata=call_metadata,
         scenario_key=scenario_key,
         agent_label=agent_label,
     )
@@ -850,7 +1020,7 @@ def _turns_from_call_transcripts(
     caller_label: str,
     agent_label: str,
     is_hosted_call: bool,
-) -> list[LiveScenarioTurn]:
+) -> tuple[list[LiveScenarioTurn], list[str | None]]:
     rows = list(
         with_speakers(
             CallTranscript.no_workspace_objects.filter(
@@ -860,7 +1030,7 @@ def _turns_from_call_transcripts(
         ).order_by("start_time_ms", "id")
     )
     if not rows:
-        return []
+        return [], []
 
     flip_classic_roles = False
     if not is_hosted_call:
@@ -875,6 +1045,7 @@ def _turns_from_call_transcripts(
         )
 
     turns: list[LiveScenarioTurn] = []
+    turn_actor_ids: list[str | None] = []
     for row in rows:
         role, participant = _resolve_transcript_speaker(
             speaker_role=row.speaker_role,
@@ -882,6 +1053,12 @@ def _turns_from_call_transcripts(
             caller_label=caller_label,
             agent_label=agent_label,
             flip_classic_roles=flip_classic_roles,
+        )
+        raw_actor_id = getattr(row, "actor_id", None)
+        actor_id = (
+            str(raw_actor_id).strip()
+            if isinstance(raw_actor_id, str) and raw_actor_id.strip()
+            else None
         )
         start_ms = max(0, int(row.start_time_ms or 0))
         raw_end_ms = row.end_time_ms
@@ -907,7 +1084,8 @@ def _turns_from_call_transcripts(
                 "handoff": None,
             }
         )
-    return turns
+        turn_actor_ids.append(actor_id)
+    return turns, turn_actor_ids
 
 
 def _resolve_transcript_speaker(
@@ -943,17 +1121,18 @@ def _turns_from_chat_messages(
     scenario_key: str,
     caller_label: str,
     agent_label: str,
-) -> list[LiveScenarioTurn]:
+) -> tuple[list[LiveScenarioTurn], list[str | None]]:
     rows = list(
         ChatMessageModel.no_workspace_objects.filter(
             call_execution_id=call_execution.id
         ).order_by("created_at", "id")
     )
     if not rows:
-        return []
+        return [], []
 
     base_started_at = call_execution.started_at or rows[0].created_at
     turns: list[LiveScenarioTurn] = []
+    turn_actor_ids: list[str | None] = []
 
     for row in rows:
         row_start_ms = _offset_ms(base_started_at, row.created_at)
@@ -983,6 +1162,12 @@ def _turns_from_chat_messages(
                     caller_label=caller_label,
                     agent_label=agent_label,
                 )
+                raw_actor = item.get("actor")
+                actor_id = (
+                    str(raw_actor).strip()
+                    if isinstance(raw_actor, str) and raw_actor.strip()
+                    else None
+                )
                 raw_item_start = _non_negative_int(item.get("start_time_ms"))
                 start_ms = (
                     raw_item_start if raw_item_start is not None else row_start_ms
@@ -1004,6 +1189,7 @@ def _turns_from_chat_messages(
                         "handoff": None,
                     }
                 )
+                turn_actor_ids.append(actor_id)
             if row_tool_calls:
                 if len(turns) > row_turns_start:
                     _merge_tool_calls_onto_turn(
@@ -1042,7 +1228,8 @@ def _turns_from_chat_messages(
                 "handoff": None,
             }
         )
-    return turns
+        turn_actor_ids.append(None)
+    return turns, turn_actor_ids
 
 
 def _resolve_chat_item_speaker(
@@ -1089,56 +1276,152 @@ def _resolve_chat_row_speaker(
     return LiveTurnRole.SYSTEM.value, "System"
 
 
-def _attach_recorded_tool_calls(
+def _split_recorded_agent_and_world_calls(
+    provider_data: Any,
+    call_metadata: Mapping[str, Any],
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    agent_calls: list[Mapping[str, Any]] = []
+    world_actions: list[Mapping[str, Any]] = []
+
+    if isinstance(provider_data, Mapping):
+        for payload in provider_data.values():
+            if not isinstance(payload, Mapping):
+                continue
+            tool_calls = payload.get("tool_calls")
+            if not isinstance(tool_calls, list):
+                continue
+            for item in tool_calls:
+                if not isinstance(item, Mapping):
+                    continue
+                if _is_world_actor_entry(item):
+                    world_actions.append(item)
+                else:
+                    agent_calls.append(item)
+
+    raw_world_actions = call_metadata.get(WORLD_ACTIONS_KEY)
+    if isinstance(raw_world_actions, list):
+        for item in raw_world_actions:
+            if isinstance(item, Mapping):
+                world_actions.append(item)
+
+    return agent_calls, world_actions
+
+
+def _is_world_actor_entry(entry: Mapping[str, Any]) -> bool:
+    actor_id = entry.get("actor_id")
+    return (
+        isinstance(actor_id, str)
+        and bool(actor_id.strip())
+        and actor_id.strip().lower() != _AGENT_ACTOR_ID
+    )
+
+
+def _actor_names_from_metadata(call_metadata: Mapping[str, Any]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    call_actors = call_metadata.get("harness_call_actors")
+    if isinstance(call_actors, Mapping):
+        raw_actors = call_actors.get("actors")
+        if isinstance(raw_actors, list):
+            for actor in raw_actors:
+                if not isinstance(actor, Mapping):
+                    continue
+                actor_id = str(actor.get("id") or "").strip()
+                actor_name = str(actor.get("name") or "").strip()
+                if actor_id and actor_name:
+                    names[actor_id] = actor_name
+    return names
+
+
+def _attach_recorded_tool_calls_and_world_actions(
     *,
     turns: list[LiveScenarioTurn],
+    turn_actor_ids: list[str | None],
     call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
     scenario_key: str,
     agent_label: str,
 ) -> None:
-    raw_calls = recorded_calls(
+    agent_calls, world_actions = _split_recorded_agent_and_world_calls(
         call_execution.provider_call_data,
-        call_execution.call_metadata,
+        call_metadata,
     )
-    if not raw_calls:
+    if not agent_calls and not world_actions:
         return
 
-    existing_ids: set[str] = {
-        tool_call["id"] for turn in turns for tool_call in turn["tool_calls"]
-    }
+    existing_positions: dict[str, tuple[int, int]] = {}
+    for turn_index, turn in enumerate(turns):
+        for tool_index, tool_call in enumerate(turn["tool_calls"]):
+            existing_positions[tool_call["id"]] = (turn_index, tool_index)
+
     agent_indices = [
         index
         for index, turn in enumerate(turns)
         if turn["role"] in {LiveTurnRole.AGENT.value, LiveTurnRole.WORKER.value}
     ]
+    unattached_agent_calls: list[tuple[LiveTurnToolCall, bool, int]] = []
+    unattached_agent_index_by_id: dict[str, int] = {}
 
-    unattached: list[tuple[LiveTurnToolCall, bool, int]] = []
-    for index, raw_call in enumerate(raw_calls):
+    for index, raw_call in enumerate(agent_calls):
         tool_call, clipped = _normalize_single_tool_call(raw_call, index=index)
-        if tool_call["id"] in existing_ids:
+        tool_id = tool_call["id"]
+        if tool_id in existing_positions:
+            turn_index, tool_index = existing_positions[tool_id]
+            turns[turn_index]["tool_calls"][tool_index] = _merge_recorded_tool_outcome(
+                turns[turn_index]["tool_calls"][tool_index],
+                tool_call,
+            )
+            if clipped:
+                turns[turn_index]["truncated"] = True
             continue
-        existing_ids.add(tool_call["id"])
+        if tool_id in unattached_agent_index_by_id:
+            slot = unattached_agent_index_by_id[tool_id]
+            prev_call, prev_clipped, prev_start = unattached_agent_calls[slot]
+            unattached_agent_calls[slot] = (
+                _merge_recorded_tool_outcome(prev_call, tool_call),
+                prev_clipped or clipped,
+                prev_start,
+            )
+            continue
+
         call_start_ms = _non_negative_int(raw_call.get("start_time_ms"))
         if not agent_indices:
-            unattached.append((tool_call, clipped, call_start_ms or 0))
+            unattached_agent_index_by_id[tool_id] = len(unattached_agent_calls)
+            unattached_agent_calls.append((tool_call, clipped, call_start_ms or 0))
             continue
+
+        raw_worker = raw_call.get("worker")
+        worker_name = (
+            raw_worker.strip()
+            if isinstance(raw_worker, str) and raw_worker.strip()
+            else None
+        )
         target_index = _match_agent_turn_index(
             turns=turns,
             agent_indices=agent_indices,
             call_start_ms=call_start_ms,
+            worker_name=worker_name,
         )
-        _merge_tool_calls_onto_turn(turns[target_index], [tool_call], clipped=clipped)
+        if len(turns[target_index]["tool_calls"]) < _MAX_TOOL_CALLS_PER_TURN:
+            new_tool_index = len(turns[target_index]["tool_calls"])
+            turns[target_index]["tool_calls"].append(tool_call)
+            existing_positions[tool_id] = (target_index, new_tool_index)
+        if clipped:
+            turns[target_index]["truncated"] = True
 
-    if unattached:
-        capped_calls = [item[0] for item in unattached[:_MAX_TOOL_CALLS_PER_TURN]]
-        any_clipped = any(item[1] for item in unattached[:_MAX_TOOL_CALLS_PER_TURN])
+    if unattached_agent_calls:
+        capped_calls = [
+            item[0] for item in unattached_agent_calls[:_MAX_TOOL_CALLS_PER_TURN]
+        ]
+        any_clipped = any(
+            item[1] for item in unattached_agent_calls[:_MAX_TOOL_CALLS_PER_TURN]
+        )
         turns.append(
             {
                 "scenario_key": scenario_key,
                 "turn": len(turns),
                 "role": LiveTurnRole.AGENT.value,
                 "participant": agent_label,
-                "start_ms": unattached[0][2],
+                "start_ms": unattached_agent_calls[0][2],
                 "end_ms": None,
                 "text": "",
                 "truncated": any_clipped,
@@ -1147,6 +1430,128 @@ def _attach_recorded_tool_calls(
                 "handoff": None,
             }
         )
+        turn_actor_ids.append(None)
+
+    if world_actions:
+        _attach_world_actor_actions(
+            turns=turns,
+            turn_actor_ids=turn_actor_ids,
+            world_actions=world_actions,
+            actor_names=_actor_names_from_metadata(call_metadata),
+            scenario_key=scenario_key,
+        )
+
+
+def _merge_recorded_tool_outcome(
+    existing: LiveTurnToolCall,
+    recorded: LiveTurnToolCall,
+) -> LiveTurnToolCall:
+    if recorded["status"] == LiveToolCallStatus.ERROR.value:
+        merged_status = LiveToolCallStatus.ERROR.value
+    elif (
+        existing["status"] == LiveToolCallStatus.PENDING.value
+        or recorded["status"] != LiveToolCallStatus.PENDING.value
+    ):
+        merged_status = recorded["status"]
+    else:
+        merged_status = existing["status"]
+
+    merged_name = (
+        recorded["name"]
+        if existing["name"] == "tool" and recorded["name"] != "tool"
+        else existing["name"]
+    )
+    return {
+        "id": existing["id"],
+        "name": merged_name,
+        "status": merged_status,
+        "latency_ms": (
+            recorded["latency_ms"]
+            if recorded["latency_ms"] is not None
+            else existing["latency_ms"]
+        ),
+        "args_preview": recorded["args_preview"] or existing["args_preview"],
+        "result_preview": recorded["result_preview"] or existing["result_preview"],
+    }
+
+
+def _attach_world_actor_actions(
+    *,
+    turns: list[LiveScenarioTurn],
+    turn_actor_ids: list[str | None],
+    world_actions: Sequence[Mapping[str, Any]],
+    actor_names: Mapping[str, str],
+    scenario_key: str,
+) -> None:
+    new_world_turns: list[LiveScenarioTurn] = []
+
+    for index, raw_action in enumerate(world_actions):
+        action_call, clipped = _normalize_single_tool_call(
+            raw_action,
+            index=index,
+            id_prefix="world-action",
+        )
+        raw_actor_id = str(raw_action.get("actor_id") or "").strip()
+        raw_actor_name = str(raw_action.get("actor_name") or "").strip()
+        actor_label = (
+            raw_actor_name
+            or (actor_names.get(raw_actor_id) if raw_actor_id else "")
+            or raw_actor_id
+            or "World Actor"
+        )[:_MAX_PARTICIPANT_LENGTH]
+        action_start_ms = _non_negative_int(raw_action.get("start_time_ms"))
+
+        matching_actor_turns = [
+            turn_index
+            for turn_index, turn in enumerate(turns)
+            if turn["role"] == LiveTurnRole.CALLER.value
+            and raw_actor_id
+            and turn_actor_ids[turn_index] == raw_actor_id
+        ]
+        if matching_actor_turns:
+            target_index = _match_turn_index_by_time(
+                turns=turns,
+                candidate_indices=matching_actor_turns,
+                start_ms=action_start_ms,
+            )
+            _merge_tool_calls_onto_turn(
+                turns[target_index],
+                [action_call],
+                clipped=clipped,
+            )
+            continue
+
+        new_world_turns.append(
+            {
+                "scenario_key": scenario_key,
+                "turn": 0,
+                "role": LiveTurnRole.SYSTEM.value,
+                "participant": actor_label,
+                "start_ms": (
+                    action_start_ms
+                    if action_start_ms is not None
+                    else (turns[-1]["start_ms"] if turns else 0)
+                ),
+                "end_ms": None,
+                "text": "",
+                "truncated": clipped,
+                "interrupted": False,
+                "tool_calls": [action_call],
+                "handoff": None,
+            }
+        )
+
+    if new_world_turns:
+        combined: list[tuple[int, int, LiveScenarioTurn]] = [
+            (turn["start_ms"], index, turn) for index, turn in enumerate(turns)
+        ]
+        base_order = len(turns)
+        for offset, world_turn in enumerate(new_world_turns):
+            combined.append((world_turn["start_ms"], base_order + offset, world_turn))
+        combined.sort(key=lambda item: (item[0], item[1]))
+        turns[:] = [item[2] for item in combined]
+        for turn_index, turn in enumerate(turns):
+            turn["turn"] = turn_index
 
 
 def _match_agent_turn_index(
@@ -1154,12 +1559,39 @@ def _match_agent_turn_index(
     turns: Sequence[LiveScenarioTurn],
     agent_indices: Sequence[int],
     call_start_ms: int | None,
+    worker_name: str | None = None,
 ) -> int:
-    if call_start_ms is None:
-        return agent_indices[-1]
-    matched = agent_indices[0]
-    for index in agent_indices:
-        if turns[index]["start_ms"] <= call_start_ms:
+    if worker_name:
+        worker_indices = [
+            index
+            for index in agent_indices
+            if turns[index]["role"] == LiveTurnRole.WORKER.value
+            and turns[index]["participant"] == worker_name
+        ]
+        if worker_indices:
+            return _match_turn_index_by_time(
+                turns=turns,
+                candidate_indices=worker_indices,
+                start_ms=call_start_ms,
+            )
+    return _match_turn_index_by_time(
+        turns=turns,
+        candidate_indices=agent_indices,
+        start_ms=call_start_ms,
+    )
+
+
+def _match_turn_index_by_time(
+    *,
+    turns: Sequence[LiveScenarioTurn],
+    candidate_indices: Sequence[int],
+    start_ms: int | None,
+) -> int:
+    if start_ms is None:
+        return candidate_indices[-1]
+    matched = candidate_indices[0]
+    for index in candidate_indices:
+        if turns[index]["start_ms"] <= start_ms:
             matched = index
         else:
             break
@@ -1184,14 +1616,22 @@ def _merge_tool_calls_onto_turn(
     *,
     clipped: bool,
 ) -> None:
-    existing_ids = {tool_call["id"] for tool_call in turn["tool_calls"]}
+    existing_index_by_id = {
+        tool_call["id"]: index for index, tool_call in enumerate(turn["tool_calls"])
+    }
     for tool_call in tool_calls:
+        tool_id = tool_call["id"]
+        if tool_id in existing_index_by_id:
+            slot = existing_index_by_id[tool_id]
+            turn["tool_calls"][slot] = _merge_recorded_tool_outcome(
+                turn["tool_calls"][slot],
+                tool_call,
+            )
+            continue
         if len(turn["tool_calls"]) >= _MAX_TOOL_CALLS_PER_TURN:
             break
-        if tool_call["id"] in existing_ids:
-            continue
+        existing_index_by_id[tool_id] = len(turn["tool_calls"])
         turn["tool_calls"].append(tool_call)
-        existing_ids.add(tool_call["id"])
     if clipped:
         turn["truncated"] = True
 
@@ -1201,7 +1641,11 @@ def _graded_receipt_body(
     call_metadata: Mapping[str, Any],
 ) -> Mapping[str, Any]:
     if receipt is not None and isinstance(receipt.body, Mapping):
-        unverified = call_metadata.get(UNVERIFIED_KEY)
+        unverified = (
+            call_metadata.get(UNVERIFIED_KEY)
+            if _metadata_matches_receipt(call_metadata, receipt)
+            else None
+        )
         if isinstance(unverified, list) and unverified:
             return graded_receipt(dict(receipt.body), unverified)
         return receipt.body
@@ -1376,9 +1820,9 @@ def _project_evals(
                 "name": name,
                 "kind": eval_kind.value,
                 "score": score,
-                "passed": row["passed"]
-                if isinstance(row.get("passed"), bool)
-                else None,
+                "passed": (
+                    row["passed"] if isinstance(row.get("passed"), bool) else None
+                ),
                 "reason": reason,
                 "status": normalized_status,
                 "required": bool(row.get("required", False)),
@@ -1418,9 +1862,9 @@ def _project_evals(
                 "score": score,
                 "passed": passed,
                 "reason": reason,
-                "status": "failed"
-                if item.get("grading_error") is True
-                else "succeeded",
+                "status": (
+                    "failed" if item.get("grading_error") is True else "succeeded"
+                ),
                 "required": False,
             }
         )
@@ -1448,6 +1892,13 @@ def _project_recording(
     call_metadata: Mapping[str, Any],
     receipt: HostedHarnessReceipt | None,
 ) -> LiveTrialRecording | None:
+    if receipt is not None:
+        return _project_hosted_receipt_recording(
+            call_execution=call_execution,
+            call_metadata=call_metadata,
+            receipt=receipt,
+        )
+
     provider_data = _as_mapping(call_execution.provider_call_data)
     shortcut: Mapping[str, Any] = {}
     for bucket in provider_data.values():
@@ -1455,40 +1906,85 @@ def _project_recording(
             shortcut = bucket["recording"]
             break
 
-    hosted_artifacts = _as_mapping(call_metadata.get("hosted_harness_artifacts"))
-    hosted_combined = _artifact_url(hosted_artifacts.get("recording_combined"))
-    hosted_stereo = _artifact_url(hosted_artifacts.get("recording_stereo"))
-    hosted_customer = _artifact_url(hosted_artifacts.get("recording_customer"))
-    hosted_assistant = _artifact_url(hosted_artifacts.get("recording_assistant"))
-
     combined_url = _valid_http_url(
-        call_execution.recording_url or hosted_combined or shortcut.get("combined")
+        call_execution.recording_url or shortcut.get("combined")
     )
     stereo_url = _valid_http_url(
-        call_execution.stereo_recording_url or hosted_stereo or shortcut.get("stereo")
+        call_execution.stereo_recording_url or shortcut.get("stereo")
     )
 
-    customer_url = hosted_customer
-    assistant_url = hosted_assistant
-    used_hosted_speaker_tracks = bool(hosted_customer or hosted_assistant)
-    if not used_hosted_speaker_tracks:
-        shortcut_customer = _valid_http_url(shortcut.get("customer"))
-        shortcut_assistant = _valid_http_url(shortcut.get("assistant"))
-        if shortcut_customer or shortcut_assistant:
-            provider = SpeakerRoleResolver.detect_provider(
-                call_execution.provider_call_data
-            )
-            is_outbound = SpeakerRoleResolver.detect_is_outbound(call_execution)
-            if SpeakerRoleResolver.is_simulator(
-                CallTranscript.SpeakerRole.ASSISTANT.value,
-                provider=provider,
-                is_outbound=is_outbound,
-            ):
-                customer_url = shortcut_assistant
-                assistant_url = shortcut_customer
-            else:
-                customer_url = shortcut_customer
-                assistant_url = shortcut_assistant
+    customer_url: str | None = None
+    assistant_url: str | None = None
+    shortcut_customer = _valid_http_url(shortcut.get("customer"))
+    shortcut_assistant = _valid_http_url(shortcut.get("assistant"))
+    if shortcut_customer or shortcut_assistant:
+        provider = SpeakerRoleResolver.detect_provider(
+            call_execution.provider_call_data
+        )
+        is_outbound = SpeakerRoleResolver.detect_is_outbound(call_execution)
+        if SpeakerRoleResolver.is_simulator(
+            CallTranscript.SpeakerRole.ASSISTANT.value,
+            provider=provider,
+            is_outbound=is_outbound,
+        ):
+            customer_url = shortcut_assistant
+            assistant_url = shortcut_customer
+        else:
+            customer_url = shortcut_customer
+            assistant_url = shortcut_assistant
+
+    if not any((combined_url, stereo_url, customer_url, assistant_url)):
+        return None
+
+    return {
+        "combined_url": combined_url,
+        "stereo_url": stereo_url,
+        "customer_url": customer_url,
+        "assistant_url": assistant_url,
+        "duration_ms": _resolve_recording_duration_ms(
+            call_execution=call_execution,
+            receipt=None,
+        ),
+    }
+
+
+def _project_hosted_receipt_recording(
+    *,
+    call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
+    receipt: HostedHarnessReceipt,
+) -> LiveTrialRecording | None:
+    """Resolve recordings strictly bound to this receipt; never leak prior rerun recordings."""
+    receipt_body = _as_mapping(receipt.body)
+    call_payload = receipt_body.get("call")
+    if not isinstance(call_payload, Mapping):
+        return None
+
+    metadata_matches = _metadata_matches_receipt(call_metadata, receipt)
+    if not metadata_matches:
+        return None
+
+    allowed_hashes = _receipt_recording_hashes(call_payload, call_metadata)
+    if not allowed_hashes:
+        return None
+
+    hosted_artifacts = _as_mapping(call_metadata.get("hosted_harness_artifacts"))
+    combined_url = _verified_hosted_artifact_url(
+        hosted_artifacts.get("recording_combined"),
+        allowed_hashes=allowed_hashes,
+    )
+    stereo_url = _verified_hosted_artifact_url(
+        hosted_artifacts.get("recording_stereo"),
+        allowed_hashes=allowed_hashes,
+    )
+    customer_url = _verified_hosted_artifact_url(
+        hosted_artifacts.get("recording_customer"),
+        allowed_hashes=allowed_hashes,
+    )
+    assistant_url = _verified_hosted_artifact_url(
+        hosted_artifacts.get("recording_assistant"),
+        allowed_hashes=allowed_hashes,
+    )
 
     if not any((combined_url, stereo_url, customer_url, assistant_url)):
         return None
@@ -1503,6 +1999,39 @@ def _project_recording(
             receipt=receipt,
         ),
     }
+
+
+def _receipt_recording_hashes(
+    call_payload: Mapping[str, Any],
+    call_metadata: Mapping[str, Any],
+) -> set[str]:
+    hashes: set[str] = set()
+    raw_recording_artifacts = call_payload.get("recording_artifacts")
+    if isinstance(raw_recording_artifacts, list):
+        for artifact_id in raw_recording_artifacts:
+            if isinstance(artifact_id, str) and artifact_id.strip():
+                hashes.add(artifact_id.strip().removeprefix("sha256:"))
+    raw_recovered = call_metadata.get("hosted_harness_recovered_artifact_ids")
+    if isinstance(raw_recovered, list):
+        for artifact_id in raw_recovered:
+            if isinstance(artifact_id, str) and artifact_id.strip():
+                hashes.add(artifact_id.strip().removeprefix("sha256:"))
+    return hashes
+
+
+def _verified_hosted_artifact_url(
+    artifact: Any,
+    *,
+    allowed_hashes: set[str],
+) -> str | None:
+    if not isinstance(artifact, Mapping):
+        return None
+    raw_sha = artifact.get("sha256")
+    if not isinstance(raw_sha, str) or not raw_sha.strip():
+        return None
+    if raw_sha.strip().removeprefix("sha256:") not in allowed_hashes:
+        return None
+    return _valid_http_url(artifact.get("url"))
 
 
 def _resolve_recording_duration_ms(
@@ -1530,12 +2059,6 @@ def _resolve_recording_duration_ms(
         )
         if delta_ms >= 0:
             return delta_ms
-    return None
-
-
-def _artifact_url(artifact: Any) -> str | None:
-    if isinstance(artifact, Mapping):
-        return _valid_http_url(artifact.get("url"))
     return None
 
 

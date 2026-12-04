@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from accounts.authentication import viewer_denied
 from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
 from simulate.selectors.live_trial_evidence import (
+    consistent_live_trial_read,
     get_live_trial_evidence,
     scoped_live_trial_call,
 )
@@ -157,23 +158,22 @@ class RunLiveTrialView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        execution = scoped_live_execution(
-            test_execution_id=test_execution_id,
-            organization=_request_organization(request),
-            workspace=getattr(request, "workspace", None),
-        )
-        if execution is None:
-            return _execution_not_found_response()
-        call_execution = scoped_live_trial_call(
-            execution=execution,
-            call_execution_id=call_execution_id,
-        )
-        if call_execution is None:
-            return _trial_not_found_response()
-        return Response(
-            get_live_trial_evidence(execution, call_execution),
-            status=status.HTTP_200_OK,
-        )
+        with consistent_live_trial_read():
+            execution = scoped_live_execution(
+                test_execution_id=test_execution_id,
+                organization=_request_organization(request),
+                workspace=getattr(request, "workspace", None),
+            )
+            if execution is None:
+                return _execution_not_found_response()
+            call_execution = scoped_live_trial_call(
+                execution=execution,
+                call_execution_id=call_execution_id,
+            )
+            if call_execution is None:
+                return _trial_not_found_response()
+            evidence = get_live_trial_evidence(execution, call_execution)
+        return Response(evidence, status=status.HTTP_200_OK)
 
 
 class RunResumePlanView(APIView):

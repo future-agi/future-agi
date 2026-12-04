@@ -31,12 +31,15 @@ from simulate.constants.live_view import (
 from simulate.models import (
     CallExecution,
     CallTranscript,
+    ChatMessageModel,
+    HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
     SimulateEvalConfig,
 )
+from simulate.models.test_execution import CallTranscriptActor
 from simulate.selectors.live_run import get_live_run_snapshot
 from simulate.selectors.live_trial_evidence import (
     get_live_trial_evidence,
@@ -46,6 +49,7 @@ from simulate.serializers.live_view import LiveTrialEvidenceResponseSerializer
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness import RERUN_EXECUTION_KEYS, register_attempt
 from simulate.services.hosted_harness_ingestion import (
+    WORLD_ACTIONS_KEY,
     ingest_event_batch,
     ingest_result_receipt,
 )
@@ -714,6 +718,25 @@ class TestLiveTrialEvidenceReceiptAuthority:
         ]
 
         # Now land an authoritative receipt with sub_goals, evaluations, and recording.
+        combined_sha = "a" * 64
+        stereo_sha = "b" * 64
+        customer_sha = "c" * 64
+        assistant_sha = "d" * 64
+        for kind, sha in (
+            ("recording_combined", combined_sha),
+            ("recording_stereo", stereo_sha),
+            ("recording_customer", customer_sha),
+            ("recording_assistant", assistant_sha),
+        ):
+            HostedHarnessArtifact.no_workspace_objects.create(
+                job=job,
+                sha256=sha,
+                kind=kind,
+                size=128,
+                content_type="audio/wav",
+                object_key=f"recordings/{kind}.wav",
+                scenario_key=target.execution_key,
+            )
         receipt_body = _make_signed_receipt(
             attempt,
             target,
@@ -727,7 +750,12 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 "turns": 2,
                 "stop_reason": "script_completed",
                 "script_completed": True,
-                "recording_artifacts": [],
+                "recording_artifacts": [
+                    f"sha256:{combined_sha}",
+                    f"sha256:{stereo_sha}",
+                    f"sha256:{customer_sha}",
+                    f"sha256:{assistant_sha}",
+                ],
             },
             sub_goals=[
                 {
@@ -776,16 +804,20 @@ class TestLiveTrialEvidenceReceiptAuthority:
             **(call_execution.call_metadata or {}),
             "hosted_harness_artifacts": {
                 "recording_combined": {
-                    "url": "https://storage.example/recordings/combined.wav"
+                    "sha256": combined_sha,
+                    "url": "https://storage.example/recordings/combined.wav",
                 },
                 "recording_stereo": {
-                    "url": "https://storage.example/recordings/stereo.wav"
+                    "sha256": stereo_sha,
+                    "url": "https://storage.example/recordings/stereo.wav",
                 },
                 "recording_customer": {
-                    "url": "https://storage.example/recordings/customer.wav"
+                    "sha256": customer_sha,
+                    "url": "https://storage.example/recordings/customer.wav",
                 },
                 "recording_assistant": {
-                    "url": "https://storage.example/recordings/assistant.wav"
+                    "sha256": assistant_sha,
+                    "url": "https://storage.example/recordings/assistant.wav",
                 },
             },
         }
@@ -1167,6 +1199,537 @@ class TestLiveTrialEvidenceReceiptAuthority:
         assert payload["evals"] == []
         assert payload["recording"] is None
 
+    def test_rerun_no_call_receipt_returns_recording_null_even_when_prior_attempt_had_recording(
+        self, auth_client, organization, workspace, storage
+    ):
+        job, attempt_1, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="rerun-no-call-rec"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+        base_time = timezone.now()
+
+        # Attempt 1 finishes with a recorded voice call.
+        attempt1_sha = "1" * 64
+        HostedHarnessArtifact.no_workspace_objects.create(
+            job=job,
+            sha256=attempt1_sha,
+            kind="recording_combined",
+            size=256,
+            content_type="audio/wav",
+            object_key="recordings/attempt1.wav",
+            scenario_key=target.execution_key,
+        )
+        receipt_1 = _make_signed_receipt(
+            attempt_1,
+            target,
+            receipt_status="failed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=15))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 15000,
+                "turns": 1,
+                "recording_artifacts": [f"sha256:{attempt1_sha}"],
+            },
+        )
+        ingest_result_receipt(attempt_1, receipt_1, replay_usage=False)
+        call_execution.refresh_from_db()
+        assert call_execution.recording_url
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            attempt1_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(attempt1_payload)
+        assert attempt1_payload["final"] is True
+        assert attempt1_payload["recording"] is not None
+        assert attempt1_payload["recording"]["combined_url"] is not None
+
+        # Attempt 2 reruns and ends with an errored no-call receipt (call=None);
+        # CallExecution still retains attempt 1's recording_url column on disk.
+        job.payload = {
+            **(job.payload or {}),
+            "metadata": {
+                **((job.payload or {}).get("metadata") or {}),
+                RERUN_EXECUTION_KEYS: [target.execution_key],
+                "attempt_cycle_start": 2,
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+        attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+        receipt_2 = _make_signed_receipt(
+            attempt_2,
+            target,
+            receipt_status="errored",
+            call_payload=None,
+            failure={
+                "domain": "connectivity",
+                "stage": "running",
+                "code": "provider_rate_limited",
+                "message": "Provider rate limited before connect.",
+            },
+        )
+        ingest_result_receipt(attempt_2, receipt_2, replay_usage=False)
+        call_execution.refresh_from_db()
+        # Reused CallExecution still holds attempt 1's column value.
+        assert call_execution.recording_url
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            attempt2_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(attempt2_payload)
+        assert attempt2_payload["final"] is True
+        assert attempt2_payload["recording"] is None
+        assert attempt2_payload["turns"] == []
+
+        # Attempt 3 reruns with a call that declares recording_artifacts=[] — must also never
+        # leak attempt 1's retained recording_url column.
+        job.payload = {
+            **(job.payload or {}),
+            "metadata": {
+                **((job.payload or {}).get("metadata") or {}),
+                RERUN_EXECUTION_KEYS: [target.execution_key],
+                "attempt_cycle_start": 3,
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+        attempt_3 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+        receipt_3 = _make_signed_receipt(
+            attempt_3,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": (base_time + timedelta(seconds=30))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=42))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 12000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+        )
+        ingest_result_receipt(attempt_3, receipt_3, replay_usage=False)
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            attempt3_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(attempt3_payload)
+        assert attempt3_payload["final"] is True
+        assert attempt3_payload["recording"] is None
+
+    def test_recorded_tool_error_merges_into_existing_pending_inline_tool_call(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="tool-merge-pending"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+        base_time = timezone.now()
+
+        receipt = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="failed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=8))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 8000,
+                "turns": 3,
+                "recording_artifacts": [],
+            },
+        )
+        ingest_result_receipt(attempt, receipt, replay_usage=False)
+        call_execution.refresh_from_db()
+        call_execution.simulation_call_type = CallExecution.SimulationCallType.TEXT
+        call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "id": "tc-merge-1",
+                        "name": "charge_refund",
+                        "status": "error",
+                        "latency_ms": 240,
+                        "arguments": {"invoice_id": "INV-99"},
+                        "error": "billing gateway returned 502",
+                        "start_time_ms": 500,
+                    }
+                ]
+            }
+        }
+        call_execution.save(
+            update_fields=["simulation_call_type", "provider_call_data", "updated_at"]
+        )
+
+        # Turn 1 holds an inline pending tool call; Turn 2 is a later agent turn so we also
+        # assert the merged outcome stays on Turn 1 (preserving original turn placement).
+        ChatMessageModel.objects.create(
+            call_execution=call_execution,
+            role=ChatMessageModel.RoleChoices.USER,
+            messages=["Please refund invoice INV-99."],
+            content=[
+                {
+                    "role": "user",
+                    "content": "Please refund invoice INV-99.",
+                    "start_time_ms": 0,
+                }
+            ],
+            session_id=f"sess-{call_execution.id}",
+            organization=organization,
+            workspace=workspace,
+        )
+        ChatMessageModel.objects.create(
+            call_execution=call_execution,
+            role=ChatMessageModel.RoleChoices.ASSISTANT,
+            messages=["Processing your refund now.", "Sorry, that failed."],
+            content=[
+                {
+                    "role": "assistant",
+                    "content": "Processing your refund now.",
+                    "start_time_ms": 500,
+                    "tool_calls": [
+                        {
+                            "id": "tc-merge-1",
+                            "name": "charge_refund",
+                            "status": LiveToolCallStatus.PENDING.value,
+                            "latency_ms": None,
+                            "args_preview": '{"invoice_id":"INV-99"}',
+                            "result_preview": "",
+                        }
+                    ],
+                },
+                {
+                    "role": "assistant",
+                    "content": "Sorry, that failed.",
+                    "start_time_ms": 2000,
+                },
+            ],
+            session_id=f"sess-{call_execution.id}",
+            organization=organization,
+            workspace=workspace,
+        )
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_valid_evidence(payload)
+        assert payload["final"] is True
+        assert len(payload["turns"]) == 3
+        # Merged in place on turn 1 (not duplicated, not moved to turn 2).
+        assert payload["turns"][2]["tool_calls"] == []
+        assert len(payload["turns"][1]["tool_calls"]) == 1
+        merged_tool = payload["turns"][1]["tool_calls"][0]
+        assert merged_tool["id"] == "tc-merge-1"
+        assert merged_tool["status"] == LiveToolCallStatus.ERROR.value
+        assert merged_tool["latency_ms"] == 240
+        assert merged_tool["result_preview"] == "billing gateway returned 502"
+
+    def test_world_actor_actions_are_separated_from_agent_tool_calls_with_actor_attribution(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="world-actor-sep"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+        base_time = timezone.now()
+
+        receipt = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=12))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 12000,
+                "turns": 3,
+                "recording_artifacts": [],
+            },
+        )
+        ingest_result_receipt(attempt, receipt, replay_usage=False)
+        call_execution.refresh_from_db()
+        call_execution.simulation_call_type = CallExecution.SimulationCallType.VOICE
+        call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "id": "tc-agent-1",
+                        "name": "request_refund_approval",
+                        "status": "ok",
+                        "latency_ms": 90,
+                        "arguments": {"amount": 250},
+                        "result": {"ticket_id": "APR-1"},
+                        "start_time_ms": 1200,
+                    }
+                ]
+            }
+        }
+        call_execution.call_metadata = {
+            **(call_execution.call_metadata or {}),
+            "harness_call_actors": {
+                "actors": [
+                    {"id": "finance_mgr", "name": "Finance Manager"},
+                    {"id": "warehouse_ops", "name": "Warehouse Ops"},
+                ]
+            },
+            WORLD_ACTIONS_KEY: [
+                {
+                    "id": "wa-finance-1",
+                    "actor_id": "finance_mgr",
+                    "actor_name": "Finance Manager",
+                    "action": "approve_refund",
+                    "outcome": "committed",
+                    "arguments": {"ticket_id": "APR-1"},
+                    "result": {"approved": True},
+                    "start_time_ms": 3000,
+                },
+                {
+                    "id": "wa-warehouse-1",
+                    "actor_id": "warehouse_ops",
+                    "action": "hold_shipment",
+                    "outcome": "refused",
+                    "refusal_code": "already_dispatched",
+                    "start_time_ms": 4500,
+                },
+            ],
+        }
+        call_execution.save(
+            update_fields=[
+                "simulation_call_type",
+                "provider_call_data",
+                "call_metadata",
+                "updated_at",
+            ]
+        )
+
+        # Spoken turns: customer, agent, and spoken actor turn for finance_mgr (none for warehouse_ops).
+        CallTranscript.objects.create(
+            call_execution=call_execution,
+            speaker_role=CallTranscript.SpeakerRole.USER,
+            content="Please refund and cancel shipment.",
+            start_time_ms=0,
+            end_time_ms=1000,
+        )
+        CallTranscript.objects.create(
+            call_execution=call_execution,
+            speaker_role=CallTranscript.SpeakerRole.ASSISTANT,
+            content="Submitting your refund for manager approval.",
+            start_time_ms=1200,
+            end_time_ms=2500,
+        )
+        actor_transcript = CallTranscript.objects.create(
+            call_execution=call_execution,
+            speaker_role=CallTranscript.SpeakerRole.ACTOR,
+            content="I have approved the refund.",
+            start_time_ms=2800,
+            end_time_ms=3400,
+        )
+        CallTranscriptActor.objects.create(
+            transcript=actor_transcript,
+            speaker_name="Finance Manager",
+            actor_id="finance_mgr",
+        )
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_valid_evidence(payload)
+        assert payload["final"] is True
+
+        # Agent turn carries ONLY the agent's own tool call — never any world-actor action.
+        agent_turns = [
+            turn
+            for turn in payload["turns"]
+            if turn["role"] == LiveTurnRole.AGENT.value
+        ]
+        assert len(agent_turns) == 1
+        assert [tc["name"] for tc in agent_turns[0]["tool_calls"]] == [
+            "request_refund_approval"
+        ]
+
+        # Finance Manager's action stays attributed to Finance Manager's actor turn (role=caller).
+        finance_turns = [
+            turn
+            for turn in payload["turns"]
+            if turn["participant"] == "Finance Manager"
+        ]
+        assert len(finance_turns) == 1
+        assert finance_turns[0]["role"] == LiveTurnRole.CALLER.value
+        assert [tc["name"] for tc in finance_turns[0]["tool_calls"]] == [
+            "approve_refund"
+        ]
+
+        # Warehouse Ops had no spoken turn -> dedicated chronological system turn preserving actor identity.
+        warehouse_turns = [
+            turn for turn in payload["turns"] if turn["participant"] == "Warehouse Ops"
+        ]
+        assert len(warehouse_turns) == 1
+        assert warehouse_turns[0]["role"] == LiveTurnRole.SYSTEM.value
+        assert warehouse_turns[0]["tool_calls"][0]["name"] == "hold_shipment"
+        assert (
+            warehouse_turns[0]["tool_calls"][0]["status"]
+            == LiveToolCallStatus.ERROR.value
+        )
+        assert (
+            warehouse_turns[0]["tool_calls"][0]["result_preview"]
+            == "already_dispatched"
+        )
+        assert [turn["turn"] for turn in payload["turns"]] == list(
+            range(len(payload["turns"]))
+        )
+
+    def test_interleaved_receipt_commit_between_call_lookup_and_receipt_lookup_returns_consistent_evidence(
+        self, organization, workspace, monkeypatch, storage
+    ):
+        from simulate.selectors import live_trial_evidence as module
+
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="interleave-snapshot"
+        )
+        target = executions[0]
+        base_time = timezone.now()
+
+        # Pre-receipt live turns exist and caller already loaded pre-receipt CallExecution.
+        ingest_event_batch(
+            attempt,
+            [
+                _make_signed_event(
+                    attempt,
+                    sequence=1,
+                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                    stage="running",
+                    payload={"scenario_key": target.execution_key},
+                    emitted_at=base_time,
+                ),
+                _make_signed_event(
+                    attempt,
+                    sequence=2,
+                    event_type=LiveViewEventType.SCENARIO_TURN.value,
+                    stage="running",
+                    payload=_make_turn_payload(
+                        scenario_key=target.execution_key,
+                        turn=0,
+                        text="Live draft before commit.",
+                    ),
+                    emitted_at=base_time + timedelta(seconds=1),
+                ),
+            ],
+        )
+        pre_receipt_call = scoped_live_trial_call(
+            execution=job.test_execution,
+            call_execution_id=target.call_execution_id,
+        )
+        assert pre_receipt_call is not None
+        assert "hosted_harness_receipt" not in (pre_receipt_call.call_metadata or {})
+
+        # Prepare a complete receipt + uploaded recording artifact to commit right between
+        # the caller's CallExecution lookup and the selector's receipt lookup.
+        rec_sha = "e" * 64
+        HostedHarnessArtifact.no_workspace_objects.create(
+            job=job,
+            sha256=rec_sha,
+            kind="recording_combined",
+            size=256,
+            content_type="audio/wav",
+            object_key="recordings/interleaved.wav",
+            scenario_key=target.execution_key,
+        )
+        receipt_body = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=25))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 25000,
+                "turns": 1,
+                "recording_artifacts": [f"sha256:{rec_sha}"],
+            },
+            sub_goals=[
+                {
+                    "name": "Interleaved subgoal",
+                    "held": True,
+                    "verdict": "pass",
+                    "judged": False,
+                }
+            ],
+        )
+        receipt_body["evaluations"] = [
+            {
+                "name": "Interleaved metric",
+                "kind": "metric",
+                "score": 0.88,
+                "reason": "Consistent post-commit score.",
+            }
+        ]
+        receipt_body["digest"] = canonical_digest(
+            {key: value for key, value in receipt_body.items() if key != "digest"}
+        )
+
+        original_loader = module._load_current_trial_receipt
+        interleaved_once = {"done": False}
+
+        def _commit_receipt_before_lookup(
+            *, job, harness_execution, registration, scenario_key
+        ):
+            if not interleaved_once["done"]:
+                interleaved_once["done"] = True
+                ingest_result_receipt(attempt, receipt_body, replay_usage=False)
+                CallTranscript.objects.create(
+                    call_execution_id=target.call_execution_id,
+                    speaker_role=CallTranscript.SpeakerRole.ASSISTANT,
+                    content="Committed final transcript.",
+                    start_time_ms=0,
+                    end_time_ms=2000,
+                )
+            return original_loader(
+                job=job,
+                harness_execution=harness_execution,
+                registration=registration,
+                scenario_key=scenario_key,
+            )
+
+        monkeypatch.setattr(
+            module, "_load_current_trial_receipt", _commit_receipt_before_lookup
+        )
+
+        evidence = get_live_trial_evidence(job.test_execution, pre_receipt_call)
+        _assert_valid_evidence(evidence)
+        assert evidence["final"] is True
+        # Must reflect freshly reloaded CallExecution metadata/evals/recording alongside transcript!
+        assert [turn["text"] for turn in evidence["turns"]] == [
+            "Committed final transcript."
+        ]
+        assert [goal["name"] for goal in evidence["subgoals"]] == [
+            "Interleaved subgoal"
+        ]
+        assert any(
+            item["name"] == "Interleaved metric"
+            and item["score"] == pytest.approx(0.88)
+            for item in evidence["evals"]
+        )
+        assert evidence["recording"] is not None
+        assert evidence["recording"]["combined_url"] is not None
+        assert evidence["recording"]["duration_ms"] == 25000
+
 
 @pytest.mark.django_db
 class TestLiveTrialEvidenceAccessAndPerformance:
@@ -1441,3 +2004,46 @@ class TestLiveTrialEvidenceAccessAndPerformance:
         for statement in all_sql:
             normalized = statement.lstrip().upper()
             assert not normalized.startswith(("INSERT", "UPDATE", "DELETE")), statement
+
+
+def test_consistent_live_trial_read_uses_repeatable_read_only_in_autocommit(
+    monkeypatch,
+):
+    from contextlib import contextmanager
+
+    from simulate.selectors import live_trial_evidence as module
+
+    executed_sql: list[str] = []
+
+    class _FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, sql: str) -> None:
+            executed_sql.append(sql)
+
+    class _FakeConnection:
+        vendor = "postgresql"
+        in_atomic_block = False
+
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+    atomic_entered = {"count": 0}
+
+    @contextmanager
+    def _fake_atomic():
+        atomic_entered["count"] += 1
+        yield
+
+    monkeypatch.setattr(module, "connection", _FakeConnection())
+    monkeypatch.setattr(module.transaction, "atomic", _fake_atomic)
+
+    with module.consistent_live_trial_read():
+        pass
+
+    assert atomic_entered["count"] == 1
+    assert executed_sql == ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"]
