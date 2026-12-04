@@ -14,10 +14,8 @@ from requests.adapters import HTTPAdapter
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, RunTest, Scenarios
-from simulate.models.test_execution import (
-    CallExecution,
-    TestExecution as SimulationTestExecution,
-)
+from simulate.models.test_execution import CallExecution
+from simulate.models.test_execution import TestExecution as SimulationTestExecution
 from simulate.services.harness_credential_probes import LIVEKIT_MAX_RESPONSE_BYTES
 from simulate.views.livekit_api import (
     LIVEKIT_CHECK_FAILED_MESSAGE,
