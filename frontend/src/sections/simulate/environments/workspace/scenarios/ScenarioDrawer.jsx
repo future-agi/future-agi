@@ -162,7 +162,7 @@ function ScenarioSheet({ envId, row, testConditions = false, locked = false }) {
       </Row>
     ),
     situation && (
-      <Row key="situation" label="Situation">
+      <Row key="situation" label="Brief">
         <Typography className="sd-val" sx={{ whiteSpace: "pre-line" }}>
           {situation}
         </Typography>
@@ -290,7 +290,7 @@ function ScenarioSheet({ envId, row, testConditions = false, locked = false }) {
       </Row>
     ),
     idealOutcome && (
-      <Row key="outcome" label="Ideal outcome">
+      <Row key="outcome" label="Passes when">
         <Typography className="sd-val" sx={{ whiteSpace: "pre-line" }}>
           {idealOutcome}
         </Typography>

@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from simulate.models.agent_definition import AgentDefinition
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -31,6 +32,7 @@ from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 
 logger = structlog.get_logger(__name__)
 
@@ -79,7 +81,7 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
     # PG response evidence only; source tombstones/privacy remain owner-owned.
     with cooperative_pg_response_writer(), transaction.atomic():
         # Match analysis materialization's project -> config/run lock order.
-        list(
+        deleted_ids = list(
             projects.order_by("pk")
             .select_for_update(no_key=True, of=("self",))
             .values_list("pk", flat=True)
@@ -90,6 +92,13 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .select_for_update(of=("self",))
             .values_list("pk", flat=True)
         )
+        # Read now: once marked deleted, the rows can drop out of *projects*.
+        pii_identities = [
+            (str(org_id), name, workspace_id)
+            for org_id, name, workspace_id in projects.values_list(
+                "organization_id", "name", "workspace_id"
+            )
+        ]
         now = timezone.now()
         if project_type == "experiment":
             ProjectVersion.objects.filter(project__in=projects).update(
@@ -116,8 +125,15 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         )
         eval_configs.update(deleted=True, deleted_at=now)
         projects.update(deleted=True, deleted_at=now)
+        if deleted_ids:
+            AgentDefinition.no_workspace_objects.filter(
+                production_project_id__in=deleted_ids
+            ).update(production_project=None, updated_at=now)
 
     transaction.on_commit(lambda: publish_project_invalidation(project_ids))
+    # A setting cached for a deleted project's name must not apply to the next
+    # project given that name.
+    invalidate_pii_cache_on_commit(pii_identities)
     if pause_task_ids:
         transaction.on_commit(lambda: _pause_eval_task_workflows(pause_task_ids))
     return project_ids

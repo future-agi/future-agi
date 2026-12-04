@@ -191,6 +191,76 @@ def test_prompt_execution_list_tolerates_empty_prompt_config_snapshot(
 
 
 @pytest.mark.django_db
+def test_prompt_folder_list_matches_published_schema(
+    auth_client, organization, workspace, user
+):
+    folder = PromptFolder.no_workspace_objects.create(
+        name="Prompt folder contract fixture",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    clear_workspace_context()
+    sample = PromptFolder.no_workspace_objects.create(
+        name="Prompt folder contract global sample",
+        organization=None,
+        workspace=None,
+        is_sample=True,
+        created_by=None,
+    )
+    path = "/model-hub/prompt-folders/"
+    response = auth_client.get(path)
+    assert response.status_code == http_status.HTTP_200_OK
+    payload = response.json()
+    assert set(payload) == {"status", "result"}
+    assert payload["status"] is True
+    assert isinstance(payload["result"], list)
+    row = next(row for row in payload["result"] if row["id"] == str(folder.id))
+    assert row["name"] == folder.name
+
+    swagger_response = auth_client.get("/swagger.json")
+    assert swagger_response.status_code == http_status.HTTP_200_OK
+    swagger = swagger_response.json()
+    operation = swagger["paths"][path]["get"]
+    response_schema = operation["responses"][str(response.status_code)]["schema"]
+    if "$ref" in response_schema:
+        definition = response_schema["$ref"].rsplit("/", 1)[-1]
+        response_schema = swagger["definitions"][definition]
+
+    assert response_schema["type"] == "object"
+    assert set(response_schema["required"]) == set(payload)
+    properties = response_schema["properties"]
+    assert set(properties) == set(payload)
+    assert properties["status"]["type"] == "boolean"
+    assert properties["result"]["type"] == "array"
+    assert properties["result"]["items"]["$ref"] == "#/definitions/PromptFolder"
+    folder_properties = swagger["definitions"]["PromptFolder"]["properties"]
+    assert set(folder_properties) == set(row)
+    sample_row = next(r for r in payload["result"] if r["id"] == str(sample.id))
+    assert sample_row["created_by"] is None
+    json_types = {
+        "string": str,
+        "boolean": bool,
+        "integer": int,
+        "number": (int, float),
+        "array": list,
+        "object": dict,
+    }
+    for checked in (row, sample_row):
+        for name, value in checked.items():
+            prop = folder_properties[name]
+            if value is None:
+                assert prop.get("x-nullable") is True, name
+            elif "type" in prop:
+                assert isinstance(value, json_types[prop["type"]]), name
+    assert not {"page", "limit"}.intersection(
+        parameter["name"]
+        for parameter in operation["parameters"]
+        if parameter["in"] == "query"
+    )
+
+
+@pytest.mark.django_db
 def test_prompt_folder_put_scopes_workspace_and_blocks_samples(
     auth_client, organization, workspace, user
 ):

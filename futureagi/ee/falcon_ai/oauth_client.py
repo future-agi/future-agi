@@ -11,7 +11,7 @@ import base64
 import hashlib
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urlparse, urlsplit
 
 import structlog
 from django.utils import timezone
@@ -74,6 +74,67 @@ def clear_authorization(connector) -> list[str]:
     return [*_AUTHORIZATION_FIELDS, "is_verified"]
 
 
+# Endpoints taken from the server's metadata. The authorization endpoint is
+# opened in the user's browser; the token and registration endpoints receive
+# the code, the client secret and the refresh token.
+REQUIRED_METADATA_ENDPOINTS = ("authorization_endpoint", "token_endpoint")
+OPTIONAL_METADATA_ENDPOINTS = ("registration_endpoint",)
+
+
+def _is_https_endpoint(value) -> bool:
+    """An absolute https URL with a host, no user information, and no
+    whitespace or control characters."""
+    if not isinstance(value, str) or not value:
+        return False
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return False
+    if "\\" in value:
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme.lower() == "https"
+        and bool(parts.hostname)
+        and "@" not in parts.netloc
+        and port != 0
+    )
+
+
+def _endpoint(metadata: dict, key: str) -> str:
+    """The metadata's ``key`` endpoint, or RuntimeError if it is not https.
+
+    The message names the field only, never the remote value."""
+    value = (metadata or {}).get(key)
+    if not value:
+        raise RuntimeError(f"No {key} in OAuth metadata")
+    if not _is_https_endpoint(value):
+        raise RuntimeError(
+            f"The OAuth server's {key} must be an https URL; refusing to use it."
+        )
+    return str(value)
+
+
+def _check_metadata_endpoints(metadata: dict) -> None:
+    for key in REQUIRED_METADATA_ENDPOINTS:
+        _endpoint(metadata, key)
+    for key in OPTIONAL_METADATA_ENDPOINTS:
+        if metadata.get(key):
+            _endpoint(metadata, key)
+
+
+def _metadata_endpoints_allowed(metadata) -> bool:
+    if not isinstance(metadata, dict):
+        return False
+    try:
+        _check_metadata_endpoints(metadata)
+    except RuntimeError:
+        return False
+    return True
+
+
 def _encode_token(value: str) -> str:
     """Encode a token value using simple base64 for storage."""
     if not value:
@@ -115,17 +176,24 @@ def discover_oauth_metadata(server_url: str) -> dict:
             with outbound.redirecting_client(HTTP_TIMEOUT) as client:
                 response = client.get(url)
                 metadata = response.json() if response.status_code == 200 else None
-            if metadata is not None:
-                logger.info(
-                    "oauth_metadata_discovered",
-                    url=url,
-                    issuer=metadata.get("issuer"),
-                )
-                return metadata
         except Exception as e:
             last_error = e
             logger.debug("oauth_metadata_attempt_failed", url=url, error=str(e))
             continue
+        if metadata is None:
+            continue
+        if not isinstance(metadata, dict):
+            last_error = ValueError("OAuth metadata is not a JSON object")
+            continue
+        # Outside the try: metadata naming an endpoint that is not https
+        # refuses discovery rather than falling through to the next path.
+        _check_metadata_endpoints(metadata)
+        logger.info(
+            "oauth_metadata_discovered",
+            url=url,
+            issuer=metadata.get("issuer"),
+        )
+        return metadata
 
     raise RuntimeError(
         f"Could not discover OAuth metadata from {origin}: "
@@ -140,12 +208,12 @@ def register_client(metadata: dict, redirect_uri: str) -> dict:
     server. Returns the registration response containing client_id and
     optionally client_secret.
     """
-    registration_endpoint = metadata.get("registration_endpoint")
-    if not registration_endpoint:
+    if not metadata.get("registration_endpoint"):
         raise RuntimeError(
             "OAuth server does not support Dynamic Client Registration "
             "(no registration_endpoint in metadata)"
         )
+    registration_endpoint = _endpoint(metadata, "registration_endpoint")
 
     registration_payload = {
         "client_name": "Future AGI Falcon AI",
@@ -195,9 +263,10 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
 
     Returns the authorization URL to redirect the user to.
     """
-    # Step 1: Discover metadata if not cached
+    # Step 1: Discover metadata if not cached. Metadata cached before its
+    # endpoints were checked is discovered again, and checked.
     metadata = connector.oauth_server_metadata
-    if not metadata or not metadata.get("authorization_endpoint"):
+    if not _metadata_endpoints_allowed(metadata):
         metadata = discover_oauth_metadata(connector.server_url)
         connector.oauth_server_metadata = metadata
 
@@ -229,7 +298,7 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
     )
 
     # Step 6: Build the URL
-    authorization_endpoint = metadata["authorization_endpoint"]
+    authorization_endpoint = _endpoint(metadata, "authorization_endpoint")
     scopes = metadata.get("scopes_supported", [])
     scope_str = " ".join(scopes) if scopes else ""
 
@@ -255,10 +324,7 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     Posts to the token endpoint with the code and PKCE verifier.
     Saves the tokens to the connector and returns the token response.
     """
-    metadata = connector.oauth_server_metadata
-    token_endpoint = metadata.get("token_endpoint")
-    if not token_endpoint:
-        raise RuntimeError("No token_endpoint in OAuth metadata")
+    token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     payload = {
         "grant_type": "authorization_code",
@@ -326,10 +392,7 @@ def refresh_access_token(connector) -> dict:
 
     Returns the new token response dict.
     """
-    metadata = connector.oauth_server_metadata
-    token_endpoint = metadata.get("token_endpoint")
-    if not token_endpoint:
-        raise RuntimeError("No token_endpoint in OAuth metadata")
+    token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     refresh_token = _decode_token(connector.oauth_refresh_token)
     if not refresh_token:

@@ -128,13 +128,26 @@ export function useSkillRuntimeSeries(skillId, { window: windowValue = '7d', pro
 export function useSkillComparison(skillId, { label = 'production', eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [skillId, eventId, windowValue, projects]);
+  // No `as_of` is sent: the server reads "now" from its own clock, so a refetch
+  // after a label move answers for the latest move whatever the browser clock
+  // says. A browser `as_of` misses a just-made move when the browser clock is
+  // behind, and is rejected as a future time when it is ahead. The server binds
+  // a cursor to every query field except the cursor, so cursor pages must omit
+  // `as_of` too. Those pages are therefore read at the server's time of each
+  // page, not pinned to the first page's instant.
+  // The same binding stops a cursor page from adding the `event_id` the first
+  // page returned: the cursor would no longer match its query and is rejected.
+  // So without `eventId`, a label move between pages makes the next page answer
+  // for the newer move. Pass `eventId` when paging (ProductionMoveCard does).
+  // Even then the after window ends at the server's "now" until the window is
+  // complete, so its rows can grow between pages, and an agent first seen
+  // between page fetches can be skipped if it sorts before the cursor.
   return useSkillV11Query({
-    parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'skillComparison',
       path: { skill_id: skillId },
-      params: () => ({ as_of: asOf, resource_id: skillId, label, event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: skillId, label, event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(skillId) && enabled,
   });
