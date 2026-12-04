@@ -9,7 +9,7 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // evaluation (an agent eval template of the org, chosen BY NAME) and the run has ONE saved call whose scenario it
 // reads (kind "scenario").
 // This flow does NOT claim a verdict; reaching "answered" with a label and reason through the stack's
-// mock model is covered by SIM-E2E-067 (run-ask-evaluation-answered.spec.ts). The close check here
+// mock model is covered by SIM-E2E-068 (run-ask-evaluation-answered.spec.ts). The close check here
 // asserts only that the ask is closed, its counts add up, one result row exists for the call with
 // origin "ask", and the run's own rows are unchanged. It does not assert which terminal state, cause or
 // label closed the grading. The eval_config_id path (a run's own config of the eval) and what a mapped
@@ -81,7 +81,7 @@ test(
       id: 'SIM-E2E-059',
       area: 'simulate',
       userGoal:
-        'A person with a finished run asks a configured evaluation (an existing agent eval, chosen by name) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict (SIM-E2E-067 covers reaching answered through the mock model), so the close is asserted without its label.',
+        'A person with a finished run asks a configured evaluation (an existing agent eval, chosen by name) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict (SIM-E2E-068 covers reaching answered through the mock model), so the close is asserted without its label.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'create three evals through the endpoint the eval form uses: an agent eval with a Yes/No choice, an llm eval and a pass/fail agent eval',
@@ -292,7 +292,7 @@ test(
 
     // Check 5: wait for pending 0 and the ask no longer running together (a stopped ask keeps landing rows, so the
     // status alone is not the end), then read the detail (AskDetailResponseSerializer). Which terminal state closes
-    // the grading is not asserted here (SIM-E2E-067 asserts answered, label and reason).
+    // the grading is not asserted here (SIM-E2E-068 asserts answered, label and reason).
     let detail: Detail | undefined;
     await expect.poll(async () => {
       const read = await send<Detail>('get', askRoute(runId, askId));

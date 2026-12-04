@@ -4,11 +4,11 @@ import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// API-level on purpose: a run's Evaluate tab has no screen yet, and this flow drives the routes it will
-// call. Companion to SIM-E2E-059 (which covers check/launch refusals, replay, stop and unchanged rows
-// without claiming a verdict): this flow proves that an ask of a saved agent evaluation (gpt-4o, reading
-// kind "scenario" of one seeded call) grades through the stack's mock model and reaches "answered" with
-// label "Yes" and the minted verdict string in the stored reason.
+// API-level on purpose: the run's Evaluate tab (SIM-E2E-058) offers no saved evaluation to ask with yet, and this
+// flow drives the routes that choice will call. Companion to SIM-E2E-059 (which covers check/launch refusals,
+// replay, stop and unchanged rows without claiming a verdict): this flow proves that an ask of a saved agent
+// evaluation (gpt-4o, reading kind "scenario" of one seeded call) grades through the stack's mock model and
+// reaches "answered" with label "Yes" and the minted verdict string in the stored reason.
 //
 // Input placement matters: the ask sends the call's scenario as JSON text and substitutes {{<key>}} into
 // the instructions without escaping quotes. Placing {{<key>}} inside the JSON explanation string breaks
@@ -73,14 +73,14 @@ interface Detail extends Summary {
 }
 
 test(
-  'SIM-E2E-067: an ask of an agent evaluation about a finished run\'s saved call reaches answered',
+  'SIM-E2E-068: an ask of an agent evaluation about a finished run\'s saved call reaches answered',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-067',
+      id: 'SIM-E2E-068',
       area: 'simulate',
       userGoal:
-        'A person with a finished run asks a saved agent evaluation about one of its saved calls, launches it, and reads the answered Yes verdict and explanation produced through the mock model.',
+        'A person with a finished run asks a saved agent evaluation about one of its saved calls, launches it, and reads the answered Yes verdict and explanation produced through the mock model. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'create a Yes/No agent evaluation template through create-v2 with the input placeholder outside the JSON reply',
@@ -89,11 +89,11 @@ test(
         'wait for the ask to close and read its detail and stored result row',
       ],
       backendChecks: [
-        'the check answers 200 with requested 1, answers 1, ready 1, priced_by_use holding the evaluation name, credits_estimate null, and no refusal',
-        'the launch answers 201 with an ask id',
-        'the ask closes with status finished, pending 0, counts.answered 1, every other terminal count 0, and rate { answered: 1, labels: { Yes: 1 } }',
-        'the detail result row for the call has state answered, answer Yes, and reason containing the minted verdict string',
-        'in Postgres simulate_ask is finished and simulate_eval_result holds one row for the call with origin ask, state answered, label Yes, template_id equal to the created template, inputs [[inputKey, "scenario"]], and reason containing the minted verdict string',
+        'the check answers 200 with requested 1, answers 1, ready 1, unmeasured 0, not_applicable 0, kinds ["scenario"], priced_by_use holding the evaluation name, credits_estimate null, and no refusal',
+        'the launch answers 201 with a UUID ask id',
+        'the ask closes with status finished, pending 0, question q1 carrying the evaluation name, labels (Yes, No), kinds and configured_eval mapping, counts.answered 1, every other terminal count 0, and rate { answered: 1, labels: { Yes: 1 } }',
+        'the detail result row for the call has state answered, empty cause, answer Yes, and reason containing the minted verdict string',
+        'in Postgres simulate_ask is finished and the one simulate_eval_result row for the call is that ask\'s, with origin ask, state answered, empty cause, label Yes, template_id equal to the created template, inputs [[inputKey, "scenario"]], and reason containing the minted verdict string',
       ],
     }),
   },
@@ -102,7 +102,7 @@ test(
     // POLL.EVAL_RESULT 90 s (the ask's close; no CDC-fed read), headroom 70 s.
     test.setTimeout(240_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-    const tpl = `e2e-ask67-eval-${suffix}`;
+    const tpl = `e2e-ask68-eval-${suffix}`;
     const inputKey = `e2e_input_${suffix.replace(/-/g, '_')}`;
     const verdict = `e2e-verdict-${suffix}`;
     const launchKey = randomUUID();
@@ -111,7 +111,14 @@ test(
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, trial: true,
     });
     const runId = seed.testExecutionId!;
+    const runTestId = seed.runTestId!;
     const callId = seed.callExecutionId!;
+    await testInfo.attach('seeded', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        suffix, runId, runTestId, callId, organizationId: actor.organizationId, launchKey, inputKey, verdict,
+      }),
+    });
 
     // The create-v2 body, pinned from model_hub/serializers/contracts.py EvalTemplateCreateV2RequestSerializer
     // and model_hub/views/separate_evals.py (agent branch). Keep the input placeholder outside the JSON so
@@ -122,12 +129,9 @@ test(
       choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o', instructions,
       check_internet: false, error_localizer_enabled: false,
     })).result.id;
-    await testInfo.attach('seeded', {
+    await testInfo.attach('template', {
       contentType: 'application/json',
-      body: JSON.stringify({
-        suffix, runId, callId, organizationId: actor.organizationId, launchKey,
-        templateId: offered, tpl, inputKey, verdict,
-      }),
+      body: JSON.stringify({ templateId: offered, tpl }),
     });
 
     const send = <T>(method: 'get' | 'post', path: string, data?: unknown) =>
@@ -163,6 +167,7 @@ test(
     });
     expect(launched.status).toBe(201);
     const askId = launched.body.id;
+    expect(askId).toMatch(/^[0-9a-f-]{36}$/i);
     await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
 
     // Check 3: wait for pending 0 and the ask no longer running, then assert counts.answered == 1.
@@ -171,8 +176,10 @@ test(
       const read = await send<Detail>('get', askRoute(runId, askId));
       expect(read.status).toBe(200);
       detail = read.body;
-      return detail.pending === 0 && detail.status !== 'running';
-    }, POLL.EVAL_RESULT).toBe(true);
+      return detail.pending === 0 && detail.status !== 'running'
+        ? 'closed'
+        : `${detail.status}/${detail.pending}`;
+    }, POLL.EVAL_RESULT).toBe('closed');
     await testInfo.attach('detail', { contentType: 'application/json', body: JSON.stringify(detail) });
     const closed = detail!;
     const row = closed.results[0];
@@ -199,6 +206,7 @@ test(
       test_execution_id: runId,
       question_key: 'q1',
       state: 'answered',
+      cause: '',
       answer: 'Yes',
     });
     expect(closed.results[0].reason ?? '', diag).toContain(verdict);
@@ -234,6 +242,7 @@ test(
       question_key: 'q1',
       origin: 'ask',
       state: 'answered',
+      cause: '',
       label: 'Yes',
       template_id: offered,
       inputs: [[inputKey, 'scenario']],
