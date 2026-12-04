@@ -144,7 +144,7 @@ class BudgetAndInventoryTests(unittest.TestCase):
     def test_enrollment_budget_is_valid_and_each_measured_timeout_is_explicit(self):
         with tempfile.TemporaryDirectory() as temp:
             *_,proof=fixture(Path(temp)/'evidence')
-            policy=real.acceptance_policy(proof['predecessors'])
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade')
         allowance=real.source_observation_seconds(policy,real.PRE_COLD_SOURCE_OBSERVATIONS)
         self.assertEqual(policy.tick_timeout_seconds,policy.required_tick_budget_seconds+allowance)
         self.assertLess(policy.tick_timeout_seconds,21600)
@@ -369,7 +369,7 @@ class AcceptanceSequenceTests(unittest.TestCase):
             self.assertEqual(harness.automatic_publisher.call_args.kwargs['deadline'],inputs['deadline_monotonic'])
             self.assertEqual(harness.automatic_publisher.call_args.kwargs['acceptance_reserve_seconds'],
                              real.acceptance_reserve_seconds('a-b-c'))
-            policy.assert_called_once_with(['measured-A-B', 'measured-B-C'])
+            policy.assert_called_once_with(['measured-A-B', 'measured-B-C'], mode='a-b-c')
 
     def test_actual_forward_acceptance_checks_B_then_C_and_preserves_B_generation(self):
         """Finite orchestration fixture only, not product qualification evidence."""
@@ -1437,7 +1437,7 @@ class NativeBoundaryTests(unittest.TestCase):
         from deploy.update.schedule import successful_check_deadline
         with tempfile.TemporaryDirectory() as temp:
             *_,proof=fixture(Path(temp)/'measurements')
-            policy=real.acceptance_policy(proof['predecessors'],source_boot_seconds=280)
+            policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=280)
             self.assertEqual(policy.wait_timeout_seconds,620)
             self.assertEqual(policy.recovery_startup_timeout_seconds,620)
             self.assertEqual(policy.pull_timeout_seconds,300)
@@ -1462,7 +1462,7 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertLess(2*real.CRON_PERIOD_SECONDS+60,required)
             for value in (0,-1,float('nan'),float('inf'),True,4201):
                 with self.subTest(value=value),self.assertRaisesRegex(ValueError,'source boot measurement'):
-                    real.acceptance_policy(proof['predecessors'],source_boot_seconds=value)
+                    real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=value)
 
     def test_measured_source_boot_clamps_at_startup_policy_boundary(self):
         from deploy.update.contracts import AUTOMATIC_POLICY_BOUNDS, POLICY_BOUNDS
@@ -1473,9 +1473,44 @@ class NativeBoundaryTests(unittest.TestCase):
             *_,proof=fixture(Path(temp)/'measurements')
             for source_boot_seconds in (source_at_limit,source_at_limit+.5):
                 with self.subTest(source_boot_seconds=source_boot_seconds):
-                    policy=real.acceptance_policy(proof['predecessors'],source_boot_seconds=source_boot_seconds)
+                    policy=real.acceptance_policy(proof['predecessors'],mode='upgrade',
+                                                  source_boot_seconds=source_boot_seconds)
                     self.assertEqual(policy.wait_timeout_seconds,startup_limit)
                     self.assertEqual(policy.recovery_startup_timeout_seconds,startup_limit)
+
+    def test_one_opt_in_waits_out_a_shorter_stability_period_than_the_upgrade_legs(self):
+        # a-b-c waits out 120 s per healthy-source observation; the upgrade legs
+        # keep 180 s. Every observation must still outlast the 90 s probe window.
+        self.assertEqual(real.stability_seconds('a-b-c'),120)
+        self.assertEqual(real.stability_seconds('upgrade'),real.STABILITY_SECONDS)
+        self.assertEqual(real.STABILITY_SECONDS,180)
+        self.assertGreater(real.stability_seconds('a-b-c'),real.SETUP_PROBE_TIMEOUT_SECONDS)
+        for mode in ('restore','A-B-C','',None):
+            with self.subTest(mode=mode),self.assertRaisesRegex(ValueError,'unknown acceptance mode'):
+                real.stability_seconds(mode)
+        with tempfile.TemporaryDirectory() as temp:
+            *_,proof=fixture(Path(temp)/'measurements')
+            # mode is required: a caller that forgets it never gets a default period.
+            with self.assertRaises(TypeError):
+                real.acceptance_policy(proof['predecessors'])
+            with self.assertRaisesRegex(ValueError,'unknown acceptance mode'):
+                real.acceptance_policy(proof['predecessors'],mode='restore')
+            abc=real.acceptance_policy(proof['predecessors'],mode='a-b-c',source_boot_seconds=280)
+            upgrade=real.acceptance_policy(proof['predecessors'],mode='upgrade',source_boot_seconds=280)
+        self.assertEqual(abc.stability_period_seconds,120)
+        self.assertEqual(upgrade.stability_period_seconds,180)
+        # The same tick and setup identities hold at the a-b-c period.
+        observation=max(abc.probe_timeout_seconds,90)+abc.stability_period_seconds
+        self.assertEqual(abc.tick_timeout_seconds,abc.required_tick_budget_seconds+7*observation)
+        self.assertGreaterEqual(abc.tick_timeout_seconds-abc.pull_timeout_seconds-7*observation,
+                                abc.required_cold_budget_seconds)
+        self.assertGreaterEqual(real.setup_timeout_seconds(abc),4*observation+600)
+        # Only the stability period differs; every measured timeout is shared.
+        for field in ('wait_timeout_seconds','recovery_startup_timeout_seconds','migration_timeout_seconds',
+                      'backup_timeout_seconds','restore_timeout_seconds','pull_timeout_seconds',
+                      'check_interval_seconds'):
+            self.assertEqual(getattr(abc,field),getattr(upgrade,field),field)
+        self.assertLess(abc.tick_timeout_seconds,upgrade.tick_timeout_seconds)
 
     def test_actual_cron_install_inspect_and_remove_use_real_renderer_with_fake_OS_only(self):
         from deploy.tests.test_update_scheduler_install import ActivationTests
@@ -1539,9 +1574,14 @@ class NativeBoundaryTests(unittest.TestCase):
 
     def test_acceptance_reserve_is_derived_from_measured_boot_cron_and_stability(self):
         start=2*real.MEASURED_FIRST_BOOT_SECONDS+60
-        boot=start+4*real.STABILITY_SECONDS  # fresh A plus four setup stability passes
-        update=2*real.CRON_PERIOD_SECONDS+60+start+real.STABILITY_SECONDS+7*real.STABILITY_SECONDS
+        def terms(stability):
+            boot=start+4*stability  # fresh A plus four setup stability passes
+            update=2*real.CRON_PERIOD_SECONDS+60+start+stability+7*stability
+            return boot,update
+        # Each mode's reserve uses that mode's stability period.
+        boot,update=terms(real.stability_seconds('a-b-c'))
         self.assertEqual(real.acceptance_reserve_seconds('a-b-c'),boot+2*update)
+        boot,update=terms(real.stability_seconds('upgrade'))
         self.assertEqual(real.acceptance_reserve_seconds('upgrade'),2*(boot+update)+start+2*real.CRON_PERIOD_SECONDS+60)
         # Including setup and pre-stop observations, acceptance must leave at
         # least half the job for qualification (and PR builds in upgrade mode).
