@@ -62,16 +62,26 @@ def _is_job_cancel_requested(job_id: str) -> bool:
 
 
 async def _heartbeat_and_watch_cancel(
-    job_id: str, cancel_event: threading.Event
-) -> None:
+    job_id: str,
+    cancel_event: threading.Event,
+    stop_watcher: threading.Event,
+) -> bool:
     """Heartbeat launch_hosted_harness_job and watch DB cancellation within the 15s bound."""
-    while not cancel_event.is_set():
+    while not stop_watcher.is_set() and not cancel_event.is_set():
         if activity.in_activity():
             activity.heartbeat("launching")
-        if await _run_db_unshared(_is_job_cancel_requested, job_id):
-            cancel_event.set()
-            return
+        try:
+            if await _run_db_unshared(_is_job_cancel_requested, job_id):
+                cancel_event.set()
+                return True
+        except Exception:
+            activity.logger.warning(
+                "hosted harness launch cancel watcher query failed; retrying job_id=%s",
+                job_id,
+                exc_info=True,
+            )
         await asyncio.sleep(_LAUNCH_HEARTBEAT_INTERVAL_SECONDS)
+    return cancel_event.is_set()
 
 
 @activity.defn(name="launch_hosted_harness_job")
@@ -121,9 +131,10 @@ async def launch_hosted_harness_job(
         return str(attempt.id), canceled
 
     cancel_event = threading.Event()
+    stop_watcher = threading.Event()
     launch_task = asyncio.create_task(_run_db_unshared(_launch, cancel_event))
     watcher_task = asyncio.create_task(
-        _heartbeat_and_watch_cancel(input.job_id, cancel_event)
+        _heartbeat_and_watch_cancel(input.job_id, cancel_event, stop_watcher)
     )
     try:
         done, _ = await asyncio.wait(
@@ -132,6 +143,18 @@ async def launch_hosted_harness_job(
         )
         if launch_task in done:
             attempt_id, canceled = launch_task.result()
+            return HostedHarnessLaunchOutput(attempt_id=attempt_id, canceled=canceled)
+        watcher_canceled = False
+        try:
+            watcher_canceled = bool(watcher_task.result())
+        except Exception:
+            activity.logger.warning(
+                "hosted harness launch cancel watcher failed; continuing launch job_id=%s",
+                input.job_id,
+                exc_info=True,
+            )
+        if not watcher_canceled:
+            attempt_id, canceled = await launch_task
             return HostedHarnessLaunchOutput(attempt_id=attempt_id, canceled=canceled)
         cancel_event.set()
         try:
@@ -173,10 +196,13 @@ async def launch_hosted_harness_job(
             non_retryable=not exc.retryable,
         ) from exc
     finally:
-        cancel_event.set()
-        watcher_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await watcher_task
+        stop_watcher.set()
+        if not watcher_task.done():
+            watcher_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await watcher_task
+        elif not watcher_task.cancelled():
+            watcher_task.exception()
 
 
 def _refusal_domain(code: str) -> str:
