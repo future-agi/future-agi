@@ -618,6 +618,17 @@ class TestMatchScope:
 
         assert len(agents) == 1
 
+    @pytest.mark.usefixtures("github")
+    def test_the_dot_folder_is_the_root(self, settings, organization, workspace, user):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+
+        agents = {
+            _connect(organization, workspace, user, subfolder=folder).definition.id
+            for folder in (None, ".", "./")
+        }
+
+        assert len(agents) == 1
+
 
 class TestScanMarksTheDefaultBranch:
     def test_a_scan_with_a_blank_branch_marks_the_agent_on_the_default_branch(

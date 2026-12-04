@@ -305,7 +305,8 @@ def connect_lock_name(
 
 
 def _subfolder(source: Mapping[str, Any]) -> str:
-    return str(source.get("subfolder") or "").strip().removeprefix("./").strip("/")
+    folder = str(source.get("subfolder") or "").strip().removeprefix("./").strip("/")
+    return "" if folder == "." else folder
 
 
 def _picked(
