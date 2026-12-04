@@ -344,8 +344,9 @@ export const CHECK_LINE_COPY = {
   notEvaluated: "not evaluated",
   notScored: (n) => `${n} couldn't score`,
   waitingAll: (total) => `${total} waiting`,
-  showMore: (n) => `+ ${n} more`,
-  showLess: "Show less",
+  showMore: "Show all",
+  showLess: "Hide",
+  noSubGoals: "No sub-goals",
   critical: "critical",
   state: {
     failed: "Failed",

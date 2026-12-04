@@ -417,7 +417,7 @@ describe("ChatCallDrawer World state", () => {
     expect(
       screen.queryByText("World state was not recorded for this trial."),
     ).toBeNull();
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading world state")).toBeInTheDocument();
     mocks.loading = false;
     mocks.callDetail = null;
   });

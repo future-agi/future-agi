@@ -155,7 +155,7 @@ describe("runHarnessEnvironment", () => {
   it("re-runs a run's flaky scenarios by naming the run, not the scenarios", async () => {
     await runHarnessEnvironment(
       "env-6",
-      undefined,
+      ["scenario-a", "scenario-b"],
       5,
       "request-5",
       undefined,

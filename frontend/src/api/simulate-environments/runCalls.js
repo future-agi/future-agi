@@ -305,9 +305,13 @@ export function toScenarioRows(data) {
     const firstId = trials[0]?.call_execution_id;
     idByKey.set(scenario.scenario_key, firstId);
     // The scenario's own figures win over its first trial's where it has one.
-    const figures = Object.entries(scenario.metrics ?? {}).filter(
-      ([, value]) => value != null,
-    );
+    const figures = Object.entries(scenario.metrics ?? {})
+      .filter(([, value]) => value != null)
+      // The figures are trial averages; a token count reads as a whole number.
+      .map(([key, value]) => [
+        key,
+        key === "tokens" ? Math.round(value) : value,
+      ]);
     return {
       ...(calls.get(firstId) ?? {}),
       ...Object.fromEntries(figures),

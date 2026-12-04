@@ -67,10 +67,20 @@ export function useRunReliability(executionId, { enabled = true } = {}) {
   });
 }
 
-export async function exportRunResults(executionId, query = {}) {
+/**
+ * The export's body from the table's query: its search and filters. The export
+ * has no scenario result filter, so the Failed and Flaky chips are left out.
+ * @param {{ search?: string, filters?: Object }} [query]
+ */
+export function exportBody({ search = "", filters = {} } = {}) {
+  const { scenario_result: _result, ...callFilters } = filters;
+  return { search, filters: callFilters };
+}
+
+export async function exportRunResults(executionId, query) {
   const response = await axios.post(
     endpoints.runResultsV3.export(executionId),
-    query,
+    exportBody(query ?? {}),
     { responseType: "blob" },
   );
   const disposition = response.headers?.["content-disposition"] || "";

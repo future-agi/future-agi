@@ -258,6 +258,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
       )}
       <TraceCheckLines
         notEvaluated={t.scoringStatus === "not_applicable"}
+        finished={!isCallLive(t) && t.scenarioResult !== "running"}
         subGoals={t.subGoalResults}
         requiredEvals={(t.evalResults || []).filter(
           (result) => result.required,

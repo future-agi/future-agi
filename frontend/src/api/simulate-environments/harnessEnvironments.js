@@ -82,7 +82,8 @@ export const runHarnessEnvironment = async (
       environmentRunPath(id),
       {
         // None for a run of them all: the server runs the whole suite, or the split.
-        ...(scenarioIds ? { scenario_ids: scenarioIds } : {}),
+        // A failed/flaky re-run names the run and lets the server pick, since ids sent would win over its pick.
+        ...(scenarioIds && !rerun ? { scenario_ids: scenarioIds } : {}),
         trials,
         ...(split ? { split } : {}),
         ...versionPickFields(picks),

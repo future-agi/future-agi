@@ -687,7 +687,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
+    durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
     // Absent without actors or faults.
     trial_state: raw.trial_state ?? null,

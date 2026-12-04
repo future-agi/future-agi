@@ -900,11 +900,11 @@ describe("toScenarioRows", () => {
       duration_seconds: 23.5,
       latency_ms: null,
       turn_count: null,
-      tokens: 900,
+      tokens: 766.333,
       cost_cents: null,
     };
     const task = mapCallRow(toScenarioRows(data).results[0]);
-    expect(task).toMatchObject({ durationMs: 23500, turns: 6, tokens: 900 });
+    expect(task).toMatchObject({ durationMs: 23500, turns: 6, tokens: 766 });
   });
 
   it("passes a calls response through", () => {

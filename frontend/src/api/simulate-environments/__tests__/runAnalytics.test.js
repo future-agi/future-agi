@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mapReliability } from "../runAnalytics";
+import { exportBody, mapReliability } from "../runAnalytics";
 
 describe("mapReliability", () => {
   const reliability = () => ({
@@ -48,5 +48,18 @@ describe("mapReliability", () => {
     const { scenarios_failed: _gone, ...older } = reliability();
     expect(mapReliability(older).scenario_result_counts).toBeNull();
     expect(mapReliability(null)).toBeNull();
+  });
+});
+
+describe("exportBody", () => {
+  it("sends the table's search and call filters, without the scenario result", () => {
+    expect(
+      exportBody({
+        search: "",
+        filters: { goal: ["Refund"], scenario_result: ["flaky"] },
+        page: 2,
+      }),
+    ).toEqual({ search: "", filters: { goal: ["Refund"] } });
+    expect(exportBody()).toEqual({ search: "", filters: {} });
   });
 });
