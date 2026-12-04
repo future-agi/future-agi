@@ -1960,7 +1960,6 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         definition = job.agent_version.agent_definition
     if definition is None:
         return None
-    # The environment's own pin, else the version its runs use.
     version = (
         job.agent_version
         or (unpinned_agent_version(job) if run_test is not None else None)

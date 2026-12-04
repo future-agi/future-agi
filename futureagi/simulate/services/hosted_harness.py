@@ -1620,10 +1620,11 @@ def unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     from simulate.services.harness_agent_versions import environment_owned
 
     run_test = environment.run_test
+    if run_test is None:
+        return environment.agent_version
     if run_test.agent_version is not None or run_test.agent_definition_id is None:
         return run_test.agent_version
     if environment_owned(run_test.agent_definition_id):
-        # Its versions belong to the environments sharing it: run this one's default.
         return environment.agent_version
     return current_agent_versions([run_test.agent_definition_id]).get(
         run_test.agent_definition_id
@@ -1650,8 +1651,6 @@ def current_agent_versions(definition_ids: Iterable[Any]) -> dict[Any, AgentVers
         agent_definition_id__in=ids
     ).exclude(agent_definition_id__in=environment_made)
     if versioning_enabled():
-        # TODO: when another environment holds the active version, this falls to the
-        # latest unheld one instead of the active.
         versions = versions.exclude(
             id__in=HarnessAgentVersionRuntime.no_workspace_objects.exclude(
                 preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY
@@ -1677,23 +1676,26 @@ def environment_agent_versions(
     """The agent version each environment runs: its pin, else the one
     ``unpinned_agent_version`` picks, read for all of them at once."""
     environments = list(environments)
+    run_tests = {}
+    for environment in environments:
+        if environment.agent_version_id is None and environment.run_test_id is not None:
+            run_test = environment.run_test
+            if run_test is not None:
+                run_tests[environment.id] = run_test
     following = current_agent_versions(
-        environment.run_test.agent_definition_id
-        for environment in environments
-        if environment.agent_version_id is None
-        and environment.run_test_id is not None
-        and environment.run_test.agent_version_id is None
+        run_test.agent_definition_id
+        for run_test in run_tests.values()
+        if run_test.agent_version_id is None
     )
     versions: dict[Any, Any] = {}
     for environment in environments:
-        if environment.agent_version_id is not None or environment.run_test_id is None:
+        run_test = run_tests.get(environment.id)
+        if run_test is None:
             versions[environment.id] = environment.agent_version
-        elif environment.run_test.agent_version_id is not None:
-            versions[environment.id] = environment.run_test.agent_version
+        elif run_test.agent_version_id is not None:
+            versions[environment.id] = run_test.agent_version
         else:
-            versions[environment.id] = following.get(
-                environment.run_test.agent_definition_id
-            )
+            versions[environment.id] = following.get(run_test.agent_definition_id)
     return versions
 
 
