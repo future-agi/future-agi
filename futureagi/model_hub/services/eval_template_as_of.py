@@ -134,7 +134,11 @@ def apply_version_to_template(template, version) -> list[str]:
         "CustomCodeEval": "code",
     }
     restored_eval_type_id = (template.config or {}).get("eval_type_id")
-    restored_eval_type = _EVAL_TYPE_ID_TO_COL.get(restored_eval_type_id)
+    restored_eval_type = (
+        _EVAL_TYPE_ID_TO_COL.get(restored_eval_type_id)
+        if isinstance(restored_eval_type_id, str)
+        else None
+    )
     if restored_eval_type and template.eval_type != restored_eval_type:
         template.eval_type = restored_eval_type
         fields_to_update.append("eval_type")
@@ -167,8 +171,8 @@ def template_as_of_version(
     as_of.config = copy.deepcopy(as_of.config)
     as_of.choices = copy.deepcopy(as_of.choices)
     as_of.choice_scores = copy.deepcopy(as_of.choice_scores)
-    as_of.save = _refuse_write
-    as_of.delete = _refuse_write
+    for write_method in ("save", "delete"):
+        setattr(as_of, write_method, _refuse_write)
     return as_of
 
 
@@ -240,7 +244,7 @@ def save_row_as_first_version(
         ).exists():
             raise ValueError("template already has a live version")
         cfg = copy.deepcopy(template.config or {})
-        return EvalTemplateVersion.objects.create_version(
+        version: EvalTemplateVersion = EvalTemplateVersion.objects.create_version(
             eval_template=template,
             prompt_messages=cfg.get("messages") or [],
             config_snapshot=cfg,
@@ -250,3 +254,4 @@ def save_row_as_first_version(
             organization=template.organization,
             workspace=getattr(template, "workspace", None),
         )
+        return version
