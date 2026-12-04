@@ -12,8 +12,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import structlog
 from django.db import IntegrityError
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from simulate.models.agent_definition import AgentDefinition
@@ -31,6 +32,8 @@ from simulate.services.ask_selection import (
     launch_gate,
 )
 from simulate.services.call_evidence import ASK_ONLY_KEYS, Kind
+
+logger = structlog.get_logger(__name__)
 
 
 def run_modality(execution: TestExecution) -> str:
@@ -146,10 +149,12 @@ def _input_label(key: str, modality: str) -> str:
 
 def _listed_templates(
     offered: QuerySet[EvalTemplate], applied: Mapping[Any, Any]
-) -> list[EvalTemplate]:
-    """One template for each name the check could resolve: the winner of a name, as
-    the check resolves a name sent alone, except that a template applied to the run
-    is the one its name stands for (the check takes it by its config id)."""
+) -> list[list[EvalTemplate]]:
+    """For each name the check could resolve, the templates to try in order: the
+    template applied to the run, which is the one its name stands for (the check takes
+    it by its config id), then the winner of the name as the check resolves a name
+    sent alone. The winner stands in when the applied one is refused, so a name the
+    check accepts is not dropped."""
     from simulate.services import harness_evals
 
     rank = {template_id: index for index, template_id in enumerate(applied)}
@@ -159,15 +164,61 @@ def _listed_templates(
     chosen = []
     for candidates in by_name.values():
         on_run = [one for one in candidates if one.id in applied]
-        # Applied configs are read oldest first, so the first of them stands.
-        pick = (
-            min(on_run, key=lambda one: rank[one.id])
-            if on_run
-            else harness_evals._pick_winner(candidates)
-        )
-        if pick is not None:
-            chosen.append(pick)
+        winner = harness_evals._pick_winner(candidates)
+        tries = []
+        if on_run:
+            # Applied configs are read oldest first, so the first of them stands.
+            tries.append(min(on_run, key=lambda one: rank[one.id]))
+        if winner is not None and winner not in tries:
+            tries.append(winner)
+        if tries:
+            chosen.append(tries)
     return chosen
+
+
+def _listing_entry(
+    template: EvalTemplate,
+    applied: Mapping[Any, Any],
+    versions: Mapping[Any, Any],
+    modality: str,
+) -> dict[str, Any] | None:
+    """One template as the listing shows it, or None when the check would not take it
+    (or when reading it fails: one template's fault must not fail every listing)."""
+    from simulate.services import harness_evals
+
+    try:
+        keys = harness_evals._required_keys(template)
+        suggested = {key: ask_engine.suggested_kind(key, modality) for key in keys}
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality=modality,
+            # Whether an eval is accepted does not depend on what its inputs
+            # read, so each is given a kind the step can send.
+            mapping={key: kind or Kind.TRANSCRIPT for key, kind in suggested.items()},
+            current_version=versions.get(template.id),
+        )
+    except LaunchRefused:
+        return None
+    except Exception:
+        # Only the id is logged: nothing a person wrote.
+        logger.exception(
+            "simulate_ask_listing_template_failed", template_id=str(template.id)
+        )
+        return None
+    return {
+        "name": str(template.name or ""),
+        "description": str(template.description or ""),
+        "eval_config_id": applied.get(template.id),
+        "inputs": [
+            {
+                "key": key,
+                "label": _input_label(key, modality),
+                "kind": _kind_value(suggested[key]),
+            }
+            for key in keys
+        ],
+    }
 
 
 def list_run_evaluations(
@@ -192,8 +243,6 @@ def list_run_evaluations(
             "evaluations": [],
             "unavailable": {"code": refused.code, "message": refused.message},
         }
-    from simulate.services import harness_evals
-
     modality = run_modality(execution)
     offered = ask_engine._offered_templates(organization.id, workspace_id)
     applied: dict[Any, Any] = {}
@@ -201,54 +250,32 @@ def list_run_evaluations(
         SimulateEvalConfig.objects.filter(
             run_test_id=execution.run_test_id, deleted=False
         )
+        # A row with no mapping is a column the harness's own ingestion made, not
+        # an evaluation the person applied.
+        .exclude(Q(mapping__isnull=True) | Q(mapping=None) | Q(mapping={}))
         .order_by("created_at", "id")
         .values_list("id", "eval_template_id")
     )
     for config_id, template_id in configs:
         applied.setdefault(template_id, config_id)
-    templates = _listed_templates(offered, applied)
+    tries = _listed_templates(offered, applied)
     # Only an agent evaluator reaches the criteria the version holds; the rest are
     # refused before it.
     versions = EvalTemplateVersion.objects.get_defaults(
         [
             one
-            for one in templates
+            for each in tries
+            for one in each
             if (one.config or {}).get("eval_type_id") == ask_engine.AGENT_EVALUATOR
         ]
     )
     listed = []
-    for template in templates:
-        keys = harness_evals._required_keys(template)
-        suggested = {key: ask_engine.suggested_kind(key, modality) for key in keys}
-        try:
-            ask_engine.configured_eval(
-                "q1",
-                template,
-                modality=modality,
-                # Whether an eval is accepted does not depend on what its inputs
-                # read, so each is given a kind the step can send.
-                mapping={
-                    key: kind or Kind.TRANSCRIPT for key, kind in suggested.items()
-                },
-                current_version=versions.get(template.id),
-            )
-        except LaunchRefused:
-            continue
-        listed.append(
-            {
-                "name": str(template.name or ""),
-                "description": str(template.description or ""),
-                "eval_config_id": applied.get(template.id),
-                "inputs": [
-                    {
-                        "key": key,
-                        "label": _input_label(key, modality),
-                        "kind": _kind_value(suggested[key]),
-                    }
-                    for key in keys
-                ],
-            }
-        )
+    for each in tries:
+        for template in each:
+            entry = _listing_entry(template, applied, versions, modality)
+            if entry is not None:
+                listed.append(entry)
+                break
     listed.sort(key=lambda one: (one["eval_config_id"] is None, one["name"]))
     return {"evaluations": listed, "unavailable": None}
 

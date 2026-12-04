@@ -31,9 +31,12 @@ const TEMPLATES = '/model-hub/eval-templates/';
 const ASK_ONLY_KEY = 'tool_calls';
 // The label of that kind, pinned from simulate/services/ask_engine.py KIND_LABELS (Kind.TOOL_CALLS).
 const ASK_ONLY_LABEL = 'Tool calls';
-// The kind sent for an input the listing has no kind for: any sendable kind accepts the key set (the check's
-// acceptance does not depend on what an input reads, simulate/services/run_asks.py list_run_evaluations).
-const FALLBACK_KIND = 'transcript';
+// The kind the seeded call holds, sent for an input the listing has no kind for. The seeded call is a text call with
+// a scenario and no transcript, messages or tool trace (lib/harness_environment_seed.py; run-ask-evaluation.spec.ts
+// reads it as 'scenario'). The check's acceptance does not depend on what an input reads (simulate/services/
+// run_asks.py list_run_evaluations), but its ready count does: a call is ready only when every kind it is asked for
+// is there (simulate/services/ask_selection.py), and with none ready the check answers the nothing_ready refusal.
+const FALLBACK_KIND = 'scenario';
 
 interface Created { result: { id: string } }
 interface Listed {
@@ -73,7 +76,7 @@ test(
       backendChecks: [
         'the listing answers 200 with no unavailable refusal; among the evals this flow created it holds the agent evals only, the one applied to the run first with the config id the run\'s eval config row holds, the other with a null eval_config_id, each with a description and its own name',
         'the applied eval\'s inputs are the two it declares: the minted key with kind null and label the key itself, and tool_calls with kind tool_calls and the label Tool calls; no input has the kind audio',
-        'the check on the applied eval, by name and config id, with a mapping of the listed keys to the listed kinds (null sent as transcript) answers 200: requested 1, a question named by the eval with the sent kinds, priced by use holds the eval name, no refusal',
+        'the check on the applied eval, by name and config id, with a mapping of the listed keys to the listed kinds (null sent as scenario) answers 200: requested 1, a question named by the eval with the sent kinds, priced by use holds the eval name; the seeded call holds no tool calls, so ready is 0 and the refusal is nothing_ready; the same check with every input reading the scenario the seeded call holds answers 200 with ready 1 and no refusal',
         'the llm eval is not in the listing, and the check refuses it with 409 eval_not_offered',
       ],
     }),
@@ -166,17 +169,28 @@ test(
     // Check 3: the check takes the listed eval with the listed kinds. The wire body is pinned from
     // simulate/serializers/run_ask.py AskCheckRequestSerializer (selection, questions) and AskQuestionSerializer
     // (configured_eval {name, eval_config_id}, mapping), the same as run-ask-evaluation.spec.ts sends by name.
-    const mapping = Object.fromEntries(entry.inputs.map(input => [input.key, input.kind ?? FALLBACK_KIND]));
-    const checked = await send<Check>('post', checkRoute(runId), {
+    const check = (mapping: Record<string, string>) => send<Check>('post', checkRoute(runId), {
       selection: { kind: 'calls', call_ids: [callId] },
       questions: [{ configured_eval: { name: entry.name, eval_config_id: entry.eval_config_id }, mapping }],
     });
+    const mapping = Object.fromEntries(entry.inputs.map(input => [input.key, input.kind ?? FALLBACK_KIND]));
+    const checked = await check(mapping);
     await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
     expect(checked.status).toBe(200);
-    expect(checked.body).toMatchObject({ requested: 1, priced_by_use: [applied], refusal: null });
+    expect(checked.body).toMatchObject({ requested: 1, priced_by_use: [applied] });
     expect(checked.body.questions).toHaveLength(1);
     expect(checked.body.questions[0].name).toBe(applied);
     expect([...checked.body.questions[0].kinds].sort()).toEqual(Array.from(new Set(Object.values(mapping))).sort());
+    // The listed tool_calls input reads tool calls the seeded call does not hold, so the call is not ready, and the
+    // check says the launch would be refused for that, not for the mapping.
+    expect(checked.body.questions[0].ready).toBe(0);
+    expect(checked.body.refusal?.code).toBe('nothing_ready');
+    // Every input reading the scenario the seeded call holds: the call is ready and nothing is refused.
+    const onScenario = await check(Object.fromEntries(entry.inputs.map(input => [input.key, FALLBACK_KIND])));
+    await testInfo.attach('check on scenario', { contentType: 'application/json', body: JSON.stringify(onScenario) });
+    expect(onScenario.status).toBe(200);
+    expect(onScenario.body).toMatchObject({ requested: 1, priced_by_use: [applied], refusal: null });
+    expect(onScenario.body.questions[0].ready).toBe(1);
 
     // Check 4: an eval an ask cannot use is not listed, and the check says the same (ask_engine.py configured_eval,
     // eval_not_offered, 409 as run-ask-evaluation.spec.ts pins it). The list was read above, so the llm eval was

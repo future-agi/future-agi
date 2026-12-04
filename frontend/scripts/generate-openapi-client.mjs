@@ -256,11 +256,21 @@ const EVIDENCE_IMPORT_NULLABLE_REFS = {
   EvidenceDatasetColumns: ["expected"],
   EvidenceImportRunEpoch: ["cost_limit_usd"],
 };
+// An ask's evaluation listing and check: an evaluation not applied to the run has no
+// config id, an input nothing suggests a kind for has none, and a listing with
+// nothing to say has no refusal. The check's own refusal is null when it would launch.
+const ASK_LISTING_NULLABLE_REFS = {
+  AskEvaluationInput: [],
+  AskEvaluation: [],
+  AskEvaluationsResponse: ["unavailable"],
+  AskCheckResponse: ["refusal"],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  ...ASK_LISTING_NULLABLE_REFS,
   // First and last pages use null links rather than omitting them.
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.

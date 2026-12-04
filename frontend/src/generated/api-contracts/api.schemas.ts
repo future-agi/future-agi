@@ -44275,45 +44275,40 @@ export interface AskCheckResponseApi {
   requested: number;
   questions: AskCheckedQuestionApi[];
   answers: number;
-  credits_estimate: number;
+  credits_estimate: number | null;
   priced_by_use?: string[];
-  refusal: AskRefusalApi;
+  refusal: AskRefusalApi | null;
 }
-
-export type AskEvaluationInputApiKind =
-  (typeof AskEvaluationInputApiKind)[keyof typeof AskEvaluationInputApiKind];
-
-export const AskEvaluationInputApiKind = {
-  transcript: "transcript",
-  agent_instructions: "agent_instructions",
-  scenario: "scenario",
-  tool_calls: "tool_calls",
-  world_changes: "world_changes",
-  world_state_end: "world_state_end",
-  world_state_start: "world_state_start",
-  check_results: "check_results",
-  agent_traces: "agent_traces",
-} as const;
 
 export interface AskEvaluationInputApi {
   /** @minLength 1 */
   key: string;
   /** @minLength 1 */
   label: string;
-  kind: AskEvaluationInputApiKind;
+  kind:
+    | "transcript"
+    | "agent_instructions"
+    | "scenario"
+    | "tool_calls"
+    | "world_changes"
+    | "world_state_end"
+    | "world_state_start"
+    | "check_results"
+    | "agent_traces"
+    | null;
 }
 
 export interface AskEvaluationApi {
   /** @minLength 1 */
   name: string;
   description: string;
-  eval_config_id: string;
+  eval_config_id: string | null;
   inputs: AskEvaluationInputApi[];
 }
 
 export interface AskEvaluationsResponseApi {
   evaluations: AskEvaluationApi[];
-  unavailable: AskRefusalApi;
+  unavailable: AskRefusalApi | null;
 }
 
 export interface AskResultRowApi {
