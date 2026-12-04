@@ -16542,8 +16542,7 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            },
-            "minItems": 1
+            }
           },
           "enable_tool_evaluation": {
             "anyOf": [
@@ -18314,6 +18313,18 @@
             },
             "maxItems": 20,
             "minItems": 1
+          },
+          "diagnosis_override": {
+            "anyOf": [
+              {
+                "title": "Diagnosis override",
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -18340,7 +18351,8 @@
             "cluster_id",
             "project_id",
             "environment_id",
-            "member_ids"
+            "member_ids",
+            "diagnosis_override"
           ]
         }
       },
@@ -18478,6 +18490,18 @@
             },
             "maxItems": 20,
             "minItems": 1
+          },
+          "diagnosis_override": {
+            "anyOf": [
+              {
+                "title": "Diagnosis override",
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -18511,7 +18535,8 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
-            "case_ids"
+            "case_ids",
+            "diagnosis_override"
           ]
         }
       },

@@ -501,6 +501,9 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.agent_fix_issue_workflow import (
             AgentFixIssueWorkflow,
         )
+        from simulate.temporal.workflows.agent_fix_verify_workflow import (
+            AgentFixVerifyWorkflow,
+        )
         from simulate.temporal.workflows.agent_fix_workflow import AgentFixWorkflow
         from simulate.temporal.workflows.agent_version_workflow import (
             AgentVersionWorkflow,
@@ -521,6 +524,7 @@ def _ensure_workflows_registered() -> None:
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
                 AgentFixWorkflow,
+                AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
                 AgentVersionWorkflow,
                 EvidenceReproduceWorkflow,
@@ -825,6 +829,9 @@ def _ensure_activities_registered() -> None:
             release_agent_fix_sandbox,
             watch_agent_fix_engine,
         )
+        from simulate.temporal.activities.agent_fix_verify import (
+            advance_agent_fix_verify,
+        )
         from simulate.temporal.activities.agent_version import (
             check_agent_version,
             fail_agent_version,
@@ -860,6 +867,7 @@ def _ensure_activities_registered() -> None:
                 cancel_hosted_harness_attempt,
                 advance_agent_fix_variations,
                 advance_agent_fix_issue,
+                advance_agent_fix_verify,
                 launch_agent_fix_sandbox,
                 watch_agent_fix_engine,
                 release_agent_fix_sandbox,

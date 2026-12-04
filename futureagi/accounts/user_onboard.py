@@ -1065,7 +1065,7 @@ def _demo_publication_table_ready():
 
 
 def _create_default_workspace(organization, user):
-    """Create the org's default workspace, tolerating pre-0035 schemas while an
+    """Create the org's default workspace, tolerating pre-0037 schemas while an
     old install migrates through accounts.0020 before newer columns exist."""
     with connection.cursor() as cursor:
         existing_columns = {
@@ -1113,8 +1113,11 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
     try:
         organization = Organization.objects.get(id=organization_id)
 
+        # Only the user's id is needed (as the workspace creator). Loading just
+        # that column keeps the shipped accounts.0020 reseed working on a schema
+        # from before later User columns were added.
         if user_id:
-            user = User.objects.get(id=user_id)
+            user = User.objects.only("id").get(id=user_id)
             if not OrganizationMembership.no_workspace_objects.filter(
                 user=user, organization=organization, is_active=True
             ).exists():
@@ -1126,7 +1129,7 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
             org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                 organization=organization, is_active=True
             ).values_list("user_id", flat=True)
-            user = User.objects.filter(id__in=org_user_ids).first()
+            user = User.objects.filter(id__in=org_user_ids).only("id").first()
             if not user:
                 logger.error(f"No users found for organization {organization_id}")
                 return {"error": "No users found for organization"}

@@ -72,7 +72,7 @@ export const SCENARIOS_COPY = {
   emptyTitle: "No scenarios yet",
   emptyBody:
     "Scenarios are normally derived from your agent when the environment is built.",
-  critical: "Critical: a failure here is a release blocker",
+  critical: "Must-pass: a failure here blocks shipping",
   briefTip: "What the caller is told to do",
   batchSystem: "System",
   batchBuilt: (who) => `${who} built the environment`,

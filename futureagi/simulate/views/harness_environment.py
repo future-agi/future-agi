@@ -3405,6 +3405,22 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_409_CONFLICT,
             )
         eval_config_ids = request.validated_data["eval_config_ids"]
+        enable_tool_evaluation = request.validated_data.get("enable_tool_evaluation")
+        if enable_tool_evaluation is True and not eval_config_ids:
+            agent_definition = job.run_test.agent_definition
+            if (
+                agent_definition is not None
+                and agent_definition.agent_type
+                == AgentDefinition.AgentTypeChoices.VOICE
+                and agent_definition.latest_version is None
+            ):
+                return Response(
+                    build_error_envelope(
+                        "Tool-call evaluation is not available for a voice environment yet",
+                        status_code=status.HTTP_409_CONFLICT,
+                    ),
+                    status=status.HTTP_409_CONFLICT,
+                )
         try:
             call_execution_count = regrade_run_evals(
                 job.run_test,
@@ -3412,9 +3428,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {str(identifier): run_status},
                 eval_config_ids,
                 harness_run=harness_run,
-                enable_tool_evaluation=request.validated_data.get(
-                    "enable_tool_evaluation"
-                ),
+                enable_tool_evaluation=enable_tool_evaluation,
             )
         except RegradeEvalNotFound:
             # An eval removed between the check above and the service's own.
