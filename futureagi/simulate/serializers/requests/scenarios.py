@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from simulate.models import Scenarios
+from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
 
 
@@ -142,6 +143,17 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 "Name cannot be empty or just whitespace."
             )
         return value.strip()
+
+    def validate_script_url(self, value):
+        """Refuse a URL the script fetch would never load: not http(s), with a
+        user name or password, or naming a private or internal host as
+        written. The fetch checks the resolved address again every time."""
+        if value is None:
+            return value
+        problem = script_url_error(value)
+        if problem:
+            raise serializers.ValidationError(problem)
+        return value
 
     def validate_dataset_id(self, value):
         if not value:

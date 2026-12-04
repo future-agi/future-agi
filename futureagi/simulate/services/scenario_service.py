@@ -48,7 +48,14 @@ def create_scenario(
     """
     from model_hub.models.choices import StatusType
     from simulate.models import AgentDefinition, Scenarios, SimulatorAgent
+    from simulate.utils.script_url import script_url_error
     from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
+
+    # Refused before any row is written, as the create API's serializer does.
+    if script_url:
+        problem = script_url_error(script_url)
+        if problem:
+            return ServiceError(problem, "VALIDATION_ERROR")
 
     agent_def = None
     agent_version = None
