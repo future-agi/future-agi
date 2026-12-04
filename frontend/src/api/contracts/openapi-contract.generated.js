@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1429,
+  endpointCount: 1437,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -47396,6 +47396,455 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": {
+      get: {
+        operationId: "simulate_v3_test-executions_insights_configs_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightConfigListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "simulate_v3_test-executions_insights_configs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunInsightConfig",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightConfigResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/":
+      {
+        get: {
+          operationId: "simulate_v3_test-executions_insights_configs_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/InsightConfigResponse",
+            },
+            400: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            402: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            404: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            429: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            503: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+        delete: {
+          operationId: "simulate_v3_test-executions_insights_configs_delete",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/InsightConfigResponse",
+            },
+            400: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            402: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            404: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            429: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            503: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/": {
+      post: {
+        operationId: "simulate_v3_test-executions_insights_estimate_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunInsightEstimateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/preview/": {
+      post: {
+        operationId: "simulate_v3_test-executions_insights_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunInsightPreview",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/runs/": {
+      post: {
+        operationId: "simulate_v3_test-executions_insights_runs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunInsightLaunch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InsightRunCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/":
+      {
+        get: {
+          operationId: "simulate_v3_test-executions_insights_runs_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/RunInsightRunResponse",
+            },
+            400: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            402: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            404: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            429: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            503: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/":
+      {
+        post: {
+          operationId: "simulate_v3_test-executions_insights_runs_ask_create",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/InsightAsk",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/InsightAskResponse",
+            },
+            400: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            402: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            404: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            429: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            503: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
+      {
+        get: {
+          operationId: "simulate_v3_test-executions_insights_runs_units_list",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {
+            category_id: {
+              required: false,
+              schema: {
+                type: "string",
+                maxLength: 64,
+              },
+            },
+            sub_category_id: {
+              required: false,
+              schema: {
+                type: "string",
+                maxLength: 64,
+              },
+            },
+            unit_ids: {
+              required: false,
+              schema: {
+                type: "string",
+                maxLength: 4000,
+              },
+            },
+            offset: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 0,
+                maximum: 1000,
+                default: 0,
+              },
+            },
+            limit: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: 200,
+                default: 50,
+              },
+            },
+            include_content: {
+              required: false,
+              schema: {
+                type: "boolean",
+                default: false,
+              },
+            },
+          },
+          responses: {
+            200: {
+              $ref: "#/definitions/InsightUnitsResponse",
+            },
+            400: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            402: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            404: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            429: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            503: {
+              $ref: "#/definitions/ApiErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/simulate/v3/test-executions/{test_execution_id}/reliability/": {
       get: {
         operationId: "simulate_v3_test_execution_reliability",
@@ -103510,6 +103959,110 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunInsightConfig: {
+      required: ["name", "lens", "question"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        lens: {
+          title: "Lens",
+          type: "string",
+          enum: ["usage", "failures", "experience", "personas", "custom"],
+        },
+        question: {
+          title: "Question",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+        agent_description: {
+          title: "Agent description",
+          type: "string",
+          maxLength: 500,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          maxLength: 1000,
+        },
+        attributes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InsightAttribute",
+          },
+        },
+      },
+    },
+    RunInsightEstimateResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/RunInsightEstimateResult",
+        },
+      },
+    },
+    RunInsightLaunch: {
+      type: "object",
+      properties: {
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        config: {
+          $ref: "#/definitions/RunInsightConfig",
+        },
+        reset_taxonomy: {
+          title: "Reset taxonomy",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    RunInsightPreview: {
+      required: ["config"],
+      type: "object",
+      properties: {
+        config: {
+          $ref: "#/definitions/RunInsightConfig",
+        },
+        call_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 3,
+          minItems: 1,
+        },
+      },
+    },
+    RunInsightRunResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/RunInsightRunDetail",
+        },
+      },
+    },
     RunNewEvalsOnTestExecution: {
       required: ["eval_config_ids"],
       type: "object",
@@ -150201,6 +150754,205 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scoring: {
           $ref: "#/definitions/SimulateRunV3ScoringCounts",
+        },
+      },
+    },
+    RunInsightEstimateResult: {
+      required: [
+        "calls",
+        "max_calls",
+        "credits_estimate",
+        "credit_limited",
+        "credits_left",
+        "credit_message",
+      ],
+      type: "object",
+      properties: {
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        max_calls: {
+          title: "Max calls",
+          type: "integer",
+        },
+        credits_estimate: {
+          title: "Credits estimate",
+          type: "number",
+          "x-nullable": true,
+        },
+        credit_limited: {
+          title: "Credit limited",
+          type: "boolean",
+        },
+        credits_left: {
+          title: "Credits left",
+          type: "number",
+          "x-nullable": true,
+        },
+        credit_message: {
+          title: "Credit message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RunInsightRunDetail: {
+      required: [
+        "id",
+        "config_id",
+        "project_id",
+        "status",
+        "stage",
+        "progress",
+        "unit",
+        "scope",
+        "settings",
+        "population_size",
+        "sample_size",
+        "analysed_count",
+        "excluded_count",
+        "failed_count",
+        "skipped_count",
+        "taxonomy_mode",
+        "result",
+        "models_used",
+        "cost_usd",
+        "error",
+        "error_code",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "previous_run_id",
+        "next_run_id",
+        "unread_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        config_id: {
+          title: "Config id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          minLength: 1,
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "object",
+        },
+        settings: {
+          title: "Settings",
+          type: "object",
+        },
+        population_size: {
+          title: "Population size",
+          type: "integer",
+        },
+        sample_size: {
+          title: "Sample size",
+          type: "integer",
+        },
+        analysed_count: {
+          title: "Analysed count",
+          type: "integer",
+        },
+        excluded_count: {
+          title: "Excluded count",
+          type: "integer",
+        },
+        failed_count: {
+          title: "Failed count",
+          type: "integer",
+        },
+        skipped_count: {
+          title: "Skipped count",
+          type: "integer",
+        },
+        taxonomy_mode: {
+          title: "Taxonomy mode",
+          type: "string",
+          minLength: 1,
+        },
+        result: {
+          title: "Result",
+          type: "object",
+        },
+        models_used: {
+          title: "Models used",
+          type: "object",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        previous_run_id: {
+          title: "Previous run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        next_run_id: {
+          title: "Next run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        unread_count: {
+          title: "Unread count",
+          type: "integer",
         },
       },
     },

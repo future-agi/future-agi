@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1429,
+  endpointCount: 1437,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1507,6 +1507,27 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": [
+        "get",
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/":
+        ["delete", "get"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/": [
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/preview/": [
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/": [
+        "post",
+      ],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/":
+        ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/":
+        ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
+        ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
@@ -3251,6 +3272,26 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": [
+    "get",
+    "post",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/":
+    ["delete", "get"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/": [
+    "post",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/preview/": [
+    "post",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/": [
+    "get",
+  ],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/":
+    ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
+    ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],

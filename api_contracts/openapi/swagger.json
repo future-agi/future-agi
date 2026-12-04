@@ -88783,6 +88783,882 @@
                 }
             ]
         },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": {
+            "get": {
+                "operationId": "simulate_v3_test-executions_insights_configs_list",
+                "description": "The run's saved reports, newest first, with their latest report.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightConfigListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_v3_test-executions_insights_configs_create",
+                "description": "Save a report's setup over this run's calls, without running it.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunInsightConfig"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightConfigResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/": {
+            "get": {
+                "operationId": "simulate_v3_test-executions_insights_configs_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightConfigResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "simulate_v3_test-executions_insights_configs_delete",
+                "description": "Delete a saved report and hide its runs.",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightConfigResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "config_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/": {
+            "post": {
+                "operationId": "simulate_v3_test-executions_insights_estimate_create",
+                "description": "How many calls a report reads (all of them) and what it costs, for\nthe engine a launch would use.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunInsightEstimateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/preview/": {
+            "post": {
+                "operationId": "simulate_v3_test-executions_insights_preview_create",
+                "description": "What a report reads from up to three of the run's calls, on the\nbuilt-in engine whether or not an agent is configured.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunInsightPreview"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightPreviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/": {
+            "post": {
+                "operationId": "simulate_v3_test-executions_insights_runs_create",
+                "description": "Start a report over every finished call of the run.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunInsightLaunch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunCreatedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/": {
+            "get": {
+                "operationId": "simulate_v3_test-executions_insights_runs_read",
+                "description": "A report's progress while it works, and its findings once done.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunInsightRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/": {
+            "post": {
+                "operationId": "simulate_v3_test-executions_insights_runs_ask_create",
+                "description": "A question about a finished report: the same sequence as Observe's.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InsightAsk"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightAskResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/": {
+            "get": {
+                "operationId": "simulate_v3_test-executions_insights_runs_units_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "category_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "sub_category_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "unit_ids",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 4000
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 1000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 50,
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "include_content",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightUnitsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/v3/test-executions/{test_execution_id}/reliability/": {
             "get": {
                 "operationId": "simulate_v3_test_execution_reliability",
@@ -230821,69 +231697,220 @@
                 }
             }
         },
-        "RunTrace": {
+        "InsightRunSummary": {
             "required": [
-                "trace_id",
-                "name",
-                "start_time",
+                "id",
                 "status",
-                "latency_ms",
-                "call_execution_id"
+                "stage",
+                "created_at",
+                "finished_at",
+                "population_size",
+                "sample_size",
+                "analysed_count",
+                "excluded_count",
+                "failed_count",
+                "skipped_count",
+                "taxonomy_mode",
+                "distribution",
+                "error",
+                "error_code",
+                "scope"
             ],
             "type": "object",
             "properties": {
-                "trace_id": {
-                    "title": "Trace id",
+                "id": {
+                    "title": "Id",
                     "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "start_time": {
-                    "title": "Start time",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
+                    "format": "uuid"
                 },
                 "status": {
                     "title": "Status",
                     "type": "string",
-                    "x-nullable": true
+                    "minLength": 1
                 },
-                "latency_ms": {
-                    "title": "Latency ms",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "call_execution_id": {
-                    "title": "Call execution id",
+                "stage": {
+                    "title": "Stage",
                     "type": "string",
-                    "format": "uuid",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
+                },
+                "population_size": {
+                    "title": "Population size",
+                    "type": "integer"
+                },
+                "sample_size": {
+                    "title": "Sample size",
+                    "type": "integer"
+                },
+                "analysed_count": {
+                    "title": "Analysed count",
+                    "type": "integer"
+                },
+                "excluded_count": {
+                    "title": "Excluded count",
+                    "type": "integer"
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                },
+                "skipped_count": {
+                    "title": "Skipped count",
+                    "type": "integer"
+                },
+                "taxonomy_mode": {
+                    "title": "Taxonomy mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "distribution": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
                 }
-            }
+            },
+            "x-nullable": true
         },
-        "RunTracesV3Response": {
+        "InsightConfigItem": {
             "required": [
-                "project_id",
-                "traces"
+                "id",
+                "name",
+                "unit",
+                "lens",
+                "question",
+                "agent_description",
+                "instructions",
+                "attributes",
+                "sample_size",
+                "scope",
+                "has_taxonomy",
+                "taxonomy",
+                "created_at",
+                "latest_run"
             ],
             "type": "object",
             "properties": {
-                "project_id": {
-                    "title": "Project id",
+                "id": {
+                    "title": "Id",
                     "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
+                    "format": "uuid"
                 },
-                "traces": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string"
+                },
+                "attributes": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/RunTrace"
+                        "type": "object"
                     }
+                },
+                "sample_size": {
+                    "title": "Sample size",
+                    "type": "integer"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
+                },
+                "has_taxonomy": {
+                    "title": "Has taxonomy",
+                    "type": "boolean"
+                },
+                "taxonomy": {
+                    "title": "Taxonomy",
+                    "type": "object"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "latest_run": {
+                    "$ref": "#/definitions/InsightRunSummary"
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunSummary"
+                    }
+                }
+            }
+        },
+        "InsightConfigListResult": {
+            "required": [
+                "configs"
+            ],
+            "type": "object",
+            "properties": {
+                "configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightConfigItem"
+                    }
+                }
+            }
+        },
+        "InsightConfigListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightConfigListResult"
                 }
             }
         },
@@ -230954,6 +231981,768 @@
                             "type": "string",
                             "minLength": 1
                         }
+                    }
+                }
+            }
+        },
+        "InsightAttribute": {
+            "required": [
+                "key",
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "boolean",
+                        "number",
+                        "string"
+                    ]
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "filter_by": {
+                    "title": "Filter by",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "RunInsightConfig": {
+            "required": [
+                "name",
+                "lens",
+                "question"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "enum": [
+                        "usage",
+                        "failures",
+                        "experience",
+                        "personas",
+                        "custom"
+                    ]
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "attributes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAttribute"
+                    }
+                }
+            }
+        },
+        "InsightConfigResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightConfigItem"
+                }
+            }
+        },
+        "RunInsightEstimateResult": {
+            "required": [
+                "calls",
+                "max_calls",
+                "credits_estimate",
+                "credit_limited",
+                "credits_left",
+                "credit_message"
+            ],
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer"
+                },
+                "credits_estimate": {
+                    "title": "Credits estimate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credit_limited": {
+                    "title": "Credit limited",
+                    "type": "boolean"
+                },
+                "credits_left": {
+                    "title": "Credits left",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credit_message": {
+                    "title": "Credit message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunInsightEstimateResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/RunInsightEstimateResult"
+                }
+            }
+        },
+        "RunInsightPreview": {
+            "required": [
+                "config"
+            ],
+            "type": "object",
+            "properties": {
+                "config": {
+                    "$ref": "#/definitions/RunInsightConfig"
+                },
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 3,
+                    "minItems": 1
+                }
+            }
+        },
+        "InsightPreviewResult": {
+            "required": [
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "units": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                }
+            }
+        },
+        "InsightPreviewResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightPreviewResult"
+                }
+            }
+        },
+        "RunInsightLaunch": {
+            "type": "object",
+            "properties": {
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config": {
+                    "$ref": "#/definitions/RunInsightConfig"
+                },
+                "reset_taxonomy": {
+                    "title": "Reset taxonomy",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "InsightRunCreatedResult": {
+            "required": [
+                "run_id",
+                "config_id"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "InsightRunCreatedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightRunCreatedResult"
+                }
+            }
+        },
+        "RunInsightRunDetail": {
+            "required": [
+                "id",
+                "config_id",
+                "project_id",
+                "status",
+                "stage",
+                "progress",
+                "unit",
+                "scope",
+                "settings",
+                "population_size",
+                "sample_size",
+                "analysed_count",
+                "excluded_count",
+                "failed_count",
+                "skipped_count",
+                "taxonomy_mode",
+                "result",
+                "models_used",
+                "cost_usd",
+                "error",
+                "error_code",
+                "created_at",
+                "started_at",
+                "finished_at",
+                "previous_run_id",
+                "next_run_id",
+                "unread_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "progress": {
+                    "title": "Progress",
+                    "type": "object"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
+                },
+                "settings": {
+                    "title": "Settings",
+                    "type": "object"
+                },
+                "population_size": {
+                    "title": "Population size",
+                    "type": "integer"
+                },
+                "sample_size": {
+                    "title": "Sample size",
+                    "type": "integer"
+                },
+                "analysed_count": {
+                    "title": "Analysed count",
+                    "type": "integer"
+                },
+                "excluded_count": {
+                    "title": "Excluded count",
+                    "type": "integer"
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                },
+                "skipped_count": {
+                    "title": "Skipped count",
+                    "type": "integer"
+                },
+                "taxonomy_mode": {
+                    "title": "Taxonomy mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object"
+                },
+                "models_used": {
+                    "title": "Models used",
+                    "type": "object"
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "previous_run_id": {
+                    "title": "Previous run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "next_run_id": {
+                    "title": "Next run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "unread_count": {
+                    "title": "Unread count",
+                    "type": "integer"
+                }
+            }
+        },
+        "RunInsightRunResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/RunInsightRunDetail"
+                }
+            }
+        },
+        "InsightAskMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "assistant"
+                    ]
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string",
+                    "maxLength": 4000
+                }
+            }
+        },
+        "InsightAsk": {
+            "required": [
+                "question"
+            ],
+            "type": "object",
+            "properties": {
+                "question": {
+                    "title": "Question",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "history": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskMessage"
+                    }
+                }
+            }
+        },
+        "InsightAskEvidence": {
+            "required": [
+                "unit_id",
+                "quote"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quote": {
+                    "title": "Quote",
+                    "type": "string"
+                },
+                "evidence_id": {
+                    "title": "Evidence id",
+                    "type": "string"
+                }
+            }
+        },
+        "InsightAskParagraph": {
+            "required": [
+                "text",
+                "unit_ids",
+                "category_ids",
+                "evidence"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "category_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskEvidence"
+                    }
+                }
+            }
+        },
+        "InsightAskResult": {
+            "required": [
+                "answer",
+                "follow_ups",
+                "dropped"
+            ],
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskParagraph"
+                    }
+                },
+                "follow_ups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "dropped": {
+                    "title": "Dropped",
+                    "type": "integer"
+                },
+                "unverified_answer": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskParagraph"
+                    }
+                },
+                "verification": {
+                    "title": "Verification",
+                    "type": "object"
+                }
+            }
+        },
+        "InsightAskResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightAskResult"
+                }
+            }
+        },
+        "InsightUnitItem": {
+            "required": [
+                "unit_id",
+                "label",
+                "user_id",
+                "session_id",
+                "time",
+                "excerpt",
+                "summary",
+                "lens_answer",
+                "facets",
+                "metrics",
+                "category_id",
+                "sub_category_id"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string"
+                },
+                "time": {
+                    "title": "Time",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "excerpt": {
+                    "title": "Excerpt",
+                    "type": "string"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "lens_answer": {
+                    "title": "Lens answer",
+                    "type": "string"
+                },
+                "facets": {
+                    "title": "Facets",
+                    "type": "object"
+                },
+                "metrics": {
+                    "title": "Metrics",
+                    "type": "object"
+                },
+                "category_id": {
+                    "title": "Category id",
+                    "type": "string"
+                },
+                "sub_category_id": {
+                    "title": "Sub category id",
+                    "type": "string"
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "InsightUnitsResult": {
+            "required": [
+                "units",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "units": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightUnitItem"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightUnitsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightUnitsResult"
+                }
+            }
+        },
+        "RunTrace": {
+            "required": [
+                "trace_id",
+                "name",
+                "start_time",
+                "status",
+                "latency_ms",
+                "call_execution_id"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "start_time": {
+                    "title": "Start time",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunTracesV3Response": {
+            "required": [
+                "project_id",
+                "traces"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "traces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunTrace"
                     }
                 }
             }
@@ -243937,273 +245726,6 @@
                 }
             }
         },
-        "InsightRunSummary": {
-            "required": [
-                "id",
-                "status",
-                "stage",
-                "created_at",
-                "finished_at",
-                "population_size",
-                "sample_size",
-                "analysed_count",
-                "excluded_count",
-                "failed_count",
-                "skipped_count",
-                "taxonomy_mode",
-                "distribution",
-                "error",
-                "error_code",
-                "scope"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "stage": {
-                    "title": "Stage",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "finished_at": {
-                    "title": "Finished at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "population_size": {
-                    "title": "Population size",
-                    "type": "integer"
-                },
-                "sample_size": {
-                    "title": "Sample size",
-                    "type": "integer"
-                },
-                "analysed_count": {
-                    "title": "Analysed count",
-                    "type": "integer"
-                },
-                "excluded_count": {
-                    "title": "Excluded count",
-                    "type": "integer"
-                },
-                "failed_count": {
-                    "title": "Failed count",
-                    "type": "integer"
-                },
-                "skipped_count": {
-                    "title": "Skipped count",
-                    "type": "integer"
-                },
-                "taxonomy_mode": {
-                    "title": "Taxonomy mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "distribution": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string"
-                },
-                "error_code": {
-                    "title": "Error code",
-                    "type": "string"
-                },
-                "scope": {
-                    "title": "Scope",
-                    "type": "object"
-                }
-            },
-            "x-nullable": true
-        },
-        "InsightConfigItem": {
-            "required": [
-                "id",
-                "name",
-                "unit",
-                "lens",
-                "question",
-                "agent_description",
-                "instructions",
-                "attributes",
-                "sample_size",
-                "scope",
-                "has_taxonomy",
-                "taxonomy",
-                "created_at",
-                "latest_run"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "unit": {
-                    "title": "Unit",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "lens": {
-                    "title": "Lens",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "question": {
-                    "title": "Question",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "agent_description": {
-                    "title": "Agent description",
-                    "type": "string"
-                },
-                "instructions": {
-                    "title": "Instructions",
-                    "type": "string"
-                },
-                "attributes": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                },
-                "sample_size": {
-                    "title": "Sample size",
-                    "type": "integer"
-                },
-                "scope": {
-                    "title": "Scope",
-                    "type": "object"
-                },
-                "has_taxonomy": {
-                    "title": "Has taxonomy",
-                    "type": "boolean"
-                },
-                "taxonomy": {
-                    "title": "Taxonomy",
-                    "type": "object"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "latest_run": {
-                    "$ref": "#/definitions/InsightRunSummary"
-                },
-                "runs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightRunSummary"
-                    }
-                }
-            }
-        },
-        "InsightConfigListResult": {
-            "required": [
-                "configs"
-            ],
-            "type": "object",
-            "properties": {
-                "configs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightConfigItem"
-                    }
-                }
-            }
-        },
-        "InsightConfigListResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightConfigListResult"
-                }
-            }
-        },
-        "InsightConfigResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightConfigItem"
-                }
-            }
-        },
-        "InsightAttribute": {
-            "required": [
-                "key",
-                "type"
-            ],
-            "type": "object",
-            "properties": {
-                "key": {
-                    "title": "Key",
-                    "type": "string",
-                    "maxLength": 60,
-                    "minLength": 1
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "boolean",
-                        "number",
-                        "string"
-                    ]
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "maxLength": 300
-                },
-                "filter_by": {
-                    "title": "Filter by",
-                    "type": "boolean",
-                    "default": false
-                }
-            }
-        },
         "InsightScope": {
             "type": "object",
             "properties": {
@@ -244636,36 +246158,6 @@
                 }
             }
         },
-        "InsightPreviewResult": {
-            "required": [
-                "units"
-            ],
-            "type": "object",
-            "properties": {
-                "units": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                }
-            }
-        },
-        "InsightPreviewResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightPreviewResult"
-                }
-            }
-        },
         "InsightPopulationItem": {
             "required": [
                 "id"
@@ -244728,41 +246220,6 @@
                     "title": "Reset taxonomy",
                     "type": "boolean",
                     "default": false
-                }
-            }
-        },
-        "InsightRunCreatedResult": {
-            "required": [
-                "run_id",
-                "config_id"
-            ],
-            "type": "object",
-            "properties": {
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "config_id": {
-                    "title": "Config id",
-                    "type": "string",
-                    "format": "uuid"
-                }
-            }
-        },
-        "InsightRunCreatedResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightRunCreatedResult"
                 }
             }
         },
@@ -244935,159 +246392,6 @@
                 }
             }
         },
-        "InsightAskMessage": {
-            "required": [
-                "role",
-                "content"
-            ],
-            "type": "object",
-            "properties": {
-                "role": {
-                    "title": "Role",
-                    "type": "string",
-                    "enum": [
-                        "user",
-                        "assistant"
-                    ]
-                },
-                "content": {
-                    "title": "Content",
-                    "type": "string",
-                    "maxLength": 4000
-                }
-            }
-        },
-        "InsightAsk": {
-            "required": [
-                "question"
-            ],
-            "type": "object",
-            "properties": {
-                "question": {
-                    "title": "Question",
-                    "type": "string",
-                    "maxLength": 500,
-                    "minLength": 1
-                },
-                "history": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskMessage"
-                    }
-                }
-            }
-        },
-        "InsightAskEvidence": {
-            "required": [
-                "unit_id",
-                "quote"
-            ],
-            "type": "object",
-            "properties": {
-                "unit_id": {
-                    "title": "Unit id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "quote": {
-                    "title": "Quote",
-                    "type": "string"
-                },
-                "evidence_id": {
-                    "title": "Evidence id",
-                    "type": "string"
-                }
-            }
-        },
-        "InsightAskParagraph": {
-            "required": [
-                "text",
-                "unit_ids",
-                "category_ids",
-                "evidence"
-            ],
-            "type": "object",
-            "properties": {
-                "text": {
-                    "title": "Text",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "unit_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "category_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "evidence": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskEvidence"
-                    }
-                }
-            }
-        },
-        "InsightAskResult": {
-            "required": [
-                "answer",
-                "follow_ups",
-                "dropped"
-            ],
-            "type": "object",
-            "properties": {
-                "answer": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskParagraph"
-                    }
-                },
-                "follow_ups": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "dropped": {
-                    "title": "Dropped",
-                    "type": "integer"
-                },
-                "unverified_answer": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskParagraph"
-                    }
-                },
-                "verification": {
-                    "title": "Verification",
-                    "type": "object"
-                }
-            }
-        },
-        "InsightAskResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightAskResult"
-                }
-            }
-        },
         "InsightRunStopResult": {
             "required": [
                 "id",
@@ -245130,115 +246434,6 @@
                 },
                 "result": {
                     "$ref": "#/definitions/InsightRunStopResult"
-                }
-            }
-        },
-        "InsightUnitItem": {
-            "required": [
-                "unit_id",
-                "label",
-                "user_id",
-                "session_id",
-                "time",
-                "excerpt",
-                "summary",
-                "lens_answer",
-                "facets",
-                "metrics",
-                "category_id",
-                "sub_category_id"
-            ],
-            "type": "object",
-            "properties": {
-                "unit_id": {
-                    "title": "Unit id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string"
-                },
-                "user_id": {
-                    "title": "User id",
-                    "type": "string"
-                },
-                "session_id": {
-                    "title": "Session id",
-                    "type": "string"
-                },
-                "time": {
-                    "title": "Time",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "excerpt": {
-                    "title": "Excerpt",
-                    "type": "string"
-                },
-                "summary": {
-                    "title": "Summary",
-                    "type": "string"
-                },
-                "lens_answer": {
-                    "title": "Lens answer",
-                    "type": "string"
-                },
-                "facets": {
-                    "title": "Facets",
-                    "type": "object"
-                },
-                "metrics": {
-                    "title": "Metrics",
-                    "type": "object"
-                },
-                "category_id": {
-                    "title": "Category id",
-                    "type": "string"
-                },
-                "sub_category_id": {
-                    "title": "Sub category id",
-                    "type": "string"
-                },
-                "content": {
-                    "title": "Content",
-                    "type": "string"
-                }
-            }
-        },
-        "InsightUnitsResult": {
-            "required": [
-                "units",
-                "total"
-            ],
-            "type": "object",
-            "properties": {
-                "units": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightUnitItem"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                }
-            }
-        },
-        "InsightUnitsResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightUnitsResult"
                 }
             }
         },
