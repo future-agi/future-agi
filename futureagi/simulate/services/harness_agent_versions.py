@@ -1293,6 +1293,7 @@ def create_agent_version(
     commit_message_override: str | None = None,
     force_new: bool = False,
     copy_parent_preflight: bool = False,
+    raise_on_promotion_error: bool = False,
 ) -> AgentVersion:
     """The next agent version of ``definition``, asked for by environment ``env``, as a
     draft whose preflight is queued.
@@ -1552,8 +1553,10 @@ def create_agent_version(
         else:
             payload.pop("library_skills_digest", None)
         inherit_preflight = (
-            trigger == Trigger.SKILLS or copy_parent_preflight
-        ) and parent_runtime is not None
+            (trigger == Trigger.SKILLS or copy_parent_preflight)
+            and parent_runtime is not None
+            and parent_runtime.preflight_status in (Status.PASSED, Status.LEGACY)
+        )
         runtime = HarnessAgentVersionRuntime(
             agent_definition=definition,
             organization=organization,
@@ -1765,6 +1768,8 @@ def create_agent_version(
             promote_to_production(version)
             version.refresh_from_db()
         except HostedHarnessError as exc:
+            if raise_on_promotion_error:
+                raise
             logger.warning(
                 "harness_agent_skills_version_promotion_skipped version=%s code=%s",
                 version.id,

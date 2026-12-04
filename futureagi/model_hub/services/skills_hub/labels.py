@@ -14,7 +14,7 @@ from model_hub.models.skills_hub import (
     HubSkillLabelEvent,
     HubSkillVersion,
 )
-from model_hub.models.skills_hub_v11 import HubSkillTestRun
+from model_hub.models.skills_hub_v11 import HubSkillJob, HubSkillTestRun
 from model_hub.selectors.skills_hub import scoped_skill
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.limits import LABEL_RE, MAX_LABELS, RESERVED_LABELS
@@ -95,11 +95,12 @@ def set_label(
 
 
 def _version_has_test_run(skill: HubSkill, version: HubSkillVersion) -> bool:
-    """Whether at least one test run exists for this skill version's exact digest."""
+    """Whether at least one completed test run exists for this skill version's exact digest."""
     return HubSkillTestRun.objects.filter(
         job__skill=skill,
         job__organization_id=skill.organization_id,
         job__workspace_id=skill.workspace_id,
+        job__status=HubSkillJob.Status.COMPLETED,
         candidate_digest=version.digest,
     ).exists()
 

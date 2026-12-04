@@ -647,6 +647,7 @@ class SkillAttachedAgent(HubSerializer):
     agent_version_id = s.UUIDField()
     agent_version_number = s.IntegerField()
     source = s.CharField(allow_null=True)  # type: ignore[assignment]
+    managed_by_environment = s.BooleanField(default=False)
     observe_project = SkillAttachedAgentProject(allow_null=True)
     selector = SkillAttachedAgentSelector()
     selector_kind = s.ChoiceField(choices=["label", "version"])
@@ -681,11 +682,23 @@ class SkillDetail(SkillSummary):
         latest = self._latest_version(obj)
         return VersionSummary(latest).data if latest else None
 
+    def _agents(self, obj):
+        cache = self.context.setdefault("_agents_by_skill", {})
+        if obj.pk not in cache:
+            from simulate.services.agent_skills import agents_using_skill
+
+            cache[obj.pk] = agents_using_skill(obj)
+        return cache[obj.pk]
+
+    def get_used_by(self, obj) -> int:
+        counts = self.context.get("used_by_counts")
+        if counts is not None:
+            return int(counts.get(obj.pk, 0))
+        return len(self._agents(obj))
+
     @swagger_serializer_method(serializer_or_field=SkillAttachedAgent(many=True))
     def get_agents(self, obj):
-        from simulate.services.agent_skills import agents_using_skill
-
-        return SkillAttachedAgent(agents_using_skill(obj), many=True).data
+        return SkillAttachedAgent(self._agents(obj), many=True).data
 
 
 class Stats(HubSerializer):

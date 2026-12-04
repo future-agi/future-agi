@@ -69,6 +69,7 @@ export const mapAttachedAgent = (value) => ({
   agentVersionId: value.agent_version_id,
   agentVersionNumber: value.agent_version_number,
   source: value.source ?? null,
+  managedByEnvironment: Boolean(value.managed_by_environment),
   observeProject: value.observe_project
     ? { id: value.observe_project.id, name: value.observe_project.name }
     : null,

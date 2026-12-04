@@ -32471,6 +32471,9 @@ export const ModelHubSkillsCreateBody = zod.object({
   template_id: zod.string().min(1).optional(),
 });
 
+export const modelHubSkillsCreateResponseResultAgentsItemManagedByEnvironmentDefault =
+  false;
+
 export const ModelHubSkillsCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -32572,6 +32575,11 @@ export const ModelHubSkillsCreateResponse = zod.object({
           agent_version_id: zod.string().uuid(),
           agent_version_number: zod.number(),
           source: zod.string().min(1).nullable(),
+          managed_by_environment: zod
+            .boolean()
+            .default(
+              modelHubSkillsCreateResponseResultAgentsItemManagedByEnvironmentDefault,
+            ),
           observe_project: zod.union([
             zod.object({
               id: zod.string().uuid(),
@@ -49329,6 +49337,9 @@ export const ModelHubSkillsReadParams = zod.object({
   skill_id: zod.string().uuid(),
 });
 
+export const modelHubSkillsReadResponseResultAgentsItemManagedByEnvironmentDefault =
+  false;
+
 export const ModelHubSkillsReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -49430,6 +49441,11 @@ export const ModelHubSkillsReadResponse = zod.object({
           agent_version_id: zod.string().uuid(),
           agent_version_number: zod.number(),
           source: zod.string().min(1).nullable(),
+          managed_by_environment: zod
+            .boolean()
+            .default(
+              modelHubSkillsReadResponseResultAgentsItemManagedByEnvironmentDefault,
+            ),
           observe_project: zod.union([
             zod.object({
               id: zod.string().uuid(),
@@ -49469,6 +49485,9 @@ export const ModelHubSkillsPartialUpdateBody = zod.object({
     )
     .max(modelHubSkillsPartialUpdateBodyTagsMax),
 });
+
+export const modelHubSkillsPartialUpdateResponseResultAgentsItemManagedByEnvironmentDefault =
+  false;
 
 export const ModelHubSkillsPartialUpdateResponse = zod.object({
   status: zod.boolean(),
@@ -49571,6 +49590,11 @@ export const ModelHubSkillsPartialUpdateResponse = zod.object({
           agent_version_id: zod.string().uuid(),
           agent_version_number: zod.number(),
           source: zod.string().min(1).nullable(),
+          managed_by_environment: zod
+            .boolean()
+            .default(
+              modelHubSkillsPartialUpdateResponseResultAgentsItemManagedByEnvironmentDefault,
+            ),
           observe_project: zod.union([
             zod.object({
               id: zod.string().uuid(),

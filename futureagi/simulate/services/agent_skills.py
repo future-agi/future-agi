@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Subquery
+from django.db.models import Case, IntegerField, Subquery, Value, When
 
 from accounts.models.workspace import Workspace
 from model_hub.models.skills_hub import HubSkill, HubSkillLabel, HubSkillVersion
@@ -107,14 +107,22 @@ def canonical_bindings_digest(
     return canonical_digest(items)
 
 
-def version_bindings_map(version: AgentVersion | None) -> dict[UUID, dict[str, str]]:
-    """Return {skill_id: selector} for an agent version."""
+def version_bindings_map(
+    version: AgentVersion | None,
+    *,
+    exclude_deleted: bool = True,
+) -> dict[UUID, dict[str, str]]:
+    """Return {skill_id: selector} for an agent version.
+
+    By default omits archived (soft-deleted) skills so copy-forward and rollback
+    never resurrect an archived skill onto a newly created version.
+    """
     if version is None:
         return {}
-    return {
-        row.skill_id: dict(row.selector or {})
-        for row in AgentVersionSkill.objects.filter(agent_version_id=version.id)
-    }
+    qs = AgentVersionSkill.objects.filter(agent_version_id=version.id)
+    if exclude_deleted:
+        qs = qs.filter(skill__deleted=False)
+    return {row.skill_id: dict(row.selector or {}) for row in qs}
 
 
 def write_version_skills(
@@ -154,21 +162,18 @@ def plan_skills_change(
     attach: Iterable[Mapping[str, Any]] = (),
     detach: Iterable[UUID] = (),
     workspace_id: UUID | None = None,
+    lock_skills: bool = False,
 ) -> tuple[dict[UUID, dict[str, str]], bool, str]:
     """Validate attach/detach operations within the agent's workspace and return
     (next_bindings, changed, summary_text)."""
-    target_workspace_id = definition.workspace_id or workspace_id
-    if target_workspace_id is None:
+    if definition.workspace_id is None:
         raise HostedHarnessError(
             "workspace_required",
-            "Select a workspace before attaching skills.",
+            "Assign this agent to a workspace before attaching skills.",
             status_code=400,
         )
-    if (
-        workspace_id is not None
-        and definition.workspace_id is not None
-        and definition.workspace_id != workspace_id
-    ):
+    target_workspace_id = definition.workspace_id
+    if workspace_id is not None and definition.workspace_id != workspace_id:
         raise HostedHarnessError(
             "skill_not_found",
             "Skill not found in this workspace.",
@@ -194,18 +199,18 @@ def plan_skills_change(
                 notes.append(f"detached {detached_names.get(skill_id, str(skill_id))}")
 
     if attach_list:
-        requested_ids = [UUID(str(item["skill_id"])) for item in attach_list]
-        skills_by_id = {
-            skill.id: skill
-            for skill in HubSkill.no_workspace_objects.filter(
-                id__in=requested_ids,
-                organization_id=definition.organization_id,
-                workspace_id=target_workspace_id,
-                workspace__organization_id=definition.organization_id,
-                deleted=False,
-                kind=HubSkill.Kind.SKILL,
-            )
-        }
+        requested_ids = sorted({UUID(str(item["skill_id"])) for item in attach_list})
+        skills_qs = HubSkill.no_workspace_objects.filter(
+            id__in=requested_ids,
+            organization_id=definition.organization_id,
+            workspace_id=target_workspace_id,
+            workspace__organization_id=definition.organization_id,
+            deleted=False,
+            kind=HubSkill.Kind.SKILL,
+        ).order_by("id")
+        if lock_skills:
+            skills_qs = skills_qs.select_for_update()
+        skills_by_id = {skill.id: skill for skill in skills_qs}
         version_ids_to_check: list[UUID] = []
         parsed_items: list[tuple[HubSkill, dict[str, str]]] = []
         for item in attach_list:
@@ -393,28 +398,23 @@ def _current_version_ids_for_scope(
         .filter(workspace_scope_q(workspace, organization_id))
         .values_list("id", flat=True)
     )
-    versions = (
+    rows = (
         AgentVersion.no_workspace_objects.filter(
             agent_definition_id__in=Subquery(live_agents),
             deleted=False,
         )
-        .values_list("agent_definition_id", "id", "status", "version_number")
-        .order_by("agent_definition_id", "-version_number")
+        .annotate(
+            _active_rank=Case(
+                When(status=AgentVersion.StatusChoices.ACTIVE, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("agent_definition_id", "_active_rank", "-version_number")
+        .distinct("agent_definition_id")
+        .values_list("agent_definition_id", "id")
     )
-    active_by_agent: dict[UUID, UUID] = {}
-    latest_by_agent: dict[UUID, UUID] = {}
-    for agent_id, version_id, status_value, _number in versions:
-        if agent_id not in latest_by_agent:
-            latest_by_agent[agent_id] = version_id
-        if (
-            status_value == AgentVersion.StatusChoices.ACTIVE
-            and agent_id not in active_by_agent
-        ):
-            active_by_agent[agent_id] = version_id
-    return {
-        agent_id: active_by_agent.get(agent_id, latest_id)
-        for agent_id, latest_id in latest_by_agent.items()
-    }
+    return dict(rows)
 
 
 def skills_used_by_counts(
@@ -499,6 +499,13 @@ def agents_using_skill(skill: HubSkill) -> list[dict[str, Any]]:
             agent_version_id__in=[b.agent_version_id for b in bindings]
         ).only("agent_version_id", "source_kind")
     }
+    agent_ids = {b.agent_version.agent_definition_id for b in bindings}
+    managed_agent_ids = set(
+        HarnessAgentVersionRuntime._base_manager.filter(
+            agent_definition_id__in=agent_ids,
+            agent_payload__definition_owner="environment",
+        ).values_list("agent_definition_id", flat=True)
+    )
 
     result: list[dict[str, Any]] = []
     for binding in bindings:
@@ -514,6 +521,7 @@ def agents_using_skill(skill: HubSkill) -> list[dict[str, Any]]:
                 "agent_version_id": str(version.id),
                 "agent_version_number": version.version_number,
                 "source": runtimes.get(version.id) or agent.provider,
+                "managed_by_environment": agent.id in managed_agent_ids,
                 "observe_project": observe_project(agent),
                 "selector": formatted["selector"],
                 "selector_kind": formatted["selector_kind"],

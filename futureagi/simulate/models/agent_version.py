@@ -347,9 +347,6 @@ class AgentVersion(BaseModel):
             setattr(agent, name, snapshot[name])
         if "knowledge_base" in snapshot:
             agent.knowledge_base_id = snapshot["knowledge_base"]
-        agent.save()
-        self.configuration_snapshot = snapshot
-        self.agent_definition = agent
         from simulate.models.agent_skill import AgentVersionSkill
         from simulate.models.harness_versioning import HarnessAgentVersionRuntime
         from simulate.services.agent_skills import (
@@ -371,26 +368,51 @@ class AgentVersion(BaseModel):
         if supports_library_skills(agent, version_runtime):
             from simulate.services.harness_agent_versions import create_agent_version
 
+            has_active = AgentVersion.no_workspace_objects.filter(
+                agent_definition=agent,
+                status=AgentVersion.StatusChoices.ACTIVE,
+                deleted=False,
+            ).exists()
+            if (
+                has_active
+                and version_runtime is not None
+                and version_runtime.preflight_status
+                not in (
+                    HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+                    HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
+                )
+            ):
+                raise ValueError(
+                    "Only a checked version can be restored while a production version is active."
+                )
             restored_version = create_agent_version(
                 agent,
                 parent=version,
                 env=None,
                 trigger=HarnessAgentVersionRuntime.Trigger.SKILLS,
                 activate=True,
-                library_skills=version_bindings_map(version),
+                library_skills=version_bindings_map(version, exclude_deleted=True),
                 commit_message_override=f"Rolled back to v{version.version_number}",
                 force_new=True,
                 copy_parent_preflight=True,
+                raise_on_promotion_error=True,
             )
+            agent.save()
+            self.configuration_snapshot = snapshot
+            self.agent_definition = agent
             self._restored_version = restored_version
-        elif has_skills_history:
-            restored_version = agent.create_version(
-                description=version.description,
-                commit_message=f"Rolled back to v{version.version_number}",
-                status=AgentVersion.StatusChoices.DRAFT,
-                organization_id=organization_id,
-                workspace=requested_workspace,
-            )
-            copy_version_skills(version, restored_version)
-            self._restored_version = restored_version
+        else:
+            agent.save()
+            self.configuration_snapshot = snapshot
+            self.agent_definition = agent
+            if has_skills_history:
+                restored_version = agent.create_version(
+                    description=version.description,
+                    commit_message=f"Rolled back to v{version.version_number}",
+                    status=AgentVersion.StatusChoices.DRAFT,
+                    organization_id=organization_id,
+                    workspace=requested_workspace,
+                )
+                copy_version_skills(version, restored_version)
+                self._restored_version = restored_version
         return agent

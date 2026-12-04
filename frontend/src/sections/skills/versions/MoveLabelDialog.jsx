@@ -162,6 +162,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
       conflict ||
       labelLimitReached ||
       !summaryReady ||
+      evidenceQuery.isPending ||
       (noteRequired && !note.trim())
     )
       return;
@@ -174,7 +175,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
         expectedReleaseRevision: snapshot.releaseRevision,
         expectedDigest: targetVersion.data.digest,
         evidenceRunId,
-        note,
+        note: note.trim(),
       });
       enqueueSnackbar(
         `${name.charAt(0).toUpperCase()}${name.slice(1)} now points to v${target}.`,
@@ -240,6 +241,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
             !conflict &&
             !labelLimitReached &&
             summaryReady &&
+            !evidenceQuery.isPending &&
             current !== target &&
             (!noteRequired || Boolean(note.trim())),
         )}
@@ -402,7 +404,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
             value={note}
             onChange={(event) => {
               setNote(event.target.value);
-              if (error) setError("");
+              if (error && !conflict) setError("");
             }}
             helperText={
               noteRequired

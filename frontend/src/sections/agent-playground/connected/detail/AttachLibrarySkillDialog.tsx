@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Alert,
@@ -89,6 +89,7 @@ function AttachLibrarySkillForm({
     "",
   );
   const [submitError, setSubmitError] = useState("");
+  const labelInitSkillRef = useRef<string>("");
 
   useEffect(() => {
     if (!skillId && defaultSkillId) {
@@ -112,7 +113,9 @@ function AttachLibrarySkillForm({
   );
 
   useEffect(() => {
-    if (!skillId) return;
+    if (!skillId || labelsQuery.isPending) return;
+    if (labelInitSkillRef.current === skillId) return;
+    labelInitSkillRef.current = skillId;
     if (skillLabels.some((item) => item.name === "production")) {
       setLabelChoice("production");
     } else if (skillLabels.length > 0) {
@@ -121,7 +124,7 @@ function AttachLibrarySkillForm({
       setLabelChoice("__custom");
       setCustomLabel("production");
     }
-  }, [skillId, skillLabels]);
+  }, [skillId, labelsQuery.isPending, skillLabels]);
 
   useEffect(() => {
     if (!skillId) return;
@@ -208,10 +211,12 @@ function AttachLibrarySkillForm({
     <ModalWrapper
       open
       title="Attach library skill"
-      subTitle="Choose a published workspace skill and how this agent tracks its versions. Attaching creates a new agent version on the same commit."
+      subTitle="Choose a published workspace skill and how this agent tracks its versions. Attaching creates a new agent version without modifying your code."
       modalWidth="560px"
       paperSx={{ maxWidth: "sm" }}
-      onClose={onClose}
+      onClose={() => {
+        if (!changeVersion.isPending) onClose();
+      }}
       onSubmit={handleSubmit}
       isLoading={changeVersion.isPending}
       isValid={isValid}

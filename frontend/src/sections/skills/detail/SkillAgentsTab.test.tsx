@@ -161,4 +161,59 @@ describe("SkillAgentsTab", () => {
       ),
     );
   });
+
+  it("shows clear empty tracing copy, Agent vN label, placeholder text, and environment-managed guards", async () => {
+    mocks.connectedAgents.mockReturnValue({
+      isPending: false,
+      data: {
+        items: [
+          {
+            id: "agent-code",
+            name: "support-agent",
+            source: "github",
+            agentKind: "source",
+          },
+          {
+            id: "agent-env",
+            name: "env-agent",
+            source: "github",
+            agentKind: "source",
+            managedByEnvironment: true,
+          },
+        ],
+      },
+    });
+    renderAgentsTab({
+      agents: [
+        {
+          agentId: "agent-code",
+          agentName: "support-agent",
+          agentVersionId: "av-2",
+          agentVersionNumber: 2,
+          source: "github",
+          managedByEnvironment: true,
+          observeProject: null,
+          selector: { label: "production" },
+          selectorKind: "label",
+          label: "production",
+          resolvedVersionId: "sv-1",
+          resolvedVersionNumber: 1,
+          display: "Follows production · v1",
+          attachedAt: "2026-12-04T00:00:00Z",
+        },
+      ],
+    });
+    expect(screen.getByText("Agent v2")).toBeInTheDocument();
+    expect(screen.getByText("No tracing project linked")).toBeInTheDocument();
+    expect(screen.getByText("No other eligible agents")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Detach" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByLabelText("Agent"));
+    const managedOption = await screen.findByRole("option", {
+      name: "env-agent · Managed by environment",
+    });
+    expect(managedOption).toHaveAttribute("aria-disabled", "true");
+  });
 });

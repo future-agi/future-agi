@@ -3,7 +3,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
-import { useRuntimeAgent } from "src/api/skills/runtime";
+import { useProjectRuntimeSkills } from "src/api/skills/runtime";
 import { useAuthContext } from "src/auth/hooks";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import EmptyState from "src/components/empty-state";
@@ -37,14 +37,16 @@ export default function AgentSkillsTab() {
   } = useAgentRoute();
   const agent = rawAgent as SkillsAgentSummary | undefined;
   const { versions } = usePinnedVersions(agentId, versionId);
-  const effectiveVersionId = versionId || versions[0]?.id || null;
+  const effectiveVersionId =
+    versionId || agent?.activeVersionId || versions[0]?.id || null;
   const versionQuery = useAgentVersion(agentId, effectiveVersionId);
   const version = versionQuery.data as SkillsVersionSummary | undefined;
   const changeVersion = useChangeVersion(agentId);
 
   const { role = "" } = useAuthContext() as { role?: string };
   const canEdit = Boolean(
-    RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role],
+    RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] &&
+      !agent?.managedByEnvironment,
   );
 
   const [attachOpen, setAttachOpen] = useState(false);
@@ -57,14 +59,16 @@ export default function AgentSkillsTab() {
     [agent, version],
   );
 
-  const runtimeQuery = useRuntimeAgent({
+  const attachedSkills = useMemo(() => version?.librarySkills ?? [], [version]);
+  const attachedSkillIds = useMemo(
+    () => attachedSkills.map((item) => item.skillId),
+    [attachedSkills],
+  );
+
+  const runtimeQuery = useProjectRuntimeSkills({
     projectId: agent?.observeProject?.id,
-    service: "",
-    agent: agent?.name || "",
+    skillIds: attachedSkillIds,
     window: "7d",
-    from: undefined,
-    to: undefined,
-    cursor: undefined,
     enabled: Boolean(supported && agent?.observeProject?.id),
   });
 
@@ -73,11 +77,10 @@ export default function AgentSkillsTab() {
     [runtimeQuery.data],
   );
 
-  const attachedSkills = useMemo(() => version?.librarySkills ?? [], [version]);
-
   const viewingOlderVersion = Boolean(
     version && agent?.activeVersionId && version.id !== agent.activeVersionId,
   );
+  const canMutate = Boolean(canEdit && !viewingOlderVersion);
 
   const handleSavedVersion = (saved: {
     id: string;
@@ -164,9 +167,28 @@ export default function AgentSkillsTab() {
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       {viewingOlderVersion && version && (
+        <Alert
+          severity="info"
+          action={
+            agent.activeVersionId ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => selectVersion(agent.activeVersionId!)}
+              >
+                View current version
+              </Button>
+            ) : undefined
+          }
+        >
+          Viewing v{version.number}. Switch to the current version to attach or
+          detach library skills.
+        </Alert>
+      )}
+
+      {agent.managedByEnvironment && (
         <Alert severity="info">
-          Viewing v{version.number}. Attaching or detaching saves a new version
-          from your current version.
+          An environment manages this agent. Library skills are read-only here.
         </Alert>
       )}
 
@@ -187,10 +209,11 @@ export default function AgentSkillsTab() {
             >
               Open Skills
             </Button>
-            {canEdit && (
+            {canMutate && (
               <Button
                 size="small"
                 variant="contained"
+                color="primary"
                 onClick={() => setAttachOpen(true)}
                 disabled={!effectiveVersionId}
               >
@@ -224,9 +247,10 @@ export default function AgentSkillsTab() {
                 title="No library skills attached"
                 description="Attach a published skill from your workspace library to declare it on this agent version."
                 action={
-                  canEdit ? (
+                  canMutate ? (
                     <Button
                       variant="contained"
+                      color="primary"
                       size="small"
                       onClick={() => setAttachOpen(true)}
                       disabled={!effectiveVersionId}
@@ -307,7 +331,7 @@ export default function AgentSkillsTab() {
                       )}
                     </Stack>
 
-                    {canEdit && (
+                    {canMutate && (
                       <Button
                         size="small"
                         variant="outlined"
@@ -329,12 +353,13 @@ export default function AgentSkillsTab() {
       <Card title="Activation · Observed">
         <Stack spacing={1.5} sx={{ px: 2, py: 1.5 }}>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Attaching a library skill declares it on this agent version. Runtime
-            delivery is coming soon; Observed status comes from{" "}
+            Attaching declares a library skill on this agent version; your agent
+            loads it when its code fetches that label or version via the SDK or{" "}
             <Box component="code" sx={{ typography: "s3" }}>
-              fi.skill.load
-            </Box>{" "}
-            traces over the last 7 days.
+              fagi skills
+            </Box>
+            . Observed status reflects skill-load traces from the linked tracing
+            project over the last 7 days.
           </Typography>
 
           {!agent.observeProject ? (
@@ -397,7 +422,7 @@ export default function AgentSkillsTab() {
         canEdit={canEdit}
       />
 
-      {canEdit && (
+      {canMutate && (
         <AttachLibrarySkillDialog
           open={attachOpen}
           onClose={() => setAttachOpen(false)}
@@ -415,7 +440,7 @@ export default function AgentSkillsTab() {
         title={
           detachTarget ? `Detach ${detachTarget.skillName}?` : "Detach skill?"
         }
-        content="Detaching saves a new agent version on the same commit. Earlier versions keep their recorded skill list."
+        content="Detaching saves a new agent version without modifying your code. Earlier versions keep their recorded skill list."
         action={
           <Button
             variant="contained"

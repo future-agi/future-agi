@@ -1,4 +1,5 @@
 import { test, expect } from '../../lib/fixtures';
+import { ApiError } from '../../lib/api-client';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedAgentSkillsScenario } from '../../lib/simulate-seed';
 
@@ -133,23 +134,99 @@ test(
 
     await test.step('open the skill Agents tab and verify the code agent appears', async () => {
       await page.goto(skillAgentsTab(seeded.skillId), { waitUntil: 'domcontentloaded' });
-      await expect(page.getByRole('link', { name: seeded.codeAgentName })).toBeVisible({
+      const agentLink = page.getByRole('link', { name: seeded.codeAgentName });
+      await expect(agentLink).toBeVisible({ timeout: UI_READY });
+      const agentRow = agentLink.locator('xpath=ancestor::div[contains(@class,"MuiStack-root")][3]');
+      await expect(agentRow.getByText('Follows production · v1')).toBeVisible({
         timeout: UI_READY,
       });
-      await expect(page.getByText('Follows production · v1').first()).toBeVisible({
+      await expect(agentRow.getByText('Agent v2', { exact: true })).toBeVisible({
         timeout: UI_READY,
       });
-      await expect(page.getByText('v2', { exact: true })).toBeVisible({
+      await expect(agentRow.getByText('No tracing project linked')).toBeVisible({
         timeout: UI_READY,
       });
     }, { timeout: UI_READY });
 
-    await test.step('open the hosted agent Skills tab and verify Unsupported state', async () => {
+    await test.step('detach on v3 and roll back to v2 while preserving history', async () => {
+      await page.goto(skillsTab(seeded.codeAgentId), { waitUntil: 'domcontentloaded' });
+      await expect(page.getByRole('link', { name: seeded.skillName })).toBeVisible({
+        timeout: UI_READY,
+      });
+      await page.getByRole('button', { name: 'Detach' }).click();
+      const confirm = page.getByRole('dialog');
+      await expect(confirm.getByText(`Detach ${seeded.skillName}?`)).toBeVisible({
+        timeout: UI_READY,
+      });
+      const detached = page.waitForResponse(
+        (res) =>
+          res.url().endsWith(changeVersionPath(seeded.codeAgentId)) &&
+          res.request().method() === 'POST',
+        { timeout: UI_READY },
+      );
+      await confirm.getByRole('button', { name: 'Detach' }).click();
+      const detachRes = await detached;
+      expect(detachRes.status()).toBe(202);
+      const detachBody = (await detachRes.json()) as {
+        version: { version_number: number; library_skills: unknown[] };
+      };
+      expect(detachBody.version.version_number).toBe(3);
+      expect(detachBody.version.library_skills).toEqual([]);
+      await expect(page.getByText('No library skills attached')).toBeVisible({
+        timeout: UI_READY,
+      });
+
+      // Roll back to v2 through the Versions tab and confirm v4 restores the skill.
+      await page.getByRole('tab', { name: /Versions/ }).click();
+      const v2Entry = page
+        .getByTestId('version-entry')
+        .filter({ has: page.getByTestId('version-label').filter({ hasText: /^v2$/ }) });
+      await expect(v2Entry).toBeVisible({ timeout: UI_READY });
+      await v2Entry.getByRole('button', { name: 'Roll back' }).click();
+      const rollbackDialog = page.getByRole('dialog');
+      await expect(rollbackDialog.getByText('Roll back to v2?')).toBeVisible({
+        timeout: UI_READY,
+      });
+      const restored = page.waitForResponse(
+        (res) =>
+          res.url().includes(`/simulate/agent-definitions/${seeded.codeAgentId}/versions/`) &&
+          res.url().endsWith('/restore/') &&
+          res.request().method() === 'POST',
+        { timeout: UI_READY },
+      );
+      await rollbackDialog.getByRole('button', { name: 'Roll back' }).click();
+      const restoreRes = await restored;
+      expect(restoreRes.status()).toBe(200);
+      await expect(rollbackDialog).not.toBeVisible({ timeout: UI_READY });
+      await page.getByRole('tab', { name: 'Skills' }).click();
+      await expect(page.getByRole('link', { name: seeded.skillName })).toBeVisible({
+        timeout: UI_READY,
+      });
+      await expect(page.getByText('Follows production · v1')).toBeVisible({
+        timeout: UI_READY,
+      });
+    }, { timeout: UI_READY });
+
+    await test.step('open the hosted agent Skills tab and verify Unsupported state and API refusal', async () => {
       await page.goto(skillsTab(seeded.hostedAgentId), { waitUntil: 'domcontentloaded' });
       await expect(page.getByText('Unsupported for this agent')).toBeVisible({
         timeout: UI_READY,
       });
       await expect(page.getByRole('button', { name: 'Attach skill' })).toHaveCount(0);
+
+      let caught: ApiError | null = null;
+      try {
+        await actor.api.post(changeVersionPath(seeded.hostedAgentId), {
+          kind: 'skills',
+          attach: [{ skill_id: seeded.skillId, selector: { label: 'production' } }],
+        });
+      } catch (err) {
+        if (err instanceof ApiError) caught = err;
+        else throw err;
+      }
+      expect(caught).not.toBeNull();
+      expect(caught?.status).toBe(400);
+      expect((caught?.body as { code?: string })?.code).toBe('skills_unsupported');
     }, { timeout: UI_READY });
   },
 );

@@ -27,6 +27,7 @@ export default function RepoSkillsSection({
   const tree = useCodeTree(agentId, versionId, {
     enabled: Boolean(versionId),
     retry: false,
+    errorHandled: true,
   });
   const [importFolder, setImportFolder] = useState<string | null>(null);
 

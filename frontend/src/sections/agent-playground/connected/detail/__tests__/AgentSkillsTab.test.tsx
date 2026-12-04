@@ -48,7 +48,7 @@ vi.mock("src/api/agents/agentDetail", () => ({
 }));
 
 vi.mock("src/api/skills/runtime", () => ({
-  useRuntimeAgent: (...args: unknown[]) => mocks.runtimeAgent(...args),
+  useProjectRuntimeSkills: (...args: unknown[]) => mocks.runtimeAgent(...args),
 }));
 
 vi.mock("src/api/skills", () => ({
@@ -311,6 +311,95 @@ describe("AgentSkillsTab", () => {
     renderTab();
     expect(screen.getByText("Observed · v1")).toBeInTheDocument();
     expect(screen.getByText("Support Prod")).toBeInTheDocument();
+    expect(mocks.runtimeAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj-1",
+        skillIds: ["skill-1"],
+        window: "7d",
+        enabled: true,
+      }),
+    );
+    const runtimeCall = mocks.runtimeAgent.mock.calls.at(-1)?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(runtimeCall).not.toHaveProperty("service");
+    expect(runtimeCall).not.toHaveProperty("agent");
+  });
+
+  it("prefers activeVersionId when no version query param is set and hides edits on older or environment-managed versions", () => {
+    mocks.route.mockReturnValue({
+      agentId: "agent-1",
+      agent: {
+        id: "agent-1",
+        name: "support-agent",
+        agentKind: "source",
+        source: "github",
+        activeVersionId: "ver-active",
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: null,
+      selectVersion,
+    });
+    mocks.pinned.mockReturnValue({
+      versions: [
+        { id: "ver-draft", number: 3 },
+        { id: "ver-active", number: 2 },
+      ],
+    });
+    renderTab();
+    expect(mocks.version).toHaveBeenCalledWith("agent-1", "ver-active");
+
+    cleanup();
+    mocks.route.mockReturnValue({
+      agentId: "agent-1",
+      agent: {
+        id: "agent-1",
+        name: "support-agent",
+        agentKind: "source",
+        source: "github",
+        activeVersionId: "ver-2",
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: "ver-1",
+      selectVersion,
+    });
+    renderTab();
+    expect(
+      screen.getByText(/Switch to the current version to attach or detach/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Attach skill" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Detach" }),
+    ).not.toBeInTheDocument();
+
+    cleanup();
+    mocks.route.mockReturnValue({
+      agentId: "agent-1",
+      agent: {
+        id: "agent-1",
+        name: "support-agent",
+        agentKind: "source",
+        source: "github",
+        activeVersionId: "ver-1",
+        managedByEnvironment: true,
+      },
+      query: { isPending: false, isError: false, refetch: vi.fn() },
+      versionId: "ver-1",
+      selectVersion,
+    });
+    renderTab();
+    expect(
+      screen.getByText(/An environment manages this agent/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Attach skill" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Detach" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders Unsupported state for hosted agents", () => {

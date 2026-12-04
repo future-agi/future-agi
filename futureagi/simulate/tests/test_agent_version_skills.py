@@ -643,3 +643,145 @@ def test_service_set_label_raises_label_note_required_without_test_run(
         )
     assert exc.value.code == "label_note_required"
     assert exc.value.status == 400
+
+
+def test_attach_on_pending_parent_schedules_preflight_instead_of_stalling(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    agent, v1 = _make_code_agent(organization, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=v1).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING
+    )
+    skill, _ = _make_skill(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="pending-parent-skill",
+    )
+    scheduled: list = []
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._schedule_preflight",
+        lambda version_id: scheduled.append(version_id),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions.transaction.on_commit",
+        lambda fn: fn(),
+    )
+
+    resp = _change(
+        auth_client,
+        agent,
+        kind="skills",
+        attach=[{"skill_id": str(skill.id), "selector": {"label": "production"}}],
+    )
+    assert resp.status_code == status.HTTP_202_ACCEPTED, resp.content
+    v2_id = resp.json()["version"]["id"]
+    rt = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version_id=v2_id)
+    assert rt.preflight_status == HarnessAgentVersionRuntime.PreflightStatus.PENDING
+    assert rt.check_started_at is not None
+    assert str(scheduled[-1]) == v2_id
+
+
+def test_skills_version_refuses_environment_managed_and_org_level_agents(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    agent, _ = _make_code_agent(organization, workspace)
+    skill, _ = _make_skill(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="env-guard-skill",
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_versions.environment_owned",
+        lambda agent_id: agent_id == agent.id,
+    )
+    managed = _change(
+        auth_client,
+        agent,
+        kind="skills",
+        attach=[{"skill_id": str(skill.id), "selector": {"label": "production"}}],
+    )
+    assert managed.status_code == status.HTTP_409_CONFLICT, managed.content
+    assert managed.json()["code"] == "managed_by_environment"
+
+
+def test_rollback_omits_skill_archived_after_detach(
+    auth_client, organization, workspace, user
+):
+    agent, _ = _make_code_agent(organization, workspace)
+    live_skill, _ = _make_skill(
+        organization=organization, workspace=workspace, user=user, name="kept-skill"
+    )
+    archived_skill, _ = _make_skill(
+        organization=organization, workspace=workspace, user=user, name="archived-skill"
+    )
+
+    # v2 attaches both skills.
+    r2 = _change(
+        auth_client,
+        agent,
+        kind="skills",
+        attach=[
+            {"skill_id": str(live_skill.id), "selector": {"label": "production"}},
+            {"skill_id": str(archived_skill.id), "selector": {"label": "production"}},
+        ],
+    )
+    assert r2.status_code == status.HTTP_202_ACCEPTED, r2.content
+    v2_id = r2.json()["version"]["id"]
+
+    # v3 detaches archived_skill; archiving it now succeeds.
+    r3 = _change(auth_client, agent, kind="skills", detach=[str(archived_skill.id)])
+    assert r3.status_code == status.HTTP_202_ACCEPTED, r3.content
+    del_resp = auth_client.delete(f"{SKILLS}{archived_skill.id}/")
+    assert del_resp.status_code == status.HTTP_204_NO_CONTENT, del_resp.content
+
+    # Rolling back to v2 restores kept-skill only and never resurrects archived-skill.
+    rb = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{v2_id}/restore/", {}, format="json"
+    )
+    assert rb.status_code == status.HTTP_200_OK, rb.content
+    restored = rb.json()["result"]["restored_version"]
+    assert [s["skill_name"] for s in restored["library_skills"]] == ["kept-skill"]
+
+
+def test_project_scoped_runtime_usage_query_omits_service_and_agent(
+    organization, workspace, user
+):
+    from model_hub.serializers.skills_hub_runtime import RuntimeUsageQuery
+    from model_hub.services.skills_hub.runtime_api import RuntimeFacts
+    from model_hub.services.skills_hub.v11.governance import principal_for_actor
+    from tracer.models import Project
+
+    project = Project.objects.create(
+        name="agent-tracing-project",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    now = timezone.now()
+    ser = RuntimeUsageQuery(
+        data={
+            "from": (now - timedelta(days=7)).isoformat(),
+            "to": (now - timedelta(seconds=1)).isoformat(),
+            "project_id": str(project.id),
+            "group_by": "version",
+        }
+    )
+    assert ser.is_valid(), ser.errors
+    assert "service" not in ser.validated_data
+    assert "agent" not in ser.validated_data
+
+    skill, _ = _make_skill(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="runtime-probe-skill",
+    )
+    principal = principal_for_actor(skill=skill, actor=Actor(user=user, api_key=None))
+    facts = RuntimeFacts(
+        principal=principal,
+        workspace=workspace,
+        query=ser.validated_data,
+    )
+    assert list(facts.projects.keys()) == [str(project.id)]

@@ -864,35 +864,48 @@ def skills_version(
         supports_library_skills,
     )
 
-    parent = _parent(definition)
-    parent_runtime = _runtime(parent)
-    if not supports_library_skills(definition, parent_runtime):
+    if environment_owned(definition.id):
         raise HostedHarnessError(
-            "skills_unsupported",
-            "Skills can only be attached to code or upload agents",
-            status_code=400,
+            "managed_by_environment",
+            "An environment manages this agent; change its skills from there",
+            status_code=409,
         )
     workspace_id = getattr(workspace, "pk", None) or getattr(workspace, "id", None)
-    next_bindings, changed, summary = plan_skills_change(
-        definition,
-        parent,
-        attach=attach,
-        detach=detach,
-        workspace_id=workspace_id,
-    )
-    if not changed:
-        return parent
-    return create_agent_version(
-        definition,
-        parent=parent,
-        env=None,
-        trigger=Trigger.SKILLS,
-        user=user,
-        library_skills=next_bindings,
-        commit_message_override=f"Skills: {summary}",
-        force_new=True,
-        copy_parent_preflight=True,
-    )
+    with transaction.atomic():
+        locked_definition = (
+            AgentDefinition.no_workspace_objects.select_for_update().get(
+                id=definition.id
+            )
+        )
+        parent = _parent(locked_definition)
+        parent_runtime = _runtime(parent)
+        if not supports_library_skills(locked_definition, parent_runtime):
+            raise HostedHarnessError(
+                "skills_unsupported",
+                "Skills can only be attached to code or upload agents",
+                status_code=400,
+            )
+        next_bindings, changed, summary = plan_skills_change(
+            locked_definition,
+            parent,
+            attach=attach,
+            detach=detach,
+            workspace_id=workspace_id,
+            lock_skills=True,
+        )
+        if not changed:
+            return parent
+        return create_agent_version(
+            locked_definition,
+            parent=parent,
+            env=None,
+            trigger=Trigger.SKILLS,
+            user=user,
+            library_skills=next_bindings,
+            commit_message_override=f"Skills: {summary}",
+            force_new=True,
+            copy_parent_preflight=True,
+        )
 
 
 def change_version(

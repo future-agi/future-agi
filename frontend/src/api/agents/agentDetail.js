@@ -609,7 +609,7 @@ const nullOn404 = async (request) => {
 export function useCodeTree(
   agentId,
   versionId,
-  { enabled = true, retry } = {},
+  { enabled = true, retry, errorHandled = false } = {},
 ) {
   return useQuery({
     queryKey: ["agents", "code", "tree", agentId, versionId],
@@ -619,7 +619,7 @@ export function useCodeTree(
       ),
     enabled: !!agentId && !!versionId && enabled,
     ...(retry !== undefined ? { retry } : {}),
-    meta: { errorHandled: true },
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
   });
 }
 

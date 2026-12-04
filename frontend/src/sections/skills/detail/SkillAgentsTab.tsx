@@ -19,7 +19,7 @@ import { useAuthContext } from "src/auth/hooks";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
-import StatusBadge from "src/components/status-badge";
+import { Pill } from "src/sections/agent-playground/connected/detail/bits";
 import { agentDetailPath } from "src/sections/agent-playground/connected/detail/agentDetailTabs";
 import { isLibrarySkillsSupported } from "src/sections/agent-playground/connected/detail/agentSkillsUtils";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -31,6 +31,7 @@ export interface SkillAttachedAgentRow {
   agentVersionId: string;
   agentVersionNumber: number;
   source: string | null;
+  managedByEnvironment?: boolean;
   observeProject?: { id: string; name: string } | null;
   selector: { label?: string; version_id?: string };
   selectorKind: "label" | "version";
@@ -47,6 +48,7 @@ interface WorkspaceAgentOption {
   agentKind?: string | null;
   source?: string | null;
   provider?: string | null;
+  managedByEnvironment?: boolean;
 }
 
 export interface SkillAgentsTabProps {
@@ -100,6 +102,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
   const [selectorValue, setSelectorValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState("");
+  const [detachError, setDetachError] = useState("");
   const [detachRow, setDetachRow] = useState<SkillAttachedAgentRow | null>(
     null,
   );
@@ -127,10 +130,37 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
     return items;
   }, [skill.labels, skill.latest]);
 
-  const activeSelectorKey = selectorValue || selectorOptions[0]?.key || "";
+  const defaultSelectorKey = useMemo(() => {
+    if ("label" in defaultSelector && defaultSelector.label) {
+      const candidate = `label:${defaultSelector.label}`;
+      if (selectorOptions.some((item) => item.key === candidate)) {
+        return candidate;
+      }
+    }
+    if ("version_id" in defaultSelector && defaultSelector.version_id) {
+      const candidate = `version:${defaultSelector.version_id}`;
+      if (selectorOptions.some((item) => item.key === candidate)) {
+        return candidate;
+      }
+    }
+    return selectorOptions[0]?.key || "";
+  }, [defaultSelector, selectorOptions]);
+
+  const activeSelectorKey = selectorValue || defaultSelectorKey;
   const activeSelector =
     selectorOptions.find((item) => item.key === activeSelectorKey)?.selector ??
     defaultSelector;
+
+  const eligibleAgentsCount = useMemo(
+    () =>
+      workspaceAgents.filter(
+        (agentItem) =>
+          isLibrarySkillsSupported(agentItem) &&
+          !agentItem.managedByEnvironment &&
+          !attachedAgentIds.has(agentItem.id),
+      ).length,
+    [workspaceAgents, attachedAgentIds],
+  );
 
   const invalidateAll = async (agentId: string) => {
     await Promise.all([
@@ -183,7 +213,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
   const handleConfirmDetach = async () => {
     if (!detachRow || busy) return;
     setBusy(true);
-    setErrorText("");
+    setDetachError("");
     try {
       const response = (
         await axios.post(
@@ -204,7 +234,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
       );
       setDetachRow(null);
     } catch (err) {
-      setErrorText(
+      setDetachError(
         errorMessage(err) || "Could not detach this skill from the agent.",
       );
     } finally {
@@ -274,11 +304,11 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
                       >
                         {row.agentName}
                       </Link>
-                      <StatusBadge status="released" label={row.display} />
+                      <Pill tone="primary">{row.display}</Pill>
                       <Typography
                         sx={{ typography: "s3", color: "text.secondary" }}
                       >
-                        v{row.agentVersionNumber}
+                        Agent v{row.agentVersionNumber}
                       </Typography>
                     </Stack>
                     <Typography
@@ -286,17 +316,20 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
                     >
                       {row.observeProject
                         ? `Tracing project: ${row.observeProject.name}`
-                        : "Tracing project: Unknown"}
+                        : "No tracing project linked"}
                     </Typography>
                   </Stack>
 
-                  {canEditAgents && (
+                  {canEditAgents && !row.managedByEnvironment && (
                     <Button
                       size="small"
                       variant="outlined"
                       color="inherit"
                       disabled={busy}
-                      onClick={() => setDetachRow(row)}
+                      onClick={() => {
+                        setDetachError("");
+                        setDetachRow(row);
+                      }}
                       sx={{ flexShrink: 0 }}
                     >
                       Detach
@@ -346,32 +379,39 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
                 label="Agent"
                 value={selectedAgentId}
                 disabled={busy}
+                SelectProps={{ displayEmpty: true }}
+                InputLabelProps={{ shrink: true }}
                 onChange={(event) => {
                   setSelectedAgentId(event.target.value);
                   setErrorText("");
                 }}
                 sx={{ flex: 1, minWidth: 220 }}
               >
-                {workspaceAgents.length === 0 && (
-                  <MenuItem value="" disabled>
-                    No agents in this workspace
-                  </MenuItem>
-                )}
+                <MenuItem value="" disabled>
+                  {workspaceAgents.length === 0
+                    ? "No agents in this workspace"
+                    : eligibleAgentsCount > 0
+                      ? "Select an agent"
+                      : "No other eligible agents"}
+                </MenuItem>
                 {workspaceAgents.map((agentItem) => {
                   const supported = isLibrarySkillsSupported(agentItem);
+                  const managed = Boolean(agentItem.managedByEnvironment);
                   const already = attachedAgentIds.has(agentItem.id);
                   return (
                     <MenuItem
                       key={agentItem.id}
                       value={agentItem.id}
-                      disabled={!supported}
+                      disabled={!supported || managed}
                     >
                       {agentItem.name}
                       {!supported
                         ? " · Unsupported"
-                        : already
-                          ? " · Attached"
-                          : ""}
+                        : managed
+                          ? " · Managed by environment"
+                          : already
+                            ? " · Attached"
+                            : ""}
                     </MenuItem>
                   );
                 })}
@@ -415,14 +455,25 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
       <ConfirmDialog
         open={Boolean(detachRow)}
         onClose={() => {
-          if (!busy) setDetachRow(null);
+          if (!busy) {
+            setDetachError("");
+            setDetachRow(null);
+          }
         }}
         title={
           detachRow
             ? `Detach from ${detachRow.agentName}?`
             : "Detach from agent?"
         }
-        content="Detaching saves a new agent version on the same commit. Earlier agent versions keep their history."
+        content={
+          <Stack spacing={1.5}>
+            {detachError && <Alert severity="error">{detachError}</Alert>}
+            <Typography sx={{ typography: "s2" }}>
+              Detaching saves a new agent version without modifying your code.
+              Earlier agent versions keep their history.
+            </Typography>
+          </Stack>
+        }
         action={
           <Button
             variant="contained"

@@ -185551,6 +185551,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        managed_by_environment: {
+          title: "Managed by environment",
+          type: "boolean",
+          default: false,
+        },
         observe_project: {
           required: ["id", "name"],
           type: "object",

@@ -621,4 +621,28 @@ describe("UXF-09: the release rule at the point of action", () => {
     ).not.toBeInTheDocument();
     expect(bareProtected()).toBeNull();
   });
+
+  it("preserves CAS conflict alert when editing the note field", async () => {
+    mocks.move.mockRejectedValueOnce({ code: "label_conflict" });
+    render(
+      <MoveLabelDialog
+        open
+        onClose={vi.fn()}
+        skill={skill}
+        label="production"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Move production from .* to v3/ }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Reload current label" }),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Note (optional)"), {
+      target: { value: "still conflicted" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Reload current label" }),
+    ).toBeInTheDocument();
+  });
 });

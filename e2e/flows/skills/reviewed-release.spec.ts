@@ -305,7 +305,7 @@ test('SKILLS-E2E-002: review a policy repair and deliberately release its exact 
       await select(admin, /^Version(?:\s|$)/, `v${target}`);
       const dialog = admin.getByRole('dialog');
       if (attach) await dialog.getByRole('button', { name: 'Attach this evidence', exact: true }).click();
-      await dialog.getByRole('textbox', { name: /Note \(optional\)|Why it goes out untested/i }).fill(`${name}: reviewed ${target === 2 ? 'promotion' : 'rollback'}`);
+      await dialog.getByRole('textbox', { name: attach ? 'Note (optional)' : 'Why it goes out untested' }).fill(`${name}: reviewed ${target === 2 ? 'promotion' : 'rollback'}`);
       await dialog.getByRole('button', { name: `Move production from v${target === 2 ? 1 : 2} to v${target}`, exact: true }).click();
       await expect(dialog).not.toBeVisible({ timeout: UI_READY });
     };

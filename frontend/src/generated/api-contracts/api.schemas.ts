@@ -16079,6 +16079,7 @@ export interface SkillsHubSkillAttachedAgentApi {
   agent_version_number: number;
   /** @minLength 1 */
   source: string | null;
+  managed_by_environment?: boolean;
   observe_project: SkillsHubSkillAttachedAgentApiObserveProject;
   selector: SkillsHubSkillAttachedAgentSelectorApi;
   selector_kind: SkillsHubSkillAttachedAgentApiSelectorKind;

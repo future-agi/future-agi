@@ -33,6 +33,7 @@ export interface SkillsAgentSummary {
   provider?: string | null;
   activeVersionId?: string | null;
   activeVersionNumber?: number | null;
+  managedByEnvironment?: boolean;
   observabilityEnabled?: boolean;
   observeProject?: {
     id: string;
