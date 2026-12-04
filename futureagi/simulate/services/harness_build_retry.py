@@ -220,6 +220,9 @@ def retry_failed_build(
             reopen_reading(locked)
             _read_sources_again(request, locked)
         else:
+            from simulate.services.harness_cancel import ensure_active_stop_record
+
+            ensure_active_stop_record(locked)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None

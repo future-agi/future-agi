@@ -13,6 +13,7 @@ from temporalio.exceptions import ApplicationError
 from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.constants import HOSTED_HARNESS_LAUNCH_HEARTBEAT_INTERVAL_SECONDS
 from simulate.temporal.types.hosted_harness_gateway import (
+    DeferredHostedHarnessCancelInput,
     HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
     HostedHarnessLaunchFailureInput,
@@ -96,9 +97,32 @@ async def launch_hosted_harness_job(
                 )
         except LaunchCancelledError:
             return "", True
+        except Exception:
+            if cancel_event.is_set() or _is_job_cancel_requested(input.job_id):
+                activity.logger.warning(
+                    "hosted harness launch cancel cleanup pending; handing off to cancel loop job_id=%s",
+                    input.job_id,
+                    exc_info=True,
+                )
+                current_attempt_id = (
+                    HostedHarnessAttempt.no_workspace_objects.filter(job=job)
+                    .order_by("-attempt_number")
+                    .values_list("id", flat=True)
+                    .first()
+                )
+                return str(current_attempt_id or ""), True
+            raise
         canceled = (
-            attempt.state == HostedHarnessAttempt.State.CANCELED
-            or attempt.job.state == HostedHarnessJob.State.CANCELED
+            attempt.state
+            in {
+                HostedHarnessAttempt.State.CANCELED,
+                HostedHarnessAttempt.State.CLEANING_UP,
+            }
+            or attempt.job.state
+            in {
+                HostedHarnessJob.State.CANCELED,
+                HostedHarnessJob.State.CLEANING_UP,
+            }
             or cancel_event.is_set()
         )
         return str(attempt.id), canceled
@@ -135,6 +159,8 @@ async def launch_hosted_harness_job(
             return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
     except asyncio.CancelledError:
         cancel_event.set()
+        if not launch_task.done():
+            launch_task.add_done_callback(_consume_background_launch_exception)
         raise
     except HostedHarnessError as exc:
         # A refusal no retry can change (a missing repository or ref, an unreadable
@@ -334,3 +360,20 @@ async def cancel_hosted_harness_attempt(
             state="cleaning_up",
         )
     return HostedHarnessPollOutput(done=True, state=state)
+
+
+@activity.defn(name="deferred_cancel_hosted_harness_attempt")
+async def deferred_cancel_hosted_harness_attempt(
+    input: DeferredHostedHarnessCancelInput,
+) -> HostedHarnessPollOutput:
+    from simulate.tasks.hosted_harness_cancel import (
+        run_deferred_cancel_hosted_harness_job,
+    )
+
+    result = await _run_db(
+        run_deferred_cancel_hosted_harness_job, input.job_id, input.reason
+    )
+    return HostedHarnessPollOutput(
+        done=bool(result.get("done")),
+        state=str(result.get("state") or "cleaning_up"),
+    )

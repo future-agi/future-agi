@@ -671,6 +671,40 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     await handle.signal("cancel")
 
 
+def start_deferred_hosted_harness_cancel_workflow(
+    job_id: str, *, reason: str = "user_canceled"
+) -> str:
+    return async_to_sync(_start_deferred_hosted_harness_cancel_workflow_async)(
+        job_id, reason=reason
+    )
+
+
+async def _start_deferred_hosted_harness_cancel_workflow_async(
+    job_id: str, *, reason: str = "user_canceled"
+) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.hosted_harness_gateway import (
+        DeferredHostedHarnessCancelInput,
+    )
+    from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+        DeferredHostedHarnessCancelWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"hosted-harness-cancel-deferred-{job_id}"
+    await client.start_workflow(
+        DeferredHostedHarnessCancelWorkflow.run,
+        DeferredHostedHarnessCancelInput(job_id=job_id, reason=reason),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
 def start_agent_fix_issue_workflow(job_id: str) -> str:
     return async_to_sync(_start_agent_fix_issue_workflow_async)(job_id)
 

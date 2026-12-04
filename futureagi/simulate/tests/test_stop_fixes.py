@@ -50,11 +50,13 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     LaunchCancelledError,
+    SandboxNotFoundError,
     launch_cancellation_scope,
 )
 from simulate.tasks.hosted_harness_cancel import (
     confirm_hosted_harness_provider_cancel,
     deferred_cancel_hosted_harness_job,
+    schedule_deferred_harness_cancel,
 )
 from simulate.temporal.activities import hosted_harness_gateway as gateway_activities
 from simulate.temporal.constants import (
@@ -63,12 +65,14 @@ from simulate.temporal.constants import (
     QUEUE_RUNNER,
 )
 from simulate.temporal.types.hosted_harness_gateway import (
+    DeferredHostedHarnessCancelInput,
     HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
     HostedHarnessLaunchOutput,
     HostedHarnessPollOutput,
 )
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+    DeferredHostedHarnessCancelWorkflow,
     HostedHarnessGatewayWorkflow,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
@@ -464,6 +468,72 @@ class TestStopHistoryPersistenceT10:
         history = stop_history(job)
         assert len(history) == 1
         assert history[0] == stop_summary(job)
+
+    def test_legacy_confirmed_stop_without_record_survives_resume_and_second_stop(
+        self,
+        auth_client,
+        finished_run,
+        calls,  # noqa: F811
+        workflow,  # noqa: F811
+    ):
+        job = finished_run
+        t1 = _T0
+        t1_confirmed = _T0 + timedelta(seconds=12)
+        t2 = _T0 + timedelta(minutes=8)
+
+        RunStopRecord.no_workspace_objects.filter(job=job).delete()
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            cancel_requested_at=t1,
+            cancel_reason="user_canceled",
+            cancel_confirmed_at=t1_confirmed,
+            cancel_confirmed_by=Confirmation.PROVIDER_CALL_ENDED,
+            terminal_at=t1_confirmed,
+        )
+        TestExecution.no_workspace_objects.filter(id=job.test_execution_id).update(
+            status=TestExecution.ExecutionStatus.CANCELLED
+        )
+        job.refresh_from_db()
+        assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 0
+
+        resumed = auth_client.post(
+            f"/simulate/test-executions/{job.test_execution_id}/rerun-calls/",
+            {"rerun_type": "call_and_eval", "unfinished_only": True},
+            format="json",
+        )
+        assert resumed.status_code == 202, resumed.content
+
+        job.refresh_from_db()
+        assert job.cancel_requested_at is None
+        assert job.cancel_confirmed_at is None
+        assert job.cancel_confirmed_by == ""
+        assert stop_summary(job) is None
+        assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 1
+
+        after_resume = stop_history(job)
+        assert len(after_resume) == 1
+        assert after_resume[0]["status"] == RunStopRecord.Status.CONFIRMED
+        assert after_resume[0]["requested_at"] == t1.isoformat()
+        assert after_resume[0]["confirmed_at"] == t1_confirmed.isoformat()
+        assert after_resume[0]["confirmed_by"] == Confirmation.PROVIDER_CALL_ENDED
+
+        with patch("django.utils.timezone.now", return_value=t2):
+            request_cancellation(job, "user_canceled")
+
+        job.refresh_from_db()
+        both = stop_history(job)
+        assert len(both) == 2
+        assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 2
+        assert both[0]["requested_at"] == t2.isoformat()
+        assert both[0]["status"] == RunStopRecord.Status.REQUESTED
+        assert both[0]["confirmed_at"] is None
+        assert both[1]["requested_at"] == t1.isoformat()
+        assert both[1]["status"] == RunStopRecord.Status.CONFIRMED
+        assert both[1]["confirmed_at"] == t1_confirmed.isoformat()
+        assert both[1]["confirmed_by"] == Confirmation.PROVIDER_CALL_ENDED
+        for entry in both:
+            serializer = RunStopSerializer(data=entry)
+            assert serializer.is_valid(), serializer.errors
 
 
 class TestThresholdsAndBoundedCleanupT11:
@@ -871,6 +941,10 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         def fake_delete_and_record(attempt, *, retry_pending=False, **_kwargs):
             deleted_refs.append(str(attempt.provider_ref))
             assert retry_pending is False
+            HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+                state=HostedHarnessAttempt.State.CANCELED,
+                cleanup_verified_at=_T0,
+            )
             HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
                 state=HostedHarnessJob.State.CANCELED
             )
@@ -1119,3 +1193,411 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert res2["state"] == HostedHarnessJob.State.CANCELED
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.CANCELED
+
+    @pytest.mark.django_db(transaction=True)
+    def test_cancel_during_blocked_create_retains_ownership_and_retries_failed_first_delete(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        job, _ = create_hosted_job(
+            organization, sandbox_payload, idempotency_key="b19-blocked-create-race"
+        )
+
+        create_entered = threading.Event()
+        release_create = threading.Event()
+        first_delete_failed = threading.Event()
+        delete_calls: list[str] = []
+        session_executed = False
+        deleted = False
+
+        class FakeSandbox:
+            id = "sbx-blocked-create-race"
+
+            def __init__(self) -> None:
+                self.fs = SimpleNamespace(upload_file=lambda *_a, **_k: None)
+                self.process = SimpleNamespace(
+                    exec=lambda *_a, **_k: SimpleNamespace(exit_code=0, result=""),
+                    create_session=lambda *_a, **_k: None,
+                    execute_session_command=self._exec_session,
+                )
+
+            def _exec_session(self, *_args, **_kwargs):
+                nonlocal session_executed
+                session_executed = True
+                return SimpleNamespace(cmd_id="cmd-1")
+
+        sandbox = FakeSandbox()
+
+        class FakeClient:
+            name = "daytona"
+            runtime_name = "default-runtime"
+            runtime_digest = ""
+            create_timeout_seconds = 30
+            max_egress_domains = 50
+
+            def create(self, *_args, **_kwargs):
+                create_entered.set()
+                assert release_create.wait(timeout=30), "create was never released"
+                return sandbox
+
+            def get(self, provider_ref, **_kwargs):
+                if deleted or provider_ref != sandbox.id:
+                    raise SandboxNotFoundError(provider_ref)
+                return sandbox
+
+            def delete(self, sbx, **_kwargs):
+                nonlocal deleted
+                delete_calls.append(str(sbx.id))
+                if len(delete_calls) == 1:
+                    first_delete_failed.set()
+                    raise RuntimeError("transient provider delete 503")
+                deleted = True
+                return True
+
+        fake_client = FakeClient()
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+            lambda: fake_client,
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+            lambda _self, _job: (b"tar", "deadbeef"),
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+            lambda _self, _job: {},
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._prepare_assembly",
+            lambda _job: (None, None),
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._authoring_archive_for",
+            lambda _job: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._platform_simulator_material",
+            lambda: {},
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_connected_profile",
+            lambda _job: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_agent_versions.stamp_built_commit",
+            lambda _job, _sha: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.phone_telephony.cleanup_hosted_phone_rooms",
+            lambda _job: None,
+        )
+        monkeypatch.setattr(
+            "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+            lambda _attempt_id: True,
+        )
+        monkeypatch.setattr(
+            gateway_activities, "_LAUNCH_HEARTBEAT_INTERVAL_SECONDS", 0.2
+        )
+        monkeypatch.setattr(gateway_activities, "_LAUNCH_CANCEL_UNWIND_SECONDS", 0.1)
+
+        cancel_saw_pending = asyncio.Event()
+        allow_post_delete_retry = asyncio.Event()
+
+        @activity.defn(name="cancel_hosted_harness_attempt")
+        async def observed_cancel(
+            inp: HostedHarnessAttemptInput,
+        ) -> HostedHarnessPollOutput:
+            outcome = await gateway_activities.cancel_hosted_harness_attempt(inp)
+            if not outcome.done and not cancel_saw_pending.is_set():
+                cancel_saw_pending.set()
+                await allow_post_delete_retry.wait()
+            return outcome
+
+        async def _drive():
+            async with await WorkflowEnvironment.start_time_skipping() as env:
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER,
+                    workflows=[HostedHarnessGatewayWorkflow],
+                    activities=[
+                        gateway_activities.launch_hosted_harness_job,
+                        observed_cancel,
+                    ],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                    default_heartbeat_throttle_interval=timedelta(milliseconds=10),
+                    max_heartbeat_throttle_interval=timedelta(milliseconds=10),
+                ):
+                    handle = await env.client.start_workflow(
+                        HostedHarnessGatewayWorkflow.run,
+                        _gateway_input(str(job.id)),
+                        id=f"hosted-harness-blocked-create-{job.id}",
+                        task_queue=QUEUE_RUNNER,
+                    )
+                    assert await sync_to_async(
+                        create_entered.wait, thread_sensitive=False
+                    )(30)
+
+                    await sync_to_async(request_cancellation, thread_sensitive=False)(
+                        job, "user_canceled"
+                    )
+                    await handle.signal(HostedHarnessGatewayWorkflow.cancel)
+
+                    # First cancel attempt runs while create() is still blocked:
+                    # it must NOT mark cleanup_verified_at or confirm the stop.
+                    await asyncio.wait_for(cancel_saw_pending.wait(), timeout=30)
+
+                    def _snapshot_while_pending():
+                        attempt = HostedHarnessAttempt.no_workspace_objects.get(
+                            job=job, attempt_number=1
+                        )
+                        current_job = HostedHarnessJob.no_workspace_objects.get(
+                            id=job.id
+                        )
+                        return attempt, current_job
+
+                    pending_attempt, pending_job = await sync_to_async(
+                        _snapshot_while_pending, thread_sensitive=False
+                    )()
+                    assert pending_attempt.provider_ref in (None, "")
+                    assert (
+                        pending_attempt.state == HostedHarnessAttempt.State.PROVISIONING
+                    )
+                    assert pending_attempt.cleanup_verified_at is None
+                    assert pending_job.state == HostedHarnessJob.State.CLEANING_UP
+                    assert cancel_status(pending_job) == RunStopRecord.Status.REQUESTED
+                    assert delete_calls == []
+
+                    # Release create(): launch thread saves provider_ref and its first delete fails.
+                    release_create.set()
+                    assert await sync_to_async(
+                        first_delete_failed.wait, thread_sensitive=False
+                    )(30)
+
+                    after_fail_attempt, after_fail_job = await sync_to_async(
+                        _snapshot_while_pending, thread_sensitive=False
+                    )()
+                    assert after_fail_attempt.provider_ref == sandbox.id
+                    assert after_fail_attempt.cleanup_verified_at is None
+                    assert after_fail_job.state == HostedHarnessJob.State.CLEANING_UP
+                    assert (
+                        cancel_status(after_fail_job) == RunStopRecord.Status.REQUESTED
+                    )
+
+                    # Now allow the workflow cancel loop to retry and finish deletion.
+                    allow_post_delete_retry.set()
+                    return await asyncio.wait_for(handle.result(), timeout=30)
+
+        try:
+            output = asyncio.run(_drive())
+        finally:
+            release_create.set()
+            allow_post_delete_retry.set()
+
+        assert output.state == HostedHarnessJob.State.CANCELED
+        assert delete_calls == [sandbox.id, sandbox.id]
+        assert session_executed is False
+        job.refresh_from_db()
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(
+            job=job, attempt_number=1
+        )
+        assert attempt.provider_ref == sandbox.id
+        assert attempt.cleanup_verified_at is not None
+        assert attempt.state == HostedHarnessAttempt.State.CANCELED
+        assert job.state == HostedHarnessJob.State.CANCELED
+        assert cancel_status(job) == RunStopRecord.Status.CONFIRMED
+        summary = stop_summary(job)
+        assert summary is not None
+        assert summary["confirmed_by"] == Confirmation.SANDBOX_ABSENT
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deferred_cancel_workflow_retries_through_10m_cleanup_failed_and_30m_exhaustion(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        job, _ = create_hosted_job(
+            organization, sandbox_payload, idempotency_key="b19-deferred-durable"
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+
+        # Verify schedule_deferred_harness_cancel launches the durable workflow.
+        with patch(
+            "simulate.temporal.client.start_deferred_hosted_harness_cancel_workflow",
+            return_value=f"hosted-harness-cancel-deferred-{job.id}",
+        ) as start_wf:
+            assert schedule_deferred_harness_cancel(str(job.id), reason="user_canceled")
+        start_wf.assert_called_once_with(str(job.id), reason="user_canceled")
+
+        attempts = 0
+        status_at_8m: str | None = None
+        status_at_11m: str | None = None
+        virtual_clock: dict[str, datetime] = {"now": _T0}
+
+        def _virtual_now() -> datetime:
+            return virtual_clock["now"]
+
+        monkeypatch.setattr("django.utils.timezone.now", _virtual_now)
+        monkeypatch.setattr(
+            "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+            lambda _job_id: (_ for _ in ()).throw(RuntimeError("workflow not found")),
+        )
+        monkeypatch.setattr(
+            HostedHarnessGateway,
+            "cancel",
+            lambda _self, _job, **_kwargs: (_ for _ in ()).throw(
+                RuntimeError("sandbox delete failed immediately")
+            ),
+        )
+
+        @activity.defn(name="deferred_cancel_hosted_harness_attempt")
+        async def timed_deferred_attempt(
+            inp: DeferredHostedHarnessCancelInput,
+        ) -> HostedHarnessPollOutput:
+            nonlocal attempts, status_at_8m, status_at_11m
+            attempts += 1
+            virtual_clock["now"] = activity.info().current_attempt_scheduled_time
+            outcome = await gateway_activities.deferred_cancel_hosted_harness_attempt(
+                inp
+            )
+            elapsed = virtual_clock["now"] - requested_at
+            if status_at_8m is None and elapsed >= timedelta(minutes=8):
+                current = await sync_to_async(
+                    HostedHarnessJob.no_workspace_objects.get
+                )(id=job.id)
+                status_at_8m = cancel_status(current)
+            if status_at_11m is None and elapsed >= timedelta(minutes=11):
+                current = await sync_to_async(
+                    HostedHarnessJob.no_workspace_objects.get
+                )(id=job.id)
+                status_at_11m = cancel_status(current)
+            return outcome
+
+        requested_at = _T0
+
+        async def _drive():
+            nonlocal requested_at
+            async with await WorkflowEnvironment.start_time_skipping() as env:
+                requested_at = await env.get_current_time()
+                virtual_clock["now"] = requested_at
+                await sync_to_async(request_cancellation)(job, "user_canceled")
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER,
+                    workflows=[DeferredHostedHarnessCancelWorkflow],
+                    activities=[timed_deferred_attempt],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ):
+                    return await env.client.execute_workflow(
+                        DeferredHostedHarnessCancelWorkflow.run,
+                        DeferredHostedHarnessCancelInput(
+                            job_id=str(job.id), reason="user_canceled"
+                        ),
+                        id=f"hosted-harness-cancel-deferred-{job.id}",
+                        task_queue=QUEUE_RUNNER,
+                    )
+
+        with structlog.testing.capture_logs() as captured_logs:
+            result = asyncio.run(_drive())
+
+        assert result.state == HostedHarnessJob.State.CLEANING_UP
+        # Must keep retrying well past the old 6-attempt / 7m45s ceiling through 30m.
+        assert attempts >= 100
+        assert status_at_8m == RunStopRecord.Status.REQUESTED
+        assert status_at_11m == RunStopRecord.Status.CLEANUP_FAILED
+        job.refresh_from_db()
+        assert job.cancel_confirmed_by == Confirmation.CLEANUP_FAILED
+        [record] = stop_history(job)
+        assert record["status"] == RunStopRecord.Status.CLEANUP_FAILED
+        exhausted_logs = [
+            entry
+            for entry in captured_logs
+            if entry.get("event") == "hosted_harness_cleanup_retry_exhausted"
+            and entry.get("alert") is True
+        ]
+        assert len(exhausted_logs) == 1
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deferred_cancel_workflow_governed_by_cancel_requested_at_when_started_late(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        job, _ = create_hosted_job(
+            organization, sandbox_payload, idempotency_key="b19-deferred-late-start"
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.RUNNING
+        )
+
+        virtual_clock: dict[str, datetime] = {"now": _T0}
+        monkeypatch.setattr("django.utils.timezone.now", lambda: virtual_clock["now"])
+        monkeypatch.setattr(
+            "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+            lambda _job_id: (_ for _ in ()).throw(RuntimeError("workflow not found")),
+        )
+        monkeypatch.setattr(
+            HostedHarnessGateway,
+            "cancel",
+            lambda _self, _job, **_kwargs: (_ for _ in ()).throw(
+                RuntimeError("sandbox delete failed immediately")
+            ),
+        )
+
+        attempt_times: list[datetime] = []
+
+        @activity.defn(name="deferred_cancel_hosted_harness_attempt")
+        async def timed_deferred_attempt(
+            inp: DeferredHostedHarnessCancelInput,
+        ) -> HostedHarnessPollOutput:
+            scheduled_at = activity.info().current_attempt_scheduled_time
+            attempt_times.append(scheduled_at)
+            virtual_clock["now"] = scheduled_at
+            return await gateway_activities.deferred_cancel_hosted_harness_attempt(inp)
+
+        async def _drive():
+            async with await WorkflowEnvironment.start_time_skipping() as env:
+                workflow_start = await env.get_current_time()
+                # Stop was requested 20 minutes BEFORE the deferred workflow started.
+                virtual_clock["now"] = workflow_start - timedelta(minutes=20)
+                await sync_to_async(request_cancellation)(job, "user_canceled")
+                virtual_clock["now"] = workflow_start
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER,
+                    workflows=[DeferredHostedHarnessCancelWorkflow],
+                    activities=[timed_deferred_attempt],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ):
+                    return await env.client.execute_workflow(
+                        DeferredHostedHarnessCancelWorkflow.run,
+                        DeferredHostedHarnessCancelInput(
+                            job_id=str(job.id), reason="user_canceled"
+                        ),
+                        id=f"hosted-harness-cancel-deferred-late-{job.id}",
+                        task_queue=QUEUE_RUNNER,
+                    )
+
+        with structlog.testing.capture_logs() as captured_logs:
+            result = asyncio.run(_drive())
+
+        assert result.state == HostedHarnessJob.State.CLEANING_UP
+        assert len(attempt_times) >= 35
+        workflow_duration = attempt_times[-1] - attempt_times[0]
+        # Exhausts after ~10m of workflow time (30m from cancel_requested_at), not 30m from start!
+        assert timedelta(minutes=9) <= workflow_duration <= timedelta(minutes=12)
+        job.refresh_from_db()
+        assert job.cancel_confirmed_by == Confirmation.CLEANUP_FAILED
+        assert any(
+            entry.get("event") == "hosted_harness_cleanup_retry_exhausted"
+            and entry.get("alert") is True
+            for entry in captured_logs
+        )

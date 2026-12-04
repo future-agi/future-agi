@@ -2318,6 +2318,9 @@ def rerun_calls_in_run(
             # The re-run gets the infrastructure retry budget of a new Run.
             "attempt_cycle_start": job.current_attempt_number + 1,
         }
+        from simulate.services.harness_cancel import ensure_active_stop_record
+
+        ensure_active_stop_record(job)
         job.payload = payload
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
@@ -2812,6 +2815,14 @@ def register_attempt(
         # The locks are held until the attempt is registered, so no result of the
         # previous attempt lands between this read and the new attempt superseding it.
         job, current = _lock_job_and_current_attempt(job_id)
+        if resume_launched and (
+            job.cancel_requested_at is not None
+            or job.state
+            in {HostedHarnessJob.State.CLEANING_UP, HostedHarnessJob.State.CANCELED}
+        ):
+            from simulate.services.hosted_harness_gateway import LaunchCancelledError
+
+            raise LaunchCancelledError("launch canceled before attempt registration")
         launched = attempt_already_launched(job, current) if resume_launched else None
         if launched is not None:
             not_registered: NothingToLaunch = AlreadyLaunched(launched)

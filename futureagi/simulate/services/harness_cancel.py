@@ -330,18 +330,54 @@ def record_stop_request(
 def ensure_active_stop_record(job: HostedHarnessJob) -> RunStopRecord | None:
     if job.cancel_requested_at is None:
         return None
+    confirmed_by, reason = _normalize_confirmation(job.cancel_confirmed_by or None)
+    status = _status_for_confirmation(job.cancel_confirmed_by)
     existing: RunStopRecord | None = (
-        RunStopRecord.no_workspace_objects.filter(job=job)
+        RunStopRecord.no_workspace_objects.select_for_update()
+        .filter(job=job)
         .order_by("-stop_number")
         .first()
     )
     if existing is not None:
-        return existing
-    return record_stop_request(
-        job,
+        same_stop = existing.requested_at == job.cancel_requested_at or (
+            existing.confirmed_at is None
+            and job.state == HostedHarnessJob.State.CLEANING_UP
+        )
+        if same_stop:
+            if _rank(job.cancel_confirmed_by) > _rank(existing.confirmed_by):
+                existing.status = status
+                existing.confirmed_at = job.cancel_confirmed_at
+                existing.confirmed_by = confirmed_by or ""
+                existing.reason = reason
+                existing.save(
+                    update_fields=[
+                        "status",
+                        "confirmed_at",
+                        "confirmed_by",
+                        "reason",
+                        "updated_at",
+                    ]
+                )
+            return existing
+    last_number = existing.stop_number if existing is not None else 0
+    payload = job.payload or {}
+    kind = stop_kind(payload)
+    record: RunStopRecord = RunStopRecord.no_workspace_objects.create(
+        job=job,
+        stop_number=last_number + 1,
+        attempt_number=job.current_attempt_number,
+        status=status,
+        kind=kind,
+        provider=_stop_provider(payload, kind),
         requested_at=job.cancel_requested_at,
+        confirmed_at=job.cancel_confirmed_at,
+        confirmed_by=confirmed_by or "",
+        reason=reason,
         cancel_reason=job.cancel_reason,
+        check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
+        cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
     )
+    return record
 
 
 def _sync_active_stop_record(

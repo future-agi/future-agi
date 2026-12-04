@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -12,6 +15,7 @@ from simulate.temporal.constants import (
     QUEUE_RUNNER,
 )
 from simulate.temporal.types.hosted_harness_gateway import (
+    DeferredHostedHarnessCancelInput,
     HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
     HostedHarnessGatewayOutput,
@@ -26,15 +30,10 @@ from simulate.temporal.types.hosted_harness_gateway import (
 class HostedHarnessGatewayWorkflow:
     def __init__(self) -> None:
         self.cancel_requested = False
-        self._launch_handle: (
-            workflow.ActivityHandle[HostedHarnessLaunchOutput] | None
-        ) = None
 
     @workflow.signal
     def cancel(self) -> None:
         self.cancel_requested = True
-        if self._launch_handle is not None and not self._launch_handle.done():
-            self._launch_handle.cancel()
 
     @workflow.query
     def is_cancel_requested(self) -> bool:
@@ -98,8 +97,9 @@ class HostedHarnessGatewayWorkflow:
                     input.job_id,
                     HostedHarnessAttemptInput(attempt_id="", job_id=input.job_id),
                 )
+            cancel_waiter: asyncio.Task[None] | None = None
             try:
-                self._launch_handle = workflow.start_activity(
+                launch_handle = workflow.start_activity(
                     "launch_hosted_harness_job",
                     input,
                     task_queue=QUEUE_RUNNER,
@@ -116,16 +116,23 @@ class HostedHarnessGatewayWorkflow:
                     ),
                     result_type=HostedHarnessLaunchOutput,
                 )
-                launched = await self._launch_handle
+                cancel_waiter = asyncio.create_task(
+                    workflow.wait_condition(self._is_cancel_requested)
+                )
+                waitables: set[asyncio.Task[Any]] = {launch_handle, cancel_waiter}
+                done, _ = await asyncio.wait(
+                    waitables, return_when=asyncio.FIRST_COMPLETED
+                )
+                if launch_handle not in done:
+                    launch_handle.cancel()
+                launched = await launch_handle
             except ActivityError as exc:
+                if self._is_cancel_requested():
+                    return await self._run_cancel_loop(
+                        input.job_id,
+                        HostedHarnessAttemptInput(attempt_id="", job_id=input.job_id),
+                    )
                 if isinstance(exc.cause, CancelledError):
-                    if self._is_cancel_requested():
-                        return await self._run_cancel_loop(
-                            input.job_id,
-                            HostedHarnessAttemptInput(
-                                attempt_id="", job_id=input.job_id
-                            ),
-                        )
                     raise
                 # The launch's last failure, when it named its cause.
                 cause = {}
@@ -158,7 +165,10 @@ class HostedHarnessGatewayWorkflow:
                 # rather than creating a second sandbox or abandoning a live call.
                 launched = HostedHarnessLaunchOutput(attempt_id=recovery.attempt_id)
             finally:
-                self._launch_handle = None
+                if cancel_waiter is not None and not cancel_waiter.done():
+                    cancel_waiter.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await cancel_waiter
 
             attempt_input = HostedHarnessAttemptInput(
                 attempt_id=launched.attempt_id, job_id=input.job_id
@@ -215,3 +225,50 @@ class HostedHarnessGatewayWorkflow:
                 await self._wait(timedelta(seconds=15))
             await self._wait(timedelta(seconds=backoff))
             backoff = min(backoff * 2, input.max_backoff_seconds)
+
+
+@workflow.defn
+class DeferredHostedHarnessCancelWorkflow:
+    @workflow.run
+    async def run(
+        self, input: DeferredHostedHarnessCancelInput
+    ) -> HostedHarnessGatewayOutput:
+        started_at = workflow.now()
+        retry_window = timedelta(minutes=HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES)
+        last_state = "cleaning_up"
+        while True:
+            try:
+                outcome = await workflow.execute_activity(
+                    "deferred_cancel_hosted_harness_attempt",
+                    input,
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=4),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                    result_type=HostedHarnessPollOutput,
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                workflow.logger.warning(
+                    "hosted_harness_deferred_cleanup_activity_error job_id=%s error=%s",
+                    input.job_id,
+                    exc,
+                )
+                outcome = HostedHarnessPollOutput(done=False, state=last_state)
+            last_state = outcome.state
+            if outcome.done:
+                return HostedHarnessGatewayOutput(
+                    job_id=input.job_id, state=outcome.state
+                )
+            elapsed = workflow.now() - started_at
+            if elapsed >= retry_window:
+                workflow.logger.warning(
+                    "hosted_harness_cleanup_retry_exhausted alert=true job_id=%s attempt_id=%s elapsed_seconds=%s",
+                    input.job_id,
+                    "",
+                    int(elapsed.total_seconds()),
+                )
+                return HostedHarnessGatewayOutput(
+                    job_id=input.job_id, state=outcome.state
+                )
+            await workflow.sleep(timedelta(seconds=15))

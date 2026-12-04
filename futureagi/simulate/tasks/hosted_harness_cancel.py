@@ -82,10 +82,7 @@ def schedule_provider_call_check(job_id: str) -> bool:
     return True
 
 
-@temporal_activity(
-    time_limit=240, max_retries=5, retry_delay=15, queue="simulation_runner"
-)
-def deferred_cancel_hosted_harness_job(
+def run_deferred_cancel_hosted_harness_job(
     job_id: str, reason: str = "user_canceled"
 ) -> dict:
     from simulate.models import HostedHarnessJob
@@ -104,10 +101,12 @@ def deferred_cancel_hosted_harness_job(
         HostedHarnessJob.State.FAILED,
         HostedHarnessJob.State.CANCELED,
     ):
-        return {"job_id": job_id, "state": job.state, "deferred": False}
+        return {"job_id": job_id, "state": job.state, "deferred": False, "done": True}
+    if job.cancel_requested_at is None:
+        return {"job_id": job_id, "state": job.state, "deferred": False, "done": True}
     try:
         cancel_hosted_harness_gateway_workflow(job_id)
-        return {"job_id": job_id, "state": job.state, "signaled": True}
+        return {"job_id": job_id, "state": job.state, "signaled": True, "done": True}
     except Exception:
         logger.warning(
             "hosted_harness_deferred_cancel_signal_failed",
@@ -118,24 +117,45 @@ def deferred_cancel_hosted_harness_job(
         canceled = HostedHarnessGateway(require_provider=False).cancel(
             job, reason=reason, await_seal=True
         )
-        return {"job_id": job_id, "state": canceled.state, "signaled": False}
+        return {
+            "job_id": job_id,
+            "state": canceled.state,
+            "signaled": False,
+            "done": True,
+        }
     except Exception:
+        logger.warning(
+            "hosted_harness_deferred_cancel_cleanup_pending",
+            job_id=job_id,
+            exc_info=True,
+        )
         record_overdue_cleanup_failure_for_job(job_id)
-        if cleanup_retry_exhausted_for_job(job_id):
-            return {"job_id": job_id, "state": job.state, "exhausted": True}
-        raise
+        exhausted = cleanup_retry_exhausted_for_job(job_id)
+        return {
+            "job_id": job_id,
+            "state": HostedHarnessJob.State.CLEANING_UP,
+            "signaled": False,
+            "done": exhausted,
+            "exhausted": exhausted,
+        }
+
+
+@temporal_activity(
+    time_limit=240, max_retries=0, retry_delay=15, queue="simulation_runner"
+)
+def deferred_cancel_hosted_harness_job(
+    job_id: str, reason: str = "user_canceled"
+) -> dict:
+    return run_deferred_cancel_hosted_harness_job(job_id, reason=reason)
 
 
 def schedule_deferred_harness_cancel(
     job_id: str, reason: str = "user_canceled"
 ) -> bool:
+    from simulate.temporal.client import start_deferred_hosted_harness_cancel_workflow
+
     try:
-        deferred_cancel_hosted_harness_job.apply_async(
-            args=[job_id, reason],
-            task_id=f"hosted-harness-cancel-deferred-{job_id}",
-            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            dispatch_timeout_seconds=30,
-        )
+        start_deferred_hosted_harness_cancel_workflow(job_id, reason=reason)
     except Exception:
         logger.error(
             "hosted_harness_deferred_cancel_not_scheduled",
