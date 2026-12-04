@@ -474,6 +474,9 @@ def record_confirmation(job_id: Any, by: str) -> bool:
             update_fields=["cancel_confirmed_at", "cancel_confirmed_by", "updated_at"]
         )
         _sync_active_stop_record(locked, by=by, confirmed_at=now)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(locked.test_execution_id)
     logger.info("hosted_harness_cancel_confirmed", job_id=str(job_id), by=by)
     return True
 

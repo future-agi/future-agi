@@ -1097,6 +1097,10 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
             call_context=_call_context,
+            usage_properties={
+                "test_execution_id": str(call_execution.test_execution_id),
+                "call_execution_id": str(call_execution.id),
+            },
             on_billed=(
                 partial(accrue_check_run_eval_cost, call_execution.test_execution_id)
                 if check_run
