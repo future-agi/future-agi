@@ -277,8 +277,8 @@ describe("Build from code", () => {
       /fai env|fi\.simulate|fi sim|from futureagi import Client/,
     );
 
-    // Tab 3: Coding agent (MCP)
-    click("Coding agent");
+    // Tab 3: Connect with MCP
+    click("Connect with MCP");
     expect(
       screen.getByText(
         "claude mcp add futureagi --transport http https://api.futureagi.com/mcp",

@@ -17,7 +17,7 @@ import {
 const MODES = [
   { value: "cli", label: "CLI" },
   { value: "python", label: "Python SDK" },
-  { value: "agent", label: "Coding agent" },
+  { value: "agent", label: "Connect with MCP" },
 ];
 
 /**

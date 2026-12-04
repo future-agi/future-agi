@@ -20,7 +20,7 @@ const MCP_SETTINGS_PATH = '/dashboard/settings/mcp-server';
 
 // Pinned from frontend/src/sections/simulate/environments/buildDrawer/starts/FromCodeForm.jsx
 // and frontend/src/sections/simulate/environments/buildDrawer/starts/fromCode.js.
-const FROM_CODE_MODES = ['CLI', 'Python SDK', 'Coding agent'];
+const FROM_CODE_MODES = ['CLI', 'Python SDK', 'Connect with MCP'];
 const CLI_NEEDS = 'Needs @future-agi/cli 0.3.1+.';
 const CLI_INSTALL_CMD = 'npm install -g @future-agi/cli && fagi auth login';
 const CLI_CREATE_CMD =
@@ -42,29 +42,29 @@ const DISABLED_ENVELOPE = {
 };
 
 test(
-  'SIM-E2E-057: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/Coding agent setup, and container image worlds stay gated off by default',
+  'SIM-E2E-057: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/MCP setup, and container image worlds stay gated off by default',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-057',
       area: 'simulate',
       userGoal:
-        'A developer opening an empty Environments tab sees the Build environment options directly inline with no redundant Build buttons, opens Build from code across CLI, Python SDK, and Coding agent with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',
+        'A developer opening an empty Environments tab sees the Build environment options directly inline with no redundant Build buttons, opens Build from code across CLI, Python SDK, and Connect with MCP with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',
       steps: [
         'open /dashboard/simulate/environments on a fresh empty workspace',
         'verify Build options render inline with outlined Open setup, no Build environment / Build an environment buttons, and From your container image hidden while default-off',
         'click Open setup and inspect the CLI tab',
         'switch to Python SDK and verify the futureagi>=0.9.0 snippet',
-        'switch to Coding agent and verify MCP command, Settings link, and personal-key prompt',
+        'switch to Connect with MCP and verify MCP command, Settings link, and personal-key prompt',
         'reload ?build=from-code directly to verify deep-linking',
         'call GET /simulate/api/harness-image-worlds/ and POST /simulate/api/harness-image-worlds/inspect/ through the API',
       ],
       browserChecks: [
         'empty My environments tab renders Build from code (outlined Open setup) inline, hides From your container image while default-off, and omits both Build environment and Build an environment buttons',
-        'clicking Open setup updates the URL to ?build=from-code and renders the exact mode toggle [CLI, Python SDK, Coding agent]',
+        'clicking Open setup updates the URL to ?build=from-code and renders the exact mode toggle [CLI, Python SDK, Connect with MCP]',
         'CLI tab shows verified @future-agi/cli 0.3.1+ commands and no legacy brew/Planned placeholders',
         'Python SDK tab shows verified futureagi 0.9.0+ client.simulation.* calls and no legacy client.sim.environments placeholder',
-        'Coding agent tab shows claude mcp add futureagi, Settings → MCP Server linking to /dashboard/settings/mcp-server, and the fagi sim env create prompt',
+        'Connect with MCP tab shows claude mcp add futureagi, Settings → MCP Server linking to /dashboard/settings/mcp-server, and the fagi sim env create prompt',
         'navigating directly to /dashboard/simulate/environments?build=from-code opens the From code panel',
       ],
       backendChecks: [
@@ -197,9 +197,9 @@ test(
     );
 
     await test.step(
-      'ui: switch to Coding agent tab and verify MCP setup and prompt',
+      'ui: switch to Connect with MCP tab and verify MCP setup and prompt',
       async () => {
-        const agentBtn = modeGroup.getByRole('button', { name: 'Coding agent' });
+        const agentBtn = modeGroup.getByRole('button', { name: 'Connect with MCP' });
         await agentBtn.click();
         await expect(agentBtn).toHaveAttribute('aria-pressed', 'true', {
           timeout: UI_READY,
