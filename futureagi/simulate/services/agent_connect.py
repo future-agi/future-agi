@@ -354,6 +354,8 @@ def existing_connected_agent(
     workspace = (
         Workspace.objects.filter(id=workspace_id).first() if workspace_id else None
     )
+    if workspace_id and workspace is None:
+        return None
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         workspace_scope_q(workspace, organization_id),
         organization_id=organization_id,

@@ -625,6 +625,25 @@ class TestMatchScope:
         assert elsewhere.created is True
         assert elsewhere.definition.id != legacy.definition.id
 
+    @pytest.mark.usefixtures("github")
+    def test_an_unknown_workspace_finds_no_agent_with_no_workspace(
+        self, organization, workspace, user
+    ):
+        legacy = _connect(organization, workspace, user)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=legacy.version.id
+        ).update(workspace=None)
+        AgentDefinition.no_workspace_objects.filter(id=legacy.definition.id).update(
+            workspace=None
+        )
+
+        unscoped = existing_connected_agent(organization.id, None, PUBLIC)
+        unknown = existing_connected_agent(organization.id, uuid.uuid4(), PUBLIC)
+
+        assert unscoped is not None
+        assert unscoped[0].id == legacy.definition.id
+        assert unknown is None
+
     def test_an_upload_matches_its_entry_as_written(
         self, organization, workspace, user, github
     ):
