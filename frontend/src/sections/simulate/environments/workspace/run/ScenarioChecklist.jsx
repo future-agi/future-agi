@@ -85,7 +85,14 @@ function ScenarioRow({
       {tag && (
         <Typography
           noWrap
-          sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
+          // A long reason shares the row with the name and cuts off; the whole of it is in the tooltip.
+          sx={{
+            typography: "s3",
+            color: "text.tertiary",
+            flexShrink: 1,
+            minWidth: 0,
+            maxWidth: "55%",
+          }}
         >
           {tag}
         </Typography>

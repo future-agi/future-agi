@@ -1,10 +1,15 @@
 import PropTypes from "prop-types";
+import { useEffect, useState } from "react";
 import { MenuItem, Stack, TextField, Typography } from "@mui/material";
 import {
   AGENT_VERSIONS_COPY,
   RUN_DIALOG_COPY as COPY,
 } from "../workspace.constants";
-import { MAX_TRIALS, MIN_TRIALS } from "../scenarios/trialsLimits";
+import {
+  MAX_TRIALS,
+  MIN_TRIALS,
+  trialsProblem,
+} from "../scenarios/trialsLimits";
 import PlanRow from "./PlanRow";
 import { named } from "../agents/agentVersionStatus";
 import { RUN_PLAN_COPY } from "./readiness/readiness.constants";
@@ -140,30 +145,59 @@ SplitRow.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-/** Trials per scenario, with the conversations they make beside it. */
-export function TrialsRow({ trials, scenarioCount, disabled, onChange }) {
+/**
+ * Trials per scenario, with the conversations they make beside it. What is typed stays while it is typed; a value
+ * that isn't a whole number from 1 to 20 shows its error and is not passed on.
+ */
+export function TrialsRow({
+  trials,
+  scenarioCount,
+  disabled,
+  onChange,
+  onProblem,
+}) {
+  const [text, setText] = useState(String(trials));
+  const problem = trialsProblem(text);
+  // A change from outside (a re-run's trials) replaces a valid entry.
+  useEffect(() => {
+    if (!trialsProblem(text) && Number(text) !== trials)
+      setText(String(trials));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only an outside change of trials resets the text
+  }, [trials]);
+  useEffect(() => onProblem?.(problem), [problem, onProblem]);
   return (
     <PlanRow label={RUN_PLAN_COPY.trialsLabel} htmlFor="run-trials">
-      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
+      <Stack direction="row" spacing={1} alignItems="flex-start" minWidth={0}>
         <TextField
           id="run-trials"
           type="number"
           size="small"
-          value={trials}
+          value={text}
           onChange={(e) => {
-            const next = Math.floor(Number(e.target.value));
-            if (next >= MIN_TRIALS && next <= MAX_TRIALS) onChange?.(next);
+            setText(e.target.value);
+            if (!trialsProblem(e.target.value))
+              onChange?.(Number(e.target.value));
           }}
           disabled={!onChange || disabled}
+          error={Boolean(problem)}
+          helperText={problem || undefined}
           inputProps={{ min: MIN_TRIALS, max: MAX_TRIALS, step: 1 }}
           sx={{
             width: 72,
             "& .MuiInputBase-root": { typography: "s1" },
             "& .MuiInputBase-input": { py: 0.5, textAlign: "right" },
+            "& .MuiFormHelperText-root": { mx: 0, whiteSpace: "nowrap" },
           }}
         />
-        {scenarioCount != null && (
-          <Typography noWrap sx={{ typography: "s1", color: "text.secondary" }}>
+        {scenarioCount != null && !problem && (
+          <Typography
+            noWrap
+            sx={{
+              typography: "s1",
+              color: "text.secondary",
+              lineHeight: "30px",
+            }}
+          >
             {RUN_PLAN_COPY.trialsTotal(scenarioCount, trials)}
           </Typography>
         )}
@@ -176,6 +210,8 @@ TrialsRow.propTypes = {
   trials: PropTypes.number.isRequired,
   scenarioCount: PropTypes.number,
   disabled: PropTypes.bool,
-  // (n) when trials change; without it the field is read only.
+  // (n) when trials change to a valid number; without it the field is read only.
   onChange: PropTypes.func,
+  // (error text or null) as the typed value turns invalid or valid again.
+  onProblem: PropTypes.func,
 };

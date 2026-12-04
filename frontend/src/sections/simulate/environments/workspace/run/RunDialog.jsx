@@ -46,9 +46,7 @@ import { readinessView } from "./readiness/readinessView";
 // The run plan's warning that saved changes moved what some scenarios are graded on since they were proved.
 const CHANGED_SINCE_PROVED = "scenarios_need_revalidation";
 
-// Only versions a run can take are offered: an active environment or scenario
-// version, an agent version the server marks pickable (its check passed), and
-// always the default.
+// Offered: active versions, agent versions whose check passed, and always the default.
 const PICKABLE = VERSION_PIECES;
 const ROW_ORDER = ["agent", "environment", "suite"];
 const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
@@ -109,8 +107,7 @@ export default function RunDialog({
   );
   const [split, setSplit] = useState(() => initialPicks?.split || null);
   const [splitTouched, setSplitTouched] = useState(false);
-  // A re-run's versions stay picked once their plan resolves: "checking" until
-  // then, "fellBack" to the defaults when they can't run now.
+  // A re-run's versions: "checking" until their plan resolves, "fellBack" to the defaults when they can't run now.
   const [rerun, setRerun] = useState(() =>
     PICKABLE.some((piece) => initialPicks?.[piece]) ? "checking" : "done",
   );
@@ -124,6 +121,7 @@ export default function RunDialog({
   const [kept, setKept] = useState({});
   // The Ready to run line Held back's Fix asked for; a new object each ask, so the same line opens again.
   const [focus, setFocus] = useState(null);
+  const [trialsProblem, setTrialsProblem] = useState(null);
 
   const options = useMemo(
     () =>
@@ -410,6 +408,7 @@ export default function RunDialog({
     !splitFailed &&
     !blocked &&
     !seedError &&
+    !trialsProblem &&
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
     !readyView?.holdsRun &&
     !sendingCheck &&
@@ -440,8 +439,7 @@ export default function RunDialog({
 
   const submit = () => {
     if (!canSubmit) return;
-    // An agent default can exist before the environment and suite are built.
-    // Until both defaults exist, send only the user's explicit picks.
+    // Until the environment and suite defaults exist, send only the user's explicit picks.
     const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
     onSubmit?.(
       picks,
@@ -661,6 +659,7 @@ export default function RunDialog({
             />
           )}
           <TrialsRow
+            onProblem={setTrialsProblem}
             trials={trials}
             scenarioCount={scenarioCount}
             disabled={submitting}

@@ -1019,6 +1019,25 @@ describe("RunDialog", () => {
     expect(runButton()).toBeDisabled();
   });
 
+  it("lets the trials be typed over, showing the error and keeping Run off until it is a whole number", async () => {
+    const user = userEvent.setup();
+    const onTrialsChange = vi.fn();
+    renderDialog({ trials: 12, onTrialsChange });
+    const field = screen.getByRole("spinbutton", {
+      name: "Trials per scenario",
+    });
+    await user.clear(field);
+    expect(field).toHaveValue(null);
+    expect(
+      screen.getByText("Use a whole number from 1 to 20"),
+    ).toBeInTheDocument();
+    expect(runButton()).toBeDisabled();
+    await user.type(field, "7");
+    expect(field).toHaveValue(7);
+    expect(onTrialsChange).toHaveBeenLastCalledWith(7);
+    expect(screen.queryByText("Use a whole number from 1 to 20")).toBeNull();
+  });
+
   it("takes the server's own ceiling on calls per run when it says one", () => {
     const keys = Array.from({ length: 11 }, (_, i) => `k${i + 1}`);
     state.members.s3 = members(...keys);
