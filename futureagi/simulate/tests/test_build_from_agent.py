@@ -42,6 +42,7 @@ from simulate.tests.test_harness_connected_versions import _connect
 from simulate.tests.test_harness_versioning_backfill import (
     storage as storage,  # noqa: F401 - fixture
 )
+from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
 
@@ -68,10 +69,27 @@ def agent(user, workspace):
     )
 
 
+def _link_project(definition, prefix="prod"):
+    project = Project.no_workspace_objects.create(
+        name=f"{prefix}-{definition.id.hex[:8]}",
+        organization=definition.organization,
+        workspace=definition.workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+    AgentDefinition.objects.filter(id=definition.id).update(production_project=project)
+    definition.refresh_from_db()
+    return project
+
+
 @pytest.fixture
 def production(agent):
     version = _connect(agent)
-    AgentDefinition.objects.filter(id=agent.id).update(found_checked_at=timezone.now())
+    project = _link_project(agent, prefix="support-prod")
+    AgentDefinition.objects.filter(id=agent.id).update(
+        found_checked_at=timezone.now(),
+        production_project=project,
+    )
     agent.refresh_from_db()
     with patch(NUDGE):
         _preflight(version)
@@ -541,6 +559,7 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
         organization=user.organization,
         workspace=workspace,
     )
+    _link_project(definition)
     first = definition.create_version(
         description="Greet callers.", commit_message="v1", status="active"
     )
@@ -603,6 +622,7 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
 ):
     _owned_by(hosted, owner)
     definition = hosted.agent_definition
+    _link_project(definition, prefix="hosted-prod")
 
     preflight = auth_client.get(
         f"/simulate/agent-definitions/{definition.id}/build-preflight/",

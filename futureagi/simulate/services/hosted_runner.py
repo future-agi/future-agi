@@ -364,7 +364,7 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition),
+        "target": _build_target(agent_definition, run_id=run_id),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -517,10 +517,12 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
 _TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 
-def _build_target(agent_definition) -> dict[str, Any]:
+def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
     credentials = _chat_target_credentials(agent_definition)
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
+        from tracer.services.simulation_mark import simulation_request_headers
+
         # The http target authenticates only with the customer's own stored
         # key for this endpoint, resolved by the runner activity from
         # ProviderCredentials. With no stored key the target gets no secret
@@ -535,7 +537,10 @@ def _build_target(agent_definition) -> dict[str, Any]:
         return {
             "adapter": "http",
             "adapter_version": "1",
-            "config": {"url": server_url},
+            "config": {
+                "url": server_url,
+                "headers": simulation_request_headers(run_id=run_id),
+            },
             "secret_refs": secret_refs,
             "required_capabilities": ["text"],
         }
