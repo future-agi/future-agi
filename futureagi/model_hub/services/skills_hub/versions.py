@@ -60,7 +60,7 @@ def _validate_tags(tags: list[str]) -> None:
     ):
         raise SkillsHubError(
             "invalid_tags",
-            "Use up to 20 lowercase tags of at most 40 characters.",
+            f"Use up to {MAX_TAGS} lowercase tags of at most 40 characters.",
             status=400,
         )
 
@@ -456,17 +456,29 @@ def publish_by_name(
     files: list[FileInput],
     note: str,
     labels: list[str],
-    tags: list[str],
+    tags: object = MISSING,
     acknowledge_warnings: bool,
     source: dict | None = None,
     expected_digest: str | None = None,
     expected_release_revision: object = MISSING,
     evidence_run_id=None,
 ) -> PublishResult:
-    """Push by name, preserving provenance; identical pushes are no-ops."""
+    """Push by name, preserving provenance; identical pushes are no-ops.
+
+    Omitted tags keep an existing skill's tags; a supplied list replaces them.
+    """
     source = {"type": "api"} if source is None else source
     _validate_note(note)
-    _validate_tags(tags)
+    supplied_tags: list[str] | None = None
+    if tags is not MISSING:
+        if not isinstance(tags, list):
+            raise SkillsHubError(
+                "invalid_tags",
+                "Use up to 20 lowercase tags of at most 40 characters.",
+                status=400,
+            )
+        _validate_tags(tags)
+        supplied_tags = list(dict.fromkeys(tags))
     checks, frontmatter = _checked(
         files, name=None, acknowledge_warnings=acknowledge_warnings
     )
@@ -480,7 +492,7 @@ def publish_by_name(
                 actor=actor,
                 name=frontmatter["name"],
                 description=frontmatter["description"],
-                tags=tags,
+                tags=[] if supplied_tags is None else supplied_tags,
                 source=source,
             )
         except SkillsHubError as exc:
@@ -490,9 +502,8 @@ def publish_by_name(
             if skill is None:
                 raise
     skill = scoped_skill(skill, lock=True)
-    normalized_tags = list(dict.fromkeys(tags))
-    if skill.tags != normalized_tags:
-        skill.tags = normalized_tags
+    if supplied_tags is not None and skill.tags != supplied_tags:
+        skill.tags = supplied_tags
         skill.updated_by = actor.user
         skill.save(update_fields=["tags", "updated_by", "updated_at"])
     return _publish_checked(

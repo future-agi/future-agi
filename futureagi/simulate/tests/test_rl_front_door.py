@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from minio.error import S3Error
 from rest_framework.test import APIClient
@@ -214,7 +216,8 @@ class FakeProvider:
         self.commands = []
 
     def create(self, spec, *, timeout):
-        sandbox = SimpleNamespace(id=f"sbx-{len(self.sandboxes)}")
+        # Never reused: a sandbox made after a deletion gets a new id, as a provider's does.
+        sandbox = SimpleNamespace(id=f"sbx-{len(self.sandboxes) + len(self.deleted)}")
         provider = self
 
         def exec_(command, timeout=None):
@@ -829,6 +832,7 @@ class TestSweep:
             "expired": 1,
             "cancelled_key_revoked": 0,
             "cancelled_unlocked": 0,
+            "cancelled_environment_deleted": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
         }
@@ -965,6 +969,37 @@ class TestBootLimits:
         _call(trainer, "post", "/delete_session", first)
         assert (
             _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_a_claim_counts_and_claims_under_its_organizations_lock(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        """Two first episodes at once cannot both see one place free: the count and the
+        claim run while the organization's row is held."""
+        order = []
+        locked = rl_sessions._lock_organization_claims
+        counted = rl_sessions._require_sandbox_capacity
+
+        def lock_claims(organization_id):
+            order.append("lock")
+            locked(organization_id)
+
+        def count(session):
+            order.append("count")
+            counted(session)
+
+        monkeypatch.setattr(rl_sessions, "_lock_organization_claims", lock_claims)
+        monkeypatch.setattr(rl_sessions, "_require_sandbox_capacity", count)
+        sid = _open(trainer)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = _create(trainer, sid, {"split": "train", "index": 0})
+
+        assert response.status_code == 200, response.content
+        assert order == ["lock", "count"]
+        assert any(
+            "FOR UPDATE" in query["sql"] and "accounts_organization" in query["sql"]
+            for query in queries.captured_queries
         )
 
     def test_a_boot_that_cannot_be_scheduled_leaves_the_session_open(
@@ -1776,6 +1811,27 @@ class TestKillSwitch:
         with pytest.raises(ImproperlyConfigured):
             tfc_settings._rl_admissions_open()
 
+    @pytest.mark.parametrize(("value", "cap"), [("", 20), ("5", 5), (" 40 ", 40)])
+    def test_the_sandbox_cap_reads_a_positive_whole_number(
+        self, monkeypatch, value, cap
+    ):
+        from tfc.settings import settings as tfc_settings
+
+        monkeypatch.setenv("RL_MAX_LIVE_SANDBOXES", value)
+        assert tfc_settings._rl_max_live_sandboxes() == cap
+
+    @pytest.mark.parametrize("value", ["0", "-3", "twenty", "2.5"])
+    def test_a_cap_that_is_not_a_positive_whole_number_refuses_to_start(
+        self, monkeypatch, value
+    ):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from tfc.settings import settings as tfc_settings
+
+        monkeypatch.setenv("RL_MAX_LIVE_SANDBOXES", value)
+        with pytest.raises(ImproperlyConfigured, match="RL_MAX_LIVE_SANDBOXES"):
+            tfc_settings._rl_max_live_sandboxes()
+
     def test_closed_admissions_refuse_new_sessions_and_first_episodes_but_running_ones_finish(
         self, trainer, lock, provider, settings
     ):
@@ -1856,3 +1912,79 @@ def test_no_response_carries_the_private_sentinel(trainer, lock, provider):
     # The sandbox was given the staged scenario data; no response hands it back.
     assert SENTINEL.encode() in provider.uploads["/work/rl-suite.tar.gz"]
     assert SENTINEL.encode() not in _seen(*responses)
+
+
+class TestBootRetry:
+    """A sandbox whose server never answers in time is deleted and booted once more. A
+    second timeout fails the session, and a refusal to serve is never retried."""
+
+    def _time_out(self, monkeypatch, times):
+        waited = rl_sessions._wait_until_up
+        left = [times]
+
+        def wait(preview):
+            if left[0]:
+                left[0] -= 1
+                raise rl_sessions._BootTimedOut(
+                    "sandbox_not_ready", "never answered", status_code=503
+                )
+            waited(preview)
+
+        monkeypatch.setattr(rl_sessions, "_wait_until_up", wait)
+
+    def _boot(self, trainer):
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        return sid, response
+
+    def test_a_timeout_deletes_that_sandbox_then_boots_one_more(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        self._time_out(monkeypatch, 1)
+
+        sid, _response = self._boot(trainer)
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.READY
+        assert provider.deleted == ["sbx-0"]
+        assert (session.provider_ref, list(provider.sandboxes)) == ("sbx-1", ["sbx-1"])
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+
+    def test_a_second_timeout_fails_the_session_and_leaves_no_sandbox(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        self._time_out(monkeypatch, 2)
+
+        sid, _response = self._boot(trainer)
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert (session.state, session.failure["code"]) == (
+            RlSession.State.FAILED,
+            "sandbox_start_failed",
+        )
+        assert provider.deleted == ["sbx-0", "sbx-1"]
+        assert provider.sandboxes == {}
+
+    def test_a_refusal_to_serve_is_not_retried(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        handle = FakeSandbox.handle
+
+        def refuse_serve(self, method, url, headers, body):
+            if url.removeprefix(FakeSandbox.URL + "/").startswith("rl/serve"):
+                return _Response(409, {"detail": "already serving"})
+            return handle(self, method, url, headers, body)
+
+        monkeypatch.setattr(FakeSandbox, "handle", refuse_serve)
+
+        sid, _response = self._boot(trainer)
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert (session.state, session.failure["code"]) == (
+            RlSession.State.FAILED,
+            "sandbox_serve_failed",
+        )
+        assert len(provider.servers) == 1
+        assert provider.deleted == ["sbx-0"]

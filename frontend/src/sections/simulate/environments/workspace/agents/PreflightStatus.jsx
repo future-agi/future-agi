@@ -21,7 +21,14 @@ export function PreflightReport({ report }) {
   const checks = Array.isArray(report.checks) ? report.checks : [];
   const missing = Array.isArray(report.missing) ? report.missing : [];
   const invalid = Array.isArray(report.invalid) ? report.invalid : [];
-  if (!checks.length && !missing.length && !invalid.length && !report.error)
+  const unverified = Array.isArray(report.unverified) ? report.unverified : [];
+  if (
+    !checks.length &&
+    !missing.length &&
+    !invalid.length &&
+    !unverified.length &&
+    !report.error
+  )
     return null;
   const line = (text, color = "text.secondary") => (
     <Typography sx={{ typography: "s3", color }}>{text}</Typography>
@@ -43,6 +50,8 @@ export function PreflightReport({ report }) {
       ))}
       {missing.length > 0 && line(COPY.missing(missing), "status.danger.fg")}
       {invalid.length > 0 && line(COPY.invalid(invalid), "status.danger.fg")}
+      {unverified.length > 0 &&
+        line(COPY.unverified(unverified), "status.danger.fg")}
       {report.error && line(COPY.checkError(report.error), "status.danger.fg")}
     </Stack>
   );

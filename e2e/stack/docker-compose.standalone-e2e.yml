@@ -44,6 +44,8 @@ services:
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
+      # Drafting starts a hosted builder turn, which needs an https callback URL (SIM-E2E-054).
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}

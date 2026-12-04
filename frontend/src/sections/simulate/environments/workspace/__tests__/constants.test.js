@@ -32,6 +32,14 @@ describe("workspace tab constants", () => {
     });
   });
 
+  it("labels the World & tools tab and gives it a hover hint", () => {
+    const world = WORKSPACE_TABS.find((t) => t.id === "world");
+    expect(world.label).toBe("World & tools");
+    expect(world.hint).toBe(
+      "What your agent talks to during a run: the data and the tools that answer its calls.",
+    );
+  });
+
   it("badges the counted tabs with their state key", () => {
     const badged = WORKSPACE_TABS.filter((t) => t.badge);
     expect(badged.map((t) => t.badge)).toEqual([
@@ -44,8 +52,12 @@ describe("workspace tab constants", () => {
 });
 
 describe("setup-gap to tab mapping", () => {
-  it("routes contract gaps to Contract and grading gaps to Evaluations", () => {
-    expect(GAP_AREA_TO_TAB).toEqual({ Contract: "contract", Grading: "evals" });
+  it("routes contract gaps to Contract, grading gaps to Evaluations and tool gaps to World & tools", () => {
+    expect(GAP_AREA_TO_TAB).toEqual({
+      Contract: "contract",
+      Grading: "evals",
+      Tools: "world",
+    });
   });
 
   it("only maps gaps onto tabs the workspace actually renders", () => {

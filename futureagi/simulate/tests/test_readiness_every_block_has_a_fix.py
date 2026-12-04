@@ -339,14 +339,6 @@ class TestEveryBlockedRow:
         assert {one.finding for one in read} == {"passed", "limited", "not_run"}
         assert "blocked" not in {rules._status(one)[0] for one in read}
 
-    # Blocked with no fix today: what a person is told there is not decided yet.
-    _KNOWN = {
-        "tool_service_not_fronted",
-        "in_process_unbound",
-        "no_tool_service",
-        "in_process_not_held",
-    }
-
     @pytest.mark.parametrize(
         "door",
         [
@@ -354,6 +346,8 @@ class TestEveryBlockedRow:
             IN_PROCESS_DOOR,
             {"present": False, "reason": "tool_service_not_fronted"},
             {"present": False, "reason": "in_process_unbound"},
+            {"present": False, "reason": "no_tool_service"},
+            {"present": False, "reason": "a_newer_kits_reason"},
             {"present": False},
             None,
         ],
@@ -361,9 +355,7 @@ class TestEveryBlockedRow:
     @pytest.mark.parametrize("binding", ["separate", "shared"])
     @pytest.mark.parametrize("bypassed", [False, True])
     @pytest.mark.parametrize("permitted", [False, True])
-    def test_a_blocked_worker_has_one_but_for_four_known_codes(
-        self, door, binding, bypassed, permitted
-    ):
+    def test_every_blocked_worker_has_one(self, door, binding, bypassed, permitted):
         contract = {
             "workers": [
                 {"id": one, "name": one, "tools": ["t"], "binding": binding}
@@ -378,31 +370,13 @@ class TestEveryBlockedRow:
             [_bypass_call(1)] if bypassed else [],
         )
 
-        without = {
-            one["reason_code"]
+        actions = [
+            (one["reason_code"], one["fix"]["action"] if one["fix"] else None)
             for one in found
             if one["status"] == "blocked"
-            and not (one["fix"] and one["fix"].get("action"))
-        }
-        assert without <= self._KNOWN
-
-    def test_the_four_known_codes_are_still_without_one(self):
-        """One of them given a fix leaves the list above."""
-        found = set()
-        for door in (
-            IN_PROCESS_DOOR,
-            {"present": False, "reason": "tool_service_not_fronted"},
-            {"present": False, "reason": "in_process_unbound"},
-            {"present": False},
-        ):
-            found |= {
-                one["reason_code"]
-                for one in workers.worker_boundaries(
-                    _worker_pairing(), _evidence(door_outcome=door), []
-                )
-                if one["status"] == "blocked" and one["fix"] is None
-            }
-        assert found == self._KNOWN
+        ]
+        assert [code for code, action in actions if not action] == []
+        assert [code for code, action in actions if "{" in str(action)] == []
 
 
 class TestAnAnswerOfBlocked:
@@ -461,6 +435,8 @@ class TestAnAnswerOfBlocked:
 
         assert self._fixes(report) == []
         assert {one["status"] for one in report["workers"]} == {"blocked"}
+        # What would change it is on the worker's own row.
+        assert all(one["fix"] and one["fix"]["action"] for one in report["workers"])
         assert report["blockers"] == len(blocked)
 
     def test_with_both_a_blocked_row_and_a_failed_check(self, user, workspace, storage):

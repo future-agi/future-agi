@@ -166,26 +166,75 @@ describe("AgentDetailLayout", () => {
     expect(subline).toHaveTextContent("No environment yet");
   });
 
-  it("syncs a new version from the header", async () => {
-    serve(HOSTED);
-    axios.post.mockResolvedValue({
-      data: { up_to_date: true, version: { version_name_display: "v2" } },
-    });
-    renderAt(`${base(HOSTED)}/overview`);
-    const sync = await screen.findByRole("button", { name: "Sync" });
-    expect(sync).toBeEnabled();
-    fireEvent.click(sync);
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith(
-        `/simulate/agent-definitions/${HOSTED.id}/versions/change/`,
-        { kind: "sync" },
-      ),
-    );
-    await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "v2 is already at the latest commit",
-        {
+  it.each([
+    ["a Vapi", HOSTED, "v2 already matches what's on Vapi"],
+    [
+      "a Retell",
+      { ...HOSTED, source: "retell" },
+      "v2 already matches what's on Retell",
+    ],
+    ["a GitHub", CODE, "v2 is already at the latest commit"],
+  ])(
+    "syncs %s agent from the header and says when nothing changed",
+    async (_kind, agent, message) => {
+      serve(agent);
+      axios.post.mockResolvedValue({
+        data: { up_to_date: true, version: { version_name_display: "v2" } },
+      });
+      renderAt(`${base(agent)}/overview`);
+      const sync = await screen.findByRole("button", { name: "Sync" });
+      expect(sync).toBeEnabled();
+      fireEvent.click(sync);
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          `/simulate/agent-definitions/${agent.id}/versions/change/`,
+          { kind: "sync" },
+        ),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, {
           variant: "info",
+        }),
+      );
+    },
+  );
+
+  it("re-enters a connected agent's credentials for an explicitly chosen destination", async () => {
+    serve({ ...HOSTED, connected: true });
+    axios.put.mockResolvedValue({ data: {} });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Re-enter voice credentials",
+      }),
+    );
+    const save = await screen.findByRole("button", {
+      name: "Save credentials",
+    });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText("Provider")).toHaveValue("");
+    expect(screen.getByLabelText("Assistant ID")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Provider"), {
+      target: { value: "bland" },
+    });
+    fireEvent.change(screen.getByLabelText("Pathway ID"), {
+      target: { value: "new-pathway" },
+    });
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: "example-key" },
+    });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED.id}/edit/`,
+        {
+          provider: "bland",
+          assistant_id: "new-pathway",
+          api_key: "example-key",
+          source_version_id: HOSTED.active_version.id,
         },
       ),
     );

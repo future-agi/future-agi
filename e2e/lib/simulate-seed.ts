@@ -222,6 +222,8 @@ export interface HarnessEnvironmentSeed {
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `pendingCheck`: the queued re-check the pairing waits for. */
+  pendingCheckJobId?: string;
 }
 
 /**
@@ -231,7 +233,8 @@ export interface HarnessEnvironmentSeed {
  * certified). Uncertified, the pairing has no bundle and its first check is a
  * validation. `productionOnly` names a tool the contract says reaches production.
  * `failedCheck` names an action an uncertified pairing's last validation failed on,
- * leaving its bundle failed by that check.
+ * leaving its bundle failed by that check. `pendingCheck` starts a re-check of an
+ * uncertified pairing whose workflow never starts, so the pairing stays validating.
  * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
  * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
@@ -243,6 +246,7 @@ export function seedHarnessEnvironment(opts: {
   certified?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
+  pendingCheck?: boolean;
   /** The default pair's proofs by key; without it every case is proved. A key left out has no proof. */
   proofs?: Record<string, Record<string, unknown>>;
   /** Keys archived with their content kept. */
@@ -274,6 +278,7 @@ export function seedHarnessEnvironment(opts: {
         certified: opts.certified ?? true,
         production_only: opts.productionOnly ?? null,
         failed_check: opts.failedCheck ?? null,
+        pending_check: opts.pendingCheck ?? false,
         proofs: opts.proofs ?? null,
         archived: opts.archived ?? [],
         actors: opts.actors ?? false,
@@ -340,6 +345,50 @@ export function seedChatCase(opts: { environmentId: string; userEmail: string })
  */
 export function proveCandidates(opts: { environmentId: string }): { bundleId: string } {
   return runReviewSeed<{ bundleId: string }>('prove_candidates', { SEED_ENVIRONMENT_ID: opts.environmentId });
+}
+
+function runEpochSeed<T>(operation: string, importId: string): T {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
+    `epoch-seed-${suffix}.py`,
+    { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+  ) as T;
+}
+
+/**
+ * Stands in for the builder (the stack runs no builder sandbox): the evidence import's drafting batch ends with one
+ * scenario saved per case, landed through `evidence_drafts.land`, then the settled batch is forgotten. Returns the
+ * case ids it drafted. See e2e/lib/evidence_epoch_seed.py.
+ */
+export function landEvidenceBatch(opts: { importId: string }): { drafted: string[] } {
+  return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
+}
+
+/**
+ * Stands in for the runner (the stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. See e2e/lib/evidence_epoch_seed.py.
+ */
+/** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */
+export interface EvidenceBaseline {
+  jobId: string;
+  runId: string;
+  testExecutionId: string | null;
+  state: string;
+  failure: string | null;
+  selected: string[] | null;
+  workflow: { id: string; status: string | null };
+}
+
+export function readEvidenceBaseline(opts: { importId: string }): EvidenceBaseline {
+  return runEpochSeed<EvidenceBaseline>('baseline', opts.importId);
+}
+
+export function endEvidenceBaseline(opts: { importId: string }): {
+  jobId: string; baseline: string; ending: { code: string; message: string } | null;
+} {
+  return runEpochSeed('end_baseline', opts.importId);
 }
 
 /**
@@ -696,6 +745,90 @@ main()
 
 export function seedSourceAgentModels(opts: { organizationId: string; workspaceId: string }): SourceAgentModelsSeed {
   return runInlineSeed<SourceAgentModelsSeed>('e2e-model-setting-', SOURCE_AGENT_MODELS_SEED_SCRIPT, opts);
+}
+
+/**
+ * Seeds a connected agent whose production version holds two values, one the agent's reading lists as required, for
+ * the agent page's Values tab (`simulate/agent-definitions/{id}/versions/{vid}/values/`). The values are saved through
+ * the product's own `create_agent_version`, so they are encrypted as the agent page stores them; the version is made
+ * production with `make_production`, as a passed check makes it. The required list is set on the version's runtime
+ * row as a stored reading sets it: the reader is a model run this flow does not need. Nothing is built or checked.
+ * The secret strings are minted test values; callers keep them out of the report.
+ */
+export interface AgentValuesSeed {
+  agentId: string;
+  versionId: string;
+  agentName: string;
+  requiredName: string;
+  optionalName: string;
+  requiredSecret: string;
+  optionalSecret: string;
+}
+
+const AGENT_VALUES_SEED_SCRIPT = `
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+from simulate.services.harness_agent_versions import create_agent_version, make_production
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    tag = suffix.upper()
+    required_name = f"E2E_REQUIRED_{tag}"
+    optional_name = f"E2E_OPTIONAL_{tag}"
+    required_secret = f"e2e-required-secret-{suffix}"
+    optional_secret = f"e2e-optional-secret-{suffix}"
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-agent-values-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e agent values seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={"kind": "github", "repository": "e2e/agent", "ref": "main",
+                "commit_sha": "e" * 40, "visibility": "public"},
+        prompt="You help.",
+        agent_payload={"connector": "auto", "config": {}},
+        secret_values={required_name: required_secret, optional_name: optional_secret},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        activate=False,
+    )
+    outcome = make_production(version)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=version).update(
+        required_variable_names=[required_name]
+    )
+    print(json.dumps({
+        "agentId": str(agent.id),
+        "versionId": str(version.id),
+        "agentName": agent.agent_name,
+        "requiredName": required_name,
+        "optionalName": optional_name,
+        "requiredSecret": required_secret,
+        "optionalSecret": optional_secret,
+        "production": str(outcome),
+    }))
+
+
+main()
+`;
+
+export function seedConnectedAgentValues(opts: { organizationId: string; workspaceId: string }): AgentValuesSeed {
+  return runInlineSeed<AgentValuesSeed>('e2e-agent-values-', AGENT_VALUES_SEED_SCRIPT, opts);
 }
 
 /** Runs one seed script in the backend container for the caller's org and workspace; returns its last JSON line. */

@@ -9,7 +9,11 @@ import { policyLabel, productionAhead } from "../environmentPolicy";
 const envState = { current: {} };
 const envCalls = [];
 const agentState = {
-  current: { environmentCount: 2, activeVersionNumber: 3 },
+  current: {
+    environmentCount: 2,
+    activeVersionNumber: 3,
+    observeProject: { id: "p-1", name: "support" },
+  },
 };
 const policyMutate = vi.fn();
 const auth = { role: "Owner" };
@@ -70,6 +74,9 @@ const TESTED = {
     outcome_passed: 8,
     outcome_failed: 2,
     pass_rate: 80,
+    graded_passed: 8,
+    graded_measured: 10,
+    graded_pass_rate: 80,
     scored: 10,
     trials_passed: 8,
     trials_evaluated: 10,
@@ -91,7 +98,11 @@ beforeEach(() => {
   envCalls.length = 0;
   policyMutate.mockReset();
   auth.role = "Owner";
-  agentState.current = { environmentCount: 2, activeVersionNumber: 3 };
+  agentState.current = {
+    environmentCount: 2,
+    activeVersionNumber: 3,
+    observeProject: { id: "p-1", name: "support" },
+  };
   envState.current = {
     isLoading: false,
     isError: false,
@@ -162,7 +173,7 @@ describe("AgentEnvironmentsTab", () => {
       "Default v3 · v5 in production",
     );
     expect(screen.getByTestId("policy-e9999999")).toHaveTextContent(
-      "Default: production",
+      "Following production",
     );
   });
 
@@ -234,11 +245,27 @@ describe("AgentEnvironmentsTab", () => {
   });
 
   it("enables Build environment for a code agent", () => {
-    agentState.current = { ...agentState.current, agentKind: "source" };
+    agentState.current = {
+      ...agentState.current,
+      agentKind: "source",
+      observeProject: { id: "p-1", name: "support", hasTraces: false },
+    };
     renderTab();
     expect(
       screen.getByRole("button", { name: "Build environment" }),
     ).toBeEnabled();
+  });
+
+  it("disables Build environment when the agent has no tracing project (Flow C)", () => {
+    agentState.current = {
+      ...agentState.current,
+      agentKind: "source",
+      observeProject: null,
+    };
+    renderTab();
+    expect(
+      screen.getByRole("button", { name: "Build environment" }),
+    ).toBeDisabled();
   });
 
   it("says what each environment runs by default, in the design's words", () => {
@@ -257,7 +284,7 @@ describe("AgentEnvironmentsTab", () => {
     };
     renderTab();
     expect(screen.getByTestId("policy-e5391b8a")).toHaveTextContent(
-      "Default: production",
+      "Following production (v3)",
     );
     expect(screen.getByTestId("policy-e7777777")).toHaveTextContent(
       "Default v1 · v3 in production",
@@ -313,6 +340,28 @@ describe("AgentEnvironmentsTab", () => {
     );
     expect(currentLocation.pathname).toBe(
       "/dashboard/agents/connected/a1/environments",
+    );
+  });
+
+  it("names the version a follower is really on after production rolls back", () => {
+    agentState.current = { environmentCount: 1, activeVersionNumber: 1 };
+    envState.current = {
+      isLoading: false,
+      isError: false,
+      data: [
+        { ...TESTED, agentVersion: { id: "v2", number: 2 }, policy: "follow" },
+      ],
+    };
+    renderTab();
+    expect(screen.getByTestId("policy-e5391b8a")).toHaveTextContent(
+      "Follows production · on v2, v1 offered",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Default to production" }),
+    );
+    expect(policyMutate).toHaveBeenCalledWith(
+      { environmentId: "e5391b8a", policy: "follow" },
+      expect.any(Object),
     );
   });
 

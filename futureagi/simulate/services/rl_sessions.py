@@ -143,6 +143,30 @@ def _bound_environment_id(request):
     return None
 
 
+def rl_scope(request, queryset, environment: str):
+    """``queryset`` cut to what the caller reaches through the RL routes: its organization,
+    its workspaces and, for a trainer key bound to one environment, that environment only.
+    ``environment`` is the lookup that names a row's environment id on ``queryset``'s model.
+
+    Every RL read goes through this, so a new route cannot forget the bound key."""
+    scoped = scope_jobs(
+        queryset.filter(organization=request_organization(request)), request
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        scoped = scoped.filter(**{environment: bound})
+    return scoped
+
+
+def _rl_environments(request):
+    """The environments (not their copies) the caller may train on."""
+    return rl_scope(
+        request,
+        HostedHarnessJob.no_workspace_objects.filter(environment__isnull=True),
+        "id",
+    )
+
+
 # --- what a trainer may play -------------------------------------------------------------
 
 
@@ -268,8 +292,9 @@ class Playable:
     @property
     def release_record(self) -> dict[str, dict[str, str]]:
         """What it serves, by name and digest: its sealed releases, or for a built lock, which
-        has none, the environment's own name and its locked versions' tree digests."""
-        if self.built:
+        has none, the environment's own name and its locked versions' tree digests. So is any
+        lock whose versions index no sealed release."""
+        if self.built or None in (self.environment_release, self.suite_release):
             return {
                 "environment": {
                     "name": self.name,
@@ -302,19 +327,9 @@ class Playable:
 def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
-    locks = HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True,
-        environment__in=scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                organization=request_organization(request), environment__isnull=True
-            ),
-            request,
-        ),
-    )
-    bound = _bound_environment_id(request)
-    if bound is not None:
-        locks = locks.filter(environment_id=bound)
-    return locks.order_by("-locked_at")
+    return HarnessLockedVersion.no_workspace_objects.filter(
+        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+    ).order_by("-locked_at")
 
 
 def _published_locks(request):
@@ -488,16 +503,8 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                organization=request_organization(request), environment__isnull=True
-            ),
-            request,
-        ),
+        environment__in=_rl_environments(request),
     )
-    bound = _bound_environment_id(request)
-    if bound is not None:
-        unlocked = unlocked.filter(environment_id=bound)
     return unlocked.exists()
 
 
@@ -648,27 +655,21 @@ def session_of(request, session_id: str | None) -> RlSession:
     except ValueError:
         key = None
     session = (
-        scope_jobs(
+        rl_scope(
+            request,
             RlSession.no_workspace_objects.select_related(
                 "locked_version__environment",
                 "locked_version__environment_version",
                 "locked_version__suite_version",
                 "environment_release",
                 "suite_release__environment",
-            ).filter(id=key, organization=request_organization(request)),
-            request,
+            ).filter(id=key),
+            "locked_version__environment_id",
         ).first()
         if key
         else None
     )
-    bound = _bound_environment_id(request)
-    if session is None or (
-        bound is not None
-        and (
-            session.locked_version is None
-            or session.locked_version.environment_id != bound
-        )
-    ):
+    if session is None:
         raise _refuse("session_not_found", f"unknown session {session_id}", 404)
     return session
 
@@ -677,8 +678,11 @@ def _lock_is_active(session: RlSession) -> bool:
     # A ready environment's session has no lock to lose: its releases never change.
     if session.locked_version_id is None:
         return True
+    # A deleted environment keeps its lock, but nothing more of it is played.
     return HarnessLockedVersion.no_workspace_objects.filter(
-        id=session.locked_version_id, unlocked_at__isnull=True
+        id=session.locked_version_id,
+        unlocked_at__isnull=True,
+        environment__deleted=False,
     ).exists()
 
 
@@ -719,13 +723,19 @@ def live_session(request, session_id: str | None) -> RlSession:
     if refreshed and _lock_is_active(session):
         return session
     if refreshed:
-        # Unlocked since it opened: the episode can no longer be compared, so it ends here.
+        # Unlocked or deleted since it opened: the episode can no longer be compared, so it
+        # ends here.
+        deleted = not HostedHarnessJob.no_workspace_objects.filter(
+            id=session.locked_version.environment_id
+        ).exists()
         cancel_sessions(
-            RlSession.no_workspace_objects.filter(id=session.id), "unlocked"
+            RlSession.no_workspace_objects.filter(id=session.id),
+            "environment_deleted" if deleted else "unlocked",
         )
         raise _refuse(
             "session_cancelled",
-            "the environment was unlocked; this session was cancelled and is not scored",
+            f"the environment was {'deleted' if deleted else 'unlocked'}; this session was"
+            " cancelled and is not scored",
             410,
         )
     if session.state in _LIVE:
@@ -768,11 +778,14 @@ def ensure_booting(session: RlSession) -> bool:
         return True
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
-        _require_sandbox_capacity(session)
         require_rl_usage(session.locked_version, session.organization_id)
-    claimed = RlSession.no_workspace_objects.filter(
-        id=session.id, state=RlSession.State.OPEN
-    ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
+    with transaction.atomic():
+        if session.state == RlSession.State.OPEN:
+            _lock_organization_claims(session.organization_id)
+            _require_sandbox_capacity(session)
+        claimed = RlSession.no_workspace_objects.filter(
+            id=session.id, state=RlSession.State.OPEN
+        ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
     if claimed:
         try:
             _start_boot(session.id)
@@ -791,9 +804,21 @@ def ensure_booting(session: RlSession) -> bool:
     return False
 
 
+def _lock_organization_claims(organization_id) -> None:
+    """Hold the organization's row until the caller's transaction ends, so its sandbox
+    claims run one at a time: the count a claim checks is the count it adds to."""
+    from accounts.models.organization import Organization
+
+    list(
+        Organization.objects.select_for_update()
+        .filter(id=organization_id)
+        .values_list("id", flat=True)
+    )
+
+
 def _require_sandbox_capacity(session: RlSession) -> None:
-    # shortcut: count-then-claim lets concurrent first episodes overshoot the cap by a few;
-    # lock the organization's row if that ever matters.
+    """Refuse a claim past the organization's cap. Called with its claims locked
+    (``_lock_organization_claims``), in the transaction that makes the claim."""
     held = RlSession.no_workspace_objects.filter(
         organization_id=session.organization_id,
         state__in=(RlSession.State.STARTING, RlSession.State.READY),
@@ -879,7 +904,7 @@ def _end_lapsed(now, **scope) -> tuple[int, int]:
 
 def sweep_sessions() -> dict[str, int]:
     """End lapsed sessions, cancel those whose key was revoked or whose environment was
-    unlocked, and delete every ended session's sandbox still standing."""
+    unlocked or deleted, and delete every ended session's sandbox still standing."""
     timed_out, expired = _end_lapsed(timezone.now())
     revoked = cancel_sessions(
         RlSession.no_workspace_objects.filter(
@@ -892,6 +917,12 @@ def sweep_sessions() -> dict[str, int]:
             locked_version__unlocked_at__isnull=False
         ),
         "unlocked",
+    )
+    environment_deleted = cancel_sessions(
+        RlSession.no_workspace_objects.filter(
+            locked_version__environment__deleted=True
+        ),
+        "environment_deleted",
     )
     pending = list(
         RlSession.no_workspace_objects.filter(
@@ -910,6 +941,7 @@ def sweep_sessions() -> dict[str, int]:
         "expired": expired,
         "cancelled_key_revoked": revoked,
         "cancelled_unlocked": unlocked,
+        "cancelled_environment_deleted": environment_deleted,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
     }
@@ -950,6 +982,11 @@ def _staged_archives(playable: Playable) -> list[tuple[str, str, bytes]]:
     return [(part, part, body) for part, body in _release_archives(playable)]
 
 
+class _BootTimedOut(HostedHarnessError):
+    """The sandbox came up but its server never answered in time: the one boot failure
+    worth a second sandbox. A refusal to serve is an answer, and is never retried."""
+
+
 def _wait_until_up(preview) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
     while True:
@@ -966,8 +1003,10 @@ def _wait_until_up(preview) -> None:
         except requests.RequestException:
             pass
         if time.monotonic() > deadline:
-            raise _refuse(
-                "sandbox_not_ready", "the session's sandbox did not start", 503
+            raise _BootTimedOut(
+                "sandbox_not_ready",
+                "the session's sandbox did not start",
+                status_code=503,
             )
         time.sleep(1)
 
@@ -987,11 +1026,24 @@ def boot(session_id) -> None:
     """Start the session's sandbox, stage its lock's releases and ask it to serve them. On
     any failure the session records a public code and its sandbox is deleted."""
     try:
-        _boot(session_id)
+        try:
+            _boot(session_id)
+        except _BootTimedOut:
+            # One retry, on a boot timeout only. The timed-out sandbox is deleted first, so
+            # nothing left behind keeps billing; if it cannot be, there is no retry.
+            logger.warning(
+                "rl session boot timed out, retrying once session=%s", session_id
+            )
+            if not _forget_timed_out_sandbox(session_id):
+                raise
+            _boot(session_id)
     except Exception as exc:
+        # A boot that timed out twice (or once, with no retry) failed to start, as any
+        # unexpected failure did.
         public = (
             exc
             if isinstance(exc, HostedHarnessError)
+            and not isinstance(exc, _BootTimedOut)
             else _refuse(
                 "sandbox_start_failed",
                 "the session's sandbox could not be started",
@@ -1008,6 +1060,19 @@ def boot(session_id) -> None:
             ended_at=timezone.now(),
         )
         _delete_sandbox(session_id)
+
+
+def _forget_timed_out_sandbox(session_id) -> bool:
+    """Delete a still-starting session's timed-out sandbox and clear it from the session, so
+    a second boot can make its own. False when it could not be deleted, or the session is no
+    longer starting (then there is nothing to retry)."""
+    if not _delete_sandbox(session_id):
+        return False
+    return bool(
+        RlSession.no_workspace_objects.filter(
+            id=session_id, state=RlSession.State.STARTING
+        ).update(provider_ref="", sandbox_deleted_at=None)
+    )
 
 
 def _boot(session_id) -> None:
@@ -1665,13 +1730,7 @@ def rl_access(
     kind ("train my model" episodes) for the same environment."""
     from simulate.services.harness_environment import environment_name
 
-    organization = request_organization(request)
-    environment = scope_jobs(
-        HostedHarnessJob.no_workspace_objects.filter(
-            id=environment_id, organization=organization, environment__isnull=True
-        ),
-        request,
-    ).first()
+    environment = _rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     lock = (
@@ -1730,15 +1789,9 @@ def sessions_of(
 ) -> list[dict[str, Any]]:
     """The caller's sessions on one environment (or on every environment it may see),
     newest first, without their moves."""
-    sessions = scope_jobs(
-        RlSession.no_workspace_objects.filter(
-            organization=request_organization(request)
-        ),
-        request,
+    sessions = rl_scope(
+        request, RlSession.no_workspace_objects.all(), "locked_version__environment_id"
     )
-    bound = _bound_environment_id(request)
-    if bound is not None:
-        sessions = sessions.filter(locked_version__environment_id=bound)
     if env_name and READY_NAME_SEPARATOR in env_name:
         environment, _, suite = env_name.partition(READY_NAME_SEPARATOR)
         sessions = sessions.filter(

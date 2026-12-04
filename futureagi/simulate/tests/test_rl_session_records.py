@@ -187,6 +187,32 @@ class TestSessionsEnd:
         )
         assert _record(trainer, sid)["cancel_reason"] == "unlocked"
 
+    def test_deleting_the_environment_cancels_its_sessions(self, trainer, lock):
+        from simulate.models import HostedHarnessJob
+
+        live = _open(trainer)
+        assert _create(trainer, live, {"split": "train", "index": 0}).status_code == 200
+        idle = _open(trainer)
+        assert _create(trainer, idle, {"split": "train", "index": 0}).status_code == 200
+        HostedHarnessJob.no_workspace_objects.filter(id=lock.environment_id).update(
+            deleted=True
+        )
+
+        # The next call ends it, naming why; the sweep ends the one nobody calls.
+        response = _call(trainer, "post", "/ping", live)
+        assert (response.status_code, response.json()["error"]) == (
+            410,
+            "session_cancelled",
+        )
+        assert rl_sessions.sweep_sessions()["cancelled_environment_deleted"] == 1
+        for sid in (live, idle):
+            session = RlSession.no_workspace_objects.get(id=sid)
+            assert (session.state, session.cancel_reason, session.outcome) == (
+                "closed",
+                "environment_deleted",
+                "cancelled",
+            )
+
     def test_the_sweep_cancels_sessions_of_a_revoked_key_and_an_unlocked_environment(
         self, trainer, lock
     ):
@@ -263,6 +289,16 @@ class TestAccess:
         client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
         assert client.get(f"{BASE}/sessions/{sid}").status_code == 404
         assert client.get(f"{BASE}/sessions").json() == {"sessions": []}
+        # Every route that names the session by its id refuses it the same way.
+        assert (
+            client.post(f"{BASE}/delete_session", HTTP_X_SESSION_ID=sid).status_code
+            == 404
+        )
+        played = _call(client, "post", "/create", sid, {"split": "train", "index": 0})
+        assert (played.status_code, played.json()["error"]) == (
+            404,
+            "session_not_found",
+        )
 
 
 class TestTenancy:

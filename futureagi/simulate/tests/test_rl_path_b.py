@@ -2,6 +2,7 @@
 then reads each episode's reward. The agent, simulator and judge run in a (faked) sandbox."""
 
 import json
+import uuid
 
 import pytest
 
@@ -25,7 +26,9 @@ from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.test_rl_front_door import (
     BASE,
     ENV,
+    _Client,
     _environment,
+    _key,
     _scenarios,
     _suite,
     _tenant,
@@ -358,6 +361,8 @@ def test_a_built_chat_agent_is_eligible_whichever_way_its_contract_says_chat(
     [
         ("http://trainer.example.com/v1", "policy_invalid"),
         ("trainer.example.com/v1", "policy_invalid"),
+        # Not a URL at all: ``urlsplit`` raises on it.
+        ("https://[", "policy_invalid"),
         ("https://10.0.0.7/v1", "policy_endpoint_private"),
         ("https://192.168.1.20:8000/v1", "policy_endpoint_private"),
         ("https://localhost/v1", "policy_endpoint_private"),
@@ -690,6 +695,70 @@ def test_another_organizations_run_and_a_run_that_is_not_path_b_are_404(
     assert trainer.get(f"{BASE}/runs/not-a-uuid/episodes").status_code == 404
 
 
+def test_an_episode_the_platform_lost_is_not_finished_until_the_run_ends(
+    trainer, finished
+):
+    run, executions = finished
+    attempt = run.attempts.order_by("attempt_number").first()
+    _receipt(
+        run,
+        attempt,
+        executions[5],
+        "errored",
+        failure={
+            "domain": "infrastructure",
+            "code": "sandbox_disappeared",
+            "message": "the sandbox went away",
+        },
+    )
+
+    def last():
+        response = trainer.get(f"{BASE}/runs/{run.id}/episodes")
+        assert response.status_code == 200, response.content
+        return response.json()["episodes"][5]
+
+    # The run plays it again: until then it has no result, not a null one.
+    assert (last()["finished"], last()["grading"]) == (False, None)
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.FAILED
+    )
+    ended = last()
+    assert (ended["finished"], ended["reward"]) == (True, None)
+    assert ended["grading"]["code"] == "sandbox_disappeared"
+
+
+def test_a_lock_with_no_release_is_recorded_by_its_own_versions(chat_agent):
+    from simulate.services import rl_sessions
+
+    playable = rl_sessions.Playable.of(chat_agent)
+
+    assert (playable.environment_release, playable.suite_release) == (None, None)
+    assert playable.name == ENV
+    assert playable.release_record == {
+        "environment": {"name": ENV, "digest": chat_agent.environment_version.hash},
+        "suite": {"name": ENV, "digest": chat_agent.suite_version.hash},
+    }
+
+
+def test_a_key_bound_to_another_environment_cannot_read_a_runs_episodes(
+    trainer, chat_agent, started, user, workspace
+):
+    run_id = _start(trainer).json()["run_id"]
+    key = _key(workspace.organization, workspace, user, "rl_trainer")
+    key.simulation_environment_id = uuid.uuid4()
+    key.save(update_fields=["simulation_environment_id"])
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+    refused = client.get(f"{BASE}/runs/{run_id}/episodes")
+
+    assert (refused.status_code, refused.json()["error"]) == (404, "run_not_found")
+    # The same key bound to the run's own environment reads it.
+    key.simulation_environment_id = chat_agent.environment_id
+    key.save(update_fields=["simulation_environment_id"])
+    assert client.get(f"{BASE}/runs/{run_id}/episodes").status_code == 200
+
+
 def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
     trainer, chat_agent, started
 ):
@@ -744,12 +813,11 @@ def test_reading_episodes_costs_the_same_queries_however_many_there_are(
 
 
 def _stored_keys():
-    return HostedHarnessSecret.no_workspace_objects.filter(
-        name__startswith="rl-policy:"
-    )
+    # Every row, soft-deleted ones too: a soft delete keeps the encrypted key.
+    return HostedHarnessSecret._base_manager.filter(name__startswith="rl-policy:")
 
 
-def test_a_run_that_cannot_be_scheduled_keeps_no_key(trainer, chat_agent, monkeypatch):
+def _scheduler_down(monkeypatch):
     def unavailable(*args):
         raise RuntimeError("temporal is down")
 
@@ -757,11 +825,54 @@ def test_a_run_that_cannot_be_scheduled_keeps_no_key(trainer, chat_agent, monkey
         "simulate.temporal.client.start_hosted_harness_gateway_workflow", unavailable
     )
 
+
+def test_a_run_that_cannot_be_scheduled_keeps_no_key(trainer, chat_agent, monkeypatch):
+    _scheduler_down(monkeypatch)
+
     response = _start(trainer)
 
     assert response.status_code == 503
     assert response.json()["error"] == "scheduler_unavailable"
     assert not _stored_keys().exists()
+
+
+def test_a_repeat_after_the_scheduler_failed_runs_the_run_with_the_new_key(
+    trainer, chat_agent, monkeypatch
+):
+    _scheduler_down(monkeypatch)
+    assert _start(trainer, HTTP_IDEMPOTENCY_KEY="retry-1").status_code == 503
+    started = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda job_id, *args: started.append(job_id),
+    )
+
+    again = _start(trainer, HTTP_IDEMPOTENCY_KEY="retry-1")
+
+    assert again.status_code == 200, again.content
+    run = HostedHarnessJob.no_workspace_objects.get(id=again.json()["run_id"])
+    assert started == [str(run.id)]
+    assert (run.state, run.failure) == (HostedHarnessJob.State.QUEUED, None)
+    assert list(_stored_keys().values_list("name", flat=True)) == [
+        run.payload["metadata"]["policy_endpoint"]["secret"]
+    ]
+    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY)
+
+
+def test_an_ended_runs_calls_cannot_be_rerun(trainer, chat_agent, started, settings):
+    from simulate.services.hosted_harness import HostedHarnessError, rerun_calls_in_run
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    calls = [one.call_execution_id for one in run.scenario_executions.all()]
+
+    with pytest.raises(HostedHarnessError) as refused:
+        rerun_calls_in_run(run.test_execution, calls[:1])
+
+    assert refused.value.code == "run_not_rerunnable"
 
 
 def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, started):
@@ -950,3 +1061,4 @@ def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeyp
     assert not HostedHarnessJob.no_workspace_objects.filter(
         payload__metadata__has_key="policy_endpoint"
     ).exists()
+    assert not _stored_keys().exists()

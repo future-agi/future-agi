@@ -465,15 +465,16 @@ def prepare_pieces(
 
 
 def _sealed(
-    split: archives.SplitArchive, metadata: Mapping[str, Any]
+    job: HostedHarnessJob, split: archives.SplitArchive, metadata: Mapping[str, Any]
 ) -> dict[str, bytes]:
     """The archive's own sealed bundle, or the copy kept from an earlier one.
 
     Runs replay ``environment-bundle/`` from the pair, so a pair without it cannot run.
+    Only a copy kept for this job is read.
     """
     if SEALED_MANIFEST in split.sealed:
         return dict(split.sealed)
-    key = str(metadata.get("sealed_bundle_object_key") or "")
+    key = archives.own_sealed_key(job, metadata)
     previous = archives.read_archive(archives.get_archive(key)) if key else {}
     return {**previous, **split.sealed}
 
@@ -1243,7 +1244,7 @@ def record_authoring(
         )
     payload = dict(job.payload or {})
     metadata = dict(payload.get("metadata") or {})
-    sealed = _sealed(split, metadata)
+    sealed = _sealed(job, split, metadata)
 
     pair_body = archives.pack_archive(
         archives.compose(split.environment, split.suite, sealed)
@@ -1633,23 +1634,27 @@ def _kept_pair(
 ) -> _Pair | None:
     """The archive kept from when this pair was the default, when it is this agent's to
     replay and is still stored."""
-    kept = (metadata.get("default_pairs") or {}).get(
+    found = (metadata.get("default_pairs") or {}).get(
         _pair_name(environment_version, suite_version)
     )
+    kept: dict[str, Any] = found if isinstance(found, dict) else {}
+    # Only an archive under this job's own prefix is kept for it.
+    kept_key = archives.own_key(job, kept.get("key"), archives.AUTHORING_KEY_ROOTS)
     if not (
-        isinstance(kept, dict)
-        and kept.get("key")
+        kept_key
         # A bundle sealed for another agent is not this agent's to replay.
         and (kept.get("sealed") is False or _kept_agent_matches(kept, job))
-        and archives.archive_exists(str(kept["key"]))
+        and archives.archive_exists(kept_key)
     ):
         return None
-    sealed_key = str(kept.get("sealed_key") or "")
+    sealed_key = archives.own_key(
+        job, kept.get("sealed_key"), archives.SEALED_KEY_ROOTS
+    )
     if sealed_key and not archives.archive_exists(sealed_key):
         # The pair still holds its bundle; only the copy an edit carries is gone.
         sealed_key = ""
     return _Pair(
-        key=str(kept["key"]),
+        key=kept_key,
         revision=str(kept.get("revision") or ""),
         sealed=kept.get("sealed") is not False,
         sealed_key=sealed_key,
