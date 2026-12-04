@@ -850,6 +850,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(
       await screen.findByText(/Stateful τ-bench tool world/),
     ).toBeInTheDocument();
+    await user.unhover(runtimeNode);
 
     rerender(
       <VerificationModeValue
@@ -857,7 +858,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         worldRuntime="tau2_bench_world"
       />,
     );
-    expect(screen.getByText(/τ²-bench world/)).toHaveAttribute(
+    expect(screen.getByText(/· τ²-bench world/)).toHaveAttribute(
       "data-world-runtime",
       "tau2_bench_world",
     );
@@ -868,7 +869,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         worldRuntime="custom_world_v1"
       />,
     );
-    expect(screen.getByText(/custom_world_v1/)).toHaveAttribute(
+    expect(screen.getByText(/· custom_world_v1/)).toHaveAttribute(
       "data-world-runtime",
       "custom_world_v1",
     );
