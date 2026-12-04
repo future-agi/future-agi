@@ -38,15 +38,28 @@ def quoted(name: object) -> str:
 
 
 def table_names(connection: sqlite3.Connection, *, virtual: bool = True) -> list[str]:
-    """The file's own tables, from SQLite's schema table (a table or view in the file
-    cannot take its name), leaving out SQLite's internal ``sqlite_%`` tables."""
+    """The file's own tables, leaving out SQLite's internal ``sqlite_%`` tables.
+
+    With ``virtual`` (the default) they come from SQLite's schema table, which a
+    table or view in the file cannot take the name of. Without it, only ordinary
+    tables are listed, from the ``PRAGMA table_list`` statement (a statement, so no
+    file object can shadow it): virtual tables and the shadow tables a full-text or
+    R-Tree index keeps behind them are left out.
+    """
+    if not virtual:
+        rows = connection.execute("PRAGMA table_list").fetchall()
+        return sorted(
+            name
+            for schema, name, kind, *_ in rows
+            if schema == "main"
+            and kind == "table"
+            and not str(name).startswith("sqlite_")
+        )
     query = (
         "SELECT name FROM sqlite_schema "
-        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
     )
-    if not virtual:
-        query += " AND sql NOT LIKE 'CREATE VIRTUAL TABLE %'"
-    return [name for (name,) in connection.execute(query + " ORDER BY name")]
+    return [name for (name,) in connection.execute(query)]
 
 
 def table_columns(connection: sqlite3.Connection, name: str) -> list[tuple]:

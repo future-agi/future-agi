@@ -6,6 +6,7 @@ import io
 import sqlite3
 import tarfile
 import tempfile
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -65,10 +66,22 @@ def test_world_tables_leaves_no_journal_files_beside_a_wal_world(tmp_path, monke
 
 
 def test_sqlite_supports_the_pragmas_world_files_need():
-    assert sqlite3.sqlite_version_info >= (3, 33, 0), (
-        f"SQLite {sqlite3.sqlite_version} is older than 3.33: "
-        "sqlite_schema and PRAGMA trusted_schema are unavailable"
+    assert sqlite3.sqlite_version_info >= (3, 37, 0), (
+        f"SQLite {sqlite3.sqlite_version} is older than 3.37: "
+        "PRAGMA table_list, sqlite_schema or PRAGMA trusted_schema is unavailable"
     )
+
+
+def test_template_columns_list_only_ordinary_tables_beside_a_full_text_index(tmp_path):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT)")
+        connection.execute("CREATE VIRTUAL TABLE notes USING fts5(body)")
+        connection.commit()
+
+    with closing(world_sqlite.open_world(path)) as connection:
+        assert world_sqlite.table_names(connection, virtual=False) == ["orders"]
+        assert "notes_data" in world_sqlite.table_names(connection)
 
 
 def test_open_world_runs_no_function_a_view_or_trigger_calls(tmp_path):
