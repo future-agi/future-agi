@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -849,9 +850,12 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             next_tick = asyncio.Event()
             observed_intervals: list[float] = []
 
+            orig_sleep = asyncio.sleep
+
             async def _fake_sleep(seconds: float) -> None:
                 observed_intervals.append(seconds)
                 await next_tick.wait()
+                await orig_sleep(0)
 
             class BlockingGateway:
                 def launch(self, target_job, *, endpoint_base_url):
@@ -1884,10 +1888,10 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         )
         attempt.refresh_from_db()
 
-        real_watcher = gateway_activities._heartbeat_and_watch_cancel
+        real_watcher = gateway_activities._watch_launch_cancel
         orig_sleep = asyncio.sleep
-        virtual_seconds = 0.0
-        heartbeat_times: list[float] = []
+        observed_sleep_delays: list[float] = []
+        post_crash_heartbeats = 0
         watcher_invocations = 0
         provisioning_entered = threading.Event()
         post_crash_heartbeats_ready = threading.Event()
@@ -1907,21 +1911,17 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             return await real_watcher(job_id, cancel_event, stop_watcher)
 
         def record_heartbeat(detail: str) -> None:
+            nonlocal post_crash_heartbeats
             assert detail == "launching"
-            heartbeat_times.append(virtual_seconds)
-            if (
-                watcher_invocations >= 2
-                and virtual_seconds > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
-                and len(heartbeat_times) >= 5
-            ):
+            if watcher_invocations >= 1:
+                post_crash_heartbeats += 1
+            if watcher_invocations >= 2 and post_crash_heartbeats >= 5:
                 post_crash_heartbeats_ready.set()
 
         async def virtual_sleep(delay: float) -> None:
-            nonlocal virtual_seconds
-            virtual_seconds += delay
+            observed_sleep_delays.append(delay)
             if post_crash_heartbeats_ready.is_set() and release_sleep_loop is not None:
                 await release_sleep_loop.wait()
-                return
             await orig_sleep(0)
 
         def fake_launch(_self, _job, *, endpoint_base_url: str):
@@ -1941,7 +1941,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             lambda: SimpleNamespace(name="daytona"),
         )
         monkeypatch.setattr(
-            gateway_activities, "_heartbeat_and_watch_cancel", flaky_then_real_watcher
+            gateway_activities, "_watch_launch_cancel", flaky_then_real_watcher
         )
         monkeypatch.setattr(gateway_activities.activity, "in_activity", lambda: True)
         monkeypatch.setattr(gateway_activities.activity, "heartbeat", record_heartbeat)
@@ -1959,10 +1959,17 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         output = asyncio.run(_run())
 
         assert watcher_invocations >= 2
-        assert len(heartbeat_times) >= 5
-        assert heartbeat_times[-1] > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
-        for earlier, later in zip(heartbeat_times, heartbeat_times[1:], strict=False):
-            assert later - earlier < HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        assert post_crash_heartbeats >= 5
+        assert observed_sleep_delays
+        assert all(
+            delay == gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            for delay in observed_sleep_delays
+        )
+        assert (
+            (post_crash_heartbeats - 1)
+            * gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        )
         assert output.canceled is False
         assert output.attempt_id == str(attempt.id)
         job.refresh_from_db()
@@ -1984,10 +1991,10 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             idempotency_key="b19-watcher-crash-later-cancel",
         )
 
-        real_watcher = gateway_activities._heartbeat_and_watch_cancel
+        real_watcher = gateway_activities._watch_launch_cancel
         orig_sleep = asyncio.sleep
-        virtual_seconds = 0.0
-        heartbeat_times: list[float] = []
+        observed_sleep_delays: list[float] = []
+        post_crash_heartbeats = 0
         watcher_invocations = 0
         launch_saw_cancel_error = False
         provisioning_entered = threading.Event()
@@ -2012,25 +2019,21 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             return canceled
 
         def record_heartbeat(detail: str) -> None:
+            nonlocal post_crash_heartbeats
             assert detail == "launching"
-            heartbeat_times.append(virtual_seconds)
-            if (
-                watcher_invocations >= 3
-                and virtual_seconds > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
-                and len(heartbeat_times) >= 5
-            ):
+            if watcher_invocations >= 1:
+                post_crash_heartbeats += 1
+            if watcher_invocations >= 3 and post_crash_heartbeats >= 5:
                 post_crash_heartbeats_ready.set()
 
         async def virtual_sleep(delay: float) -> None:
-            nonlocal virtual_seconds
-            virtual_seconds += delay
+            observed_sleep_delays.append(delay)
             if (
                 post_crash_heartbeats_ready.is_set()
                 and cancel_requested_event is not None
                 and not cancel_requested_event.is_set()
             ):
                 await cancel_requested_event.wait()
-                return
             await orig_sleep(0)
 
         def fake_launch(_self, _job, *, endpoint_base_url: str):
@@ -2057,7 +2060,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             lambda: SimpleNamespace(name="daytona"),
         )
         monkeypatch.setattr(
-            gateway_activities, "_heartbeat_and_watch_cancel", flaky_then_real_watcher
+            gateway_activities, "_watch_launch_cancel", flaky_then_real_watcher
         )
         monkeypatch.setattr(gateway_activities.activity, "in_activity", lambda: True)
         monkeypatch.setattr(gateway_activities.activity, "heartbeat", record_heartbeat)
@@ -2075,10 +2078,295 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         output = asyncio.run(_run())
 
         assert watcher_invocations == 3
-        assert len(heartbeat_times) >= 5
-        assert heartbeat_times[-1] > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
-        for earlier, later in zip(heartbeat_times, heartbeat_times[1:], strict=False):
-            assert later - earlier < HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        assert post_crash_heartbeats >= 5
+        assert observed_sleep_delays
+        assert all(
+            delay == gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            for delay in observed_sleep_delays
+        )
+        assert (
+            (post_crash_heartbeats - 1)
+            * gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        )
+        assert launch_saw_cancel_error is True
+        assert output.canceled is True
+        job.refresh_from_db()
+        assert job.cancel_requested_at is not None
+        assert job.cancel_reason == "user_canceled"
+        stops = stop_history(job)
+        assert len(stops) == 1
+        assert stops[0]["status"] == RunStopRecord.Status.REQUESTED
+
+    @pytest.mark.django_db(transaction=True)
+    def test_launch_heartbeats_and_cancel_poll_survive_default_executor_saturation(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        job, _ = create_hosted_job(
+            organization,
+            sandbox_payload,
+            idempotency_key="b19-default-executor-saturation",
+        )
+
+        real_is_cancel_requested = gateway_activities._is_job_cancel_requested
+        real_watcher = gateway_activities._watch_launch_cancel
+        orig_sleep = asyncio.sleep
+        observed_sleep_delays: list[float] = []
+        observed_poll_threads: list[str] = []
+        heartbeats_during_saturation = 0
+        launch_thread_name = ""
+        launch_saw_cancel_error = False
+        provisioning_entered = threading.Event()
+        saturation_verified = threading.Event()
+        watcher_detected_cancel = threading.Event()
+        cancel_requested_event: asyncio.Event | None = None
+        active_loop: asyncio.AbstractEventLoop | None = None
+
+        def tracked_cancel_query(job_id: str) -> bool:
+            assert provisioning_entered.wait(timeout=10)
+            observed_poll_threads.append(threading.current_thread().name)
+            return real_is_cancel_requested(job_id)
+
+        async def tracked_watcher(
+            job_id: str,
+            cancel_event: threading.Event,
+            stop_watcher: threading.Event,
+        ) -> bool:
+            canceled = await real_watcher(job_id, cancel_event, stop_watcher)
+            if canceled:
+                watcher_detected_cancel.set()
+            return canceled
+
+        def record_heartbeat(detail: str) -> None:
+            nonlocal heartbeats_during_saturation
+            assert detail == "launching"
+            if provisioning_entered.is_set():
+                heartbeats_during_saturation += 1
+            if heartbeats_during_saturation >= 5 and len(observed_poll_threads) >= 2:
+                saturation_verified.set()
+
+        async def virtual_sleep(delay: float) -> None:
+            observed_sleep_delays.append(delay)
+            if (
+                saturation_verified.is_set()
+                and cancel_requested_event is not None
+                and not cancel_requested_event.is_set()
+            ):
+                await cancel_requested_event.wait()
+            await orig_sleep(0)
+
+        def fake_launch(_self, _job, *, endpoint_base_url: str):
+            nonlocal launch_thread_name, launch_saw_cancel_error
+            launch_thread_name = threading.current_thread().name
+            provisioning_entered.set()
+            try:
+                assert saturation_verified.wait(timeout=10)
+                check_launch_cancelled(job.id)
+                current_job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+                request_cancellation(current_job, "user_canceled")
+            finally:
+                if active_loop is not None and cancel_requested_event is not None:
+                    active_loop.call_soon_threadsafe(cancel_requested_event.set)
+            assert watcher_detected_cancel.wait(timeout=10)
+            try:
+                check_launch_cancelled(job.id)
+            except LaunchCancelledError:
+                launch_saw_cancel_error = True
+                raise
+            raise AssertionError("expected LaunchCancelledError after explicit cancel")
+
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+            lambda: SimpleNamespace(name="daytona"),
+        )
+        monkeypatch.setattr(
+            gateway_activities, "_is_job_cancel_requested", tracked_cancel_query
+        )
+        monkeypatch.setattr(gateway_activities, "_watch_launch_cancel", tracked_watcher)
+        monkeypatch.setattr(gateway_activities.activity, "in_activity", lambda: True)
+        monkeypatch.setattr(gateway_activities.activity, "heartbeat", record_heartbeat)
+        monkeypatch.setattr(gateway_activities.asyncio, "sleep", virtual_sleep)
+        monkeypatch.setattr(HostedHarnessGateway, "launch", fake_launch)
+
+        async def _run():
+            nonlocal active_loop, cancel_requested_event
+            active_loop = asyncio.get_running_loop()
+            cancel_requested_event = asyncio.Event()
+            saturated_default_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="test-saturated-default",
+            )
+            active_loop.set_default_executor(saturated_default_executor)
+            try:
+                return await gateway_activities.launch_hosted_harness_job(
+                    _gateway_input(str(job.id))
+                )
+            finally:
+                saturated_default_executor.shutdown(wait=True)
+
+        output = asyncio.run(_run())
+
+        assert launch_thread_name.startswith("test-saturated-default")
+        assert len(observed_poll_threads) >= 2
+        assert all(
+            thread_name.startswith("harness-cancel-poll")
+            for thread_name in observed_poll_threads
+        )
+        assert heartbeats_during_saturation >= 5
+        assert observed_sleep_delays
+        assert all(
+            delay == gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            for delay in observed_sleep_delays
+        )
+        assert (
+            (heartbeats_during_saturation - 1)
+            * gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        )
+        assert launch_saw_cancel_error is True
+        assert output.canceled is True
+        job.refresh_from_db()
+        assert job.cancel_requested_at is not None
+        assert job.cancel_reason == "user_canceled"
+
+    @pytest.mark.django_db(transaction=True)
+    def test_launch_heartbeats_continue_and_no_queries_accumulate_during_blocked_db_poll(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        job, _ = create_hosted_job(
+            organization,
+            sandbox_payload,
+            idempotency_key="b19-blocked-db-poll-heartbeats",
+        )
+
+        real_is_cancel_requested = gateway_activities._is_job_cancel_requested
+        real_watcher = gateway_activities._watch_launch_cancel
+        orig_sleep = asyncio.sleep
+        poll_lock = threading.Lock()
+        total_poll_starts = 0
+        active_polls = 0
+        max_concurrent_polls = 0
+        observed_sleep_delays: list[float] = []
+        heartbeats_while_poll_blocked = 0
+        launch_saw_cancel_error = False
+        provisioning_entered = threading.Event()
+        poll_started = threading.Event()
+        release_poll = threading.Event()
+        heartbeats_during_blocked_poll_ready = threading.Event()
+        watcher_detected_cancel = threading.Event()
+        cancel_written_event: asyncio.Event | None = None
+        active_loop: asyncio.AbstractEventLoop | None = None
+
+        def blocked_cancel_query(job_id: str) -> bool:
+            nonlocal total_poll_starts, active_polls, max_concurrent_polls
+            assert provisioning_entered.wait(timeout=10)
+            with poll_lock:
+                total_poll_starts += 1
+                active_polls += 1
+                max_concurrent_polls = max(max_concurrent_polls, active_polls)
+            poll_started.set()
+            try:
+                assert release_poll.wait(timeout=10)
+                return real_is_cancel_requested(job_id)
+            finally:
+                with poll_lock:
+                    active_polls -= 1
+
+        async def tracked_watcher(
+            job_id: str,
+            cancel_event: threading.Event,
+            stop_watcher: threading.Event,
+        ) -> bool:
+            canceled = await real_watcher(job_id, cancel_event, stop_watcher)
+            if canceled:
+                watcher_detected_cancel.set()
+            return canceled
+
+        def record_heartbeat(detail: str) -> None:
+            nonlocal heartbeats_while_poll_blocked
+            assert detail == "launching"
+            if poll_started.is_set() and not release_poll.is_set():
+                heartbeats_while_poll_blocked += 1
+            if heartbeats_while_poll_blocked >= 5:
+                heartbeats_during_blocked_poll_ready.set()
+
+        async def virtual_sleep(delay: float) -> None:
+            observed_sleep_delays.append(delay)
+            if (
+                heartbeats_during_blocked_poll_ready.is_set()
+                and cancel_written_event is not None
+                and not cancel_written_event.is_set()
+            ):
+                await cancel_written_event.wait()
+            await orig_sleep(0)
+
+        def fake_launch(_self, _job, *, endpoint_base_url: str):
+            nonlocal launch_saw_cancel_error
+            provisioning_entered.set()
+            try:
+                assert heartbeats_during_blocked_poll_ready.wait(timeout=10)
+                check_launch_cancelled(job.id)
+                with poll_lock:
+                    assert total_poll_starts == 1
+                    assert active_polls == 1
+                current_job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+                request_cancellation(current_job, "user_canceled")
+            finally:
+                release_poll.set()
+                if active_loop is not None and cancel_written_event is not None:
+                    active_loop.call_soon_threadsafe(cancel_written_event.set)
+            assert watcher_detected_cancel.wait(timeout=10)
+            try:
+                check_launch_cancelled(job.id)
+            except LaunchCancelledError:
+                launch_saw_cancel_error = True
+                raise
+            raise AssertionError("expected LaunchCancelledError after poll unblocked")
+
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+            lambda: SimpleNamespace(name="daytona"),
+        )
+        monkeypatch.setattr(
+            gateway_activities, "_is_job_cancel_requested", blocked_cancel_query
+        )
+        monkeypatch.setattr(gateway_activities, "_watch_launch_cancel", tracked_watcher)
+        monkeypatch.setattr(gateway_activities.activity, "in_activity", lambda: True)
+        monkeypatch.setattr(gateway_activities.activity, "heartbeat", record_heartbeat)
+        monkeypatch.setattr(gateway_activities.asyncio, "sleep", virtual_sleep)
+        monkeypatch.setattr(HostedHarnessGateway, "launch", fake_launch)
+
+        async def _run():
+            nonlocal active_loop, cancel_written_event
+            active_loop = asyncio.get_running_loop()
+            cancel_written_event = asyncio.Event()
+            return await gateway_activities.launch_hosted_harness_job(
+                _gateway_input(str(job.id))
+            )
+
+        output = asyncio.run(_run())
+
+        assert heartbeats_while_poll_blocked >= 5
+        assert observed_sleep_delays
+        assert all(
+            delay == gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            for delay in observed_sleep_delays
+        )
+        assert (
+            (heartbeats_while_poll_blocked - 1)
+            * gateway_activities._LAUNCH_HEARTBEAT_INTERVAL_SECONDS
+            > HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+        )
+        assert total_poll_starts == 1
+        assert max_concurrent_polls == 1
         assert launch_saw_cancel_error is True
         assert output.canceled is True
         job.refresh_from_db()
