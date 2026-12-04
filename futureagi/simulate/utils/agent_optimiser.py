@@ -729,13 +729,27 @@ def create_optimiser_run_for_test_execution(
 
 
 def dispatch_optimiser_run(run: AgentOptimiserRun, test_execution_id) -> None:
-    """Hand the run's job over; a hand-off that fails marks the run failed."""
+    """Hand the run's job over; a hand-off that fails marks the run failed,
+    only while it is still pending: a worker that took the job before the
+    answer was lost has it running, and that is left as it is."""
     from simulate.tasks.agent_optimiser_tasks import execute_optimiser_run
 
     try:
         execute_optimiser_run.delay(str(run.id))
     except Exception as dispatch_error:
-        run.mark_as_failed({"dispatch_error": str(dispatch_error)})
+        metadata = {
+            **(run.metadata or {}),
+            "error": {"dispatch_error": str(dispatch_error)},
+        }
+        if AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).update(
+            status=AgentOptimiserRun.OptimiserStatus.FAILED,
+            metadata=metadata,
+            updated_at=timezone.now(),
+        ):
+            run.status = AgentOptimiserRun.OptimiserStatus.FAILED
+            run.metadata = metadata
         logger.exception(
             "optimiser_run_dispatch_failed",
             optimiser_run_id=str(run.id),
