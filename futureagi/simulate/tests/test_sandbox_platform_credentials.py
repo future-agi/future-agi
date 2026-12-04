@@ -751,7 +751,7 @@ def test_admission_settles_auto_only_from_a_detected_provider_with_its_family(
     detected, refs, config, settled
 ):
     payload = _payload("auto")
-    payload["agent"]["secret_refs"] = {name: _REF for name in refs}
+    payload["agent"]["secret_refs"] = dict.fromkeys(refs, _REF)
     payload["agent"]["config"] = dict(config)
 
     resolved = resolve_detected_connector(payload, detected)

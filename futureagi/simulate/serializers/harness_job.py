@@ -1049,7 +1049,7 @@ def settled_provider_connector(agent, detected_connectors=()) -> str | None:
     candidates = sorted({name for name in detected if name in complete})
     if len(candidates) != 1 or candidates[0] not in SETTLED_PROVIDER_CONNECTORS:
         return None
-    return candidates[0]
+    return str(candidates[0])
 
 
 class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
