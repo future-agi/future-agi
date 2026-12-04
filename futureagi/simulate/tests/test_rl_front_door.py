@@ -1080,7 +1080,7 @@ class TestBuiltEnvironments:
 
         cache.clear()
         # The pair's archive is stored, as a build keeps it.
-        storage.objects["pairs/built"] = self.AUTHORING
+        storage.objects[self.pair_key(lock.environment)] = self.AUTHORING
         self.manifest = {"runtime": {"kind": "process"}}
         monkeypatch.setattr(
             rl_built.archives,
@@ -1102,7 +1102,13 @@ class TestBuiltEnvironments:
         return self.keep(authored(lock, ENV))
 
     @staticmethod
-    def keep(built, **entry):
+    def pair_key(job):
+        """Where a build keeps a pair's archive: under the job's own authoring prefix, the only
+        place a kept pair is read from."""
+        return f"harness-authoring/{job.organization_id}/{job.id}/pair.tar.gz"
+
+    @classmethod
+    def keep(cls, built, **entry):
         """Record the lock's pair the way a build keeps its default pair."""
         pair = f"{built.environment_version_id}:{built.suite_version_id}"
         job = built.environment
@@ -1110,7 +1116,12 @@ class TestBuiltEnvironments:
         payload["metadata"] = {
             **(payload.get("metadata") or {}),
             "default_pairs": {
-                pair: {"key": "pairs/built", "sealed": True, "revision": "r", **entry}
+                pair: {
+                    "key": cls.pair_key(job),
+                    "sealed": True,
+                    "revision": "r",
+                    **entry,
+                }
             },
         }
         job.payload = payload
@@ -1244,7 +1255,7 @@ class TestBuiltEnvironments:
             job.payload = {**job.payload, "metadata": {}}
             job.save(update_fields=["payload", "updated_at"])
         elif case == "archive_evicted":
-            storage.objects.pop("pairs/built")
+            storage.objects.pop(self.pair_key(built.environment))
         elif case == "kept_for_another_agent":
             # The environment's agent is not the one the kept bundle was sealed for.
             self.keep(built, agent_version_id=str(uuid.uuid4()))
@@ -1337,6 +1348,7 @@ class TestBuiltEnvironments:
             suite_version_id=twin.suite_version_id,
             user=user,
         )
+        storage.objects[self.pair_key(twin)] = self.AUTHORING
         return self.keep(
             authored(
                 HarnessLockedVersion.no_workspace_objects.get(environment=twin), name
