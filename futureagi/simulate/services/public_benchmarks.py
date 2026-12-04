@@ -2065,6 +2065,17 @@ def finalize_locked_benchmark_import(
     )
 
     landed = land_release_pair(job)
+    job.agent_version = agent_version
+    job.environment_version = landed.environment
+    job.suite_version = landed.suite
+    job.save(
+        update_fields=[
+            "agent_version",
+            "environment_version",
+            "suite_version",
+            "updated_at",
+        ]
+    )
     locked_version = HarnessLockedVersion.no_workspace_objects.create(
         environment=job,
         environment_version=landed.environment,
