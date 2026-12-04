@@ -19,6 +19,7 @@ from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
+from agent_playground.models.node_template import NodeTemplate
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
 from agent_playground.serializers.graph import (
     BulkDeleteSerializer,
@@ -457,22 +458,17 @@ class GraphViewSet(ModelViewSet):
                     "status", GraphVersionStatus.DRAFT
                 )
 
-                if (
-                    nodes_data
-                    or node_connections_data
-                    or requested_status == GraphVersionStatus.ACTIVE
-                ):
-                    update_version_content(
-                        graph=graph,
-                        version=version,
-                        nodes_data=nodes_data,
-                        new_status=requested_status,
-                        commit_message=serializer.validated_data.get("commit_message"),
-                        node_connections_data=node_connections_data,
-                        user=request.user,
-                        organization=request.organization,
-                        workspace=request.workspace,
-                    )
+                update_version_content(
+                    graph=graph,
+                    version=version,
+                    nodes_data=nodes_data,
+                    new_status=requested_status,
+                    commit_message=serializer.validated_data.get("commit_message"),
+                    node_connections_data=node_connections_data,
+                    user=request.user,
+                    organization=request.organization,
+                    workspace=request.workspace,
+                )
 
             # Refresh and return
             version.refresh_from_db()
@@ -481,7 +477,11 @@ class GraphViewSet(ModelViewSet):
             return self._gm.create_response(response_serializer.data)
         except Graph.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
-        except ValidationError as e:
+        except (
+            ValidationError,
+            NodeTemplate.DoesNotExist,
+            GraphVersion.DoesNotExist,
+        ) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("Error creating version", error=str(e))

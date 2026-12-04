@@ -151,7 +151,7 @@ class TestCreateVersionAutoPortsFromTemplate:
         assert "output1" in port_keys
 
     def test_dynamic_template_creates_default_output_port(
-        self, authenticated_client, graph, graph_version, dynamic_node_template
+        self, authenticated_client, graph, graph_version, llm_node_template
     ):
         """Test that a dynamic input_mode template node gets a default 'response' output port."""
         create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
@@ -161,7 +161,7 @@ class TestCreateVersionAutoPortsFromTemplate:
                     "id": str(uuid.uuid4()),
                     "type": NodeType.ATOMIC,
                     "name": "Dynamic Node",
-                    "node_template_id": str(dynamic_node_template.id),
+                    "node_template_id": str(llm_node_template.id),
                     "position": {"x": 100, "y": 200},
                 },
             ],
@@ -372,7 +372,7 @@ class TestCreateVersionSubgraph:
         graph_version,
         referenced_graph,
         active_referenced_graph_version,
-        dynamic_node_template,
+        llm_node_template,
     ):
         """Test that subgraph input_mappings keys become input ports."""
         create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
@@ -384,7 +384,7 @@ class TestCreateVersionSubgraph:
                     "id": source_id,
                     "type": NodeType.ATOMIC,
                     "name": "Source",
-                    "node_template_id": str(dynamic_node_template.id),
+                    "node_template_id": str(llm_node_template.id),
                     "position": {"x": 100, "y": 200},
                 },
                 {
@@ -436,7 +436,7 @@ class TestCreateVersionSubgraph:
         graph_version,
         referenced_graph,
         active_referenced_graph_version,
-        dynamic_node_template,
+        llm_node_template,
     ):
         """Test that null values in input_mappings create no edge (globally exposed)."""
         create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
@@ -448,7 +448,7 @@ class TestCreateVersionSubgraph:
                     "id": source_id,
                     "type": NodeType.ATOMIC,
                     "name": "Source",
-                    "node_template_id": str(dynamic_node_template.id),
+                    "node_template_id": str(llm_node_template.id),
                     "position": {"x": 100, "y": 200},
                 },
                 {
@@ -820,6 +820,110 @@ class TestEdgeCases:
 
         # This should fail because active versions can't be modified
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_unknown_node_template_returns_400(
+        self, authenticated_client, graph
+    ):
+        """create_version returns 400 (not 500) for nonexistent node_template_id."""
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        data = {
+            "nodes": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": NodeType.ATOMIC,
+                    "name": "Bad Template Node",
+                    "node_template_id": str(uuid.uuid4()),
+                },
+            ],
+        }
+        response = authenticated_client.post(create_url, data=data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_unknown_ref_graph_version_returns_400(
+        self, authenticated_client, graph
+    ):
+        """create_version returns 400 (not 500) for nonexistent ref_graph_version_id."""
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        data = {
+            "nodes": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": NodeType.SUBGRAPH,
+                    "name": "Bad Ref Subgraph",
+                    "ref_graph_version_id": str(uuid.uuid4()),
+                },
+            ],
+        }
+        response = authenticated_client.post(create_url, data=data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_version_rejects_cross_tenant_ref_graph_version(
+        self, authenticated_client, graph, organization, user
+    ):
+        """create_version returns 400 when ref_graph_version_id belongs to another org or workspace."""
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import Workspace
+
+        other_org = Organization.objects.create(name="Isolated Org")
+        other_user = User.objects.create_user(
+            email="isolated-org@test.com",
+            password="testpass",
+            name="Isolated User",
+            organization=other_org,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user, organization=other_org, defaults={"is_active": True}
+        )
+        other_org_graph = Graph.no_workspace_objects.create(
+            organization=other_org,
+            workspace=None,
+            name="Isolated Org Graph",
+            created_by=other_user,
+        )
+        other_org_gv = GraphVersion.no_workspace_objects.create(
+            graph=other_org_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        other_ws = Workspace.objects.create(
+            name="Isolated Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_ws,
+            name="Isolated WS Graph",
+            created_by=user,
+        )
+        other_ws_gv = GraphVersion.no_workspace_objects.create(
+            graph=other_ws_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        create_url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        for forbidden_gv in (other_org_gv, other_ws_gv):
+            response = authenticated_client.post(
+                create_url,
+                data={
+                    "nodes": [
+                        {
+                            "id": str(uuid.uuid4()),
+                            "type": NodeType.SUBGRAPH,
+                            "name": "Cross Tenant Sub",
+                            "ref_graph_version_id": str(forbidden_gv.id),
+                        },
+                    ],
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_create_graph_without_name_fails(self, authenticated_client):
         """Test that creating a graph without a name fails."""
