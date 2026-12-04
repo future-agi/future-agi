@@ -28,7 +28,7 @@ function isNonAudioPublication(publication) {
 export function isValidLivekitUrl(rawUrl) {
   if (typeof rawUrl !== "string") return false;
   const trimmed = rawUrl.trim();
-  if (!trimmed) return false;
+  if (!trimmed || !/^wss?:\/\//i.test(trimmed)) return false;
   let parsed;
   try {
     parsed = new URL(trimmed);
@@ -38,7 +38,7 @@ export function isValidLivekitUrl(rawUrl) {
   if (!ALLOWED_LIVEKIT_PROTOCOLS.has(parsed.protocol)) {
     return false;
   }
-  if (parsed.username || parsed.password || !parsed.hostname) {
+  if (parsed.username || parsed.password || !parsed.hostname || parsed.hash) {
     return false;
   }
   return true;
@@ -71,6 +71,7 @@ export function createLivekitListenClient({
   let muted = Boolean(initialMuted);
   let volume = clampVolume(initialVolume);
   const attachedElementsByTrack = new Map();
+  const pendingPlayPromises = new Map();
 
   function applyAudioSettings(track, element) {
     const effectiveVolume = muted ? 0 : volume;
@@ -104,6 +105,7 @@ export function createLivekitListenClient({
   function detachAudioTrack(track) {
     const element = attachedElementsByTrack.get(track);
     attachedElementsByTrack.delete(track);
+    pendingPlayPromises.delete(track);
     if (typeof track?.detach === "function") {
       try {
         if (element) {
@@ -134,6 +136,7 @@ export function createLivekitListenClient({
     for (const track of Array.from(attachedElementsByTrack.keys())) {
       detachAudioTrack(track);
     }
+    pendingPlayPromises.clear();
   }
 
   function disconnectRoomSafely(targetRoom) {
@@ -162,13 +165,13 @@ export function createLivekitListenClient({
     onError?.();
   }
 
-  function attachAudioTrack(track, { surfaceAsyncError = true } = {}) {
+  function attachAudioTrack(track) {
     if (
       disposed ||
       !isAudioTrack(track) ||
       attachedElementsByTrack.has(track)
     ) {
-      return null;
+      return;
     }
 
     let element = null;
@@ -189,7 +192,7 @@ export function createLivekitListenClient({
       element = track.attach();
     }
 
-    if (!element) return null;
+    if (!element) return;
 
     applyAudioSettings(track, element);
 
@@ -206,18 +209,28 @@ export function createLivekitListenClient({
     attachedElementsByTrack.set(track, element);
 
     if (typeof element.play !== "function") {
-      return null;
+      return;
     }
 
-    let playPromise;
+    let rawPlayPromise;
     try {
-      playPromise = Promise.resolve(element.play());
+      rawPlayPromise = Promise.resolve(element.play());
     } catch {
-      playPromise = Promise.reject(new Error("Audio playback failed"));
+      rawPlayPromise = Promise.reject(new Error("Audio playback failed"));
     }
 
-    if (surfaceAsyncError) {
-      playPromise.catch(() => {
+    const trackedPlayPromise = rawPlayPromise
+      .then(() => {
+        if (pendingPlayPromises.get(track) === trackedPlayPromise) {
+          pendingPlayPromises.delete(track);
+        }
+      })
+      .catch(() => {
+        if (pendingPlayPromises.get(track) === trackedPlayPromise) {
+          pendingPlayPromises.delete(track);
+        }
+        // Ignore play() rejections once the track has been detached or stopped
+        // (e.g. AbortError caused by element.pause() during TrackUnsubscribed).
         if (
           disposed ||
           intentionalStop ||
@@ -227,9 +240,8 @@ export function createLivekitListenClient({
         }
         failSession(room);
       });
-    }
 
-    return playPromise;
+    pendingPlayPromises.set(track, trackedPlayPromise);
   }
 
   function handleTrackPublished(publication) {
@@ -243,7 +255,7 @@ export function createLivekitListenClient({
       unsubscribeNonAudioPublication(publication);
       return;
     }
-    attachAudioTrack(track, { surfaceAsyncError: true });
+    attachAudioTrack(track);
   }
 
   function handleTrackUnsubscribed(track) {
@@ -277,9 +289,8 @@ export function createLivekitListenClient({
       !remoteParticipants ||
       typeof remoteParticipants.values !== "function"
     ) {
-      return [];
+      return;
     }
-    const playPromises = [];
     for (const participant of remoteParticipants.values()) {
       const seenPublications = new Set();
       const publicationMaps = [
@@ -301,17 +312,11 @@ export function createLivekitListenClient({
             continue;
           }
           if (publication.track && isAudioTrack(publication.track)) {
-            const playPromise = attachAudioTrack(publication.track, {
-              surfaceAsyncError: false,
-            });
-            if (playPromise) {
-              playPromises.push(playPromise);
-            }
+            attachAudioTrack(publication.track);
           }
         }
       }
     }
-    return playPromises;
   }
 
   function stop() {
@@ -387,12 +392,14 @@ export function createLivekitListenClient({
       return false;
     }
 
-    const existingPlayPromises = syncExistingParticipants(nextRoom);
-    if (existingPlayPromises.length > 0) {
-      try {
-        await Promise.all(existingPlayPromises);
-      } catch {
-        failSession(nextRoom);
+    syncExistingParticipants(nextRoom);
+
+    while (pendingPlayPromises.size > 0) {
+      await Promise.all(Array.from(pendingPlayPromises.values()));
+      if (disposed || intentionalStop || room !== nextRoom) {
+        detachRoomListeners(nextRoom);
+        detachAllTracks();
+        disconnectRoomSafely(nextRoom);
         return false;
       }
     }

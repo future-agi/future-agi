@@ -218,6 +218,8 @@ describe("createLivekitListenClient", () => {
       "https://livekit.example",
       "http://localhost:7880",
       "ftp://livekit.example",
+      "wss:livekit.example",
+      "wss://livekit.example/#fragment",
       "not-a-valid-url",
       "wss://user:pass@livekit.example",
       "ws://user@livekit.example",
@@ -328,6 +330,143 @@ describe("createLivekitListenClient", () => {
     expect(
       document.querySelectorAll("[data-livekit-listen-audio]"),
     ).toHaveLength(0);
+  });
+
+  it("awaits TrackSubscribed play() promises fired during startAudio before reporting connected, and fails without onConnected if rejected", async () => {
+    let resolveStartAudio;
+    let rejectDeferredPlay;
+    const onConnected = vi.fn();
+    const onError = vi.fn();
+
+    const subscribedTrack = {
+      kind: Track.Kind.Audio,
+      attach: vi.fn((element) => {
+        const audioElement = element ?? document.createElement("audio");
+        audioElement.play = vi.fn(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectDeferredPlay = reject;
+            }),
+        );
+        audioElement.pause = vi.fn();
+        return audioElement;
+      }),
+      detach: vi.fn(),
+      setVolume: vi.fn(),
+    };
+
+    const client = createLivekitListenClient({
+      onConnected,
+      onError,
+      createRoom: () => {
+        const listeners = new Map();
+        const room = {
+          remoteParticipants: new Map(),
+          on(eventName, handler) {
+            if (!listeners.has(eventName)) listeners.set(eventName, new Set());
+            listeners.get(eventName).add(handler);
+          },
+          off(eventName, handler) {
+            listeners.get(eventName)?.delete(handler);
+          },
+          emit(eventName, ...args) {
+            for (const handler of Array.from(listeners.get(eventName) ?? [])) {
+              handler(...args);
+            }
+          },
+          connect: vi.fn(async () => {}),
+          startAudio: vi.fn(
+            () =>
+              new Promise((resolve) => {
+                resolveStartAudio = resolve;
+              }),
+          ),
+          disconnect: vi.fn(async () => {}),
+        };
+        mockRooms.push(room);
+        return room;
+      },
+    });
+
+    const connectPromise = client.connect("wss://lk.example", "token-race");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const room = mockRooms[0];
+    // Track arrives while startAudio() is still pending.
+    room.emit(RoomEvent.TrackSubscribed, subscribedTrack, {
+      kind: Track.Kind.Audio,
+    });
+    resolveStartAudio();
+    await Promise.resolve();
+
+    // connect() must still wait for the in-flight play() before reporting connected.
+    expect(onConnected).not.toHaveBeenCalled();
+
+    rejectDeferredPlay(new Error("NotAllowedError"));
+    expect(await connectPromise).toBe(false);
+    expect(onConnected).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(room.disconnect).toHaveBeenCalledWith(true);
+    expect(subscribedTrack.detach).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelectorAll("[data-livekit-listen-audio]"),
+    ).toHaveLength(0);
+  });
+
+  it("ignores play() AbortError when an existing track is unsubscribed during initial connect", async () => {
+    let rejectExistingPlay;
+    const onConnected = vi.fn();
+    const onError = vi.fn();
+
+    const existingTrack = {
+      kind: Track.Kind.Audio,
+      attach: vi.fn((element) => {
+        const audioElement = element ?? document.createElement("audio");
+        audioElement.play = vi.fn(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectExistingPlay = reject;
+            }),
+        );
+        audioElement.pause = vi.fn(() => {
+          rejectExistingPlay?.(new Error("AbortError"));
+        });
+        return audioElement;
+      }),
+      detach: vi.fn(),
+      setVolume: vi.fn(),
+    };
+
+    const client = createLivekitListenClient({ onConnected, onError });
+    const connectPromise = client.connect("wss://lk.example", "token-unsub");
+    const room = mockRooms[0];
+    room.remoteParticipants.set("agent-1", {
+      audioTrackPublications: new Map([
+        ["pub-unsub", { kind: Track.Kind.Audio, track: existingTrack }],
+      ]),
+    });
+
+    // Wait until startAudio finishes and syncExistingParticipants attaches existingTrack.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(existingTrack.attach).toHaveBeenCalledTimes(1);
+    // Track is unsubscribed while its initial play() is still pending; pause() rejects play() with AbortError.
+    room.emit(RoomEvent.TrackUnsubscribed, existingTrack);
+
+    expect(await connectPromise).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+    expect(onConnected).toHaveBeenCalledTimes(1);
+    expect(client.getState()).toMatchObject({
+      connected: true,
+      disposed: false,
+      attachedTrackCount: 0,
+    });
+    expect(room.disconnect).not.toHaveBeenCalled();
+
+    client.stop();
   });
 
   it("applies mute and clamped volume to both attached and newly subscribed audio tracks", async () => {
