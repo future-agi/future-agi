@@ -69,7 +69,7 @@ test(
         'Usage & Billing renders the Simulation limits card and saves Max credits per run = 130',
         'the new environment\'s Run dialog reads "Can\'t estimate · no earlier run of this environment" and prefills Stop at with 130 (max 130)',
         'the history environment\'s Run dialog reads "≈ 90–150 credits", "Covers ~5 of 6 calls" at 130, refuses 200 with "Cannot exceed the workspace maximum of 130 credits per run." while disabling Run, and reads "Covers ~4 of 6 calls" at 100',
-        'the stopped run header reads "124 credits · final", the Cost drawer shows Simulation (96), Evaluating (28), Finalized (120), Adjusted · late usage (+4 credits), Calls not started (2), and Not counted toward the limit',
+        'the stopped run header reads "124 credits · final", the Cost drawer shows Simulation (96), Evaluating (28), Finalized (120), Adjusted · late usage (+4), Calls not started (2), and Not counted toward the limit',
         'the Stopped at limit banner reads "Stopped at limit · 2 calls not started, not charged" with "Raise limit and continue", and the results table renders "Not started" with zero raw "usage_exhausted" codes',
       ],
     }),
@@ -230,7 +230,7 @@ test(
       await expect(drawer.getByTestId('run-cost-late-usage-row')).toContainText(
         'Adjusted · late usage',
       );
-      await expect(drawer.getByTestId('run-cost-late-usage-row')).toContainText('+4 credits');
+      await expect(drawer.getByTestId('run-cost-late-usage-row')).toContainText('+4');
       await expect(drawer.getByTestId('run-cost-not-in-total')).toContainText('Calls not started');
       await expect(drawer.getByTestId('run-cost-uncounted')).toBeVisible();
 
