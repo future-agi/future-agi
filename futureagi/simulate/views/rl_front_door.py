@@ -302,10 +302,12 @@ class SessionsView(_TrainerView):
 
 
 class _RlAccessScreenView(APIView):
-    """A read for the RL access screen. Its refusals use the API's error body, as the trainer
-    routes do."""
+    """A read for the RL access screen, for a signed-in person or their own API key; a trainer
+    key is refused by the default authentication. Its refusals use the API's error body, as the
+    trainer routes do."""
 
     swagger_schema = None
+    permission_classes = [IsAuthenticated]
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):

@@ -401,6 +401,37 @@ class TestTenancy:
 
 
 class TestRlAccessScreen:
+    def test_the_screen_is_for_a_person_or_their_own_key_and_never_a_trainer_key(
+        self, lock, user, workspace
+    ):
+        from simulate.models import HarnessSuiteRelease
+
+        path = f"/simulate/api/rl-access/{lock.environment_id}/"
+
+        def with_key(kind):
+            key = _key(workspace.organization, workspace, user, kind)
+            return _Client().get(
+                path, HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
+            )
+
+        # The owner's own key reads it; the same environment, so the lookup would succeed.
+        assert with_key("user").status_code == 200
+        refused = with_key("rl_trainer")
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "rl_trainer_route_refused"
+        # No credentials at all, or a trainer's one-header form this route does not read.
+        assert _Client().get(path).status_code == 401
+        trainer = _key(workspace.organization, workspace, user, "rl_trainer")
+        one_header = _Client()
+        one_header.credentials(HTTP_X_API_KEY=f"{trainer.api_key}:{trainer.secret_key}")
+        assert one_header.get(path).status_code == 401
+        ready = HarnessSuiteRelease.objects.first()
+        ready_id = ready.id if ready is not None else uuid.uuid4()
+        assert (
+            _Client().get(f"/simulate/api/rl-access/ready/{ready_id}/").status_code
+            == 401
+        )
+
     def test_a_signed_in_user_reads_the_lock_counts_and_sessions(
         self, trainer, lock, user
     ):
