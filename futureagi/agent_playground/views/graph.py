@@ -83,21 +83,37 @@ class GraphViewSet(ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    # Template graphs are system-seeded and shared across organizations, so
+    # only these read actions may resolve them. Every other action gets an
+    # empty queryset when is_template=true is passed.
+    TEMPLATE_READ_ACTIONS = frozenset(
+        {
+            "list",
+            "retrieve",
+            "list_versions",
+            "retrieve_version",
+            "referenceable_graphs",
+        }
+    )
+
+    def _is_template_request(self):
+        # only strings can be passed via query params
+        is_template = self.request.query_params.get("is_template")
+        return bool(is_template) and is_template.lower() == "true"
+
     def get_queryset(self):
         """
         Get graphs filtered by organization and workspace, or templates.
 
         If is_template=true query param is passed, returns system-wide templates
-        (no org/workspace filter). Otherwise returns user's graphs filtered by
+        (no org/workspace filter) for read actions only; write actions get an
+        empty queryset. Otherwise returns user's graphs filtered by
         org/workspace.
         """
-        is_template = self.request.query_params.get("is_template")
-        is_template_bool = (
-            is_template and is_template.lower() == "true"
-        )  # only strings can be passed via query params
-
-        # Templates are system-wide, no org/workspace filter
-        if is_template_bool:
+        # Templates are system-wide, no org/workspace filter, read-only
+        if self._is_template_request():
+            if self.action not in self.TEMPLATE_READ_ACTIONS:
+                return Graph.no_workspace_objects.none()
             return Graph.no_workspace_objects.filter(is_template=True)
 
         organization = self.request.organization
@@ -339,6 +355,9 @@ class GraphViewSet(ModelViewSet):
         If all referencing graphs are also being deleted, it's allowed; otherwise blocked.
         """
         try:
+            if self._is_template_request():
+                return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
+
             serializer = BulkDeleteSerializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
