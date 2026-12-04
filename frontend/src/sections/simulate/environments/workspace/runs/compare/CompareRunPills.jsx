@@ -20,6 +20,9 @@ import {
 } from "../../workspace.constants";
 import { compareRunColorValue } from "./compareCells";
 
+const runName = (run) =>
+  `${run.label}${run.agentVersion ? ` · agent ${run.agentVersion}` : ""}`;
+
 // One pill per compared run, bordered in its colour: its number, its agent and
 // environment versions (the environment muted) and its whole-run pooled pass rate, as on
 // the runs list. The first is the baseline. A run can be removed while more than two remain, and finished
@@ -137,7 +140,12 @@ export default function CompareRunPills({
       >
         {COMPARE_COPY.addRun}
       </Button>
-      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+      <Menu
+        anchorEl={anchor}
+        open={!!anchor}
+        onClose={() => setAnchor(null)}
+        slotProps={{ paper: { sx: { maxWidth: 360, maxHeight: 360 } } }}
+      >
         {candidates.length === 0 && (
           <MenuItem disabled>
             <ListItemText
@@ -156,13 +164,17 @@ export default function CompareRunPills({
             sx={{ gap: 1 }}
           >
             <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ typography: "s2" }}>
-                {run.label}
-                {run.agentVersion ? ` · agent ${run.agentVersion}` : ""}
+              <Typography noWrap title={runName(run)} sx={{ typography: "s2" }}>
+                {runName(run)}
               </Typography>
             </Box>
             <Typography
-              sx={{ typography: "s2", color: "text.secondary", ml: "auto" }}
+              sx={{
+                typography: "s2",
+                color: "text.secondary",
+                ml: "auto",
+                flexShrink: 0,
+              }}
             >
               {run.passRate == null ? "-" : `${Math.round(run.passRate)}%`}
             </Typography>
