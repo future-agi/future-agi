@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
 from django.db.models import (
@@ -623,8 +623,8 @@ class VersionsRead(TypedDict):
     environment: list[dict[str, Any]]
     suite: list[dict[str, Any]]
     locked_versions: list[LockedVersionItem]
-    benchmark_release: dict[str, Any] | None
-    upstream_update: dict[str, Any] | None
+    benchmark_release: NotRequired[dict[str, Any] | None]
+    upstream_update: NotRequired[dict[str, Any] | None]
 
 
 def list_versions(job: HostedHarnessJob) -> VersionsRead:
@@ -678,7 +678,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
         benchmark_upstream_update,
     )
 
-    payload: dict[str, Any] = {
+    payload: VersionsRead = {
         "agent": [
             _agent_item(
                 version,
