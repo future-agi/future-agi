@@ -1376,8 +1376,9 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
-# Kill switch for the platform LiveKit project: on, hosted phone, Vapi and Retell voice
-# jobs are refused at creation and at each launch. Chat and LiveKit agents still run.
+# Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
+# their creation, runs, reruns and resumes are refused, and so is each launch. Chat and
+# LiveKit agents still run; classic Run Test voice calls are not covered.
 HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
     "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")

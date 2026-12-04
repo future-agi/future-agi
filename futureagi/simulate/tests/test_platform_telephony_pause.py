@@ -1,7 +1,9 @@
 """The platform telephony pause: while it is on, hosted jobs that would call over the
-platform LiveKit project are refused at creation and at launch; others run as before."""
+platform LiveKit project are refused at creation, at each run, rerun and resume, and at
+launch; others run as before."""
 
 import asyncio
+import copy
 import uuid
 from functools import partial
 from unittest.mock import Mock, patch
@@ -9,8 +11,21 @@ from unittest.mock import Mock, patch
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from simulate.models import HostedHarnessJob
-from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
+from simulate.models import (
+    AgentVersion,
+    CallExecution,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+    TestExecution,
+)
+from simulate.models.test_execution import CallTranscript
+from simulate.selectors.run_resume import RESUMES
+from simulate.services.harness_provider import HostedHarnessProvider
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_hosted_job,
+    rerun_calls_in_run,
+)
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.phone_telephony import (
     PLATFORM_TELEPHONY_PAUSED,
@@ -38,13 +53,43 @@ from simulate.tests.test_harness_agent_creation import (
 from simulate.tests.test_harness_agent_creation import (
     versioning_on as versioning_on,  # noqa: F401 - fixture
 )
+from simulate.tests.test_harness_agent_runs import _a2, _cached, _change, _pair
+from simulate.tests.test_harness_agent_versions import (
+    scheduled as scheduled,  # noqa: F401 - fixture
+)
+from simulate.tests.test_harness_amend_archive import NAMES, _key
+from simulate.tests.test_harness_versioning_backfill import (
+    storage as storage,  # noqa: F401 - fixture
+)
+from simulate.tests.test_harness_versioning_picks import _post_run, _ready
+from simulate.tests.test_rerun_calls_in_run import _rerun
+from simulate.tests.test_rerun_calls_in_run import (
+    calls as calls,  # noqa: F401 - fixture
+)
+from simulate.tests.test_rerun_calls_in_run import (
+    finished_run as finished_run,  # noqa: F401 - fixture
+)
+from simulate.tests.test_rerun_calls_in_run import (
+    workflow as workflow,  # noqa: F401 - fixture
+)
+from simulate.tests.test_run_resume import _resume
+from simulate.tests.test_run_resume import (
+    interrupted_run as interrupted_run,  # noqa: F401 - fixture
+)
+from simulate.views.run_test import _latest_repository_harness_execution
 
 pytestmark = pytest.mark.django_db
 
 ENDPOINT = "https://platform.example.com"
 GATEWAY = "simulate.services.hosted_harness_gateway.HostedHarnessGateway"
+START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+# The run's own usage gate, stubbed as creation's gates stub theirs.
+CALL_USAGE = "simulate.services.harness_usage.require_harness_call_usage"
 # The first step of a launch after the pause check.
 FIRST_STEP = "simulate.services.harness_versioning.validation.certify_only"
+# The run-test execute endpoint's gates before a saved rerun, stubbed open.
+VOICE_GATE = "simulate.views.run_test._voice_sim_gate_response"
+SCENARIO_GATE = "simulate.views.run_test.check_scenarios_incomplete"
 # Never resolved: the pause reads credential names only.
 VAPI_REF = {
     "manager": "platform-vault",
@@ -236,3 +281,277 @@ def test_a_paused_launch_ends_without_a_retry(organization, settings):
     )
     assert not gateway.client.mock_calls
     assert not job.attempts.exists()
+
+
+def _as_vapi(run):
+    """Point a finished Run and its environment at a Vapi agent, whose calls would use
+    the platform LiveKit project."""
+    environment = HostedHarnessJob.no_workspace_objects.get(id=run.environment_id)
+    for job in (run, environment):
+        payload = dict(job.payload)
+        payload["agent"] = {**payload["agent"], "connector": "vapi"}
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(payload=payload)
+    run.refresh_from_db()
+    return run
+
+
+def _transcribe(run):
+    for call in CallExecution.no_workspace_objects.filter(
+        test_execution_id=run.test_execution_id
+    ):
+        CallTranscript.objects.create(
+            call_execution=call, speaker_role="user", content=f"said in {call.id}"
+        )
+
+
+def _snapshot(run):
+    """A Run's job, execution, call rows and transcripts."""
+    job = HostedHarnessJob.no_workspace_objects.get(id=run.id)
+    execution = TestExecution.no_workspace_objects.get(id=run.test_execution_id)
+    rows = CallExecution.no_workspace_objects.filter(
+        test_execution_id=run.test_execution_id
+    ).order_by("id")
+    return {
+        "job": (job.state, job.current_stage, job.failure, job.payload),
+        "run": (execution.status, execution.execution_metadata),
+        "calls": list(rows.values_list("id", "status", "call_metadata")),
+        "transcripts": list(
+            CallTranscript.objects.filter(call_execution__in=rows)
+            .order_by("id")
+            .values_list("id", "call_execution_id", "content")
+        ),
+    }
+
+
+def _counts():
+    """The rows a run or rerun writes; a refused one adds none."""
+    scoped = (HostedHarnessJob, TestExecution, CallExecution, AgentVersion)
+    return (
+        [model.no_workspace_objects.count() for model in scoped],
+        HostedHarnessSecret.objects.count(),
+    )
+
+
+class TestRerunAndResume:
+    def test_while_paused_a_selected_call_rerun_of_a_vapi_run_is_refused(
+        self, auth_client, finished_run, calls, workflow, settings
+    ):
+        run = _as_vapi(finished_run)
+        _transcribe(run)
+        before = _snapshot(run)
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        chosen, _ = calls
+        running, start = workflow
+
+        _refused(_rerun(auth_client, run, chosen))
+
+        after = _snapshot(run)
+        assert after == before
+        assert after["job"][0] == HostedHarnessJob.State.COMPLETED
+        assert after["run"][0] == TestExecution.ExecutionStatus.COMPLETED
+        assert len(after["transcripts"]) == 2
+        running.assert_not_called()
+        start.assert_not_called()
+
+    def test_while_paused_a_resume_of_a_vapi_run_is_refused(
+        self, auth_client, interrupted_run, workflow, settings
+    ):
+        run = _as_vapi(interrupted_run)
+        _transcribe(run)
+        before = _snapshot(run)
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        running, start = workflow
+
+        _refused(_resume(auth_client, run))
+
+        after = _snapshot(run)
+        assert after == before
+        assert after["job"][0] == HostedHarnessJob.State.FAILED
+        assert after["run"][0] == TestExecution.ExecutionStatus.FAILED
+        assert RESUMES not in (after["run"][1] or {})
+        running.assert_not_called()
+        start.assert_not_called()
+
+    def test_with_the_pause_off_a_selected_call_rerun_goes_past_the_check(
+        self, finished_run, calls, workflow, settings
+    ):
+        run = _as_vapi(finished_run)
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = False
+        chosen, _ = calls
+        running, start = workflow
+        running.side_effect = _Reached
+
+        with pytest.raises(HostedHarnessError) as stopped:
+            rerun_calls_in_run(run.test_execution, [chosen.id])
+
+        # The first step after the check asks whether the last workflow still runs.
+        assert isinstance(stopped.value.__cause__, _Reached)
+        running.assert_called_once_with(str(run.id))
+        start.assert_not_called()
+
+
+class TestRunAndSavedRerun:
+    def test_while_paused_a_run_of_a_vapi_environment_is_refused(
+        self, auth_client, finished_run, settings
+    ):
+        run = _as_vapi(finished_run)
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+
+        with patch(CALL_USAGE), patch(START) as start:
+            response = auth_client.post(
+                f"/simulate/api/harness-environments/{run.environment_id}/run/",
+                {"scenario_ids": ["scenario-a"], "trials": 1},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=uuid.uuid4().hex,
+            )
+
+        _refused(response)
+        assert _counts() == before
+        start.assert_not_called()
+
+    def test_while_paused_a_saved_rerun_with_new_values_is_refused(
+        self, finished_run, settings
+    ):
+        run = _as_vapi(finished_run)
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+
+        with patch(START) as start, pytest.raises(HostedHarnessError) as refused:
+            HostedHarnessProvider().rerun_saved(
+                str(run.id),
+                organization=run.organization,
+                workspace=run.workspace,
+                environment_values={"VAPI_API_KEY": "val-vapi-2"},
+            )
+
+        assert refused.value.code == PLATFORM_TELEPHONY_PAUSED
+        assert refused.value.message == PLATFORM_TELEPHONY_PAUSED_MESSAGE
+        assert refused.value.status_code == 503
+        assert _counts() == before
+        start.assert_not_called()
+
+    def test_while_paused_a_saved_rerun_from_the_run_page_is_refused(
+        self, auth_client, finished_run, workflow, settings
+    ):
+        run = _as_vapi(finished_run)
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        _, start = workflow
+
+        response = auth_client.post(
+            f"/simulate/test-executions/{run.test_execution_id}/rerun-calls/",
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        _refused(response)
+        assert _counts() == before
+        start.assert_not_called()
+
+    def test_while_paused_a_run_test_execute_of_a_vapi_run_is_refused(
+        self, auth_client, finished_run, workflow, settings
+    ):
+        run = _as_vapi(finished_run)
+        # The execution the endpoint reruns; its whole saved suite is sent.
+        execution = _latest_repository_harness_execution(run.run_test)
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        _, start = workflow
+
+        with (
+            patch(VOICE_GATE, return_value=None),
+            patch(SCENARIO_GATE, return_value=None),
+        ):
+            response = auth_client.post(
+                f"/simulate/run-tests/{run.run_test_id}/execute/",
+                {"scenario_ids": [str(value) for value in execution.scenario_ids]},
+                format="json",
+            )
+
+        _refused(response)
+        assert _counts() == before
+        start.assert_not_called()
+
+    def test_while_paused_a_bulk_rerun_of_a_vapi_run_is_refused(
+        self, auth_client, finished_run, workflow, settings
+    ):
+        run = _as_vapi(finished_run)
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        _, start = workflow
+
+        response = auth_client.post(
+            f"/simulate/run-tests/{run.run_test_id}/rerun-test-executions/",
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        _refused(response)
+        assert _counts() == before
+        start.assert_not_called()
+
+
+def _with_connector(job, connector):
+    payload = copy.deepcopy(job.payload)
+    payload["agent"]["connector"] = connector
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(payload=payload)
+    job.refresh_from_db()
+
+
+def _picked(user, workspace, storage, key, connector):
+    """An environment and A2, a version with its own credential set that runs
+    ``connector``, its bundle ready; the environment's own agent is unchanged."""
+    environment = _cached(user, workspace, key, storage)
+    version = _a2(environment)
+    _change(version, connector=connector)
+    _ready(environment, version.id, *_pair(environment))
+    return environment, version
+
+
+def _pick(version):
+    return {
+        "scenario_ids": [_key(NAMES[0])],
+        "trials": 1,
+        "agent_version_id": str(version.id),
+    }
+
+
+class TestPickedVersion:
+    """A Run is judged on the agent it carries: a picked version with its own
+    credential set replaces the environment's."""
+
+    @pytest.fixture(autouse=True)
+    def certify_off(self, settings):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+        settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
+
+    def test_while_paused_a_picked_vapi_version_of_an_auto_environment_is_refused(
+        self, auth_client, user, workspace, storage, scheduled, settings
+    ):
+        environment, version = _picked(user, workspace, storage, "tp-vapi", "vapi")
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+
+        with patch(CALL_USAGE):
+            response = _post_run(auth_client, environment, _pick(version))
+
+        _refused(response)
+        assert _counts() == before
+
+    def test_while_paused_a_picked_livekit_version_of_a_vapi_environment_runs(
+        self, auth_client, user, workspace, storage, scheduled, settings
+    ):
+        environment, version = _picked(
+            user, workspace, storage, "tp-livekit", "livekit"
+        )
+        _with_connector(environment, "vapi")
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+
+        with patch(CALL_USAGE):
+            response = _post_run(auth_client, environment, _pick(version))
+
+        assert response.status_code == 202, response.content
+        run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["job_id"])
+        assert run.agent_version_id == version.id
+        assert run.payload["agent"]["connector"] == "livekit"

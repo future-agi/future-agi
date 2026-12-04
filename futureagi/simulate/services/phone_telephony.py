@@ -67,8 +67,7 @@ def uses_platform_phone_telephony(payload: Mapping[str, Any]) -> bool:
 _PLATFORM_TELEPHONY_CONNECTORS = frozenset({"phone", "vapi", "retell"})
 PLATFORM_TELEPHONY_PAUSED = "platform_telephony_paused"
 PLATFORM_TELEPHONY_PAUSED_MESSAGE = (
-    "Phone and voice-provider simulations are paused for maintenance; "
-    "try again later."
+    "Phone and voice-provider simulations are paused for maintenance; try again later."
 )
 
 
