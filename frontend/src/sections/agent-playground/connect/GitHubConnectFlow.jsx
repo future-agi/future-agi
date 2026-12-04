@@ -202,7 +202,8 @@ function PickFromGitHub({
           renderInput={(params) => (
             <TextField
               {...params}
-              label="Repository"
+              // The row above names the field.
+              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
               placeholder="Choose a repository"
               sx={{
                 "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
@@ -340,6 +341,7 @@ export default function GitHubConnectFlow({
   outcome,
   onComplete,
   draftKey,
+  onConnected,
   returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
@@ -563,14 +565,22 @@ export default function GitHubConnectFlow({
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft();
+          clearConnectDraft(undefined, draftKey);
           enqueueSnackbar(
             data.exists
               ? "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          // An environment's connect drawer takes the agent back; it's a chat agent.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "github",
+            });
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => {
           const conflict = parseProjectLinkConflict(e);
@@ -886,6 +896,8 @@ GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
   draftKey: PropTypes.string,
+  // An environment's connect drawer takes the new agent back instead of opening it.
+  onConnected: PropTypes.func,
   returnTo: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,

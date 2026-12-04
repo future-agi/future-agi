@@ -101,6 +101,39 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
+  it("saves a Retell chat agent with no call details and hands it back", async () => {
+    mockPost.mockResolvedValue({
+      data: { agent: { id: "agent-9", agent_name: "Returns line" } },
+    });
+    const onConnected = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PlatformConnectFlow
+          platform="retell"
+          agentType="text"
+          onConnected={onConnected}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByPlaceholderText(/Number to call/)).toBeNull();
+    type("Agent name", "Returns line");
+    type("Agent ID", "agent_123");
+    typeSecret("Retell API key", "key_test");
+    fireEvent.click(connect());
+
+    await waitFor(() =>
+      expect(onConnected).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "agent-9", name: "Returns line" }),
+      ),
+    );
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({ agent_type: "text", provider: "retell" });
+    expect(body.inbound).toBeUndefined();
+    expect(body.contact_number).toBeUndefined();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("sends one request for two clicks in the same tick", async () => {
     mockPost.mockReturnValue(new Promise(() => {}));
     renderFlow("vapi");
