@@ -20,6 +20,13 @@ const STAT_CARDS = [
     highlight: true,
   },
   {
+    key: "reopened",
+    label: "Reopened",
+    icon: "solar:restart-linear",
+    role: "danger",
+    highlight: true,
+  },
+  {
     key: "acknowledged",
     label: "Acknowledged",
     icon: "solar:check-circle-linear",

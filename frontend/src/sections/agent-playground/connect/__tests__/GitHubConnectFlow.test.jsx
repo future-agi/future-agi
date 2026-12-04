@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -47,6 +48,11 @@ vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
 
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
 
+const mockProjects = vi.hoisted(() => ({ current: [] }));
+vi.mock("src/api/project/observe-project-list", () => ({
+  fetchAllObserveProjects: () => Promise.resolve(mockProjects.current),
+}));
+
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
   useAuthContext: () => ({ role: "Member" }),
@@ -67,9 +73,16 @@ const TWO_AGENTS = {
   ],
 };
 
-const startAt = (draft) => {
+const startAt = (draft, props = {}) => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-  renderWithRouter(<GitHubConnectFlow />);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  renderWithRouter(
+    <QueryClientProvider client={client}>
+      <GitHubConnectFlow {...props} />
+    </QueryClientProvider>,
+  );
 };
 
 const pick = (name) =>
@@ -94,6 +107,7 @@ beforeEach(() => {
   checkState.run.mockReset();
   mockConnect.mockReset();
   mockStartScan.mockReset();
+  mockProjects.current = [];
   scanState.data = null;
 });
 
@@ -221,6 +235,84 @@ describe("GitHubConnectFlow", () => {
     });
     const body = connectBody();
     expect(body.env_values).toEqual({ Y_KEY: "secret-y" });
-    expect(body).toMatchObject({ name: "y", entry: "y.py" });
+    expect(body).toMatchObject({
+      name: "y",
+      entry: "y.py",
+      reserve_project: true,
+    });
+  });
+
+  it("prefills an existing tracing project from Flow D ?projectId and handles 409 move vs active_poller block", () => {
+    mockProjects.current = [
+      { id: "p-flow-d", name: "existing-prod", linked_agent: null },
+    ];
+    scanState.data = TWO_AGENTS;
+    startAt(
+      {
+        mode: "link",
+        link: "acme/one",
+        stage: "agents",
+        scanId: "scan-1",
+        scanSource: SCANNED,
+      },
+      { prefillProjectId: "p-flow-d", prefillProjectName: "existing-prod" },
+    );
+
+    pick("x");
+    next();
+
+    expect(
+      screen.getByTestId("connect-tracing-project-line"),
+    ).toHaveTextContent("existing-prod");
+    const body = connectBody();
+    expect(body).toMatchObject({
+      production_project_id: "p-flow-d",
+    });
+    expect(body.reserve_project).toBeUndefined();
+
+    // 409 with active_poller=false shows move warning and retries with confirm_move: true
+    act(() => {
+      mockConnect.mock.calls[0][1].onError({
+        statusCode: 409,
+        code: "project_already_linked",
+        linked_agent: { id: "a-old", name: "Old agent" },
+        active_poller: false,
+      });
+    });
+    act(() => mockConnect.mock.calls[0][1].onSettled());
+
+    const moveBanner = screen.getByTestId("connect-project-conflict-move");
+    expect(moveBanner).toHaveTextContent("Old agent");
+    expect(moveBanner).toHaveTextContent(
+      "Taking one moves it here, and that agent needs a new one.",
+    );
+    fireEvent.click(
+      within(moveBanner).getByRole("button", { name: "Move project here" }),
+    );
+    expect(mockConnect).toHaveBeenCalledTimes(2);
+    expect(mockConnect.mock.calls[1][0]).toMatchObject({
+      production_project_id: "p-flow-d",
+      confirm_move: true,
+    });
+
+    // 409 with active_poller=true shows hard block without a move button
+    act(() => {
+      mockConnect.mock.calls[1][1].onError({
+        statusCode: 409,
+        code: "project_already_linked",
+        linked_agent: { id: "a-vapi", name: "Vapi line" },
+        active_poller: true,
+        message: "Vapi line is actively polling into this project.",
+      });
+    });
+    const hardBlock = screen.getByTestId(
+      "connect-project-conflict-active-poller",
+    );
+    expect(hardBlock).toHaveTextContent(
+      "Vapi line is actively polling into this project.",
+    );
+    expect(
+      within(hardBlock).queryByRole("button", { name: "Move project here" }),
+    ).toBeNull();
   });
 });
