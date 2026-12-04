@@ -44,7 +44,6 @@ STATE_CACHE_PREFIX = "github-install-state"
 LIST_CACHE_SECONDS = 300
 PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
-INSTALLATION_GONE_STATUSES = (403, 404)
 _GITHUB_PER_PAGE = 100
 _GITHUB_MAX_PAGES = 10
 _READ_TOKEN_SECONDS = 55 * 60
@@ -64,9 +63,11 @@ class GitHubAppError(SourceHostError):
         status_code: int = 502,
         retryable: bool = False,
         github_status: int | None = None,
+        installation_gone: bool = False,
     ) -> None:
         super().__init__(code, message, status_code=status_code, retryable=retryable)
         self.github_status = github_status
+        self.installation_gone = installation_gone
 
 
 class GitHubRateLimited(GitHubAppError):
@@ -158,6 +159,17 @@ def _app_jwt() -> str:
     )
 
 
+def _installation_gone(response: requests.Response) -> bool:
+    """Whether GitHub's refusal to mint an installation token means the app was
+    removed (404) or suspended (403 mentioning suspension), not another 403 such
+    as permissions, org policy, or IP allowlist."""
+    if response.status_code == 404:
+        return True
+    return (
+        response.status_code == 403 and "suspended" in (response.text or "").lower()
+    )
+
+
 def installation_token(installation_id: str) -> str:
     response = _send(
         "post",
@@ -174,6 +186,7 @@ def installation_token(installation_id: str) -> str:
             f"GitHub rejected installation {installation_id}",
             retryable=response.status_code >= 500,
             github_status=response.status_code,
+            installation_gone=_installation_gone(response),
         )
     try:
         token = response.json().get("token")

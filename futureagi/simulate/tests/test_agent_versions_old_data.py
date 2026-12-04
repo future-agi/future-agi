@@ -17,6 +17,7 @@ from integrations.services.github_app import GitHubAppError, GitHubRateLimited
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CodeArchive,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
     RunTest,
@@ -522,6 +523,9 @@ class TestCommitStoredWithoutAWorkspace:
     def test_the_default_workspace_finds_it(self, organization, workspace):
         _store(organization, body=b"no-workspace", workspace_id=None)
 
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id__isnull=True
+        ).exists()
         assert _stored(organization, workspace.id) == b"no-workspace"
 
     def test_another_workspace_does_not_find_it(
@@ -529,12 +533,21 @@ class TestCommitStoredWithoutAWorkspace:
     ):
         _store(organization, body=b"no-workspace", workspace_id=None)
 
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id__isnull=True
+        ).exists()
         assert _stored(organization, other_workspace.id) is None
 
     def test_the_default_workspaces_own_row_wins(self, organization, workspace):
         _store(organization, body=b"no-workspace", workspace_id=None)
         _store(organization, body=b"own", workspace_id=workspace.id)
 
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id__isnull=True
+        ).exists()
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id=workspace.id
+        ).exists()
         assert _stored(organization, workspace.id) == b"own"
 
     def test_another_workspace_reads_only_its_own_row(
@@ -543,6 +556,9 @@ class TestCommitStoredWithoutAWorkspace:
         _store(organization, body=b"no-workspace", workspace_id=None)
         _store(organization, body=b"other", workspace_id=other_workspace.id)
 
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id__isnull=True
+        ).exists()
         assert _stored(organization, other_workspace.id) == b"other"
 
 
@@ -564,6 +580,12 @@ class TestCommitStoredInTheDefaultWorkspace:
         _store(organization, body=b"default", workspace_id=workspace.id)
         _store(organization, body=b"no-workspace", workspace_id=None)
 
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id__isnull=True
+        ).exists()
+        assert CodeArchive.no_workspace_objects.filter(
+            organization=organization, workspace_id=workspace.id
+        ).exists()
         assert _stored(organization, None) == b"no-workspace"
 
     def test_the_build_check_finds_it_for_an_agent_without_a_workspace(
@@ -698,6 +720,16 @@ class TestGitHubRateLimit:
 
         assert refused.code == "github_installation_revoked"
         assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_a_non_suspension_forbidden_token_request_stays_an_error(self):
+        refused = self._token_refused(
+            _answer(403, text='{"message": "Resource not accessible by integration"}')
+        )
+
+        assert refused.code == "source_unreachable"
+        assert refused.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert refused.retryable is False
+        assert refused.details == {"status": "github_installation_token_failed"}
 
     def test_a_rejected_app_token_stays_an_error(self):
         refused = self._token_refused(

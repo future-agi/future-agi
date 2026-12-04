@@ -232,7 +232,7 @@ def lock_source(agent, version):
 def workspace_scope_q(workspace, organization_id):
     """Workspace predicate for explicit, no-workspace-manager re-fetches."""
     if workspace is None:
-        return Q(workspace__isnull=True)
+        return Q(workspace__isnull=True, organization_id=organization_id)
     if workspace.organization_id != organization_id:
         return Q(pk__in=[])
     scope = Q(workspace_id=workspace.pk)
@@ -249,7 +249,7 @@ def workspace_id_scope_q(
     workspace_id: UUID | str | None, organization_id: UUID | str
 ) -> Q:
     if workspace_id is None:
-        return Q(workspace__isnull=True)
+        return Q(workspace__isnull=True, organization_id=organization_id)
     owned = Workspace.no_workspace_objects.filter(
         pk=workspace_id, organization_id=organization_id
     )

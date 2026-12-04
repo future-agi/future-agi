@@ -3850,7 +3850,11 @@ def _environment_definition_for(
         )
         return None, modality
     from simulate.serializers.harness_job import PROVIDER_TARGET_CONNECTORS
-    from simulate.services.harness_agent_versions import _connector_agent_type
+    from simulate.services.harness_agent_versions import (
+        _connector_agent_type,
+        agent_type_fixed,
+        set_agent_type,
+    )
 
     connector = str((job.payload.get("agent") or {}).get("connector") or "")
     Types = AgentDefinition.AgentTypeChoices
@@ -3864,22 +3868,32 @@ def _environment_definition_for(
                 from_modality=modality,
                 to_modality=runs,
             )
-    if connector not in PROVIDER_TARGET_CONNECTORS or not (
-        definition.provider
-        or CallExecution.all_objects.filter(
-            test_execution__agent_definition_id=definition.id
-        ).exists()
+    wanted = Types.VOICE if runs == "voice" else Types.TEXT
+    if definition.agent_type != wanted and (
+        connector not in PROVIDER_TARGET_CONNECTORS or not definition.provider
     ):
-        wanted = Types.VOICE if runs == "voice" else Types.TEXT
-        if definition.agent_type != wanted:
-            AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
-                agent_type=wanted, updated_at=timezone.now()
+        previous = None
+        with transaction.atomic():
+            locked = (
+                AgentDefinition.no_workspace_objects.select_for_update()
+                .filter(id=definition.id, deleted=False)
+                .only("id", "agent_type", "provider")
+                .first()
             )
+            if (
+                locked is not None
+                and locked.agent_type != wanted
+                and (connector not in PROVIDER_TARGET_CONNECTORS or not locked.provider)
+                and not agent_type_fixed(locked.id, wanted)
+            ):
+                previous = locked.agent_type
+                set_agent_type(locked.id, wanted)
+        if previous is not None:
             logger.info(
                 "harness_agent_type_aligned",
                 job_id=str(job.id),
                 definition_id=str(definition.id),
-                from_type=definition.agent_type,
+                from_type=previous,
                 to_type=wanted,
             )
     return str(definition.id), runs

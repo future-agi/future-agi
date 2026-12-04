@@ -110,7 +110,11 @@ def store_commit_archive(
                 CodeArchive._base_manager.select_for_update().filter(**identity).first()
             )
             if existing is None:
-                CodeArchive.all_objects.create(**identity, **contents)
+                # Insert without post_save signals so an explicit workspace_id=None
+                # stays NULL even when a workspace context is active.
+                CodeArchive._base_manager.bulk_create(
+                    [CodeArchive(**identity, **contents)]
+                )
                 return True
             replaced_key = existing.object_key
             for field, value in contents.items():

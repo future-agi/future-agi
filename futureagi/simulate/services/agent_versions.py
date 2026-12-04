@@ -260,7 +260,6 @@ def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, An
     installation_id = source.get("installation_id")
     if source.get("visibility") == "private":
         from integrations.services.github_app import (
-            INSTALLATION_GONE_STATUSES,
             GitHubAppError,
             GitHubRateLimited,
             branch_head,
@@ -293,7 +292,7 @@ def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, An
             if (
                 exc.code == "github_installation_token_failed"
                 and not exc.retryable
-                and exc.github_status in INSTALLATION_GONE_STATUSES
+                and exc.installation_gone
             ):
                 raise read_refused("revoked") or _source_unreachable(
                     exc.code, retryable=False

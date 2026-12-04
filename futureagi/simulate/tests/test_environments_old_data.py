@@ -9,6 +9,7 @@ from temporalio.exceptions import ApplicationError
 
 from simulate.models import (
     AgentDefinition,
+    AgentVersionSetup,
     CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessScenario,
@@ -430,8 +431,13 @@ def test_a_providerless_agent_on_a_livekit_connector_becomes_voice(
     result = _environment_definition_for(job, "text")
 
     agent.refresh_from_db()
+    job.agent_version.refresh_from_db()
     assert result == (str(agent.id), "voice")
     assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert (
+        job.agent_version.configuration_snapshot["agent_type"]
+        == AgentDefinition.AgentTypeChoices.VOICE
+    )
 
 
 @pytest.mark.django_db
@@ -484,8 +490,39 @@ def test_an_auto_connector_still_takes_the_authored_modality(organization, works
     result = _environment_definition_for(job, "voice")
 
     agent.refresh_from_db()
+    job.agent_version.refresh_from_db()
     assert result == (str(agent.id), "voice")
     assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert (
+        job.agent_version.configuration_snapshot["agent_type"]
+        == AgentDefinition.AgentTypeChoices.VOICE
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("connector, modality", [("livekit", "text"), ("auto", "voice")])
+def test_an_agent_with_a_stored_document_of_the_other_type_keeps_its_type(
+    organization, workspace, connector, modality
+):
+    """A stored setup document of the other type fixes an agent's type, matching
+    align_repo_agent_type."""
+    agent, job = _made_with_environment(organization, workspace, connector)
+    AgentVersionSetup.no_workspace_objects.create(
+        agent_version=job.agent_version,
+        status=AgentVersionSetup.Status.STORED,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+    )
+
+    result = _environment_definition_for(job, modality)
+
+    agent.refresh_from_db()
+    job.agent_version.refresh_from_db()
+    assert result == (str(agent.id), "voice")
+    assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+    assert (
+        job.agent_version.configuration_snapshot.get("agent_type")
+        != AgentDefinition.AgentTypeChoices.VOICE
+    )
 
 
 def _assistant(organization, workspace, owner, minutes):
