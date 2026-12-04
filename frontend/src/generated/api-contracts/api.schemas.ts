@@ -25435,6 +25435,18 @@ export const AgentVersionChangeRequestApiKind = {
   upload: "upload",
   credentials: "credentials",
   manual: "manual",
+  move: "move",
+} as const;
+
+export type AgentVersionChangeRequestApiProvider =
+  (typeof AgentVersionChangeRequestApiProvider)[keyof typeof AgentVersionChangeRequestApiProvider];
+
+export const AgentVersionChangeRequestApiProvider = {
+  vapi: "vapi",
+  retell: "retell",
+  retell_chat: "retell_chat",
+  livekit: "livekit",
+  livekit_bridge: "livekit_bridge",
 } as const;
 
 export type AgentVersionChangeRequestApiSecretValues = {
@@ -25464,6 +25476,12 @@ export interface AgentVersionChangeRequestApi {
    */
   prompt?: string;
   settings?: HarnessAgentConfigChangeApi;
+  provider?: AgentVersionChangeRequestApiProvider;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  assistant_id?: string;
   secret_values?: AgentVersionChangeRequestApiSecretValues;
   /** @maxItems 200 */
   remove_names?: string[];

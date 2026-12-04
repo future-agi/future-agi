@@ -76,6 +76,7 @@ const renderAt = (url) => {
                 path="environments"
                 element={<Tab name="environments" />}
               />
+              <Route path="connections" element={<Tab name="connections" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
           </Routes>
@@ -387,15 +388,25 @@ describe("AgentDetailLayout", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not show the Constraints, Improvements and Connections tabs", async () => {
+  it("shows Connections and keeps Constraints and Improvements hidden", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     await screen.findByRole("tab", { name: "Overview" });
-    ["Constraints", "Improvements", "Connections"].forEach((name) => {
+    expect(
+      screen.getByRole("tab", { name: "Connections" }),
+    ).toBeInTheDocument();
+    ["Constraints", "Improvements"].forEach((name) => {
       expect(
         screen.queryByRole("tab", { name: new RegExp(name) }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("opens Connections on a hosted agent", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/connections`);
+    await screen.findByTestId("tab-connections");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/connections`);
   });
 
   it("opens Environments on a hosted agent", async () => {

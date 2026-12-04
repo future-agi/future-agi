@@ -6,9 +6,10 @@ export const DETAIL_TABS = [
   { id: "values", label: "Values" },
   { id: "versions", label: "Versions" },
   { id: "environments", label: "Environments" },
+  { id: "connections", label: "Connections" },
 ];
 
-export const COMING_SOON_TABS = ["Constraints", "Improvements", "Connections"];
+export const COMING_SOON_TABS = ["Constraints", "Improvements"];
 
 export const agentDetailPath = (agentId, tab = "overview") =>
   `${CONNECTED_AGENTS_PATH}/${agentId}/${tab}`;

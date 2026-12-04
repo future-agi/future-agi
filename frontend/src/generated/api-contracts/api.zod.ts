@@ -55795,6 +55795,8 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodySettingsPhoneNumber
 
 export const simulateAgentDefinitionsVersionsChangeCreateBodySettingsAgentNameMax = 512;
 
+export const simulateAgentDefinitionsVersionsChangeCreateBodyAssistantIdMax = 255;
+
 export const simulateAgentDefinitionsVersionsChangeCreateBodySecretValuesMaxOne = 65536;
 
 export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemMax = 128;
@@ -55804,7 +55806,7 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemRegE
 export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesMax = 200;
 
 export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
-  kind: zod.enum(["sync", "upload", "credentials", "manual"]),
+  kind: zod.enum(["sync", "upload", "credentials", "manual", "move"]),
   archive_artifact_id: zod.string().uuid().optional(),
   prompt: zod
     .string()
@@ -55829,6 +55831,14 @@ export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
         .optional(),
       target_speaks_first: zod.boolean().optional(),
     })
+    .optional(),
+  provider: zod
+    .enum(["vapi", "retell", "retell_chat", "livekit", "livekit_bridge"])
+    .optional(),
+  assistant_id: zod
+    .string()
+    .min(1)
+    .max(simulateAgentDefinitionsVersionsChangeCreateBodyAssistantIdMax)
     .optional(),
   secret_values: zod
     .record(

@@ -9108,7 +9108,8 @@
               "sync",
               "upload",
               "credentials",
-              "manual"
+              "manual",
+              "move"
             ]
           },
           "archive_artifact_id": {
@@ -9124,6 +9125,23 @@
           },
           "settings": {
             "$ref": "#/definitions/HarnessAgentConfigChange"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string",
+            "enum": [
+              "vapi",
+              "retell",
+              "retell_chat",
+              "livekit",
+              "livekit_bridge"
+            ]
+          },
+          "assistant_id": {
+            "title": "Assistant id",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
           },
           "secret_values": {
             "title": "Secret values",
@@ -9193,6 +9211,8 @@
             "archive_artifact_id",
             "prompt",
             "settings",
+            "provider",
+            "assistant_id",
             "secret_values",
             "remove_names"
           ]

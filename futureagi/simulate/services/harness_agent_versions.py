@@ -1400,8 +1400,12 @@ def create_agent_version(
             parent_row = source_tuple.row if proven_parent else voice_plan.legacy_base
             if parent_row:
                 parent_aliases = _PROVIDER_ALIASES.get(parent_row.provider_type, ())
-                if set(parent_aliases).issubset(replaced):
-                    # Fully retyped values need no decryption of the old tuple.
+                if set(parent_aliases).issubset(replaced) or (
+                    voice_family is not None
+                    and parent_row.provider_type != voice_family
+                ):
+                    # Fully retyped values or a cross-platform move need no
+                    # decryption of the old tuple and must not copy it forward.
                     parent_row = None
         else:
             parent_row = _own_provider_row(getattr(parent, "id", None))
