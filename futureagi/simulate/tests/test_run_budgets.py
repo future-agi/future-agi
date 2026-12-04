@@ -791,6 +791,7 @@ class TestLimitStopLifecycleAndResume:
         cloud_billing,
         monkeypatch,
         workflow,
+        django_capture_on_commit_callbacks,
     ):
         from ee.usage.services import emitter
 
@@ -881,7 +882,8 @@ class TestLimitStopLifecycleAndResume:
         TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
             status=TestExecution.ExecutionStatus.EVALUATING
         )
-        assert settle_run(run.test_execution_id) is True
+        with django_capture_on_commit_callbacks(execute=True):
+            assert settle_run(run.test_execution_id) is True
         run.refresh_from_db()
         assert run.cost_final_at is not None
         assert run.final_usd == Decimal("0.5000")
@@ -1696,15 +1698,24 @@ class TestAuditRegressionsB1ToB10:
         agent = AgentDefinition.objects.create(
             organization=user.organization,
             workspace=workspace,
-            name=f"Agent {uuid4().hex[:6]}",
+            agent_name=f"Agent {uuid4().hex[:6]}",
             agent_type=chosen_type,
+            contact_number="+15550001234",
+            inbound=True,
+            description="Test agent",
+            languages=["en"],
         )
         version = AgentVersion.objects.create(
-            agent=agent,
+            agent_definition=agent,
+            organization=user.organization,
+            workspace=workspace,
             version_number=1,
+            status=AgentVersion.StatusChoices.ACTIVE,
+            description="v1",
             configuration_snapshot={
                 "agent_type": chosen_type,
                 "contact_number": "+15550001234",
+                "inbound": True,
             },
         )
         run_test = RunTest.objects.create(
@@ -1747,11 +1758,10 @@ class TestAuditRegressionsB1ToB10:
             job=finished_run,
             execution=exec_a,
             defaults={
-                "organization": finished_run.organization,
-                "workspace": finished_run.workspace,
                 "attempt": attempt,
                 "attempt_number": attempt.attempt_number,
-                "scenario": exec_a.scenario,
+                "scenario": exec_a.source_scenario,
+                "digest": f"sha256:{1:064x}",
                 "status": "passed",
                 "body": {"call": {"id": "call-1"}},
             },
@@ -1774,11 +1784,10 @@ class TestAuditRegressionsB1ToB10:
             job=finished_run,
             execution=exec_b,
             defaults={
-                "organization": finished_run.organization,
-                "workspace": finished_run.workspace,
                 "attempt": attempt,
                 "attempt_number": attempt.attempt_number,
-                "scenario": exec_b.scenario,
+                "scenario": exec_b.source_scenario,
+                "digest": f"sha256:{2:064x}",
                 "status": "passed",
                 "body": {"call": {"id": "call-2"}},
             },
@@ -2078,7 +2087,7 @@ class TestAuditRegressionsB1ToB10:
         monkeypatch.setattr(
             harness_usage, "finalize_run_cost_for_execution", _failing_finalize
         )
-        executor = TestExecutor()
+        executor = TestExecutor(initialize_voice_service=False)
         monkeypatch.setattr(executor, "_after_run_completed", lambda *_a, **_kw: None)
 
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
@@ -2209,7 +2218,11 @@ class TestAuditRegressionsB1ToB10:
         )
 
         # 7a: Legacy _execute_call hits run limit -> call_metadata keeps usage_exhausted.
-        executor = TestExecutor()
+        monkeypatch.setattr(
+            "simulate.services.test_executor.generate_simulator_agent_prompt",
+            lambda **kw: "fallback prompt",
+        )
+        executor = TestExecutor(initialize_voice_service=False)
         monkeypatch.setattr(
             executor, "_validate_call_prerequisites", lambda *a, **kw: (True, None)
         )
@@ -2400,7 +2413,9 @@ class TestAuditRegressionsB1ToB10:
             lambda *_a, **_kw: None,
         )
 
-        te_module.TestExecutor()._run_tool_evaluation(call, execution)
+        te_module.TestExecutor(initialize_voice_service=False)._run_tool_evaluation(
+            call, execution
+        )
         execution.refresh_from_db()
 
         cfg = BillingConfig.get()
