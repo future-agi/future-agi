@@ -35,6 +35,7 @@ export {
 const EMPTY_TRIALS = Object.freeze([]);
 const EMPTY_TURNS = Object.freeze([]);
 const EMPTY_LIST = Object.freeze([]);
+const MAX_BUFFERED_WS_EVENTS = 500;
 
 export const liveRunSnapshotPath = (executionId) =>
   apiPath("/simulate/v3/test-executions/{test_execution_id}/live/", {
@@ -81,6 +82,23 @@ function maxIsoTimestamp(current, candidate) {
     return candidate > current ? candidate : current;
   }
   return candidateMs >= currentMs ? candidate : current;
+}
+
+function isTimestampBefore(candidate, reference) {
+  if (
+    typeof candidate !== "string" ||
+    candidate.length === 0 ||
+    typeof reference !== "string" ||
+    reference.length === 0
+  ) {
+    return false;
+  }
+  const candidateMs = Date.parse(candidate);
+  const referenceMs = Date.parse(reference);
+  if (Number.isNaN(candidateMs) || Number.isNaN(referenceMs)) {
+    return candidate < reference;
+  }
+  return candidateMs < referenceMs;
 }
 
 function isTrialFinalized(trial) {
@@ -392,7 +410,19 @@ export function applyLiveEventsToSnapshot(
         break;
       }
 
-      case LIVE_VIEW_EVENT_TYPE.SCENARIO_STARTED:
+      case LIVE_VIEW_EVENT_TYPE.SCENARIO_STARTED: {
+        promoteQueuedRunToRunning();
+        updateTrial(scenarioKey, (trial) => {
+          if (trial.state !== LIVE_TRIAL_STATE.QUEUED) return trial;
+          return {
+            ...trial,
+            state: LIVE_TRIAL_STATE.RUNNING,
+            started_at: trial.started_at ?? event.at ?? null,
+          };
+        });
+        break;
+      }
+
       case LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED: {
         promoteQueuedRunToRunning();
         updateTrial(scenarioKey, (trial) => {
@@ -798,13 +828,31 @@ function isAbortError(error) {
   );
 }
 
+const TIMESTAMP_SENSITIVE_REPLAY_TYPES = new Set([
+  LIVE_VIEW_EVENT_TYPE.PROVIDER_PAUSED,
+  LIVE_VIEW_EVENT_TYPE.PROVIDER_RESUMED,
+  LIVE_VIEW_EVENT_TYPE.CALL_MONITOR,
+]);
+
+function filterReplayableEvents(events, freshSnapshot, sameCursor) {
+  if (sameCursor) return events;
+  const snapshotLastEventAt = freshSnapshot.run?.last_event_at;
+  return events.filter((event) => {
+    if (!TIMESTAMP_SENSITIVE_REPLAY_TYPES.has(event.type)) {
+      return true;
+    }
+    return !isTimestampBefore(event.at, snapshotLastEventAt);
+  });
+}
+
 /**
  * Live data layer for a simulation run: loads the initial snapshot via
  * react-query, streams incremental updates over WebSocket, catches up via
  * `/live/events/?after=<cursor>` on connect/reconnect/gap/resync preserving
- * opaque server cursors verbatim, falls back to 3 s snapshot polling when WS
- * is unavailable, and ends streaming only once a server snapshot confirms a
- * terminal `run.status` (or on unmount).
+ * opaque server cursors verbatim, buffers WebSocket frames during catch-up,
+ * replays intervening live events over resolving snapshots without violating
+ * receipt finality, falls back to 3 s snapshot polling when WS is unavailable,
+ * and ends streaming only once a server snapshot confirms terminal `run.status`.
  *
  * @param {?string} executionId
  * @param {{ enabled?: boolean }} [options]
@@ -819,6 +867,10 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   const cursorRef = useRef("");
   const snapshotRequestIdRef = useRef(0);
   const latestAppliedSnapshotRequestIdRef = useRef(0);
+  const inFlightSnapshotsRef = useRef(new Map());
+  const unconfirmedWsEventsRef = useRef([]);
+  const bufferedSocketEventsRef = useRef([]);
+  const baselineEstablishedRef = useRef(false);
   const wasTerminalRef = useRef(false);
   const activeStreamRef = useRef(false);
   const catchUpInFlightRef = useRef(false);
@@ -835,27 +887,119 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     cursorRef.current = "";
     snapshotRequestIdRef.current = 0;
     latestAppliedSnapshotRequestIdRef.current = 0;
+    inFlightSnapshotsRef.current.clear();
+    unconfirmedWsEventsRef.current = [];
+    bufferedSocketEventsRef.current = [];
+    baselineEstablishedRef.current = false;
     wasTerminalRef.current = false;
   }
 
-  const snapshotQuery = useQuery({
-    queryKey: liveRunKey(executionId),
-    queryFn: async ({ signal }) => {
-      const requestId = snapshotRequestIdRef.current + 1;
-      snapshotRequestIdRef.current = requestId;
-      const freshSnapshot = await fetchLiveRunSnapshot(executionId, { signal });
-      const currentSnapshot = queryClient.getQueryData(liveRunKey(executionId));
+  const beginSnapshotRequest = useCallback(() => {
+    const requestId = snapshotRequestIdRef.current + 1;
+    snapshotRequestIdRef.current = requestId;
+    inFlightSnapshotsRef.current.set(requestId, {
+      startCursor: cursorRef.current,
+      latestCursor: null,
+      events: [],
+    });
+    return requestId;
+  }, []);
+
+  const reconcileResolvedSnapshot = useCallback(
+    (requestId, freshSnapshot) => {
+      const tracking = inFlightSnapshotsRef.current.get(requestId) ?? {
+        startCursor: cursorRef.current,
+        latestCursor: null,
+        events: [],
+      };
+      inFlightSnapshotsRef.current.delete(requestId);
+
+      const snapshotCacheKey = liveRunKey(executionId);
+      const currentSnapshot = queryClient.getQueryData(snapshotCacheKey);
       if (
         currentSnapshot &&
         requestId < latestAppliedSnapshotRequestIdRef.current
       ) {
-        return currentSnapshot;
+        return { snapshot: currentSnapshot, accepted: false };
       }
+
       latestAppliedSnapshotRequestIdRef.current = requestId;
-      if (typeof freshSnapshot.cursor === "string") {
-        cursorRef.current = freshSnapshot.cursor;
+      for (const pendingId of inFlightSnapshotsRef.current.keys()) {
+        if (pendingId < requestId) {
+          inFlightSnapshotsRef.current.delete(pendingId);
+        }
       }
-      return freshSnapshot;
+
+      const freshCursor =
+        typeof freshSnapshot.cursor === "string" ? freshSnapshot.cursor : "";
+      const sameCursorAsStart =
+        Boolean(tracking.startCursor) && freshCursor === tracking.startCursor;
+
+      if (isTerminalLiveRunStatus(freshSnapshot.run?.status)) {
+        unconfirmedWsEventsRef.current = [];
+        if (freshCursor) {
+          cursorRef.current = freshCursor;
+        }
+        return { snapshot: freshSnapshot, accepted: true };
+      }
+
+      const resolvedCursor =
+        sameCursorAsStart && tracking.latestCursor
+          ? tracking.latestCursor
+          : freshCursor || cursorRef.current;
+
+      // Retain WS events applied before this snapshot started ONLY when the
+      // resolved snapshot still reflects that same cursor, plus any events
+      // that arrived while this snapshot request was in flight.
+      const eventsToReplay = [];
+      if (sameCursorAsStart && unconfirmedWsEventsRef.current.length > 0) {
+        eventsToReplay.push(...unconfirmedWsEventsRef.current);
+      } else if (!sameCursorAsStart) {
+        unconfirmedWsEventsRef.current = [];
+      }
+      if (tracking.events.length > 0) {
+        eventsToReplay.push(...tracking.events);
+      }
+
+      const replayable = filterReplayableEvents(
+        eventsToReplay,
+        freshSnapshot,
+        sameCursorAsStart,
+      );
+
+      const reconciledSnapshot =
+        replayable.length > 0 || resolvedCursor !== freshSnapshot.cursor
+          ? applyLiveEventsToSnapshot(freshSnapshot, replayable, {
+              lastAppliedSeq: null,
+              cursor: resolvedCursor || null,
+            })
+          : freshSnapshot;
+
+      if (typeof reconciledSnapshot.cursor === "string") {
+        cursorRef.current = reconciledSnapshot.cursor;
+      }
+
+      return { snapshot: reconciledSnapshot, accepted: true };
+    },
+    [executionId, queryClient],
+  );
+
+  const snapshotQuery = useQuery({
+    queryKey: liveRunKey(executionId),
+    queryFn: async ({ signal }) => {
+      const requestId = beginSnapshotRequest();
+      try {
+        const freshSnapshot = await fetchLiveRunSnapshot(executionId, {
+          signal,
+        });
+        const { snapshot: reconciled } = reconcileResolvedSnapshot(
+          requestId,
+          freshSnapshot,
+        );
+        return reconciled;
+      } finally {
+        inFlightSnapshotsRef.current.delete(requestId);
+      }
     },
     enabled: Boolean(executionId) && enabled,
     staleTime: 0,
@@ -888,22 +1032,26 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   const refreshAuthoritativeSnapshot = useCallback(
     async (signal) => {
       if (!executionId) return null;
-      const requestId = snapshotRequestIdRef.current + 1;
-      snapshotRequestIdRef.current = requestId;
-      const freshSnapshot = await fetchLiveRunSnapshot(executionId, { signal });
-      if (signal?.aborted) return null;
-      if (requestId >= latestAppliedSnapshotRequestIdRef.current) {
-        latestAppliedSnapshotRequestIdRef.current = requestId;
-        if (typeof freshSnapshot.cursor === "string") {
-          cursorRef.current = freshSnapshot.cursor;
+      const requestId = beginSnapshotRequest();
+      try {
+        const freshSnapshot = await fetchLiveRunSnapshot(executionId, {
+          signal,
+        });
+        if (signal?.aborted) return null;
+        const { snapshot: reconciled, accepted } = reconcileResolvedSnapshot(
+          requestId,
+          freshSnapshot,
+        );
+        if (accepted) {
+          queryClient.setQueryData(liveRunKey(executionId), reconciled);
+          invalidateUnsettledTrials(queryClient, executionId, reconciled);
         }
-        queryClient.setQueryData(liveRunKey(executionId), freshSnapshot);
-        invalidateUnsettledTrials(queryClient, executionId, freshSnapshot);
-        return freshSnapshot;
+        return reconciled;
+      } finally {
+        inFlightSnapshotsRef.current.delete(requestId);
       }
-      return queryClient.getQueryData(liveRunKey(executionId)) ?? freshSnapshot;
     },
-    [executionId, queryClient],
+    [beginSnapshotRequest, executionId, queryClient, reconcileResolvedSnapshot],
   );
 
   const applyEventsToCaches = useCallback(
@@ -921,12 +1069,15 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       const snapshotCacheKey = liveRunKey(executionId);
       const currentSnapshot = queryClient.getQueryData(snapshotCacheKey);
       const previousLastSeq = lastSeqRef.current;
+      const unseenEvents = hasEvents
+        ? normalizeOrderedEvents(events, previousLastSeq)
+        : [];
       let updatedSnapshot = currentSnapshot;
 
       if (currentSnapshot) {
         updatedSnapshot = applyLiveEventsToSnapshot(
           currentSnapshot,
-          hasEvents ? events : [],
+          unseenEvents,
           {
             lastAppliedSeq: previousLastSeq,
             cursor: hasCursor ? authoritativeCursor : null,
@@ -939,11 +1090,16 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
       if (hasCursor) {
         cursorRef.current = authoritativeCursor;
+        // Authoritative REST cursor now covers everything up through this page.
+        unconfirmedWsEventsRef.current = [];
+        for (const pending of inFlightSnapshotsRef.current.values()) {
+          pending.latestCursor = authoritativeCursor;
+        }
       }
 
-      if (hasEvents) {
+      if (unseenEvents.length > 0) {
         let highestSeq = lastSeqRef.current;
-        for (const event of events) {
+        for (const event of unseenEvents) {
           if (
             typeof event?.seq === "number" &&
             Number.isFinite(event.seq) &&
@@ -955,13 +1111,23 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
         if (highestSeq !== null) {
           lastSeqRef.current = highestSeq;
         }
+
+        for (const pending of inFlightSnapshotsRef.current.values()) {
+          pending.events.push(...unseenEvents);
+          if (pending.events.length > MAX_BUFFERED_WS_EVENTS) {
+            pending.events = pending.events.slice(-MAX_BUFFERED_WS_EVENTS);
+          }
+        }
+
+        if (!hasCursor) {
+          unconfirmedWsEventsRef.current.push(...unseenEvents);
+          if (unconfirmedWsEventsRef.current.length > MAX_BUFFERED_WS_EVENTS) {
+            unconfirmedWsEventsRef.current =
+              unconfirmedWsEventsRef.current.slice(-MAX_BUFFERED_WS_EVENTS);
+          }
+        }
       }
 
-      if (!hasEvents) {
-        return { sawTerminal: false };
-      }
-
-      const unseenEvents = normalizeOrderedEvents(events, previousLastSeq);
       if (unseenEvents.length === 0) {
         return { sawTerminal: false };
       }
@@ -977,7 +1143,6 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       let sawTerminal = false;
 
       for (const event of unseenEvents) {
-        if (!event || typeof event !== "object") continue;
         if (event.type === LIVE_VIEW_EVENT_TYPE.TERMINAL) {
           sawTerminal = true;
           continue;
@@ -1035,6 +1200,62 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     [executionId, queryClient],
   );
 
+  const drainBufferedSocketEvents = useCallback(() => {
+    const pending = bufferedSocketEventsRef.current;
+    if (pending.length === 0) {
+      return { sawTerminal: false, gapTargetSeq: null, forceResync: false };
+    }
+    bufferedSocketEventsRef.current = [];
+
+    const sorted = pending
+      .map((entry, index) => ({ ...entry, index }))
+      .sort((left, right) => {
+        const leftSeq = left.frameSeq ?? Number.MAX_SAFE_INTEGER;
+        const rightSeq = right.frameSeq ?? Number.MAX_SAFE_INTEGER;
+        if (leftSeq !== rightSeq) return leftSeq - rightSeq;
+        return left.index - right.index;
+      });
+
+    let sawTerminal = false;
+    let gapTargetSeq = null;
+    let forceResync = false;
+
+    for (let index = 0; index < sorted.length; index += 1) {
+      const entry = sorted[index];
+      if (entry.frameSeq === null) {
+        forceResync = true;
+        break;
+      }
+
+      const lastSeq = lastSeqRef.current;
+      if (lastSeq !== null && entry.frameSeq <= lastSeq) {
+        continue;
+      }
+
+      if (lastSeq !== null && entry.frameSeq > lastSeq + 1) {
+        const remaining = sorted.slice(index);
+        bufferedSocketEventsRef.current = remaining.map(
+          ({ event, frameSeq }) => ({ event, frameSeq }),
+        );
+        gapTargetSeq = remaining.reduce(
+          (maxSeq, item) =>
+            item.frameSeq !== null && item.frameSeq > maxSeq
+              ? item.frameSeq
+              : maxSeq,
+          entry.frameSeq,
+        );
+        break;
+      }
+
+      const result = applyEventsToCaches([entry.event], null);
+      if (result.sawTerminal) {
+        sawTerminal = true;
+      }
+    }
+
+    return { sawTerminal, gapTargetSeq, forceResync };
+  }, [applyEventsToCaches]);
+
   const requestCatchUp = useCallback(
     async ({
       force = false,
@@ -1072,6 +1293,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
             );
             if (controller.signal.aborted || !activeStreamRef.current) return;
             if (refreshed && isTerminalLiveRunStatus(refreshed.run?.status)) {
+              bufferedSocketEventsRef.current = [];
               setAwaitingFinalization(false);
               return;
             }
@@ -1121,6 +1343,25 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
           afterCursor = nextCursor;
           hasMore = Boolean(batch.hasMore) && cursorAdvanced;
+        }
+
+        baselineEstablishedRef.current = true;
+
+        // Merge any WebSocket frames buffered while catch-up was in flight
+        // once REST catch-up has established an ordered baseline.
+        const drainedBuffer = drainBufferedSocketEvents();
+        if (drainedBuffer.sawTerminal) {
+          sawTerminalDuringDrain = true;
+        }
+        if (drainedBuffer.forceResync) {
+          catchUpQueuedRef.current.force = true;
+        }
+        if (
+          drainedBuffer.gapTargetSeq !== null &&
+          (catchUpQueuedRef.current.targetSeq === null ||
+            drainedBuffer.gapTargetSeq > catchUpQueuedRef.current.targetSeq)
+        ) {
+          catchUpQueuedRef.current.targetSeq = drainedBuffer.gapTargetSeq;
         }
 
         if (
@@ -1181,6 +1422,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     },
     [
       applyEventsToCaches,
+      drainBufferedSocketEvents,
       executionId,
       queryClient,
       refreshAuthoritativeSnapshot,
@@ -1189,6 +1431,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
   const handleSocketOpen = useCallback(
     ({ isReconnect, recoveredFromFailure }) => {
+      baselineEstablishedRef.current = false;
       requestCatchUp({
         force: true,
         refreshAuthoritative: isReconnect || recoveredFromFailure,
@@ -1206,6 +1449,18 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
             ? event.seq
             : null;
 
+      if (catchUpInFlightRef.current || !baselineEstablishedRef.current) {
+        bufferedSocketEventsRef.current.push({ event, frameSeq });
+        if (bufferedSocketEventsRef.current.length > MAX_BUFFERED_WS_EVENTS) {
+          bufferedSocketEventsRef.current =
+            bufferedSocketEventsRef.current.slice(-MAX_BUFFERED_WS_EVENTS);
+        }
+        if (!catchUpInFlightRef.current) {
+          requestCatchUp({ force: true });
+        }
+        return;
+      }
+
       if (frameSeq === null) {
         requestCatchUp({ force: true });
         return;
@@ -1217,6 +1472,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       }
 
       if (lastSeq !== null && frameSeq > lastSeq + 1) {
+        bufferedSocketEventsRef.current.push({ event, frameSeq });
         requestCatchUp({ targetSeq: frameSeq });
         return;
       }
@@ -1275,6 +1531,8 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       catchUpAbortRef.current = null;
     }
     catchUpInFlightRef.current = false;
+    baselineEstablishedRef.current = false;
+    bufferedSocketEventsRef.current = [];
     catchUpQueuedRef.current = {
       force: false,
       refreshAuthoritative: false,
@@ -1286,6 +1544,10 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   useEffect(
     () => () => {
       activeStreamRef.current = false;
+      inFlightSnapshotsRef.current.clear();
+      unconfirmedWsEventsRef.current = [];
+      bufferedSocketEventsRef.current = [];
+      baselineEstablishedRef.current = false;
       if (catchUpAbortRef.current) {
         catchUpAbortRef.current.abort();
         catchUpAbortRef.current = null;

@@ -1752,6 +1752,389 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     terminalHook.unmount();
   });
 
+  it("buffers WS seq 21 arriving before initial REST catch-up returns seq 19-21 without dropping turns 0 and 1", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "cur_init_18";
+    initialSnapshot.trials[2].turn_count = 0;
+
+    const emptyLiveEvidence = {
+      turns: [],
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: {
+        available: false,
+        url: null,
+        reason: LIVE_LISTEN_UNAVAILABLE_REASON.NOT_CONNECTED,
+      },
+      final: false,
+    };
+
+    let resolveInitialCatchUp;
+    const initialCatchUpPromise = new Promise((resolve) => {
+      resolveInitialCatchUp = resolve;
+    });
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        return Promise.resolve({ data: clone(initialSnapshot) });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        return Promise.resolve({ data: clone(emptyLiveEvidence) });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return initialCatchUpPromise;
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(result.current.trialEvidence.evidence).not.toBeNull();
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+
+    // Deliver seq 21 (turn 2) and seq 22 (turn 3) while initial catch-up is still pending
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 21,
+        event: {
+          seq: 21,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:33.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 2,
+            text: "Turn 2 via WS",
+          },
+        },
+      });
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 22,
+        event: {
+          seq: 22,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:34.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 3,
+            text: "Turn 3 via WS",
+          },
+        },
+      });
+    });
+
+    // Now resolve initial catch-up with seq 19 (turn 0), 20 (turn 1), 21 (turn 2)
+    await act(async () => {
+      resolveInitialCatchUp({
+        data: {
+          events: [
+            {
+              seq: 19,
+              type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+              at: "2026-12-04T10:15:31.000Z",
+              scenario_key: "cancel-subscription__t1",
+              payload: {
+                ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+                turn: 0,
+                role: "caller",
+                text: "Turn 0 via REST",
+              },
+            },
+            {
+              seq: 20,
+              type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+              at: "2026-12-04T10:15:32.000Z",
+              scenario_key: "cancel-subscription__t1",
+              payload: {
+                ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+                turn: 1,
+                role: "agent",
+                text: "Turn 1 via REST",
+              },
+            },
+            {
+              seq: 21,
+              type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+              at: "2026-12-04T10:15:33.000Z",
+              scenario_key: "cancel-subscription__t1",
+              payload: {
+                ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+                turn: 2,
+                text: "Turn 2 via REST",
+              },
+            },
+          ],
+          cursor: "cur_init_21",
+          has_more: false,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        result.current.trialEvidence.turns.map((turn) => turn.turn),
+      ).toEqual([0, 1, 2, 3]);
+    });
+
+    expect(result.current.liveRun.cursor).toBe("cur_init_21");
+    const runningTrial = result.current.liveRun.trials.find(
+      (trial) => trial.scenario_key === "cancel-subscription__t1",
+    );
+    expect(runningTrial.turn_count).toBe(4);
+    unmount();
+  });
+
+  it("preserves intervening WS event state across a deferred resync snapshot refresh while honoring receipt finality", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "cur_sync_18";
+
+    // Deferred resync snapshot has receipt for cancel-subscription__t1,
+    // but still shows address-change__t1 as queued/turn_count=0 (pre-seq 19)
+    const olderResyncSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    olderResyncSnapshot.cursor = "cur_sync_18";
+    olderResyncSnapshot.trials[2].state = LIVE_TRIAL_STATE.DONE;
+    olderResyncSnapshot.trials[2].verdict = "passed";
+    olderResyncSnapshot.run.counts.running = 0;
+    olderResyncSnapshot.run.counts.done = 3;
+    olderResyncSnapshot.run.counts.passed = 2;
+
+    let snapshotCalls = 0;
+    let resolveResyncSnapshot;
+    const resyncSnapshotPromise = new Promise((resolve) => {
+      resolveResyncSnapshot = resolve;
+    });
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        if (snapshotCalls === 1) {
+          return Promise.resolve({ data: clone(initialSnapshot) });
+        }
+        return resyncSnapshotPromise;
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: "cur_sync_18", has_more: false },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(() => useLiveRun(executionId), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+    await waitFor(() => {
+      expect(axios.get).toHaveBeenCalledWith(
+        liveRunEventsPath(executionId),
+        expect.any(Object),
+      );
+    });
+
+    // Trigger resync (snapshot #2 is now in flight)
+    act(() => {
+      socket.emitMessage({ type: LIVE_WS_FRAME_TYPE.RESYNC });
+    });
+
+    // While resync snapshot #2 is in flight, WS delivers seq 19 advancing address-change__t1
+    // AND a stale turn for cancel-subscription__t1 (which has a receipt in snapshot #2)
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:35.000Z",
+          scenario_key: "address-change__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            scenario_key: "address-change__t1",
+            turn: 0,
+            text: "Hello, I moved.",
+          },
+        },
+      });
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 20,
+        event: {
+          seq: 20,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:36.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            scenario_key: "cancel-subscription__t1",
+            turn: 5,
+            text: "Late live turn after receipt",
+          },
+        },
+      });
+    });
+
+    await act(async () => {
+      resolveResyncSnapshot({ data: olderResyncSnapshot });
+    });
+
+    await waitFor(() => {
+      const addressTrial = result.current.trials.find(
+        (trial) => trial.scenario_key === "address-change__t1",
+      );
+      expect(addressTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
+      expect(addressTrial.turn_count).toBe(1);
+    });
+
+    const receiptTrial = result.current.trials.find(
+      (trial) => trial.scenario_key === "cancel-subscription__t1",
+    );
+    expect(receiptTrial.state).toBe(LIVE_TRIAL_STATE.DONE);
+    expect(receiptTrial.verdict).toBe("passed");
+    expect(result.current.cursor).toBe("cur_sync_18");
+    assertCountInvariants(result.current.snapshot);
+    unmount();
+  });
+
+  it("replays intervening WS events over a deferred queryFn refetch snapshot without reverting state", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "cur_qfn_18";
+
+    const olderRefetchSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    olderRefetchSnapshot.cursor = "cur_qfn_18";
+    olderRefetchSnapshot.trials[2].state = LIVE_TRIAL_STATE.DONE;
+    olderRefetchSnapshot.trials[2].verdict = "passed";
+    olderRefetchSnapshot.run.counts.running = 0;
+    olderRefetchSnapshot.run.counts.done = 3;
+    olderRefetchSnapshot.run.counts.passed = 2;
+
+    let snapshotCalls = 0;
+    let resolveRefetchSnapshot;
+    const refetchSnapshotPromise = new Promise((resolve) => {
+      resolveRefetchSnapshot = resolve;
+    });
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        if (snapshotCalls === 1) {
+          return Promise.resolve({ data: clone(initialSnapshot) });
+        }
+        return refetchSnapshotPromise;
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: "cur_qfn_18", has_more: false },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(() => useLiveRun(executionId), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+    await waitFor(() => {
+      expect(axios.get).toHaveBeenCalledWith(
+        liveRunEventsPath(executionId),
+        expect.any(Object),
+      );
+    });
+
+    // Start an explicit queryFn refetch (snapshot #2 in flight while catchUpInFlight is false)
+    let refetchPromise;
+    act(() => {
+      refetchPromise = result.current.refetch();
+    });
+
+    // Intervening WS seq 19 arrives and updates cache immediately while queryFn snapshot #2 is in flight
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:35.000Z",
+          scenario_key: "address-change__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            scenario_key: "address-change__t1",
+            turn: 0,
+            text: "Hello via WS during queryFn refetch.",
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      const addressTrial = result.current.trials.find(
+        (trial) => trial.scenario_key === "address-change__t1",
+      );
+      expect(addressTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
+      expect(addressTrial.turn_count).toBe(1);
+    });
+
+    // Now resolve the older deferred queryFn snapshot
+    await act(async () => {
+      resolveRefetchSnapshot({ data: olderRefetchSnapshot });
+      await refetchPromise;
+    });
+
+    // Intervening WS state MUST be preserved (NOT reverted to queued/turn_count=0),
+    // while authoritative receipt on cancel-subscription__t1 and opaque cursor are intact!
+    await waitFor(() => {
+      const receiptTrial = result.current.trials.find(
+        (trial) => trial.scenario_key === "cancel-subscription__t1",
+      );
+      expect(receiptTrial.state).toBe(LIVE_TRIAL_STATE.DONE);
+      expect(receiptTrial.verdict).toBe("passed");
+    });
+    const addressTrial = result.current.trials.find(
+      (trial) => trial.scenario_key === "address-change__t1",
+    );
+    expect(addressTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
+    expect(addressTrial.turn_count).toBe(1);
+    expect(result.current.cursor).toBe("cur_qfn_18");
+    assertCountInvariants(result.current.snapshot);
+    unmount();
+  });
+
   it("refreshes mounted trial evidence via REST when redacted call_monitor event arrives over WS", async () => {
     let trialEvidenceCalls = 0;
     const evidenceBeforeMonitor = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);
