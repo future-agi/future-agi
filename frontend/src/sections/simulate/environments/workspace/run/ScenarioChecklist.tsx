@@ -1,5 +1,5 @@
-import PropTypes from "prop-types";
 import { useRef, useState } from "react";
+import type { ChangeEvent, ReactNode, UIEvent } from "react";
 import {
   Box,
   Button,
@@ -19,6 +19,16 @@ import {
 } from "./readiness/readiness.constants";
 import { RUN_DIALOG_COPY } from "../workspace.constants";
 
+type Member = {
+  scenario_key: string;
+  name?: string;
+  use_case?: string;
+};
+type BlockedTool = {
+  tool: string;
+  scenarios: { key: string }[];
+};
+
 const ROW_H = 32;
 const ROW_SX = {
   display: "flex",
@@ -34,7 +44,7 @@ const ROW_SX = {
 const SKELETON_WIDTHS = ["52%", "44%", "48%", "38%"];
 // The design system's skeleton tone, which reads on the drawer in both themes.
 const SKELETON_SX = { "& .MuiSkeleton-root": { bgcolor: "divider" } };
-const label = (member) => member.name || member.scenario_key;
+const label = (member: Member) => member.name || member.scenario_key;
 
 function ScenarioRow({
   member,
@@ -44,6 +54,14 @@ function ScenarioRow({
   locked,
   tag,
   tip,
+}: {
+  member: Member;
+  checked?: boolean;
+  onToggle?: (key: string) => void;
+  disabled?: boolean;
+  locked?: boolean;
+  tag?: ReactNode;
+  tip?: string;
 }) {
   // Locked keeps the tick and the words as they are; disabled is a scenario that can't run.
   const still = disabled || locked;
@@ -60,7 +78,7 @@ function ScenarioRow({
         size="small"
         disabled={still}
         checked={!disabled && checked}
-        onChange={() => onToggle(member.scenario_key)}
+        onChange={() => onToggle!(member.scenario_key)}
         inputProps={{ "aria-label": label(member) }}
         sx={{ p: 0.5 }}
       />
@@ -108,18 +126,25 @@ function ScenarioRow({
     row
   );
 }
-ScenarioRow.propTypes = {
-  member: PropTypes.object.isRequired,
-  checked: PropTypes.bool,
-  onToggle: PropTypes.func,
-  disabled: PropTypes.bool,
-  locked: PropTypes.bool,
-  tag: PropTypes.node,
-  tip: PropTypes.string,
-};
 
 // A folded group of scenarios that won't run: held back, or can't run here.
-function FoldedGroup({ title, note, rows, tipOf, tagOf, onFix, testId }) {
+function FoldedGroup({
+  title,
+  note,
+  rows,
+  tipOf,
+  tagOf,
+  onFix,
+  testId,
+}: {
+  title: string;
+  note?: string;
+  rows: Member[];
+  tipOf: (key: string) => string | undefined;
+  tagOf?: (key: string) => ReactNode;
+  onFix?: () => void;
+  testId?: string;
+}) {
   const [open, setOpen] = useState(false);
   if (!rows.length) return null;
   return (
@@ -195,15 +220,6 @@ function FoldedGroup({ title, note, rows, tipOf, tagOf, onFix, testId }) {
     </Box>
   );
 }
-FoldedGroup.propTypes = {
-  title: PropTypes.string.isRequired,
-  note: PropTypes.string,
-  rows: PropTypes.array.isRequired,
-  tipOf: PropTypes.func.isRequired,
-  tagOf: PropTypes.func,
-  onFix: PropTypes.func,
-  testId: PropTypes.string,
-};
 
 /**
  * Which scenarios run, in the standard bulk selection: one header checkbox for the whole suite, the count that will
@@ -233,18 +249,50 @@ export default function ScenarioChecklist({
   onToggle,
   onAll,
   onFixHeld,
+}: {
+  // The loaded pages of the scenario version's scenarios matching the search, in order; undefined until one loads.
+  members?: Member[];
+  // Every scenario matching the search, loaded or not.
+  total?: number | null;
+  // How many of the picked will run, and how many are picked; null until known.
+  picked?: number | null;
+  asked?: number | null;
+  // The header checkbox: the whole suite picked, some, or none.
+  allState?: "all" | "some" | "none";
+  query?: string;
+  onQueryChange: (query: string) => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  loading?: boolean;
+  isPicked: (key: string) => boolean;
+  // Picked scenarios readiness holds back for these versions: key → why.
+  heldBack?: Record<string, string>;
+  // The plan's tools that reach production, each with the picked scenarios that use them.
+  blockedTools?: BlockedTool[];
+  // The backend refuses the run (every pick needs a blocked tool): only then are they listed as can't run.
+  runRefused?: boolean;
+  envLabel?: string;
+  disabled?: boolean;
+  // Shows the ticks without letting them change: a split runs whole.
+  locked?: boolean;
+  onToggle: (key: string) => void;
+  // (on) picks the whole suite, or none.
+  onAll: (on: boolean) => void;
+  // Opens the Ready to run line that fixes what's held back; absent when none shows.
+  onFixHeld?: () => void;
 }) {
-  const listRef = useRef(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const all = members || [];
   // Each picked scenario's tools that reach production. A runnable plan still runs those scenarios and only blocks
   // the tools' calls, so they stay in the list with a note; only a run the backend refuses lists them as can't run.
-  const toolsOf = {};
+  const toolsOf: Record<string, string[]> = {};
   blockedTools.forEach((entry) =>
     entry.scenarios.forEach((one) => {
       toolsOf[one.key] = [...(toolsOf[one.key] || []), entry.tool];
     }),
   );
-  const cantRun = runRefused
+  const cantRun: Record<string, string> = runRefused
     ? Object.fromEntries(
         Object.entries(toolsOf).map(([key, tools]) => [
           key,
@@ -252,17 +300,18 @@ export default function ScenarioChecklist({
         ]),
       )
     : {};
-  const callNote = (key) =>
+  const callNote = (key: string) =>
     !runRefused && toolsOf[key] ? COPY.callsBlocked(toolsOf[key]) : null;
-  const isHeld = (key) => key in heldBack;
-  const isOut = (key) => key in cantRun;
+  const isHeld = (key: string) => key in heldBack;
+  const isOut = (key: string) => key in cantRun;
   const runnable = all.filter(
     (one) => !isHeld(one.scenario_key) && !isOut(one.scenario_key),
   );
   // Held and can't-run scenarios come by key from the server; a row not loaded yet shows its key. A search narrows
   // them to its matches, as it does the list.
   const byKey = new Map(all.map((one) => [one.scenario_key, one]));
-  const rowOf = (key) => byKey.get(key) || { scenario_key: key };
+  const rowOf = (key: string): Member =>
+    byKey.get(key) || { scenario_key: key };
   const searching = Boolean(query.trim());
   const heldRows = searching
     ? all.filter((one) => isHeld(one.scenario_key))
@@ -282,7 +331,7 @@ export default function ScenarioChecklist({
 
   // The next page loads when the user scrolls near the list's end, never on its own: a mostly held-back suite would
   // otherwise page through every scenario with nothing new to show.
-  const loadOnScroll = (event) => {
+  const loadOnScroll = (event: UIEvent<HTMLDivElement>) => {
     const box = event.currentTarget;
     if (!hasMore || loadingMore) return;
     if (box.scrollTop + box.clientHeight >= box.scrollHeight - 120)
@@ -368,7 +417,9 @@ export default function ScenarioChecklist({
           )}
           <FormSearchField
             searchQuery={query}
-            onChange={(event) => onQueryChange(event.target.value)}
+            onChange={(event: ChangeEvent<HTMLInputElement>) =>
+              onQueryChange(event.target.value)
+            }
             // The server reads at most 200 characters of a search.
             inputProps={{ "aria-label": COPY.searchScenarios, maxLength: 200 }}
             sx={{
@@ -471,48 +522,3 @@ export default function ScenarioChecklist({
     </Stack>
   );
 }
-
-ScenarioChecklist.propTypes = {
-  // The loaded pages of the scenario version's scenarios matching the search, in order; undefined until one loads.
-  members: PropTypes.arrayOf(
-    PropTypes.shape({
-      scenario_key: PropTypes.string.isRequired,
-      name: PropTypes.string,
-      use_case: PropTypes.string,
-    }),
-  ),
-  // Every scenario matching the search, loaded or not.
-  total: PropTypes.number,
-  // How many of the picked will run, and how many are picked; null until known.
-  picked: PropTypes.number,
-  asked: PropTypes.number,
-  // The header checkbox: the whole suite picked, some, or none.
-  allState: PropTypes.oneOf(["all", "some", "none"]),
-  query: PropTypes.string,
-  onQueryChange: PropTypes.func.isRequired,
-  hasMore: PropTypes.bool,
-  loadingMore: PropTypes.bool,
-  onLoadMore: PropTypes.func,
-  loading: PropTypes.bool,
-  isPicked: PropTypes.func.isRequired,
-  // Picked scenarios readiness holds back for these versions: key → why.
-  heldBack: PropTypes.objectOf(PropTypes.string),
-  // The plan's tools that reach production, each with the picked scenarios that use them.
-  blockedTools: PropTypes.arrayOf(
-    PropTypes.shape({
-      tool: PropTypes.string,
-      scenarios: PropTypes.arrayOf(PropTypes.shape({ key: PropTypes.string })),
-    }),
-  ),
-  // The backend refuses the run (every pick needs a blocked tool): only then are they listed as can't run.
-  runRefused: PropTypes.bool,
-  envLabel: PropTypes.string,
-  disabled: PropTypes.bool,
-  // Shows the ticks without letting them change: a split runs whole.
-  locked: PropTypes.bool,
-  onToggle: PropTypes.func.isRequired,
-  // (on) picks the whole suite, or none.
-  onAll: PropTypes.func.isRequired,
-  // Opens the Ready to run line that fixes what's held back; absent when none shows.
-  onFixHeld: PropTypes.func,
-};

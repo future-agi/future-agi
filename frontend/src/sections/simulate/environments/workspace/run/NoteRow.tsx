@@ -1,5 +1,14 @@
-import PropTypes from "prop-types";
+import type { ReactNode } from "react";
 import { Box, Stack, Typography } from "@mui/material";
+import type { BoxProps } from "@mui/material";
+
+type Props = {
+  label: string;
+  count: number;
+  note?: string;
+  action?: ReactNode;
+  children?: ReactNode;
+} & Omit<BoxProps, "children">;
 
 /** One row of the box: its label and count, a quiet note, an action on the right, then what it lists. */
 export default function NoteRow({
@@ -9,7 +18,7 @@ export default function NoteRow({
   action,
   children,
   ...rest
-}) {
+}: Props) {
   return (
     <Box
       sx={{
@@ -43,10 +52,3 @@ export default function NoteRow({
     </Box>
   );
 }
-NoteRow.propTypes = {
-  label: PropTypes.string.isRequired,
-  count: PropTypes.number.isRequired,
-  note: PropTypes.string,
-  action: PropTypes.node,
-  children: PropTypes.node,
-};

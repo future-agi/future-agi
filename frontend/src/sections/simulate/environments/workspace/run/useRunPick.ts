@@ -8,8 +8,25 @@ export const MAX_LEFT_OUT = 200;
 // The most named keys the server reads for a run plan (RUN_PLAN_MAX_SCENARIOS).
 const MAX_NAMED = 1000;
 
+// The whole suite but `keys` (`all`), or only `keys`.
+type RunPick = { all: boolean; keys: Set<string> };
+
+type Options = {
+  scenarioIds?: string[] | null;
+  excludeIds?: string[] | null;
+  onChange?: (scenarioIds?: string[], excludeIds?: string[]) => void;
+  suiteId?: string | null;
+  suiteTotal?: number | null;
+  split?: string | null;
+  splitKeys?: string[] | null;
+  everyKey?: string[] | null;
+};
+
 // More left out than picked, with every key of the suite known: name the picked ones instead.
-const shorter = (pick, everyKey) =>
+const shorter = (
+  pick: RunPick,
+  everyKey: string[] | null | undefined,
+): RunPick =>
   pick.all && everyKey && pick.keys.size * 2 > everyKey.length
     ? {
         all: false,
@@ -33,13 +50,13 @@ export default function useRunPick({
   split,
   splitKeys,
   everyKey,
-}) {
-  const [chosen, setChosen] = useState(null);
+}: Options) {
+  const [chosen, setChosen] = useState<RunPick | null>(null);
   const tableSig = scenarioIds
     ? `i:${scenarioIds.join("\n")}`
     : `x:${(excludeIds || []).join("\n")}`;
   useEffect(() => setChosen(null), [tableSig]);
-  const fromTable = useMemo(
+  const fromTable = useMemo<RunPick>(
     () =>
       scenarioIds
         ? { all: false, keys: new Set(scenarioIds) }
@@ -49,7 +66,7 @@ export default function useRunPick({
   );
   // A pick from the table takes the shorter list too, once every key is known.
   const current = chosen ?? shorter(fromTable, everyKey);
-  const choose = (pick) => {
+  const choose = (pick: RunPick) => {
     const next = shorter(pick, everyKey);
     setChosen(next);
     onChange?.(
@@ -72,7 +89,7 @@ export default function useRunPick({
   const runIds = runAll || current.all ? undefined : [...current.keys];
   const leftOut = runAll || !current.all ? undefined : [...current.keys];
   // How many are picked; null until the count is known.
-  let pickedCount = runIds?.length ?? null;
+  let pickedCount: number | null | undefined = runIds?.length ?? null;
   if (split) pickedCount = splitKeys?.length ?? null;
   else if (leftOut)
     pickedCount = suiteTotal == null ? null : suiteTotal - leftOut.length;
@@ -81,7 +98,7 @@ export default function useRunPick({
   let sig = "*";
   if (runIds) sig = ["i", ...runIds].join("\n");
   else if (leftOut) sig = ["x", ...leftOut].join("\n");
-  const settled = useDebounce(sig, KEYS_SETTLE_MS);
+  const settled: string = useDebounce(sig, KEYS_SETTLE_MS);
   const [askKeys, askLeftOut] = useMemo(() => {
     if (split || settled === "*") return [null, null];
     const [kind, ...keys] = settled.split("\n");
@@ -103,15 +120,15 @@ export default function useRunPick({
     refused:
       (leftOut?.length ?? 0) > MAX_LEFT_OUT ||
       (runIds?.length ?? 0) > MAX_NAMED,
-    isPicked: (key) =>
+    isPicked: (key: string) =>
       Boolean(split) ||
       (current.all ? !current.keys.has(key) : current.keys.has(key)),
-    tick: (key) => {
+    tick: (key: string) => {
       const keys = new Set(current.keys);
       if (keys.has(key)) keys.delete(key);
       else keys.add(key);
       choose({ all: current.all, keys });
     },
-    pickAll: (on) => choose({ all: on, keys: new Set() }),
+    pickAll: (on: boolean) => choose({ all: on, keys: new Set() }),
   };
 }

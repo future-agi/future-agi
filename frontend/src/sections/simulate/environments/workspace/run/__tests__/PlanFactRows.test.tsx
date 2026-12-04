@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import PropTypes from "prop-types";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
@@ -10,23 +9,23 @@ vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
 }));
 // The Evaluations tab's picker: here only whether it opened, and its close.
 vi.mock("../../evals/AddEvaluationDrawer", () => {
-  function Picker({ onClose }) {
+  function Picker({ onClose }: { onClose?: () => void }) {
     return (
       <button type="button" onClick={onClose}>
         Close picker
       </button>
     );
   }
-  Picker.propTypes = { onClose: PropTypes.func };
   return { default: Picker };
 });
 
 const ENV = { id: "env-1", surface: "chat" };
 const EVALS = [{ name: "conversation_coherence" }];
+type Access = ReturnType<typeof useSimulationAccess>;
 
 describe("PlanFactRows", () => {
   beforeEach(() => {
-    vi.mocked(useSimulationAccess).mockReturnValue({ canEdit: true });
+    vi.mocked(useSimulationAccess).mockReturnValue({ canEdit: true } as Access);
   });
 
   it("opens the Evaluations tab's picker from the plan and closes back to it", async () => {
@@ -40,7 +39,9 @@ describe("PlanFactRows", () => {
   });
 
   it("offers no Add to someone who can't edit the environment", () => {
-    vi.mocked(useSimulationAccess).mockReturnValue({ canEdit: false });
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+    } as Access);
     render(<PlanFactRows env={ENV} evaluations={[]} />);
     expect(screen.getByText("None added")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add evaluation" })).toBeNull();

@@ -1,4 +1,3 @@
-import PropTypes from "prop-types";
 import { useState } from "react";
 import {
   Button,
@@ -18,8 +17,22 @@ import PlanRow from "./PlanRow";
 
 const MUTED_SX = { typography: "s1", color: "text.tertiary" };
 
+type Evaluation = { name?: string };
+type PlanWorker = { id?: string; display_name?: string };
+type PlanEnv = {
+  id?: string;
+  testSubject?: { name?: string };
+  // The workers the agent's source declares.
+  workers?: PlanWorker[];
+};
+type Seed = {
+  seed: string;
+  error?: string;
+  onChange: (seed: string) => void;
+};
+
 // A button, so keyboard and touch reach the explanation too.
-function InfoTip({ title }) {
+function InfoTip({ title }: { title: string }) {
   return (
     <Tooltip arrow title={title}>
       <IconButton
@@ -36,10 +49,9 @@ function InfoTip({ title }) {
     </Tooltip>
   );
 }
-InfoTip.propTypes = { title: PropTypes.string.isRequired };
 
 // One evaluation as a tag; a long name is cut, whole on hover.
-function EvalTag({ label }) {
+function EvalTag({ label }: { label: string }) {
   return (
     <Tooltip arrow title={label}>
       <Chip
@@ -55,14 +67,19 @@ function EvalTag({ label }) {
     </Tooltip>
   );
 }
-EvalTag.propTypes = { label: PropTypes.string.isRequired };
 
 // The environment's evaluations as tags, and Add: the Evaluations tab's own picker opens over the plan, which keeps
 // its picks underneath and shows the new evaluation once the picker saves it.
-function EvaluationsRow({ env, evaluations }) {
+function EvaluationsRow({
+  env,
+  evaluations,
+}: {
+  env: PlanEnv;
+  evaluations: Evaluation[];
+}) {
   const { canEdit } = useSimulationAccess();
   const [adding, setAdding] = useState(false);
-  const names = evaluations.map((one) => one.name).filter(Boolean);
+  const names = evaluations.map((one) => one.name).filter(Boolean) as string[];
   return (
     <>
       <PlanRow label={COPY.evaluationsLabel}>
@@ -105,14 +122,17 @@ function EvaluationsRow({ env, evaluations }) {
     </>
   );
 }
-EvaluationsRow.propTypes = {
-  env: PropTypes.object.isRequired,
-  evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string }))
-    .isRequired,
-};
 
 // The agent and the workers its source declares; the full list (each worker's tools) is on the Contract tab.
-function ParticipantsRow({ agentName, workers, onView }) {
+function ParticipantsRow({
+  agentName,
+  workers,
+  onView,
+}: {
+  agentName?: string;
+  workers: PlanWorker[];
+  onView?: () => void;
+}) {
   const names = workers.map((one) => one.display_name || one.id);
   return (
     <PlanRow
@@ -141,16 +161,9 @@ function ParticipantsRow({ agentName, workers, onView }) {
     </PlanRow>
   );
 }
-ParticipantsRow.propTypes = {
-  agentName: PropTypes.string,
-  workers: PropTypes.arrayOf(
-    PropTypes.shape({ id: PropTypes.string, display_name: PropTypes.string }),
-  ).isRequired,
-  onView: PropTypes.func,
-};
 
 // The run's seed: empty draws a new one; the same seed draws the same personas and variations again.
-function SeedRow({ seed }) {
+function SeedRow({ seed }: { seed: Seed }) {
   return (
     <PlanRow
       label={COPY.seedLabel}
@@ -195,13 +208,6 @@ function SeedRow({ seed }) {
     </PlanRow>
   );
 }
-SeedRow.propTypes = {
-  seed: PropTypes.shape({
-    seed: PropTypes.string.isRequired,
-    error: PropTypes.string,
-    onChange: PropTypes.func.isRequired,
-  }).isRequired,
-};
 
 /**
  * What a run takes from the environment: its evaluations (more can be added) and the agent's workers, and the run's
@@ -212,6 +218,14 @@ export default function PlanFactRows({
   evaluations,
   seed,
   onViewWorkers,
+}: {
+  env?: PlanEnv;
+  // The environment's selected evaluations; the row shows only when they are given.
+  evaluations?: Evaluation[];
+  // The run's seed: typed text, the server's refusal and the setter.
+  seed?: Seed;
+  // Opens where the workers are listed in full; absent where that can't open.
+  onViewWorkers?: () => void;
 }) {
   const workers = env?.workers || [];
   return (
@@ -230,22 +244,3 @@ export default function PlanFactRows({
     </>
   );
 }
-
-PlanFactRows.propTypes = {
-  env: PropTypes.shape({
-    id: PropTypes.string,
-    testSubject: PropTypes.shape({ name: PropTypes.string }),
-    // The workers the agent's source declares.
-    workers: PropTypes.arrayOf(PropTypes.object),
-  }),
-  // The environment's selected evaluations; the row shows only when they are given.
-  evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
-  // The run's seed: typed text, the server's refusal and the setter.
-  seed: PropTypes.shape({
-    seed: PropTypes.string.isRequired,
-    error: PropTypes.string,
-    onChange: PropTypes.func.isRequired,
-  }),
-  // Opens where the workers are listed in full; absent where that can't open.
-  onViewWorkers: PropTypes.func,
-};

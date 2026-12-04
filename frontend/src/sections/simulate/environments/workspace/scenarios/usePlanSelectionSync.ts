@@ -1,23 +1,47 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  resolveScenarioSelection,
+  resolveScenarioSelection as resolveScenarioSelectionJs,
   runnableScenarioKey,
 } from "src/api/simulate-environments/scenarioSelection";
 
 // Quick ticks on either side are synced once, when they stop.
 const SETTLE_MS = 300;
 
-const sigOf = (keys) => [...keys].sort().join("\n");
+// A row of the scenarios table as a run reads it.
+type TableRow = { id: string; key: string; runnable: string | null };
+// Only these keys, or every scenario but the excluded ones.
+type KeysPick =
+  | { keys: string[]; exclude?: undefined }
+  | { keys: undefined; exclude: string[] };
+// The scenarios table's selection, as far as the sync reads it.
+type TableSelection = {
+  mode: string;
+  idList: string[];
+  replace: (ids: string[]) => void;
+  replaceAll: (ids: string[]) => void;
+  quietRef?: { current: boolean };
+};
+
+// The JS reader, typed here for what this hook passes it.
+const resolveScenarioSelection = resolveScenarioSelectionJs as unknown as (
+  envId: string,
+  options: {
+    mode: "all";
+    pick: (row: { id: string; scenario_key: string }) => TableRow;
+  },
+) => Promise<TableRow[]>;
+
+const sigOf = (keys: string[]) => [...keys].sort().join("\n");
 // One pick as a signature: only these keys, or every scenario but these.
-const pickSig = (keys, exclude) =>
+const pickSig = (keys?: string[], exclude?: string[]) =>
   keys ? `i:${sigOf(keys)}` : `x:${sigOf(exclude || [])}`;
 
 // Every row of the scenarios table: its id, its key, and the key a run takes (none for a row only the unsaved
 // changes add).
-export const readTableRows = (envId) =>
+export const readTableRows = (envId: string): Promise<TableRow[]> =>
   resolveScenarioSelection(envId, {
     mode: "all",
-    pick: (row) => ({
+    pick: (row: { id: string; scenario_key: string }) => ({
       id: row.id,
       key: row.scenario_key,
       runnable: runnableScenarioKey(row),
@@ -28,7 +52,10 @@ export const readTableRows = (envId) =>
  * The table's pick as a run reads it, from every row: the ticked keys, or, with every row picked, every scenario but
  * the unticked ones. `keys: []` when only rows the unsaved changes add are left, since nothing saved would run.
  */
-export const pickFromRows = (rows, { mode, idList }) => {
+export const pickFromRows = (
+  rows: TableRow[],
+  { mode, idList }: Pick<TableSelection, "mode" | "idList">,
+): KeysPick => {
   const marked = new Set(idList);
   if (mode === "all") {
     if (!rows.some((row) => row.runnable && !marked.has(row.id)))
@@ -37,20 +64,24 @@ export const pickFromRows = (rows, { mode, idList }) => {
       keys: undefined,
       exclude: rows
         .filter((row) => row.runnable && marked.has(row.id))
-        .map((row) => row.runnable),
+        .map((row) => row.runnable as string),
     };
   }
   return {
     keys: rows
       .filter((row) => marked.has(row.id))
       .map((row) => row.runnable)
-      .filter(Boolean),
+      .filter(Boolean) as string[],
   };
 };
 
 // Plan keys the table doesn't list (another scenario version's) stay in the plan whatever the table does.
-const keepUnlisted = ({ keys, exclude }, plan, listed) => {
-  const extra = (mine, theirs) => [
+const keepUnlisted = (
+  { keys, exclude }: KeysPick,
+  plan: { keys?: string[]; exclude?: string[] },
+  listed: Set<string>,
+) => {
+  const extra = (mine: string[], theirs?: string[]) => [
     ...mine,
     ...(theirs || []).filter((key) => !listed.has(key) && !mine.includes(key)),
   ];
@@ -79,10 +110,20 @@ export default function usePlanSelectionSync({
   planKeys,
   planExclude,
   onPlanKeysChange,
+}: {
+  envId: string;
+  selection: TableSelection;
+  selectionSig: string;
+  filtered?: boolean;
+  resolveFiltered?: () => Promise<(string | null)[]>;
+  planOpen: boolean;
+  planKeys?: string[];
+  planExclude?: string[];
+  onPlanKeysChange?: (keys?: string[], exclude?: string[]) => void;
 }) {
   // The pick both sides last agreed on, so neither answers its own echo.
-  const agreed = useRef(null);
-  const rows = useRef(null);
+  const agreed = useRef<string | null>(null);
+  const rows = useRef<Promise<TableRow[]> | null>(null);
   const rowsOf = () => {
     if (!rows.current)
       rows.current = readTableRows(envId).catch((error) => {
@@ -91,7 +132,7 @@ export default function usePlanSelectionSync({
       });
     return rows.current;
   };
-  const plan = useRef({});
+  const plan = useRef<{ keys?: string[]; exclude?: string[] }>({});
   plan.current = { keys: planKeys, exclude: planExclude };
   const planSig = planOpen ? pickSig(planKeys, planExclude) : null;
   // Bumped when the table's pick changed without the user (a search, a bulk action): the plan's pick goes back to it.
@@ -155,7 +196,9 @@ export default function usePlanSelectionSync({
         const all = await rowsOf();
         const pick =
           selection.mode === "all" && filtered
-            ? { keys: (await resolveFiltered()).filter(Boolean) }
+            ? {
+                keys: (await resolveFiltered!()).filter(Boolean) as string[],
+              }
             : pickFromRows(all, selection);
         if (!live) return;
         const listed = new Set(all.map((row) => row.key));

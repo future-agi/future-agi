@@ -3,6 +3,8 @@ import { renderHook } from "@testing-library/react";
 
 import useRunPick from "../useRunPick";
 
+type Options = Parameters<typeof useRunPick>[0];
+
 const base = {
   scenarioIds: undefined,
   excludeIds: ["k2"],
@@ -15,7 +17,7 @@ const base = {
 describe("useRunPick: the run plan's pick of scenarios", () => {
   it("keeps the left-out ones when the scenario version arrives after the plan opens", () => {
     const onChange = vi.fn();
-    const view = renderHook((props) => useRunPick(props), {
+    const view = renderHook((props: Options) => useRunPick(props), {
       initialProps: { ...base, onChange, suiteId: null },
     });
     view.rerender({ ...base, onChange, suiteId: "s3" });
@@ -38,7 +40,7 @@ describe("useRunPick: the run plan's pick of scenarios", () => {
 
   it("starts again from all of a new scenario version the user picks", () => {
     const onChange = vi.fn();
-    const view = renderHook((props) => useRunPick(props), {
+    const view = renderHook((props: Options) => useRunPick(props), {
       initialProps: { ...base, onChange, suiteId: "s3" },
     });
     view.rerender({ ...base, onChange, suiteId: "s2" });

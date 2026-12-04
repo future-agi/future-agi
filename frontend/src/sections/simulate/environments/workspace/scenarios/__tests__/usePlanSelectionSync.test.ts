@@ -10,13 +10,18 @@ const ROWS = [
   ["kB", "rB"],
 ];
 vi.mock("src/api/simulate-environments/scenarioSelection", () => ({
-  resolveScenarioSelection: vi.fn(async (envId, { pick }) =>
-    ROWS.map(([scenario_key, id]) => pick({ scenario_key, id })),
+  resolveScenarioSelection: vi.fn(
+    async (
+      envId: string,
+      {
+        pick,
+      }: { pick: (row: { scenario_key: string; id: string }) => unknown },
+    ) => ROWS.map(([scenario_key, id]) => pick({ scenario_key, id })),
   ),
-  runnableScenarioKey: (row) => row.scenario_key,
+  runnableScenarioKey: (row: { scenario_key: string }) => row.scenario_key,
 }));
 
-const setup = (props) => {
+const setup = (props: Partial<Parameters<typeof usePlanSelectionSync>[0]>) => {
   const selection = {
     mode: "include",
     idList: [],
@@ -38,7 +43,7 @@ const setup = (props) => {
     initialProps: base,
   });
   // The table's pick changes as the user ticks rows.
-  const tick = (mode, idList) =>
+  const tick = (mode: string, idList: string[]) =>
     view.rerender({
       ...base,
       selection: { ...selection, mode, idList },

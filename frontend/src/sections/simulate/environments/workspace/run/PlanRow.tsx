@@ -1,8 +1,14 @@
-import PropTypes from "prop-types";
+import type { ReactNode } from "react";
 import { Box, Skeleton, Typography } from "@mui/material";
 
 /** A row whose value is still loading: its real label, a bar where the value will be. */
-export function PlanRowSkeleton({ label, width = 160 }) {
+export function PlanRowSkeleton({
+  label,
+  width = 160,
+}: {
+  label: ReactNode;
+  width?: number | string;
+}) {
   return (
     <PlanRow label={label}>
       <Skeleton
@@ -16,9 +22,15 @@ export function PlanRowSkeleton({ label, width = 160 }) {
   );
 }
 
-PlanRowSkeleton.propTypes = {
-  label: PropTypes.node.isRequired,
-  width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+type Props = {
+  label: ReactNode;
+  labelId?: string;
+  // The control the label names, when the value is one.
+  htmlFor?: string;
+  action?: ReactNode;
+  // Opens under the row across its full width.
+  detail?: ReactNode;
+  children?: ReactNode;
 };
 
 /**
@@ -32,7 +44,7 @@ export default function PlanRow({
   action,
   detail,
   children,
-}) {
+}: Props) {
   return (
     <Box
       sx={{
@@ -63,14 +75,3 @@ export default function PlanRow({
     </Box>
   );
 }
-
-PlanRow.propTypes = {
-  label: PropTypes.node.isRequired,
-  labelId: PropTypes.string,
-  // The control the label names, when the value is one.
-  htmlFor: PropTypes.string,
-  action: PropTypes.node,
-  // Opens under the row across its full width.
-  detail: PropTypes.node,
-  children: PropTypes.node,
-};

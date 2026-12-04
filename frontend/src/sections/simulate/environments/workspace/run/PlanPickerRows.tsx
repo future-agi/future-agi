@@ -1,5 +1,5 @@
-import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { MenuItem, Stack, TextField, Typography } from "@mui/material";
 import {
   AGENT_VERSIONS_COPY,
@@ -19,16 +19,26 @@ const PICKER_SX = {
   "& .MuiInputBase-root": { typography: "s1" },
   "& .MuiInputBase-input": { py: 0.5 },
 };
-const SPLITS = ["train", "test"];
+const SPLITS = ["train", "test"] as const;
 const ALL = "all";
 
+type Split = (typeof SPLITS)[number];
+type PreflightStatus = keyof typeof AGENT_VERSIONS_COPY.preflight;
+type AgentVersion = {
+  id: string;
+  label?: string;
+  name?: string;
+  isDefault?: boolean;
+  preflightStatus?: PreflightStatus;
+};
+
 // Why an agent version isn't offered: its check failed or still runs, else it can't be run yet.
-const whyNotOffered = (version) =>
-  ["failed", "pending"].includes(version.preflightStatus)
-    ? AGENT_VERSIONS_COPY.preflight[version.preflightStatus]
+const whyNotOffered = (version: AgentVersion) =>
+  ["failed", "pending"].includes(version.preflightStatus as PreflightStatus)
+    ? AGENT_VERSIONS_COPY.preflight[version.preflightStatus as PreflightStatus]
     : RUN_PLAN_COPY.cantRunYet;
 
-const optionLabel = (version) =>
+const optionLabel = (version: AgentVersion) =>
   version.isDefault ? `${named(version)} (${COPY.default})` : named(version);
 
 /** The run plan's picker of one piece's version (agent, environment or scenarios). */
@@ -41,6 +51,18 @@ export function VersionPickerRow({
   disabled = false,
   errorText = null,
   onChange,
+}: {
+  piece: "agent" | "environment" | "suite";
+  // The agent the environment tests, named beside the agent picker.
+  agentName?: string;
+  value?: string | null;
+  options: AgentVersion[];
+  // Agent versions a run can't take yet: listed greyed, with why, so none looks missing.
+  unoffered?: AgentVersion[];
+  disabled?: boolean;
+  // A refusal that names this picker.
+  errorText?: string | null;
+  onChange: (id: string) => void;
 }) {
   return (
     <PlanRow
@@ -89,22 +111,23 @@ export function VersionPickerRow({
   );
 }
 
-VersionPickerRow.propTypes = {
-  piece: PropTypes.oneOf(["agent", "environment", "suite"]).isRequired,
-  // The agent the environment tests, named beside the agent picker.
-  agentName: PropTypes.string,
-  value: PropTypes.string,
-  options: PropTypes.array.isRequired,
-  // Agent versions a run can't take yet: listed greyed, with why, so none looks missing.
-  unoffered: PropTypes.array,
-  disabled: PropTypes.bool,
-  // A refusal that names this picker.
-  errorText: PropTypes.string,
-  onChange: PropTypes.func.isRequired,
-};
-
 /** The locked pair's split: all scenarios, or its train or test split. */
-export function SplitRow({ lockedVersion, value, line, disabled, onChange }) {
+export function SplitRow({
+  lockedVersion,
+  value,
+  line,
+  disabled,
+  onChange,
+}: {
+  // The locked version's scenario count in each split.
+  lockedVersion: Partial<Record<Split, number>>;
+  value?: string | null;
+  // Under the picker: the whole split's lock and count.
+  line?: ReactNode;
+  disabled?: boolean;
+  // (split or null for all scenarios)
+  onChange: (split: string | null) => void;
+}) {
   return (
     <PlanRow
       label={COPY.split.label}
@@ -135,16 +158,6 @@ export function SplitRow({ lockedVersion, value, line, disabled, onChange }) {
   );
 }
 
-SplitRow.propTypes = {
-  lockedVersion: PropTypes.object.isRequired,
-  value: PropTypes.string,
-  // Under the picker: the whole split's lock and count.
-  line: PropTypes.node,
-  disabled: PropTypes.bool,
-  // (split or null for all scenarios)
-  onChange: PropTypes.func.isRequired,
-};
-
 /**
  * Trials per scenario, with the conversations they make beside it. What is typed stays while it is typed; a value
  * that isn't a whole number from 1 to 20 shows its error and is not passed on.
@@ -155,6 +168,14 @@ export function TrialsRow({
   disabled,
   onChange,
   onProblem,
+}: {
+  trials: number;
+  scenarioCount?: number | null;
+  disabled?: boolean;
+  // (n) when trials change to a valid number; without it the field is read only.
+  onChange?: (trials: number) => void;
+  // (error text or null) as the typed value turns invalid or valid again.
+  onProblem?: (problem: string | null) => void;
 }) {
   const [text, setText] = useState(String(trials));
   const problem = trialsProblem(text);
@@ -205,13 +226,3 @@ export function TrialsRow({
     </PlanRow>
   );
 }
-
-TrialsRow.propTypes = {
-  trials: PropTypes.number.isRequired,
-  scenarioCount: PropTypes.number,
-  disabled: PropTypes.bool,
-  // (n) when trials change to a valid number; without it the field is read only.
-  onChange: PropTypes.func,
-  // (error text or null) as the typed value turns invalid or valid again.
-  onProblem: PropTypes.func,
-};

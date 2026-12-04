@@ -1,13 +1,24 @@
-import PropTypes from "prop-types";
 import { useState } from "react";
 import { Box, ButtonBase, Collapse, Stack, Typography } from "@mui/material";
 
 import { RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import NoteRow from "./NoteRow";
 
+type Warning = {
+  code?: string;
+  piece?: string;
+  message?: string;
+  scenario_keys?: string[];
+};
+
 // The run plan's warnings that saved changes moved what some scenarios are graded on since they were proved.
 // The sentence names at most five; `scenario_keys` carries every one, listed one click away.
-export function ChangedSinceProvedRow({ warnings }) {
+export function ChangedSinceProvedRow({
+  warnings,
+}: {
+  // The run plan's scenarios_need_revalidation warnings.
+  warnings: Warning[];
+}) {
   const [showKeys, setShowKeys] = useState(false);
   if (!warnings.length) return null;
   const keys = [...new Set(warnings.flatMap((one) => one.scenario_keys ?? []))];
@@ -55,15 +66,3 @@ export function ChangedSinceProvedRow({ warnings }) {
     </NoteRow>
   );
 }
-
-ChangedSinceProvedRow.propTypes = {
-  // The run plan's scenarios_need_revalidation warnings.
-  warnings: PropTypes.arrayOf(
-    PropTypes.shape({
-      code: PropTypes.string,
-      piece: PropTypes.string,
-      message: PropTypes.string,
-      scenario_keys: PropTypes.arrayOf(PropTypes.string),
-    }),
-  ).isRequired,
-};
