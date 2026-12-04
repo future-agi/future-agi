@@ -550,12 +550,6 @@ export default function RunDialog({
   const firstHeldArea = Object.values(selection?.held_back?.by_key ?? {})
     .map(areaOf)
     .find(Boolean);
-  // Scenarios that use a tool which reaches production can't run in this environment, by key, with the tool.
-  const cantRunKeys = Object.fromEntries(
-    blockedTools.flatMap((entry) =>
-      entry.scenarios.map((one) => [one.key, COPY.blockedTool(entry.tool)]),
-    ),
-  );
 
   const body = (close) => {
     if (versions.isLoading) {
@@ -646,7 +640,7 @@ export default function RunDialog({
               nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
-              runHeld={Boolean(blocked) || Boolean(readyView?.holdsRun)}
+              runHeld={Boolean(readyView?.holdsRun) || selection?.running === 0}
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
@@ -704,7 +698,8 @@ export default function RunDialog({
             loading={members.isLoading}
             isPicked={scenarioPick.isPicked}
             heldBack={heldKeys}
-            cantRun={cantRunKeys}
+            blockedTools={blockedTools}
+            runRefused={Boolean(plan.data) && !plan.data.runnable}
             envLabel={environment && named(environment)}
             disabled={submitting}
             locked={Boolean(runSplit)}

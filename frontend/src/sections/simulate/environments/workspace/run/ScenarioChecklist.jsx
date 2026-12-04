@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -17,6 +17,7 @@ import {
   READY_TO_RUN_COPY,
   RUN_PLAN_COPY as COPY,
 } from "./readiness/readiness.constants";
+import { RUN_DIALOG_COPY } from "../workspace.constants";
 
 const ROW_H = 32;
 const ROW_SX = {
@@ -224,7 +225,8 @@ export default function ScenarioChecklist({
   loading = false,
   isPicked,
   heldBack = {},
-  cantRun = {},
+  blockedTools = [],
+  runRefused = false,
   envLabel,
   disabled = false,
   locked = false,
@@ -233,8 +235,25 @@ export default function ScenarioChecklist({
   onFixHeld,
 }) {
   const listRef = useRef(null);
-  const endRef = useRef(null);
   const all = members || [];
+  // Each picked scenario's tools that reach production. A runnable plan still runs those scenarios and only blocks
+  // the tools' calls, so they stay in the list with a note; only a run the backend refuses lists them as can't run.
+  const toolsOf = {};
+  blockedTools.forEach((entry) =>
+    entry.scenarios.forEach((one) => {
+      toolsOf[one.key] = [...(toolsOf[one.key] || []), entry.tool];
+    }),
+  );
+  const cantRun = runRefused
+    ? Object.fromEntries(
+        Object.entries(toolsOf).map(([key, tools]) => [
+          key,
+          RUN_DIALOG_COPY.blockedTool(tools.join(", ")),
+        ]),
+      )
+    : {};
+  const callNote = (key) =>
+    !runRefused && toolsOf[key] ? COPY.callsBlocked(toolsOf[key]) : null;
   const isHeld = (key) => key in heldBack;
   const isOut = (key) => key in cantRun;
   const runnable = all.filter(
@@ -261,21 +280,19 @@ export default function ScenarioChecklist({
   const allOn = allState === "all";
   const someOn = allState === "some";
 
-  // The next page loads as the list's end scrolls into view.
-  useEffect(() => {
-    const end = endRef.current;
-    if (!end || !hasMore || loadingMore) return undefined;
-    const watch = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) onLoadMore?.();
-      },
-      { root: listRef.current, rootMargin: "120px" },
-    );
-    watch.observe(end);
-    return () => watch.disconnect();
-  }, [hasMore, loadingMore, onLoadMore, all.length]);
+  // The next page loads when the user scrolls near the list's end, never on its own: a mostly held-back suite would
+  // otherwise page through every scenario with nothing new to show.
+  const loadOnScroll = (event) => {
+    const box = event.currentTarget;
+    if (!hasMore || loadingMore) return;
+    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 120)
+      onLoadMore?.();
+  };
 
-  const cantRunCount = Object.keys(cantRun).length;
+  // As the group below lists them: held-back ones count as held back, not here.
+  const cantRunCount = Object.keys(cantRun).filter(
+    (key) => !isHeld(key),
+  ).length;
   let emptyText = COPY.nothingRuns;
   if (searching)
     emptyText =
@@ -362,6 +379,7 @@ export default function ScenarioChecklist({
         </Stack>
         <Box
           ref={listRef}
+          onScroll={loadOnScroll}
           sx={{ maxHeight: "min(60vh, 520px)", overflowY: "auto" }}
         >
           {loading && !members ? (
@@ -392,10 +410,10 @@ export default function ScenarioChecklist({
                   checked={isPicked(member.scenario_key)}
                   disabled={disabled}
                   locked={locked}
+                  tag={callNote(member.scenario_key)}
                   onToggle={onToggle}
                 />
               ))}
-              {hasMore && <Box ref={endRef} sx={{ height: 1 }} />}
               {loadingMore && (
                 <Box
                   role="progressbar"
@@ -479,8 +497,15 @@ ScenarioChecklist.propTypes = {
   isPicked: PropTypes.func.isRequired,
   // Picked scenarios readiness holds back for these versions: key → why.
   heldBack: PropTypes.objectOf(PropTypes.string),
-  // Scenarios that can't run in this environment: key → why.
-  cantRun: PropTypes.objectOf(PropTypes.string),
+  // The plan's tools that reach production, each with the picked scenarios that use them.
+  blockedTools: PropTypes.arrayOf(
+    PropTypes.shape({
+      tool: PropTypes.string,
+      scenarios: PropTypes.arrayOf(PropTypes.shape({ key: PropTypes.string })),
+    }),
+  ),
+  // The backend refuses the run (every pick needs a blocked tool): only then are they listed as can't run.
+  runRefused: PropTypes.bool,
   envLabel: PropTypes.string,
   disabled: PropTypes.bool,
   // Shows the ticks without letting them change: a split runs whole.

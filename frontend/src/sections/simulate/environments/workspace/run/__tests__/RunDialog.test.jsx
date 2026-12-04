@@ -1790,6 +1790,38 @@ describe("RunDialog split of a locked version", () => {
       expect(list.getByRole("checkbox", { name: "k1" })).toBeInTheDocument();
     });
 
+    it("keeps a scenario whose tool reaches production in the run, saying its calls are blocked", () => {
+      state.plans[JSON.stringify({})] = {
+        blocked_tools: [
+          { tool: "issue_refund", scenarios: [{ key: "k2", name: "k2" }] },
+        ],
+        runnable: true,
+      };
+      renderDialog({ scenarioIds: undefined });
+      const list = within(screen.getByTestId("run-scenarios"));
+      expect(list.getByRole("checkbox", { name: "k2" })).toBeChecked();
+      expect(
+        list.getByText("Calls to issue_refund is blocked"),
+      ).toBeInTheDocument();
+      expect(list.queryByTestId("run-scenarios-cant-run")).toBeNull();
+    });
+
+    it("lists them as can't run only when the backend refuses the run", () => {
+      state.plans[JSON.stringify({})] = {
+        blocked_tools: [
+          { tool: "issue_refund", scenarios: [{ key: "k2", name: "k2" }] },
+        ],
+        runnable: false,
+      };
+      renderDialog({ scenarioIds: ["k2"] });
+      const list = within(screen.getByTestId("run-scenarios"));
+      expect(list.getByTestId("run-scenarios-cant-run")).toHaveTextContent(
+        "Can't run",
+      );
+      expect(list.queryByText("Calls to issue_refund is blocked")).toBeNull();
+      expect(runButton()).toBeDisabled();
+    });
+
     it("counts nothing from the last answer once every scenario is unticked", async () => {
       const user = userEvent.setup();
       state.selection = selection({
