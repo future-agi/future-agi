@@ -3,6 +3,16 @@ import React from "react";
 import Iconify from "../iconify";
 import PropTypes from "prop-types";
 
+/**
+ * Other props go to the MUI TextField.
+ * @param {{
+ *   searchQuery?: string,
+ *   onChange?: import("react").ChangeEventHandler<HTMLInputElement>,
+ *   sx?: object,
+ *   InputProps?: object,
+ *   [key: string]: any,
+ * }} props
+ */
 const FormSearchField = ({
   searchQuery,
   onChange,
