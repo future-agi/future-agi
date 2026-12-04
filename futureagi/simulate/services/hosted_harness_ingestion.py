@@ -9,11 +9,12 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any, BinaryIO, TypeGuard, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -57,6 +58,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_validation import (
     jsonb_keys_storable,
+    prepare_storable_jsonb_payload,
     receipt_call_times,
     storable_jsonb_strings,
     validate_jsonb_strings,
@@ -284,13 +286,14 @@ def ingest_event_batch(
     # or heartbeat write, matching the conversation event channel. Payload text is
     # the exception: one NUL, such as in an agent's crash output, must not refuse
     # the batch, so it is checked per event and stored cleaned (_store_event).
-    cleaned_payloads = [
-        storable_jsonb_strings(event.get("payload")) for event in events
+    prepared_payloads = [
+        prepare_storable_jsonb_payload(event.get("payload"), field="events")
+        for event in events
     ]
     validate_jsonb_strings(
         [
-            {**event, "payload": cleaned_payload}
-            for event, cleaned_payload in zip(events, cleaned_payloads, strict=True)
+            {key: val for key, val in event.items() if key != "payload"}
+            for event in events
         ],
         field="events",
     )
@@ -325,7 +328,9 @@ def ingest_event_batch(
         pending_live_events: list[tuple[int, dict[str, Any]]] = []
         started_scenario_keys: set[str] = set()
         any_accepted = False
-        for event, cleaned_payload in zip(events, cleaned_payloads, strict=True):
+        for event, (cleaned_payload, payload_changed, payload_is_json_primitive) in zip(
+            events, prepared_payloads, strict=True
+        ):
             rejection, canonical_payload_bytes = _validate_event_with_payload_bytes(
                 attempt,
                 event,
@@ -333,6 +338,7 @@ def ingest_event_batch(
                 existing_by_id=existing_by_id,
                 existing_by_sequence=existing_by_sequence,
                 cleaned_payload=cleaned_payload,
+                payload_unchanged=not payload_changed,
             )
             if rejection:
                 rejected.append(rejection)
@@ -350,11 +356,13 @@ def ingest_event_batch(
                 defer_model_saves=True,
                 cleaned_payload=cleaned_payload,
                 canonical_payload_bytes=canonical_payload_bytes,
+                payload_is_json_primitive=payload_is_json_primitive
+                and not payload_changed,
             )
             if listen_op is not None:
                 pending_listen_ops.append(listen_op)
         if pending_event_rows:
-            HostedHarnessEvent.no_workspace_objects.bulk_create(pending_event_rows)
+            _bulk_insert_harness_events(attempt.id, pending_event_rows)
         if started_scenario_keys:
             _mark_started_scenarios_ongoing(attempt, started_scenario_keys)
         _advance_event_watermark(attempt)
@@ -884,6 +892,86 @@ class _ExistingEventSummary:
     digest: str
 
 
+_BULK_INSERT_HARNESS_EVENTS_SQL = (
+    'INSERT INTO "simulate_hosted_harness_event" ('
+    '"created_at", "updated_at", "deleted", "deleted_at", '
+    '"attempt_id", "event_id", "sequence", "live_seq", '
+    '"stage", "event_type", "payload", "digest", '
+    '"emitted_at", "accepted", "rejection_code", "rejection_message"'
+    ") "
+    "SELECT %s::timestamptz, %s::timestamptz, FALSE, NULL, "
+    "%s::uuid, u.event_id, u.sequence, u.live_seq, "
+    "u.stage, u.event_type, u.payload::jsonb, u.digest, "
+    "u.emitted_at, u.accepted, u.rejection_code, u.rejection_message "
+    "FROM unnest("
+    "%s::text[], %s::bigint[], %s::bigint[], "
+    "%s::text[], %s::text[], %s::text[], %s::text[], "
+    "%s::timestamptz[], %s::boolean[], %s::text[], %s::text[]"
+    ") AS u("
+    "event_id, sequence, live_seq, "
+    "stage, event_type, payload, digest, "
+    "emitted_at, accepted, rejection_code, rejection_message"
+    ")"
+)
+
+
+def _bulk_insert_harness_events(
+    attempt_id: UUID, rows: list[HostedHarnessEvent]
+) -> None:
+    db_conn = connections[HostedHarnessEvent.no_workspace_objects.db]
+    if len(rows) <= 1 or db_conn.vendor != "postgresql":
+        HostedHarnessEvent.no_workspace_objects.bulk_create(rows)
+        return
+    now = timezone.now()
+    event_ids: list[str] = []
+    sequences: list[int] = []
+    live_seqs: list[int | None] = []
+    stages: list[str] = []
+    event_types: list[str] = []
+    payloads: list[str | None] = []
+    digests: list[str] = []
+    emitted_ats: list[datetime] = []
+    accepteds: list[bool] = []
+    rejection_codes: list[str | None] = []
+    rejection_messages: list[str | None] = []
+    for row in rows:
+        event_ids.append(row.event_id)
+        sequences.append(row.sequence)
+        live_seqs.append(row.live_seq)
+        stages.append(row.stage)
+        event_types.append(row.event_type)
+        payloads.append(
+            json.dumps(row.payload, allow_nan=False)
+            if row.payload is not None
+            else None
+        )
+        digests.append(row.digest)
+        emitted_ats.append(row.emitted_at)
+        accepteds.append(row.accepted)
+        rejection_codes.append(row.rejection_code)
+        rejection_messages.append(row.rejection_message)
+    with db_conn.cursor() as cursor:
+        cursor.execute(
+            _BULK_INSERT_HARNESS_EVENTS_SQL,
+            [
+                now,
+                now,
+                attempt_id,
+                event_ids,
+                sequences,
+                live_seqs,
+                stages,
+                event_types,
+                payloads,
+                digests,
+                emitted_ats,
+                accepteds,
+                rejection_codes,
+                rejection_messages,
+            ],
+        )
+
+
 def _load_existing_event_maps(
     attempt: HostedHarnessAttempt,
     events: list[dict[str, Any]],
@@ -1022,7 +1110,11 @@ def _load_known_scenario_keys(job_id: UUID, events: list[dict[str, Any]]) -> set
         if (
             isinstance(scenario_key, str)
             and scenario_key
-            and storable_jsonb_strings(scenario_key) == scenario_key
+            and "\x00" not in scenario_key
+            and (
+                scenario_key.isascii()
+                or not any("\ud800" <= char <= "\udfff" for char in scenario_key)
+            )
         ):
             candidates.add(scenario_key)
     if not candidates:
@@ -1070,6 +1162,7 @@ def _validate_event_with_payload_bytes(
     existing_by_id: Mapping[str, _ExistingEventSummary] | None = None,
     existing_by_sequence: Mapping[int, _ExistingEventSummary] | None = None,
     cleaned_payload: Any = _UNSET,
+    payload_unchanged: bool | None = None,
 ) -> tuple[dict[str, Any] | None, bytes | None]:
     def reject(code: str, message: str) -> tuple[dict[str, Any], None]:
         return (
@@ -1102,7 +1195,8 @@ def _validate_event_with_payload_bytes(
         return reject("digest_mismatch", "event payload digest did not match")
     if cleaned_payload is _UNSET:
         cleaned_payload = storable_jsonb_strings(event["payload"])
-    payload_unchanged = cleaned_payload == event["payload"]
+    if payload_unchanged is None:
+        payload_unchanged = cleaned_payload == event["payload"]
     if not payload_unchanged:
         if event["type"] in _STRICT_STORABLE_EVENT_TYPES:
             # Identifiers and capability URLs are matched as sent; never accept a cleaned one.
@@ -1402,21 +1496,47 @@ def _apply_pending_listen_ops(
                 )
 
 
-def _is_sensitive_listen_key(key: object) -> bool:
-    if not isinstance(key, str):
-        return False
+_JSON_SCALAR_TYPES = (str, int, float, bool)
+
+
+@lru_cache(maxsize=512)
+def _is_sensitive_listen_key_str(key: str) -> bool:
     return key.lower().replace("_", "").replace("-", "") in SENSITIVE_LISTEN_FIELD_KEYS
 
 
+def _is_sensitive_listen_key(key: object) -> bool:
+    if type(key) is str:
+        return _is_sensitive_listen_key_str(key)
+    if not isinstance(key, str):
+        return False
+    return _is_sensitive_listen_key_str(str(key))
+
+
 def _strip_sensitive_listen_fields(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {
-            key: _strip_sensitive_listen_fields(nested)
-            for key, nested in value.items()
-            if not _is_sensitive_listen_key(key)
-        }
-    if isinstance(value, list):
-        return [_strip_sensitive_listen_fields(item) for item in value]
+    value_type = type(value)
+    if value is None or value_type in _JSON_SCALAR_TYPES:
+        return value
+    if value_type is dict or isinstance(value, Mapping):
+        changed = False
+        cleaned: dict[Any, Any] = {}
+        for key, nested in value.items():
+            if _is_sensitive_listen_key(key):
+                changed = True
+                continue
+            cleaned_nested = _strip_sensitive_listen_fields(nested)
+            if cleaned_nested is not nested:
+                changed = True
+            cleaned[key] = cleaned_nested
+        return cleaned if changed else value
+    if value_type is list or isinstance(value, list):
+        changed = False
+        cleaned_list = []
+        for item in value:
+            cleaned_item = _strip_sensitive_listen_fields(item)
+            if cleaned_item is not item:
+                changed = True
+            cleaned_list.append(cleaned_item)
+        return cleaned_list if changed else value
     if isinstance(value, tuple):
         return [_strip_sensitive_listen_fields(item) for item in value]
     return value
@@ -1435,6 +1555,7 @@ def _store_event(
     defer_model_saves: bool = False,
     cleaned_payload: Any = _UNSET,
     canonical_payload_bytes: bytes | None = None,
+    payload_is_json_primitive: bool = False,
 ) -> tuple[str, str | None, dict[str, Any] | None] | None:
     if existing_by_id is not None:
         if event["event_id"] in existing_by_id:
@@ -1458,6 +1579,8 @@ def _store_event(
     if rejection is None:
         if event["type"] == AlkV14EventType.CALL_MONITOR:
             stored_payload = _redact_call_monitor_payload(event["payload"])
+        elif payload_is_json_primitive:
+            stored_payload = _strip_sensitive_listen_fields(event["payload"])
         elif canonical_payload_bytes is not None:
             stored_payload = _strip_sensitive_listen_fields(
                 json.loads(canonical_payload_bytes)

@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import Case, JSONField, Max, Q, Value, When
-from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -521,9 +521,56 @@ def _workspace_filter(workspace: Any, relation_prefix: str = "run_test") -> Q:
 def _load_projection_execution(
     test_execution_id: uuid.UUID | str,
 ) -> TestExecution | None:
+    execution = (
+        TestExecution.no_workspace_objects.select_related(
+            "run_test",
+            "hosted_harness_job",
+        )
+        .filter(id=test_execution_id, run_test__deleted=False)
+        .first()
+    )
+    if execution is None:
+        return None
+    # Only join optional nullable relations whose FKs are actually set so common
+    # runs avoid PostgreSQL planning a 14-table LEFT OUTER JOIN on every cold build.
+    extra_relations: list[str] = []
+    if execution.agent_definition_id is not None:
+        extra_relations.append("agent_definition")
+    if execution.agent_version_id is not None:
+        extra_relations.append("agent_version")
+    if execution.run_test.agent_version_id is not None:
+        extra_relations.append("run_test__agent_version")
+    job = _related_harness_job(execution)
+    if job is not None:
+        if job.environment_id is not None:
+            extra_relations.extend(
+                [
+                    "hosted_harness_job__environment",
+                    "hosted_harness_job__environment__environment_version",
+                ]
+            )
+        if job.agent_version_id is not None:
+            extra_relations.append("hosted_harness_job__agent_version")
+        if job.environment_version_id is not None:
+            extra_relations.append("hosted_harness_job__environment_version")
+        if job.suite_version_id is not None:
+            extra_relations.append("hosted_harness_job__suite_version")
+        if job.fix_run_id is not None:
+            extra_relations.extend(
+                [
+                    "hosted_harness_job__fix_run",
+                    "hosted_harness_job__fix_run__issue_job__evidence_import__source_issue",
+                ]
+            )
+        if job.run_group_id is not None:
+            extra_relations.append("hosted_harness_job__run_group")
+    if not extra_relations:
+        return execution
     return (
         TestExecution.no_workspace_objects.select_related(
-            *_LIVE_EXECUTION_SELECT_RELATED
+            "run_test",
+            "hosted_harness_job",
+            *extra_relations,
         )
         .filter(id=test_execution_id, run_test__deleted=False)
         .first()
@@ -862,7 +909,7 @@ def _project_attempt_events(
         .order_by("sequence")
         .annotate(
             _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
-            _payload_turn=KeyTransform("turn", "payload"),
+            _payload_turn=KeyTextTransform("turn", "payload"),
             _payload_role=KeyTextTransform("role", "payload"),
             _payload_handoff=KeyTextTransform("handoff", "payload"),
             _small_payload=Case(
@@ -933,11 +980,11 @@ def _project_attempt_events(
             if trial_state.started_at is None:
                 trial_state.started_at = emitted_at
             if (
-                isinstance(turn_number, int)
-                and not isinstance(turn_number, bool)
-                and turn_number >= 0
+                isinstance(turn_number, str)
+                and turn_number.isascii()
+                and turn_number.isdigit()
             ):
-                trial_state.turn_indices.add(turn_number)
+                trial_state.turn_indices.add(int(turn_number))
             else:
                 trial_state.fallback_turn_count += 1
         elif event_type == LiveViewEventType.SCENARIO_GRADING.value:

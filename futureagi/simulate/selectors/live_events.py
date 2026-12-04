@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -149,21 +150,47 @@ def _format_timestamp(timestamp: datetime) -> str:
     return aware.isoformat().replace("+00:00", "Z")
 
 
-def _is_forbidden_listen_key(key: object) -> bool:
-    if not isinstance(key, str):
-        return False
+_JSON_SCALAR_TYPES = (str, int, float, bool)
+
+
+@lru_cache(maxsize=512)
+def _is_forbidden_listen_key_str(key: str) -> bool:
     return key.lower().replace("_", "").replace("-", "") in _FORBIDDEN_LISTEN_KEYS
 
 
+def _is_forbidden_listen_key(key: object) -> bool:
+    if type(key) is str:
+        return _is_forbidden_listen_key_str(key)
+    if not isinstance(key, str):
+        return False
+    return _is_forbidden_listen_key_str(str(key))
+
+
 def _strip_listen_keys(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {
-            key: _strip_listen_keys(nested)
-            for key, nested in value.items()
-            if not _is_forbidden_listen_key(key)
-        }
-    if isinstance(value, list):
-        return [_strip_listen_keys(item) for item in value]
+    value_type = type(value)
+    if value is None or value_type in _JSON_SCALAR_TYPES:
+        return value
+    if value_type is dict or isinstance(value, Mapping):
+        changed = False
+        cleaned: dict[Any, Any] = {}
+        for key, nested in value.items():
+            if _is_forbidden_listen_key(key):
+                changed = True
+                continue
+            cleaned_nested = _strip_listen_keys(nested)
+            if cleaned_nested is not nested:
+                changed = True
+            cleaned[key] = cleaned_nested
+        return cleaned if changed else value
+    if value_type is list or isinstance(value, list):
+        changed = False
+        cleaned_list = []
+        for item in value:
+            cleaned_item = _strip_listen_keys(item)
+            if cleaned_item is not item:
+                changed = True
+            cleaned_list.append(cleaned_item)
+        return cleaned_list if changed else value
     if isinstance(value, tuple):
         return [_strip_listen_keys(item) for item in value]
     return value

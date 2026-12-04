@@ -36,12 +36,16 @@ from tfc.constants.roles import RolePermissions
 
 logger = structlog.get_logger(__name__)
 
-# Process-local identity-keyed cache so N subscribers on the same ASGI worker
-# receiving the same channel-layer broadcast object sanitize & JSON-encode once.
+# Process-local cache so N subscribers on the same ASGI worker receiving the
+# same channel-layer broadcast (including per-channel Redis msgpack copies)
+# sanitize and JSON-encode once instead of repeating per subscriber.
 _ENCODED_BROADCAST_CACHE_MAX = 64
-_encoded_broadcast_cache: OrderedDict[int, tuple[object, tuple[str, ...]]] = (
-    OrderedDict()
+_BroadcastCacheKey = (
+    tuple[str, bool, int, int | None, int | None] | tuple[int, bool, int]
 )
+_encoded_broadcast_cache: OrderedDict[
+    _BroadcastCacheKey, tuple[object | None, tuple[str, ...]]
+] = OrderedDict()
 
 
 class LiveRunCloseCode(IntEnum):
@@ -454,6 +458,14 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
             return None
         return build_live_run_event_frame(raw_seq, raw_event)
 
+    @staticmethod
+    def _frame_seq_hint(raw_frame: Any) -> int | None:
+        if isinstance(raw_frame, Mapping):
+            raw_seq = raw_frame.get("seq")
+            if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
+                return raw_seq
+        return None
+
     @classmethod
     def _encoded_frames_for_event(
         cls,
@@ -461,24 +473,48 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
         *,
         is_batch: bool,
     ) -> tuple[str, ...]:
-        cache_key = id(event)
-        cached = _encoded_broadcast_cache.get(cache_key)
-        if cached is not None and cached[0] is event:
-            _encoded_broadcast_cache.move_to_end(cache_key)
-            return cached[1]
         raw_items: list[Any]
         if is_batch:
             raw_frames = event.get("frames")
             raw_items = raw_frames if isinstance(raw_frames, list) else []
         else:
             raw_items = [event.get("frame")]
+
+        raw_broadcast_id = event.get("broadcast_id")
+        use_broadcast_id = False
+        cache_key: _BroadcastCacheKey
+        if isinstance(raw_broadcast_id, str) and len(raw_broadcast_id) >= 16:
+            use_broadcast_id = True
+            first_seq = cls._frame_seq_hint(raw_items[0]) if raw_items else None
+            last_seq = cls._frame_seq_hint(raw_items[-1]) if raw_items else None
+            cache_key = (
+                raw_broadcast_id,
+                is_batch,
+                len(raw_items),
+                first_seq,
+                last_seq,
+            )
+            cached = _encoded_broadcast_cache.get(cache_key)
+            if cached is not None:
+                _encoded_broadcast_cache.move_to_end(cache_key)
+                return cached[1]
+        else:
+            cache_key = (id(event), is_batch, len(raw_items))
+            cached = _encoded_broadcast_cache.get(cache_key)
+            if cached is not None and cached[0] is event:
+                _encoded_broadcast_cache.move_to_end(cache_key)
+                return cached[1]
+
         encoded_frames: list[str] = []
         for raw_frame in raw_items:
             safe_frame = cls._sanitize_channel_event_frame(raw_frame)
             if safe_frame is not None:
                 encoded_frames.append(json.dumps(safe_frame))
         result = tuple(encoded_frames)
-        _encoded_broadcast_cache[cache_key] = (event, result)
+        _encoded_broadcast_cache[cache_key] = (
+            None if use_broadcast_id else event,
+            result,
+        )
         if len(_encoded_broadcast_cache) > _ENCODED_BROADCAST_CACHE_MAX:
             _encoded_broadcast_cache.popitem(last=False)
         return result

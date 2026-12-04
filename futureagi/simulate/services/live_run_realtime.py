@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from functools import partial
+from functools import lru_cache, partial
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.conf import settings
 from django.db import models, transaction
 from django.utils.dateparse import parse_datetime
 
@@ -40,14 +41,27 @@ def live_run_group_name(test_execution_id: UUID | str) -> str:
     return f"run-live-{test_execution_id}"
 
 
-def _is_sensitive_field_name(key: object) -> bool:
-    if not isinstance(key, str):
-        return False
+_JSON_SCALAR_TYPES = (str, int, float, bool)
+
+
+@lru_cache(maxsize=512)
+def _is_sensitive_field_name_str(key: str) -> bool:
     return key.lower().replace("_", "").replace("-", "") in _SENSITIVE_FIELD_KEYS
 
 
+def _is_sensitive_field_name(key: object) -> bool:
+    if type(key) is str:
+        return _is_sensitive_field_name_str(key)
+    if not isinstance(key, str):
+        return False
+    return _is_sensitive_field_name_str(str(key))
+
+
 def _sanitize_value(value: Any) -> tuple[Any, bool]:
-    if isinstance(value, Mapping):
+    value_type = type(value)
+    if value is None or value_type in _JSON_SCALAR_TYPES:
+        return value, False
+    if value_type is dict or isinstance(value, Mapping):
         sanitized: dict[str, Any] = {}
         stripped_sensitive = False
         for key, item in value.items():
@@ -55,15 +69,17 @@ def _sanitize_value(value: Any) -> tuple[Any, bool]:
                 stripped_sensitive = True
                 continue
             normalized_item, item_stripped = _sanitize_value(item)
-            stripped_sensitive = stripped_sensitive or item_stripped
-            sanitized[str(key)] = normalized_item
+            if item_stripped:
+                stripped_sensitive = True
+            sanitized[key if type(key) is str else str(key)] = normalized_item
         return sanitized, stripped_sensitive
-    if isinstance(value, list):
+    if value_type is list or isinstance(value, list):
         items: list[Any] = []
         stripped_sensitive = False
         for item in value:
             normalized_item, item_stripped = _sanitize_value(item)
-            stripped_sensitive = stripped_sensitive or item_stripped
+            if item_stripped:
+                stripped_sensitive = True
             items.append(normalized_item)
         return items, stripped_sensitive
     if isinstance(value, tuple):
@@ -71,7 +87,8 @@ def _sanitize_value(value: Any) -> tuple[Any, bool]:
         stripped_sensitive = False
         for item in value:
             normalized_item, item_stripped = _sanitize_value(item)
-            stripped_sensitive = stripped_sensitive or item_stripped
+            if item_stripped:
+                stripped_sensitive = True
             tuple_items.append(normalized_item)
         return tuple_items, stripped_sensitive
     if isinstance(value, datetime):
@@ -230,6 +247,39 @@ def _group_send_best_effort(group_name: str, message: dict[str, Any]) -> None:
         )
 
 
+def _ws_batch_publish_enabled() -> bool:
+    return bool(getattr(settings, "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", False))
+
+
+def _group_send_many_best_effort(
+    group_name: str,
+    messages: list[dict[str, Any]],
+) -> None:
+    try:
+        channel_layer = get_channel_layer()
+        if channel_layer is None:
+            logger.warning(
+                "live_run_ws_channel_layer_missing",
+                group_name=group_name,
+                message_type=LiveRunChannelMessageType.EVENT.value,
+            )
+            return
+
+        async def _send_all() -> None:
+            for message in messages:
+                await channel_layer.group_send(group_name, message)
+
+        async_to_sync(_send_all)()
+    except Exception as exc:  # noqa: BLE001 - best-effort push must fail open with log
+        logger.warning(
+            "live_run_ws_publish_failed",
+            group_name=group_name,
+            message_type=LiveRunChannelMessageType.EVENT.value,
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
+
+
 def _schedule_group_send(group_name: str, message: dict[str, Any]) -> bool:
     try:
         transaction.on_commit(
@@ -242,6 +292,27 @@ def _schedule_group_send(group_name: str, message: dict[str, Any]) -> bool:
             "live_run_ws_schedule_failed",
             group_name=group_name,
             message_type=message.get("type"),
+            error_type=type(exc).__name__,
+            exc_info=True,
+        )
+        return False
+
+
+def _schedule_group_send_many(
+    group_name: str,
+    messages: list[dict[str, Any]],
+) -> bool:
+    try:
+        transaction.on_commit(
+            partial(_group_send_many_best_effort, group_name, messages),
+            robust=True,
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - best-effort push must fail open with log
+        logger.warning(
+            "live_run_ws_schedule_failed",
+            group_name=group_name,
+            message_type=LiveRunChannelMessageType.EVENT.value,
             error_type=type(exc).__name__,
             exc_info=True,
         )
@@ -265,6 +336,7 @@ def publish_live_run_event(
     message = {
         "type": LiveRunChannelMessageType.EVENT.value,
         "frame": frame,
+        "broadcast_id": uuid4().hex,
     }
     return _schedule_group_send(live_run_group_name(execution_id), message)
 
@@ -273,7 +345,7 @@ def publish_live_run_events(
     test_execution_id: UUID | str | None,
     events: Sequence[tuple[int, Mapping[str, Any]]],
 ) -> bool:
-    """Publish one or more sanitized live-view event frames in a single on_commit push."""
+    """Publish one or more sanitized live-view event frames after the current DB commit."""
     execution_id = _normalize_execution_id(test_execution_id)
     if execution_id is None or not events:
         return False
@@ -286,17 +358,36 @@ def publish_live_run_events(
     if not frames:
         return False
 
+    group_name = live_run_group_name(execution_id)
     if len(frames) == 1:
-        message: dict[str, Any] = {
-            "type": LiveRunChannelMessageType.EVENT.value,
-            "frame": frames[0],
-        }
-    else:
-        message = {
-            "type": LiveRunChannelMessageType.EVENT_BATCH.value,
-            "frames": frames,
-        }
-    return _schedule_group_send(live_run_group_name(execution_id), message)
+        return _schedule_group_send(
+            group_name,
+            {
+                "type": LiveRunChannelMessageType.EVENT.value,
+                "frame": frames[0],
+                "broadcast_id": uuid4().hex,
+            },
+        )
+    if _ws_batch_publish_enabled():
+        return _schedule_group_send(
+            group_name,
+            {
+                "type": LiveRunChannelMessageType.EVENT_BATCH.value,
+                "frames": frames,
+                "broadcast_id": uuid4().hex,
+            },
+        )
+    return _schedule_group_send_many(
+        group_name,
+        [
+            {
+                "type": LiveRunChannelMessageType.EVENT.value,
+                "frame": frame,
+                "broadcast_id": uuid4().hex,
+            }
+            for frame in frames
+        ],
+    )
 
 
 def publish_live_run_resync(test_execution_id: UUID | str | None) -> bool:
