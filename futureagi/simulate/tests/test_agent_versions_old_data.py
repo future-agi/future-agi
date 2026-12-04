@@ -646,7 +646,7 @@ class TestGitHubRateLimit:
         assert refused.retryable is False
         assert refused.details == {"status": "github_installation_token_failed"}
 
-    def test_a_rate_limited_token_request_stays_retryable(self):
+    def test_a_rate_limited_token_request_says_when_to_try_again(self):
         refused = self._token_refused(
             _answer(
                 403,
@@ -657,8 +657,10 @@ class TestGitHubRateLimit:
             )
         )
 
-        assert refused.code == "source_unreachable"
+        assert refused.code == "github_rate_limited"
+        assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS
         assert refused.retryable is True
+        assert 590 <= refused.details["retry_after"] <= 600
 
     def test_a_token_outage_stays_retryable(self):
         refused = self._head_of(

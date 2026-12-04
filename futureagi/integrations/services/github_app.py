@@ -164,12 +164,15 @@ def installation_token(installation_id: str) -> str:
         f"{API_URL}/app/installations/{installation_id}/access_tokens",
         headers=_headers(_app_jwt()),
     )
+    if response.status_code in (403, 429):
+        reset_at = _rate_limit_reset(response)
+        if reset_at is not None:
+            raise GitHubRateLimited(reset_at)
     if response.status_code != 201:
         raise GitHubAppError(
             "github_installation_token_failed",
             f"GitHub rejected installation {installation_id}",
-            retryable=response.status_code >= 500
-            or _rate_limit_reset(response) is not None,
+            retryable=response.status_code >= 500,
             github_status=response.status_code,
         )
     try:
