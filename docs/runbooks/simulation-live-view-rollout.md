@@ -5,6 +5,15 @@ Operational guide for shipping, verifying, monitoring, and rolling back
 platform backend, Temporal runner workers, and the Agent Learning Kit (ALK)
 hosted sandbox runtime.
 
+> **Runbook status & TBD markers:** This runbook is grounded in `dev` and the
+> frozen `LV-03` contract (`api_contracts/harness/live-view.md`,
+> `api_contracts/harness/outbound-channels.md` v1.4). Concrete migration
+> filenames, column/table names, Python helper paths, Redis key prefixes, and
+> structured log event names introduced by still-unmerged implementation PRs
+> (`LV-B1`, `LV-B2`, `LV-B4`, `LV-B7`, `LV-B8`, `LV-B13`, `LV-B14`) are
+> explicitly marked **`TBD: fill in when LV-B* merges`** and must be populated
+> and verified before Gate G5 cutover.
+
 - **Companion contracts:**
   - `api_contracts/harness/live-view.md` (API, WebSocket, feature flag, security)
   - `api_contracts/harness/outbound-channels.md` (Outbound Vocabulary v1.4)
@@ -20,10 +29,11 @@ hosted sandbox runtime.
     accelerates delivery; clients catch up on connect, reconnect, or sequence
     gaps via `GET .../live/events/?after=<cursor>` and fall back to 3 s snapshot
     polling if sockets fail.
-  - **Single fail-closed kill switch:** `simulate.liveView` gates all Live View
-    REST endpoints, WebSocket connections, public share reports, and `RunDetail`
-    live UI. Disabling the flag restores the previous run page with zero
-    database rollback.
+  - **Single fail-closed read kill switch:** `simulate.liveView` gates Live View
+    REST read/management endpoints, WebSocket connections, public share reports,
+    and `RunDetail.jsx` live UI. Disabling the flag restores the previous run
+    page with zero database rollback (see
+    [§5.1 In-flight v1.4 guests](#in-flight-v14-guests) for ingestion behavior).
 
 ---
 
@@ -38,7 +48,7 @@ green.
 | **G2** | Backend v1.4 ingestion (`LV-B1`) deployed to US + EU prod                   | G1                                                    | Release operator |
 | **G3** | ALK v1.4 release + E2B template & Daytona snapshot pin                      | **G2 verified in US + EU prod**                       | Release operator |
 | **G4** | Full E2E, load, contract, and live-provider qualification (`LV-Q1`–`LV-Q5`) | G1–G3 + all Wave 1 tasks merged into `feat/live-view` | QA & reviewer    |
-| **G5** | Merge `feat/live-view` -> `dev` -> `main` and phased flag rollout           | G4 green, zero open rechecks                          | Release owner    |
+| **G5** | Merge `feat/live-view` -> `dev` -> `main` and phased flag rollout           | G4 green, zero open rechecks, all runbook TBDs filled | Release owner    |
 
 ### Gate G1 — Contract Freeze (`LV-03`)
 
@@ -54,20 +64,24 @@ green.
 
 ### Gate G2 — Production Backend Ingestion Readiness (`LV-B1`)
 
-- [ ] Additive migration `0142_live_view_event_ingestion` applied cleanly in
-      **both US and EU production**: - `simulate_hosted_harness_attempt.last_guest_event_at` (`TIMESTAMPTZ NULL`) - `simulate_hosted_harness_event.live_seq` (`BIGINT NULL`) - `simulate_hosted_harness_job.live_event_seq` (`BIGINT DEFAULT 0 NOT NULL`)
-- [ ] Event ingestion allow-list accepts all six v1.4 event types (`heartbeat`,
-      `scenario_turn`, `scenario_grading`, `provider_paused`, `provider_resumed`,
-      `call_monitor`) plus extended `call_connected` on `phone` and `livekit`.
+- [ ] `LV-B1` additive migration applied cleanly in **both US and EU
+      production** (`TBD: fill in exact migration filename when LV-B1 merges`): - Contracted guest liveness column:
+      `simulate_hosted_harness_attempt.last_guest_event_at` (`TIMESTAMPTZ NULL`) - Platform-assigned contiguous per-run live sequence columns
+      (`TBD: fill in exact column names on simulate_hosted_harness_event and simulate_hosted_harness_job when LV-B1 merges`)
+- [ ] Event ingestion allow-list (`_EVENT_TYPES` in
+      `futureagi/simulate/services/hosted_harness_ingestion.py`) accepts all six
+      v1.4 event types (`heartbeat`, `scenario_turn`, `scenario_grading`,
+      `provider_paused`, `provider_resumed`, `call_monitor`) plus extended
+      `call_connected` on `phone` and `livekit`.
 - [ ] `call_monitor.listen_url` is redacted to
       `{scenario_key, provider, expires_at, redacted: true}` before DB write and
-      stored only in ephemeral Redis
-      (`live_run:listen_url:<execution_id>:<scenario_key>`, TTL <=
-      min(call length, `expires_at`, 3600 s)).
-- [ ] `HostedHarnessAttempt.last_guest_event_at` updates only on accepted live
-      guest event batches (never on the 15 s Temporal sandbox poll).
-- [ ] Post-G2 schema check ([Query 2.1](#query-21-post-g2-schema-verification-us-and-eu-prod))
-      passes in **both US and EU production**.
+      stored only in ephemeral Redis with TTL <= min(call length, `expires_at`,
+      3600 s) (`TBD: fill in exact cache key prefix when LV-B1/LV-B14 merge`).
+- [ ] `HostedHarnessAttempt.last_guest_event_at` updates only on accepted guest
+      event batches (never on the 15 s Temporal sandbox poll).
+- [ ] Post-G2 schema check
+      ([Query 2.1](#query-21-post-g2-schema-verification-us-and-eu-prod)) passes
+      in **both US and EU production**.
 
 ### Gate G3 — ALK Release & Sandbox Runtime Pin
 
@@ -98,9 +112,10 @@ green.
 - [ ] Backend integration suite (`LV-Q1`) passes across all fake-guest scripts
       (`T1`–`T22` invariants: count arithmetic, receipt-overrides-live,
       `last_event_at` poll isolation, stop history, `cleanup_failed` 30-min cap,
-      `listen_url` containment, share link isolation), and the Temporal
-      `sweep-orphaned-queued-harness-runs` schedule (`LV-B7`, 60 s cadence on
-      queue `default`) is registered.
+      `listen_url` containment, share link isolation), and the orphaned
+      `queued`-run Temporal sweeper (`LV-B7`, re-dispatching jobs with no
+      workflow after 2 min; `TBD: fill in exact schedule name when LV-B7 merges`)
+      is registered.
 - [ ] All 17 Playwright E2E flows (`LV-Q2`, `E2E-1` through `E2E-17`) pass on
       `feat/live-view` against `HARNESS_GUEST_DRIVER=fake`, including `E2E-17`
       confirming unchanged legacy behavior when `simulate.liveView` is off.
@@ -113,6 +128,10 @@ green.
 - [ ] Opt-in live provider smoke (`LV-Q3`, `LIVE_VIEW_LIVE=1`) passes on Vapi
       and Retell (turns stream while calls are active, stop confirmed, Vapi
       Listen live works and expires cleanly on call end).
+- [ ] All `TBD` identifiers in Sections 1, 2, 4, and 5 of this runbook have been
+      replaced with the merged names from `LV-B1`, `LV-B2`, `LV-B4`, `LV-B7`,
+      `LV-B8`, `LV-B13`, and `LV-B14`, and every alert rule has been tested in
+      staging.
 - [ ] Zero open review rechecks on any `LV-*` PR.
 
 ### Gate G5 — Integration Merge & Phased Enablement
@@ -147,10 +166,10 @@ degradation:
 2. **Broken liveness & false stall alerts:** `last_guest_event_at` is absent or
    never advances on rejected heartbeats, causing false `"No heartbeat"` stalled
    banners once the UI flag turns on.
-3. **Missing `live_seq` and redaction:** `HostedHarnessJob.live_event_seq` /
-   `HostedHarnessEvent.live_seq` will not populate for live cursor catch-up, and
-   `call_monitor` capability URLs will not be cached or redacted through the
-   `live_listen_cache` path.
+3. **Missing per-run sequence and redaction:** platform-assigned contiguous live
+   event sequences (`api_contracts/harness/live-view.md` §4.2) will not populate
+   for live cursor catch-up, and `call_monitor` capability URLs will not be
+   cached or redacted on ingest.
 
 Deploying `LV-B1` first has **zero downside**: pre-v1.4 ALK sandboxes continue
 emitting v1.3 events (`stage_changed`, `scenario_started`, `call_connected`,
@@ -164,7 +183,9 @@ primary with a short statement timeout).
 
 #### Query 2.1: Post-G2 Schema Verification (US and EU Prod)
 
-Run in **both US and EU production** before cutting G3. Expect **3 rows**:
+Run in **both US and EU production** before cutting G3. Verifies the contracted
+guest-liveness column exists (expect **1 row**; extend this query with the exact
+per-run live sequence columns once `LV-B1` merges):
 
 ```sql
 SELECT table_name, column_name, data_type, is_nullable, column_default
@@ -172,8 +193,8 @@ FROM information_schema.columns
 WHERE table_schema = 'public'
   AND (
     (table_name = 'simulate_hosted_harness_attempt' AND column_name = 'last_guest_event_at')
-    OR (table_name = 'simulate_hosted_harness_event' AND column_name = 'live_seq')
-    OR (table_name = 'simulate_hosted_harness_job' AND column_name = 'live_event_seq')
+    -- TBD: fill in when LV-B1 merges — add the exact per-run live sequence
+    -- column checks on simulate_hosted_harness_event and simulate_hosted_harness_job.
   )
 ORDER BY table_name, column_name;
 ```
@@ -182,7 +203,8 @@ ORDER BY table_name, column_name;
 
 Run after the first runs execute on the newly pinned ALK template/snapshot.
 Expect `accepted = true` across v1.4 types and **0 rows** with
-`rejection_code = 'event_type_unknown'`:
+`rejection_code = 'event_type_unknown'` (uses only existing `dev` columns on
+`simulate_hosted_harness_event`):
 
 ```sql
 SELECT
@@ -212,7 +234,8 @@ ORDER BY accepted ASC, event_count DESC;
 #### Query 2.3: Post-G3 `call_monitor.listen_url` Redaction Audit
 
 Verify that **zero** persisted event rows store a raw `listen_url` or WebSocket
-URI, and that accepted `call_monitor` rows carry `redacted = true`:
+URI, and that accepted `call_monitor` rows carry `redacted = true` (uses only
+existing `dev` columns on `simulate_hosted_harness_event`):
 
 ```sql
 -- Must return 0 rows (leak & redaction check)
@@ -233,13 +256,12 @@ WHERE created_at >= NOW() - INTERVAL '24 hours'
 LIMIT 20;
 ```
 
-#### Query 2.4: Post-G3 `last_guest_event_at` and Contiguous `live_seq` Check
+#### Query 2.4: Post-G3 `last_guest_event_at` and Per-Run Live Sequence Check
 
-Confirm `last_guest_event_at` advances on active v1.4 attempts and `live_seq` is
-never assigned to `log` events:
+1. Confirm `last_guest_event_at` (contracted for `LV-B1`) advances on active
+   v1.4 attempts independently of the 15 s platform poll (`heartbeat_at`):
 
 ```sql
--- 1) Active attempts receiving guest heartbeats/events
 SELECT
   id AS attempt_id,
   job_id,
@@ -252,29 +274,14 @@ FROM simulate_hosted_harness_attempt
 WHERE state IN ('provisioning', 'running')
 ORDER BY created_at DESC
 LIMIT 20;
-
--- 2) Must return 0 rows: accepted `log` events must never consume `live_seq`,
---    and accepted v1.4 live-view events must always receive a positive `live_seq`.
-SELECT event_type, COUNT(*) AS bad_rows
-FROM simulate_hosted_harness_event
-WHERE created_at >= NOW() - INTERVAL '24 hours'
-  AND accepted = TRUE
-  AND (
-    (event_type = 'log' AND live_seq IS NOT NULL)
-    OR (
-      event_type IN (
-        'heartbeat',
-        'scenario_turn',
-        'scenario_grading',
-        'provider_paused',
-        'provider_resumed',
-        'call_monitor'
-      )
-      AND live_seq IS NULL
-    )
-  )
-GROUP BY event_type;
 ```
+
+2. **Contiguous per-run live sequence check (`TBD: fill in when LV-B1 merges`):**
+   once `LV-B1` merges and pins the exact sequence column name on
+   `simulate_hosted_harness_event`, add a verification query confirming that
+   accepted `log` events have `NULL` in the live sequence column while every
+   accepted `LiveViewEventType` row receives a positive, contiguous sequence
+   value.
 
 ---
 
@@ -282,8 +289,8 @@ GROUP BY event_type;
 
 ### 3.1 Configuration & Fail-Closed Mechanics
 
-Live View is controlled by two Django environment variables parsed in
-`futureagi/tfc/settings/settings.py` and evaluated by
+Live View is controlled by two Django environment variables defined in `LV-03`
+(`futureagi/tfc/settings/settings.py`) and evaluated by
 `simulate.services.live_view_flag.live_view_enabled(org=...)`:
 
 | Environment variable         | Format                                  | Default | Behavior                                                                      |
@@ -294,14 +301,23 @@ Live View is controlled by two Django environment variables parsed in
 - **Capability surface:** `GET /api/capabilities/` returns
   `features["simulate.liveView"].allowed`. The frontend gates `RunDetail.jsx`
   with `useFeatureAllowed(CAPABILITY.SIMULATE_LIVE_VIEW)`.
-- **Fail-closed contract:** when disabled for an organization:
-  - All Live View REST endpoints (`/live/`, `/live/events/`, `/live/trials/{id}/`,
-    `/resume-plan/`, `/cost/`, `/share/`, `/run-groups/`) return `404` with
-    `{"code": "live_view_disabled"}`.
-  - Public share links (`GET /simulate/v3/shared-runs/{token}/`) check the
-    owning run's organization and return `404` when disabled.
-  - WebSocket `ws(s)://<PLATFORM_HOST>/ws/simulate/runs/{execution_id}/` closes
-    immediately with code `1008` (`POLICY_VIOLATION`).
+- **Fail-closed contract when disabled for an organization:**
+  - All authenticated Live View REST endpoints (`/live/`, `/live/events/`,
+    `/live/trials/{id}/`, `/resume-plan/`, `/cost/`, `/share/`, `/run-groups/`)
+    return `404` with `{"code": "live_view_disabled"}`.
+  - **Public share links (`GET /simulate/v3/shared-runs/{token}/`):** in
+    `LV-03`'s stub (`SharedRunReportView` in `futureagi/simulate/views/run_live.py`),
+    the endpoint uses `_check_live_view_gate(request, check_org=False)`, so it
+    evaluates only the global `SIMULATE_LIVE_VIEW_ENABLED` flag and returns
+    `404` during Phases 1–2 (org allowlist only). Once **`LV-B13` merges**,
+    `SharedRunReportView` resolves `org = execution.organization` from the share
+    token before calling `live_view_enabled(org=execution.organization)` (per
+    `api_contracts/harness/live-view.md` §1 and §6.7), enabling share links for
+    allowlisted orgs in Phases 1–2 while returning `404` for disabled orgs,
+    invalid tokens, expired tokens, and revoked tokens.
+  - **WebSocket (`ws(s)://<PLATFORM_HOST>/ws/simulate/runs/{execution_id}/`):**
+    rejects connections when disabled (`TBD: fill in exact flag-off close code when LV-B4 merges`; `api_contracts/harness/live-view.md` §5 currently
+    defines `4401`/`4403`/`1008` for unauthorized/forbidden connections).
   - `RunDetail.jsx` renders the pre-existing run page unchanged.
 - **Apply mechanism:** Django reads both env vars at process startup. After
   updating deployment values, perform a rolling restart of the Django web and
@@ -338,11 +354,15 @@ beta customers:
 - [ ] Run end-to-end smoke across every v1 stage type: - Voice (`vapi` with Listen live, `retell`, `livekit` or `phone`) - Chat / code agent (`github` or `remote` with inline tool calls) - MCP tool log (`mcp_client`) - Multi-agent run with worker lanes and handoffs
 - [ ] Exercise operational flows: mid-run page reload (run remains live), Stop
       confirmation + stop history, Retry N interrupted (`resume-plan`), Cost
-      drawer (`provisional` -> `final`), Run groups, and public Share link
-      create + revoke (verify shared JSON omits `listen_url`).
-- [ ] Zero `event_type_unknown`, zero `listen_url` redaction violations, zero
-      `live_run_ws_sensitive_field_stripped` logs, ingest `p95 < 200 ms`,
-      snapshot `p95 < 300 ms`.
+      drawer (`provisional` -> `final`), and Run groups.
+- [ ] **Public share link validation (prerequisite: `LV-B13` merged):** once
+      `LV-B13` has merged org-token resolution in `SharedRunReportView`, verify
+      share link create, unauthenticated read (confirming response omits
+      `listen_url` and mutation controls), and revoke in Phase 1. If `LV-B13`
+      has not yet landed org-token resolution, defer unauthenticated share-link
+      validation to Phase 3 (`SIMULATE_LIVE_VIEW_ENABLED=true`).
+- [ ] Zero `event_type_unknown`, zero `listen_url` redaction violations
+      (Query 2.3), ingest `p95 < 200 ms`, snapshot `p95 < 300 ms`.
 
 #### Phase 2 -> Phase 3 (Beta Cohort Exit Criteria)
 
@@ -356,7 +376,7 @@ days:
       frozen counts or duplicate turns.
 - [ ] Redis cache memory, channel layer pub/sub latency, and PostgreSQL CPU on
       `simulate_hosted_harness_event` remain well within headroom.
-- [ ] Zero unresolved `hosted_harness_cleanup_retry_exhausted` alerts.
+- [ ] Zero unresolved 30-minute `cleanup_failed` retry-cap alerts.
 
 #### Phase 3 (General Availability)
 
@@ -372,44 +392,51 @@ days:
 
 ### 4.1 Telemetry Sources & Label Conventions
 
+- **Service naming (`futureagi/tfc/telemetry/config.py`):** telemetry service
+  names are composed as `{OTEL_SERVICE_NAME}-{component}` (default base
+  `futureagi-backend`, yielding e.g. `futureagi-backend-django`,
+  `futureagi-backend-celery`, `futureagi-backend-temporal`). Because LogQL and
+  PromQL regex matchers are anchored, always match with
+  `service_name=~"futureagi-backend.*"` for Django/ASGI and
+  `service_name=~".*temporal.*"` for Temporal workers.
 - **Loki (structured logs):** Django emits JSON via `django_structlog`
   (`futureagi/tfc/logging/`) with `event`, `logger`, `level`, `region`,
-  `organization_id`, and `otel_trace_id`; Temporal workers emit workflow and
-  activity logs under `temporal-worker-*`. Adapt stream selectors
-  (`service_name`, `region`) to match your cluster's log shipper labels.
+  `organization_id`, and `otel_trace_id`. Adapt label names (`service_name`,
+  `region`) if your deployment's log shipper renames them.
 - **Mimir (Prometheus / OTel metrics):** Django HTTP server spans are exported
   via `DjangoInstrumentor` (`futureagi/tfc/telemetry/instrumentation.py`). The
-  PromQL examples below follow standard OTel spanmetrics / HTTP duration
-  histogram conventions (`traces_spanmetrics_latency_bucket`); adjust metric and
-  route label names (`span_name` / `http_route`) to match your collector config.
+  PromQL examples below use standard OTel spanmetrics histogram conventions
+  (`traces_spanmetrics_latency_bucket`); adjust metric and route label names
+  (`span_name` / `http_route`) to match your collector configuration.
 - **PostgreSQL (read-only queries):** authoritative source for per-event
   rejections (`simulate_hosted_harness_event`), guest heartbeat staleness
-  (`simulate_hosted_harness_attempt.last_guest_event_at`), and stop records
-  (`simulate_run_stop_record`).
+  (`simulate_hosted_harness_attempt.last_guest_event_at` once `LV-B1` merges),
+  and `cleanup_failed` jobs (`simulate_hosted_harness_job.cancel_confirmed_by`).
 
 ### 4.2 Recommended Grafana Dashboard (`Simulation Live View`)
 
-| Panel                                   | Data source       | Signal / Metric                                                                                            | Healthy baseline                                     |
-| --------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Event ingest rate & rejections by type  | PostgreSQL / Loki | `simulate_hosted_harness_event` (`accepted`, `rejection_code`) + HTTP `POST .../events/`                   | `0` `event_type_unknown`; `< 0.5%` schema rejections |
-| Event ingest latency (p50 / p95 / p99)  | Mimir             | `POST /simulate/api/harness/attempts/{id}/events/`                                                         | `p95 < 200 ms`                                       |
-| Live snapshot latency (p50 / p95 / p99) | Mimir             | `GET /simulate/v3/test-executions/{id}/live/`                                                              | `p95 < 300 ms`                                       |
-| Live snapshot & listen cache errors     | Loki              | `live_run_snapshot_cache_*_failed`, `live listen cache * failed`                                           | `0 / min`                                            |
-| Active WebSocket connections            | Mimir / ingress   | Open connections on `/ws/simulate/runs/*`                                                                  | Tracks active viewers smoothly                       |
-| WebSocket connects & close codes        | Loki              | `live_run_ws_connected`, `live_run_ws_disconnected` by `close_code` (`4401`, `4403`, `1008`, `1011`)       | Normal closes `1000`/`1001`; `1011 = 0`              |
-| WebSocket publish & redaction safety    | Loki              | `live_run_ws_publish_failed`, `live_run_ws_sensitive_field_stripped`                                       | `0 / min` (any strip = page)                         |
-| Stalled active runs (> 15 s guest gap)  | PostgreSQL        | `NOW() - last_guest_event_at > 15s` on active v1.4 attempts                                                | `0` sustained `> 60 s`                               |
-| Provider 429/503 pauses by provider     | PostgreSQL        | `provider_paused` vs `provider_resumed` events + `provider_rate_limited` trials                            | Sporadic, clears within `Retry-After`                |
-| Cleanup failures & 30-min cap alerts    | Loki / PostgreSQL | `hosted_harness_cleanup_retry_exhausted alert=true` + `simulate_run_stop_record.status = 'cleanup_failed'` | `0`                                                  |
+| Panel                                   | Data source       | Signal / Metric                                                                                     | Healthy baseline                                     |
+| --------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Event ingest rate & rejections by type  | PostgreSQL / Loki | `simulate_hosted_harness_event` (`accepted`, `rejection_code`) + HTTP `POST .../events/`            | `0` `event_type_unknown`; `< 0.5%` schema rejections |
+| Event ingest latency (p50 / p95 / p99)  | Mimir             | `POST /simulate/api/harness/attempts/{id}/events/`                                                  | `p95 < 200 ms`                                       |
+| Live snapshot latency (p50 / p95 / p99) | Mimir             | `GET /simulate/v3/test-executions/{id}/live/`                                                       | `p95 < 300 ms`                                       |
+| Snapshot & listen-URL cache errors      | Loki              | Cache read/write failure logs (`TBD: fill in exact event names when LV-B1/LV-B2/LV-B14 merge`)      | `0 / min`                                            |
+| Active WebSocket connections            | Mimir / ingress   | Open connections on `/ws/simulate/runs/*`                                                           | Tracks active viewers smoothly                       |
+| WebSocket connects & close codes        | Loki / ingress    | Close codes `4401`, `4403`, `1008` + internal errors (`TBD: fill in exact log events on LV-B4`)     | Normal closes `1000`/`1001`; server errors `0`       |
+| WebSocket publish & redaction safety    | Loki              | Channel publish failure + redaction guard logs (`TBD: fill in exact event names when LV-B4 merges`) | `0 / min` (any leak trigger = page)                  |
+| Stalled active runs (> 15 s guest gap)  | PostgreSQL        | `NOW() - last_guest_event_at > 15s` on active v1.4 attempts                                         | `0` sustained `> 60 s`                               |
+| Provider 429/503 pauses by provider     | PostgreSQL        | `provider_paused` vs `provider_resumed` events + `provider_rate_limited` trials                     | Sporadic, clears within `Retry-After`                |
+| Cleanup failures & 30-min cap alerts    | Loki / PostgreSQL | `simulate_hosted_harness_job.cancel_confirmed_by = 'cleanup_failed'` + 30-min cap log (`LV-B8 TBD`) | `0`                                                  |
 
 ### 4.3 Exact Queries
 
 #### A. Event Rejections by Type (`event_type_unknown`, Schema Validation, Conflicts)
 
-**PostgreSQL** (authoritative per-event breakdown across all rejection codes:
-`event_type_unknown`, `event_payload_invalid`, `event_payload_too_large`,
-`digest_mismatch`, `scenario_unknown`, `event_id_conflict`,
-`event_sequence_conflict`, `terminal_conflict`, `invalid_jsonb_string`):
+**PostgreSQL** (verified on `dev`; authoritative per-event breakdown across all
+existing `hosted_harness_ingestion.py` rejection codes: `event_type_unknown`,
+`event_payload_invalid`, `event_payload_too_large`, `digest_mismatch`,
+`scenario_unknown`, `event_id_conflict`, `event_sequence_conflict`,
+`terminal_conflict`, `invalid_jsonb_string`):
 
 ```sql
 SELECT
@@ -424,12 +451,13 @@ GROUP BY 1, 2, 3
 ORDER BY 1 DESC, 4 DESC;
 ```
 
-**Loki (LogQL)** — HTTP-level failures on the event ingestion endpoint:
+**Loki (LogQL)** — HTTP-level 4xx/5xx failures on the event ingestion endpoint
+(uses `dev`-verified `django_structlog` `request_finished` event):
 
 ```logql
 sum by (code, region) (
   count_over_time(
-    {service_name="futureagi-backend"}
+    {service_name=~"futureagi-backend.*"}
       | json
       | event="request_finished"
       | request=~"POST /simulate/api/harness/attempts/[^/]+/events/.*"
@@ -438,44 +466,33 @@ sum by (code, region) (
 )
 ```
 
-#### B. WebSocket Active Connections, Close Codes (`4401`/`4403`/`1008`/`1011`) & Push Errors
+#### B. WebSocket Active Connections, Close Codes (`4401`/`4403`/`1008`) & Push Errors
 
-`LiveRunConsumer` (`futureagi/sockets/consumers/live_run.py`) emits structured
-logs for lifecycle and authorization events:
+Contracted WebSocket route:
+`ws(s)://<PLATFORM_HOST>/ws/simulate/runs/{test_execution_id}/?token=<jwt>`
+(channel group `run-live-{test_execution_id}`; unauthorized/forbidden sockets
+close with `4401`, `4403`, or `1008`).
 
-- `live_run_ws_connected` (`test_execution_id`, `organization_id`)
-- `live_run_ws_disconnected` (`test_execution_id`, `close_code`)
-- `live_run_ws_connect_access_check_failed` / `live_run_ws_access_recheck_failed`
-- `live_run_ws_publish_failed` / `live_run_ws_channel_layer_missing` (from
-  `simulate.services.live_run_realtime`)
-- `live_run_ws_sensitive_field_stripped` (defense-in-depth trigger — must always
-  be `0`)
-
-**Loki (LogQL)** — Disconnects grouped by close code (watch `4401`, `4403`,
-`1008`, `1011`). Note: `live_run_ws_disconnected` captures accepted-session
-closes (including mid-session SAML/membership revalidation revocations); also
-monitor ASGI/ingress non-`101` responses on `/ws/simulate/runs/` for pre-accept
-handshake rejections (`4401`/`4403`/`1008` before `accept()`):
+- **Structured consumer & publish log queries (`TBD: fill in when LV-B4 merges`):**
+  populate the Loki LogQL queries below with the exact structured `event` names
+  and `close_code` field emitted by the `LV-B4` consumer and realtime publisher
+  for:
+  1. WebSocket connects and disconnects grouped by `close_code` (`4401`, `4403`,
+     `1008`, flag-off close code, and server internal-error close code). Also
+     monitor ASGI/ingress non-`101` handshake rejections on
+     `/ws/simulate/runs/` for pre-accept closes before `accept()`.
+  2. Channel-layer publish failures and membership/access recheck failures.
+  3. Any defense-in-depth sensitive-field redaction guard trigger (must always
+     be `0` — page immediately).
 
 ```logql
+# TBD: replace <WS_DISCONNECTED_EVENT> with the exact event name when LV-B4 merges
 sum by (close_code, region) (
   count_over_time(
-    {service_name="futureagi-backend"}
+    {service_name=~"futureagi-backend.*"}
       | json
-      | event="live_run_ws_disconnected"
+      | event="<WS_DISCONNECTED_EVENT>"
       | close_code=~"4401|4403|1008|1011" [5m]
-  )
-)
-```
-
-**Loki (LogQL)** — WebSocket publish errors and redaction safety triggers:
-
-```logql
-sum by (event, region) (
-  count_over_time(
-    {service_name="futureagi-backend"}
-      | json
-      | event=~"live_run_ws_(publish_failed|schedule_failed|channel_layer_missing|connect_access_check_failed|access_recheck_failed|sensitive_field_stripped)" [5m]
   )
 )
 ```
@@ -490,10 +507,9 @@ sum by (region) (
 )
 ```
 
-_(If your ASGI layer does not export an active-connection gauge yet, track
-connection churn in Loki via `live_run_ws_connected` vs
-`live_run_ws_disconnected` rates over `[5m]` and monitor Redis channel-layer
-memory/connections.)_
+_(If your ASGI layer does not export an active-connection gauge yet, monitor
+open WebSocket upgrades at the ingress/load balancer on `/ws/simulate/runs/` and
+channel-layer memory/connections on the `CHANNEL_LAYERS` Redis instance.)_
 
 #### C. Snapshot Latency p95 (< 300 ms), Ingest Latency p95 (< 200 ms) & Cache Health
 
@@ -507,7 +523,7 @@ histogram_quantile(
   sum by (le, region) (
     rate(
       traces_spanmetrics_latency_bucket{
-        service_name="futureagi-backend",
+        service_name=~"futureagi-backend.*",
         span_name=~"GET /simulate/v3/test-executions/.*/live/?"
       }[5m]
     )
@@ -520,7 +536,7 @@ histogram_quantile(
   sum by (le, region) (
     rate(
       traces_spanmetrics_latency_bucket{
-        service_name="futureagi-backend",
+        service_name=~"futureagi-backend.*",
         span_name=~"POST /simulate/api/harness/attempts/.*/events/?"
       }[5m]
     )
@@ -528,25 +544,18 @@ histogram_quantile(
 )
 ```
 
-**Loki (LogQL)** — Snapshot & listen-URL Redis cache failures (spikes degrade
-snapshot p95 by falling back to PostgreSQL):
+**Loki (LogQL)** — Snapshot & listen-URL Redis cache failures
+(`TBD: fill in exact cache-failure log event names when LV-B1, LV-B2, and LV-B14 merge`):
+spikes indicate Redis degradation forcing DB fallback on `/live/` and failing
+closed on Vapi Listen live.
 
 ```logql
+# TBD: replace <CACHE_FAILURE_EVENT_REGEX> with merged LV-B2 / LV-B14 log events
 sum by (event, region) (
   count_over_time(
-    {service_name="futureagi-backend"}
+    {service_name=~"futureagi-backend.*"}
       | json
-      | event=~"live_run_snapshot_cache_(read|write|delete)_failed" [5m]
-  )
-)
-```
-
-```logql
-sum by (region) (
-  count_over_time(
-    {service_name="futureagi-backend"}
-      |= "live listen cache"
-      |= "failed" [5m]
+      | event=~"<CACHE_FAILURE_EVENT_REGEX>" [5m]
   )
 )
 ```
@@ -557,10 +566,11 @@ ALK v1.4 emits `heartbeat` every 5 s. The UI renders
 `"No heartbeat for Ns — the run may be stalled"` whenever
 `server_now - last_event_at > 15 s` on an active run. Because `heartbeat_at` is
 also written by the 15 s platform poll, always alert on
-**`last_guest_event_at`** (never `heartbeat_at`).
+**`last_guest_event_at`** (contracted for `LV-B1`; never `heartbeat_at`).
 
 **PostgreSQL** — Active v1.4 attempts with a guest heartbeat gap exceeding 15 s
-(filtering `last_guest_event_at IS NOT NULL` excludes pre-v1.4 legacy sandboxes):
+(filtering `last_guest_event_at IS NOT NULL` excludes pre-v1.4 legacy sandboxes;
+runnable once `LV-B1` migration is applied):
 
 ```sql
 SELECT
@@ -582,9 +592,10 @@ LIMIT 50;
 #### E. Provider 429 / 503 Pauses (`provider_paused` / `provider_resumed`)
 
 The live read model clears `run.pause` on `provider_resumed` or automatically
-after `retry_after_s * 3` if a resume event is missed.
+after `retry_after_s * 3` if a resume event is missed (`api_contracts/harness/live-view.md` §4.1).
 
-**PostgreSQL** — Recent provider pauses grouped by provider and HTTP status code:
+**PostgreSQL** (verified on `dev` schema) — Recent provider pauses grouped by
+provider and HTTP status code:
 
 ```sql
 SELECT
@@ -604,78 +615,81 @@ ORDER BY last_seen_at DESC;
 
 #### F. `cleanup_failed` & 30-Minute Cleanup Retry Cap Alerts
 
-When a sandbox stop cannot confirm cleanup within `CLEANUP_GRACE` (10 min), the
-stop record enters `status = "cleanup_failed"`. `HostedHarnessGatewayWorkflow`
-(`LV-B8`) bounds the retry loop to
-`HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES` (30 min), then logs
-`hosted_harness_cleanup_retry_exhausted alert=true` and exits so workflows do
-not spin indefinitely.
+On `dev`, when a sandbox stop cannot confirm cleanup within `CLEANUP_GRACE`
+(10 min in `futureagi/simulate/services/harness_cancel.py`),
+`HostedHarnessJob.cancel_confirmed_by` transitions to `"cleanup_failed"`.
+`LV-B8` bounds the `HostedHarnessGatewayWorkflow` cleanup retry loop at 30 min
+and emits a structured alert log when exhausted (`TBD: fill in exact constant
+name, alert log event, and RunStopRecord db_table when LV-B8 merges`).
 
-**Loki (LogQL)** — 30-minute cleanup cap alert (page on any hit):
-
-```logql
-sum by (region) (
-  count_over_time(
-    {service_name=~"temporal-worker.*"}
-      |= "hosted_harness_cleanup_retry_exhausted"
-      |= "alert=true" [5m]
-  )
-)
-```
-
-**Loki (LogQL)** — Leading indicators (cleanup activity errors and cancel seal
-timeouts):
+**Loki (LogQL)** — Leading indicator already emitted on `dev`
+(`hosted_cancel_seal_timeout` in `hosted_harness_gateway.py`):
 
 ```logql
 sum by (region) (
   count_over_time(
-    {service_name=~"temporal-worker.*"}
-      |~ "hosted_harness_cleanup_activity_error|hosted_cancel_seal_timeout" [10m]
+    {service_name=~".*temporal.*"}
+      |= "hosted_cancel_seal_timeout" [10m]
   )
 )
 ```
 
-**PostgreSQL** — Identify unverified sandboxes requiring manual teardown after a
-`cleanup_failed` alert:
+**Loki (LogQL)** — 30-minute cleanup cap alert (`TBD: fill in exact log event
+when LV-B8 merges`; page on any hit):
+
+```logql
+# TBD: replace <CLEANUP_RETRY_CAP_ALERT_EVENT> with exact LV-B8 workflow log string
+sum by (region) (
+  count_over_time(
+    {service_name=~".*temporal.*"}
+      |= "<CLEANUP_RETRY_CAP_ALERT_EVENT>" [5m]
+  )
+)
+```
+
+**PostgreSQL** (verified on `dev` schema) — Identify unverified sandboxes
+requiring manual teardown after a `cleanup_failed` alert (`TBD: join/query
+RunStopRecord table as well once LV-B8 merges so historical stops across resumes
+are included`):
 
 ```sql
 SELECT
-  r.job_id,
-  r.stop_number,
-  r.kind,
-  r.provider,
-  r.status,
-  r.requested_at,
+  j.id AS job_id,
+  j.test_execution_id,
+  j.cancel_confirmed_by,
+  j.cancel_requested_at,
   a.id AS attempt_id,
+  a.attempt_number,
   a.provider_ref AS sandbox_ref,
   a.cleanup_verified_at
-FROM simulate_run_stop_record r
+FROM simulate_hosted_harness_job j
 JOIN simulate_hosted_harness_attempt a
-  ON a.job_id = r.job_id
- AND a.attempt_number = r.attempt_number
-WHERE r.status = 'cleanup_failed'
-  AND r.requested_at >= NOW() - INTERVAL '24 hours'
+  ON a.job_id = j.id
+WHERE j.cancel_confirmed_by = 'cleanup_failed'
+  AND j.cancel_requested_at >= NOW() - INTERVAL '24 hours'
   AND a.cleanup_verified_at IS NULL
-ORDER BY r.requested_at DESC;
+ORDER BY j.cancel_requested_at DESC;
 ```
 
 ### 4.4 Alerting Rules Summary
 
 Thresholds marked _(initial)_ should be tuned after Phase 2 traffic baselines.
+Alerts referencing unmerged log events must have their `TBD` selectors populated
+before Gate G5.
 
-| Alert                           | Severity      | Condition                                                                          | Source                | First action                                                                                           |
-| ------------------------------- | ------------- | ---------------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------ |
-| `LiveViewUnknownEventType`      | **Page**      | Any `rejection_code = 'event_type_unknown'` in 5 m                                 | PostgreSQL / exporter | G2/G3 skew — check region backend SHA vs pinned ALK template; revert G3 pin if G2 is missing           |
-| `LiveViewListenUrlLeakGuard`    | **Page**      | `live_run_ws_sensitive_field_stripped > 0` in 5 m OR Query 2.3 > 0                 | Loki / PostgreSQL     | Immediately flush `live_run:listen_url:*` cache (Section 5.3) and disable flag (Section 5.1)           |
-| `LiveViewCleanupRetryExhausted` | **Page**      | `hosted_harness_cleanup_retry_exhausted alert=true` count > 0 in 5 m               | Loki                  | Run Section 4.3F SQL to get `sandbox_ref`, verify/terminate sandbox manually in E2B/Daytona            |
-| `LiveViewIngestLatencyHigh`     | **Warn/Page** | Ingest p95 > 200 ms for 5 m (warn) / > 500 ms for 5 m (page)                       | Mimir                 | Check PostgreSQL row lock contention on `HostedHarnessJob.live_event_seq` and Redis latency            |
-| `LiveViewSnapshotLatencyHigh`   | **Warn/Page** | Snapshot p95 > 300 ms for 5 m (warn) / > 1000 ms for 5 m (page)                    | Mimir                 | Check `live_run_snapshot_cache_*_failed` in Loki and DB query plans on `simulate_hosted_harness_event` |
-| `LiveViewSchemaRejectionsHigh`  | **Warn**      | `event_payload_invalid` > 1% of ingested events over 10 m _(initial)_              | PostgreSQL            | Inspect `rejection_message` sample; check for ALK contract drift                                       |
-| `LiveViewWsAuthCloseSpike`      | **Warn**      | `close_code` in `4401`/`4403` > 20/min or > 5% of connects _(initial)_             | Loki                  | Check JWT refresh, SAML guard, and `can_access_live_run` membership logs                               |
-| `LiveViewWsInternalErrors`      | **Page**      | `close_code="1011"` or `live_run_ws_connect_access_check_failed` > 5 in 5 m        | Loki                  | Check DB connectivity and Channels Redis health; UI falls back to 3 s polling                          |
-| `LiveViewWsPublishFailures`     | **Warn**      | `live_run_ws_publish_failed` > 0 sustained 5 m                                     | Loki                  | Inspect `CHANNEL_LAYERS` Redis; watch `/live/` polling load                                            |
-| `LiveViewStalledRunsSpike`      | **Warn**      | > 5 active v1.4 attempts with `last_guest_event_at` gap > 60 s _(initial)_         | PostgreSQL            | Check E2B/Daytona egress health and guest `outbound.py` flusher errors                                 |
-| `LiveViewProviderPauseStorm`    | **Warn**      | > 5 distinct runs emit `provider_paused` for the same provider in 10 m _(initial)_ | PostgreSQL            | Check upstream Vapi/Retell status & concurrency quotas; verify queued calls hold rather than fail      |
+| Alert                           | Severity      | Condition                                                                                     | Source                | First action                                                                                                                            |
+| ------------------------------- | ------------- | --------------------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `LiveViewUnknownEventType`      | **Page**      | Any `rejection_code = 'event_type_unknown'` in 5 m                                            | PostgreSQL / exporter | G2/G3 skew — check region backend SHA vs pinned ALK template; revert G3 pin (§5.2) if G2 is missing                                     |
+| `LiveViewListenUrlLeakGuard`    | **Page**      | Query 2.3 > 0 OR WS redaction-guard log > 0 (`TBD: LV-B4`)                                    | PostgreSQL / Loki     | Disable flag (§5.1), revert G3 pin (§5.2) or cancel affected Vapi runs, flush listen-URL cache (§5.3), then flush again once runs drain |
+| `LiveViewCleanupRetryExhausted` | **Page**      | 30-min cleanup cap alert log > 0 in 5 m (`TBD: LV-B8`) OR unverified `cleanup_failed` > 30 m  | Loki / PostgreSQL     | Run Section 4.3F SQL to get `sandbox_ref`, verify/terminate sandbox manually in E2B/Daytona                                             |
+| `LiveViewIngestLatencyHigh`     | **Warn/Page** | Ingest p95 > 200 ms for 5 m (warn) / > 500 ms for 5 m (page)                                  | Mimir                 | Check PostgreSQL row lock contention on `simulate_hosted_harness_job` / `attempt` and Redis latency                                     |
+| `LiveViewSnapshotLatencyHigh`   | **Warn/Page** | Snapshot p95 > 300 ms for 5 m (warn) / > 1000 ms for 5 m (page)                               | Mimir                 | Check snapshot cache failure logs (`TBD: LV-B2`) and DB query plans on `simulate_hosted_harness_event`                                  |
+| `LiveViewSchemaRejectionsHigh`  | **Warn**      | `event_payload_invalid` > 1% of ingested events over 10 m _(initial)_                         | PostgreSQL            | Inspect `rejection_message` sample; check for ALK contract drift                                                                        |
+| `LiveViewWsAuthCloseSpike`      | **Warn**      | `close_code` in `4401`/`4403` > 20/min or > 5% of connects _(initial; `TBD: LV-B4` log name)_ | Loki / ingress        | Check JWT refresh, SAML guard, and workspace/org membership checks                                                                      |
+| `LiveViewWsInternalErrors`      | **Page**      | Server-side WS error closes / access-check errors > 5 in 5 m (`TBD: LV-B4` log/code)          | Loki                  | Check DB connectivity and Channels Redis health; UI falls back to 3 s snapshot polling                                                  |
+| `LiveViewWsPublishFailures`     | **Warn**      | Channel-layer WS publish failures > 0 sustained 5 m (`TBD: LV-B4` log name)                   | Loki                  | Inspect `CHANNEL_LAYERS` Redis; watch `/live/` polling load                                                                             |
+| `LiveViewStalledRunsSpike`      | **Warn**      | > 5 active v1.4 attempts with `last_guest_event_at` gap > 60 s _(initial)_                    | PostgreSQL            | Check E2B/Daytona egress health and guest `outbound.py` flusher errors                                                                  |
+| `LiveViewProviderPauseStorm`    | **Warn**      | > 5 distinct runs emit `provider_paused` for the same provider in 10 m _(initial)_            | PostgreSQL            | Check upstream Vapi/Retell status & concurrency quotas; verify queued calls hold rather than fail                                       |
 
 ---
 
@@ -683,12 +697,12 @@ Thresholds marked _(initial)_ should be tuned after Phase 2 traffic baselines.
 
 Always prefer the softest lever that stops customer impact.
 
-| Lever                              | Effect                                                                                                        | DB rollback needed?               | Reversibility             |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------- |
-| **5.1 Flag kill switch**           | Disables `simulate.liveView` globally or per org; restores legacy `RunDetail` UI; REST -> `404`, WS -> `1008` | **No**                            | Instant (one pod rollout) |
-| **5.2 ALK template pin revert**    | New attempts boot previous certified E2B/Daytona image; live view degrades cleanly to trial-level UI          | **No**                            | Fast (pin PR revert)      |
-| **5.3 Targeted Redis cache flush** | Clears stale snapshots or cached `listen_url` entries without touching sessions/Celery/Channels               | **No**                            | Instant (self-heals)      |
-| **5.4 Backend image rollback**     | Restores previous Django image (only after 5.1, and after 5.2 if reverting `LV-B1`)                           | **No** (keep additive migrations) | Standard deploy rollback  |
+| Lever                              | Effect                                                                                                      | DB rollback needed?               | Reversibility             |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------- |
+| **5.1 Flag kill switch**           | Disables `simulate.liveView` read paths globally or per org; restores legacy `RunDetail` UI; REST -> `404`  | **No**                            | Instant (one pod rollout) |
+| **5.2 ALK template pin revert**    | New attempts boot previous certified E2B/Daytona image; stops new v1.4 emission; UI degrades to trial-level | **No**                            | Fast (pin PR revert)      |
+| **5.3 Targeted Redis cache flush** | Clears stale snapshots or cached `listen_url` entries without touching sessions/Celery/Channels             | **No**                            | Instant (self-heals)      |
+| **5.4 Backend image rollback**     | Restores previous Django image (only after 5.1, and after 5.2 if reverting `LV-B1`)                         | **No** (keep additive migrations) | Standard deploy rollback  |
 
 ### 5.1 Instant Kill Switch — Disable `simulate.liveView` (Zero DB Rollback)
 
@@ -708,8 +722,8 @@ or security containment event.
 2. **Roll web and ASGI/WebSocket deployments** so Django reloads settings on all
    pods.
 3. **Why zero DB rollback is needed:**
-   - All Live View migrations (`0142_live_view_event_ingestion`,
-     `RunStopRecord`, live event indexes) are additive/nullable or defaulted.
+   - All Live View migrations (`LV-B1`, `LV-B3`, `LV-B8`, `LV-B12`, `LV-B13`)
+     are additive/nullable or defaulted.
    - Active runs keep executing and sealing result receipts normally; receipts
      remain the authoritative source for verdicts, evaluations, and billing.
    - Existing `RunDetail.jsx` pages revert to the legacy view as soon as
@@ -718,14 +732,37 @@ or security containment event.
    - `GET /api/capabilities/` returns `features["simulate.liveView"].allowed: false`.
    - `GET /simulate/v3/test-executions/<EXECUTION_ID>/live/` returns HTTP `404`
      with `{"code": "live_view_disabled"}`.
-   - New WebSocket connections to `/ws/simulate/runs/<EXECUTION_ID>/` close with
-     code `1008`.
+   - New WebSocket connections to `/ws/simulate/runs/<EXECUTION_ID>/` are
+     rejected (`TBD: verify exact flag-off close code once LV-B4 merges`).
    - Public share link `GET /simulate/v3/shared-runs/<TOKEN>/` returns HTTP `404`.
+
+#### In-flight v1.4 guests
+
+`simulate.liveView` gates **read and UI paths only**. Guest event ingestion
+(`POST /simulate/api/harness/attempts/<attempt_id>/events/` in
+`futureagi/simulate/services/hosted_harness_ingestion.py`) is **not** gated by
+the feature flag.
+
+After flipping `simulate.liveView` off:
+
+- Sandboxes already running on a v1.4 ALK runtime **continue posting**
+  `heartbeat`, `scenario_turn`, `scenario_grading`, `provider_paused`,
+  `provider_resumed`, and `call_monitor` events, and the platform **continues
+  storing accepted events and caching ephemeral Vapi `listen_url` entries**
+  until each trial completes or is cancelled.
+- To stop v1.4 event emission and listen-URL caching for new runs, you must also
+  execute **§5.2 (ALK template/snapshot pin revert)**.
+- An already-running sandbox stops emitting only when its trials finish or the
+  run is explicitly cancelled. If you are responding to a `listen_url`
+  containment incident, revert the G3 pin and/or cancel the affected runs, flush
+  the listen-URL cache (§5.3), and **flush it again once those runs drain** so
+  in-flight guests cannot refill the cache after the initial flush.
 
 ### 5.2 ALK Sandbox Template / Snapshot Pin Revert (G3 Rollback)
 
 Use this if a v1.4 ALK runtime causes sandbox boot regressions, turn-streaming
-bugs, high guest memory/CPU, or malformed event rejections.
+bugs, high guest memory/CPU, malformed event rejections, or when stopping v1.4
+event emission during a containment incident.
 
 1. Revert the `future-agi/deployment` pin PR to restore the prior known-good
    values for:
@@ -735,9 +772,10 @@ bugs, high guest memory/CPU, or malformed event rejections.
 2. Roll the Temporal runner workers (`QUEUE_RUNNER`) and backend deployment so
    new attempts read the reverted pins.
 3. **In-flight behavior:** currently running sandboxes finish on the previous
-   container; all newly launched attempts immediately boot the reverted runtime.
-   Because `LV-B1` and the live read model remain compatible with pre-v1.4
-   guests (`T5`), no backend rollback is needed.
+   container (unless explicitly cancelled); all newly launched attempts
+   immediately boot the reverted runtime. Because `LV-B1` and the live read
+   model remain compatible with pre-v1.4 guests (`T5`), no backend rollback is
+   needed.
 4. **Verify:** launch a smoke run and confirm
    `simulate_hosted_harness_attempt.snapshot_name` matches the reverted
    template/snapshot and Query 2.2 shows zero rejections.
@@ -749,14 +787,16 @@ bugs, high guest memory/CPU, or malformed event rejections.
 
 ### 5.3 Targeted Live View Redis Cache Flush (When Needed)
 
-Live View stores two ephemeral key families in Django's default Redis cache
-(`CACHES["default"]` with `KEY_PREFIX="futureagi"`, version `1`):
+Live View stores ephemeral snapshot read-model entries (`LV-B2`) and ephemeral
+Vapi listen URLs (`LV-B1` / `LV-B14`) in Django's default Redis cache
+(`CACHES["default"]` in `futureagi/tfc/settings/settings.py`, using
+`django_redis.cache.RedisCache` with `KEY_PREFIX="futureagi"`, version `1`,
+producing Redis wire keys `futureagi:1:<django_cache_key>`).
 
-| Purpose          | Django cache key pattern                               | Redis wire key pattern (`django-redis`)                            | TTL                          |
-| ---------------- | ------------------------------------------------------ | ------------------------------------------------------------------ | ---------------------------- |
-| Snapshot epoch   | `simulate:live-run:snapshot-epoch:v1:<execution_id>`   | `futureagi:1:simulate:live-run:snapshot-epoch:v1:<execution_id>`   | 86400 s                      |
-| Snapshot payload | `simulate:live-run:snapshot:v1:<execution_id>:<epoch>` | `futureagi:1:simulate:live-run:snapshot:v1:<execution_id>:<epoch>` | 30 s active / 300 s terminal |
-| Vapi listen URL  | `live_run:listen_url:<execution_id>:<scenario_key>`    | `futureagi:1:live_run:listen_url:<execution_id>:<scenario_key>`    | <= 3600 s (call length)      |
+| Purpose         | Django cache key prefix                              | Redis wire key pattern (`django-redis`)                       | TTL                                            |
+| --------------- | ---------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
+| Snapshot cache  | `TBD: fill in exact key prefix when LV-B2 merges`    | `futureagi:1:<LIVE_SNAPSHOT_KEY_PREFIX>:*` (`TBD: LV-B2`)     | `TBD: fill in exact TTLs when LV-B2 merges`    |
+| Vapi listen URL | `TBD: fill in exact key prefix when LV-B1/B14 merge` | `futureagi:1:<LISTEN_URL_KEY_PREFIX>:*` (`TBD: LV-B1/LV-B14`) | <= 3600 s, capped to call length (contract §7) |
 
 > **Safety rules:**
 >
@@ -765,42 +805,31 @@ Live View stores two ephemeral key families in Django's default Redis cache
 > - **NEVER run `KEYS` in production:** `KEYS` blocks the single-threaded Redis
 >   event loop. Always use non-blocking `SCAN` + `UNLINK`.
 
-**Option A — Invalidate a single run via Django management shell (preferred for
-one stuck run):**
+**Option A — Invalidate a single run via Django management shell (`TBD: fill in
+exact helper imports when LV-B1, LV-B2, and LV-B14 merge`):**
 
-```python
-from simulate.models import HostedHarnessJob
-from simulate.selectors.live_run import invalidate_live_run_snapshot
-from simulate.services.live_listen_cache import clear_job_listen_urls
-
-execution_id = "<EXECUTION_ID>"
-invalidate_live_run_snapshot(execution_id)
-
-job = HostedHarnessJob.no_workspace_objects.filter(
-    test_execution_id=execution_id
-).first()
-if job is not None:
-    clear_job_listen_urls(job)
-```
+Once `LV-B1`/`LV-B2`/`LV-B14` merge, populate this snippet with the merged
+snapshot-invalidation helper and job listen-URL cleanup helper keyed by
+`HostedHarnessJob.test_execution_id` (`<EXECUTION_ID>`).
 
 **Option B — Non-blocking Redis `SCAN` + `UNLINK` (all Live View keys or one
 run):**
 
 ```sh
 # Replace <REDIS_URL> with the region's REDIS_CACHE_URL (TLS/auth flags as required).
-# Scope to one run by replacing '*' with '<EXECUTION_ID>*'.
+# TBD: replace <LIVE_SNAPSHOT_KEY_PREFIX> and <LISTEN_URL_KEY_PREFIX> with the exact
+# prefixes merged in LV-B2 and LV-B1/LV-B14. Scope to one run by appending <EXECUTION_ID>*.
 
 for pattern in \
-  'futureagi:1:simulate:live-run:snapshot-epoch:v1:*' \
-  'futureagi:1:simulate:live-run:snapshot:v1:*' \
-  'futureagi:1:live_run:listen_url:*'; do
+  'futureagi:1:<LIVE_SNAPSHOT_KEY_PREFIX>:*' \
+  'futureagi:1:<LISTEN_URL_KEY_PREFIX>:*'; do
   redis-cli -u "<REDIS_URL>" --scan --pattern "$pattern" \
     | xargs -r -n 100 redis-cli -u "<REDIS_URL>" UNLINK
 done
 ```
 
 Deleting snapshot keys is completely safe: the next `GET .../live/` rebuilds the
-snapshot from PostgreSQL. Deleting `live_run:listen_url:*` keys fails closed
+snapshot from PostgreSQL. Deleting cached listen-URL keys fails closed
 (`listen.available = false`) without interrupting active voice calls.
 
 ### 5.4 Full Backend Release Rollback (Emergency Only)
@@ -810,22 +839,22 @@ execution outside the `simulate.liveView` flag boundary:
 
 1. Execute **5.1** (disable `simulate.liveView`) immediately.
 2. If rolling back prior to `LV-B1`, execute **5.2** (revert G3 ALK template
-   pin) first so v1.4 events do not hit an older allow-list.
+   pin) first and drain/cancel active v1.4 attempts so v1.4 events do not hit an
+   older allow-list.
 3. Deploy the previous certified backend image tag across web, ASGI, and Temporal
    workers.
 4. **Do not run destructive reverse Django migrations during an incident:**
-   additive columns (`last_guest_event_at`, `live_seq`, `live_event_seq`) and
-   new tables (`simulate_run_stop_record`) are safely ignored by older backend
+   additive columns and new Live View tables are safely ignored by older backend
    releases.
 
 ---
 
 ## 6. Incident Triage Quick Reference
 
-| Symptom                                                      | Check first                                                                                                    | Immediate mitigation                                                                                              |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `event_type_unknown` alert fires                             | Compare running backend commit vs `LV-B1` in the alerting region; check `snapshot_name` in Query 2.2           | Deploy `LV-B1` to the lagging region OR revert the G3 ALK template pin (5.2)                                      |
-| `live_run_ws_sensitive_field_stripped` or Query 2.3 leak hit | Inspect `call_monitor` rows and recent deploys touching `hosted_harness_ingestion.py` / `live_run_realtime.py` | Flush `live_run:listen_url:*` (5.3) and flip `simulate.liveView` off (5.1); rotate exposed call if active         |
-| WebSocket errors (`1011` / `live_run_ws_publish_failed`)     | Check `CHANNEL_LAYERS` Redis health and DB connection pool; confirm `/live/` polling stays under 300 ms p95    | If `/live/` polling saturates DB, reduce blast radius by reverting to Phase 1 allowlist or turning flag off (5.1) |
-| Widespread stalled-run banners (> 15 s gap)                  | Run Section 4.3D SQL; check whether `platform_poll_heartbeat_at` is fresh while `last_guest_event_at` is stale | Investigate sandbox outbound HTTPS egress / E2B or Daytona networking; confirm guest is on v1.4 template          |
-| `hosted_harness_cleanup_retry_exhausted alert=true`          | Run Section 4.3F SQL to pull `sandbox_ref` (`provider_ref`) and `attempt_id`                                   | Verify sandbox state in E2B/Daytona console and terminate manually if still alive; inspect cleanup logs           |
+| Symptom                                                   | Check first                                                                                                    | Immediate mitigation                                                                                                                                       |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event_type_unknown` alert fires                          | Compare running backend commit vs `LV-B1` in the alerting region; check `snapshot_name` in Query 2.2           | Deploy `LV-B1` to the lagging region OR revert the G3 ALK template pin (§5.2)                                                                              |
+| Query 2.3 leak hit or WS redaction-guard alert            | Inspect `call_monitor` rows and recent deploys touching `hosted_harness_ingestion.py` / WS publisher           | Disable flag (§5.1), revert G3 pin (§5.2) or cancel affected Vapi runs, flush listen-URL cache (§5.3), then flush again once runs drain                    |
+| WebSocket server errors or channel publish failures       | Check `CHANNEL_LAYERS` Redis health and DB connection pool; confirm `/live/` polling stays under 300 ms p95    | If `/live/` polling saturates DB, reduce blast radius by reverting to Phase 1 allowlist or turning flag off (§5.1)                                         |
+| Widespread stalled-run banners (> 15 s gap)               | Run Section 4.3D SQL; check whether `platform_poll_heartbeat_at` is fresh while `last_guest_event_at` is stale | Investigate sandbox outbound HTTPS egress / E2B or Daytona networking; confirm guest is on v1.4 template                                                   |
+| `cleanup_failed` > 30 min / cleanup retry cap alert fires | Run Section 4.3F SQL to pull `sandbox_ref` (`provider_ref`) and `attempt_id`                                   | Verify sandbox state in E2B/Daytona console and terminate manually if still alive; inspect Temporal cleanup activity logs (`service_name=~".*temporal.*"`) |
