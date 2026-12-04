@@ -1040,6 +1040,8 @@ def _compose_onto(
         .filter(id=target_id, deleted=False)
         .first()
     )
+    if job is None:
+        raise _error("environment_not_found", "environment not found", 404)
     if connect_target(job).digest != suite.digest:
         raise _error(
             "environment_suite_mismatch",
@@ -1617,14 +1619,20 @@ def connect_target(
 
 
 def _check_target_type(target: HostedHarnessJob, agent_version: AgentVersion) -> None:
-    """A Build from scratch environment whose type is decided takes agents of that type."""
+    """A Build from scratch environment takes agents of its type, and none until it is decided."""
     from simulate.constants.harness_environment import AGENT_TYPE_CHAT
     from simulate.models.agent_definition import AgentTypeChoices
     from simulate.services.harness_environment import agent_type
 
     decided = agent_type(target)
+    if not decided:
+        raise _error(
+            "agent_type_undecided",
+            "this environment's agent type is not decided yet, so no agent can be connected",
+            409,
+        )
     wanted = AgentTypeChoices.TEXT if decided == AGENT_TYPE_CHAT else decided
-    if wanted and agent_version.agent_definition.agent_type != wanted:
+    if agent_version.agent_definition.agent_type != wanted:
         raise _error(
             "agent_type_mismatch", f"this environment tests {decided} agents", 409
         )

@@ -23,7 +23,11 @@ from model_hub.models.score import Score
 from simulate.utils.session_comparison import parse_voice_span_transcripts
 from tracer.models.project import Project
 from tracer.services.analysis_retention import retained_spans
-from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
+from tracer.services.clickhouse.v2.span_reader import (
+    CHSpan,
+    TraceUnit,
+    merge_span_attributes,
+)
 from tracer.services.instant_eval_rows import agent_text, message_text
 from tracer.utils.pii_scrubber import STRADDLE_CHARS, cut_clear
 
@@ -44,6 +48,9 @@ TOOL_FIELD_CHARS = 2000
 TOOL_ERROR_CHARS = 300
 MAX_TURNS = 100
 MAX_TOOL_CALLS = 100
+# Trace ids one read of their roots binds (traces_in_sessions): a statement
+# inlines them, about 40 bytes each.
+_TRACE_BATCH = 2000
 
 # A character class that matches nothing. The activity read counts image and
 # audio parts with a pair of patterns; evidence reads no media, so it counts none.
@@ -160,6 +167,42 @@ def observe_evidence(
             labels.get(source_id, ()),
         )
         for source_id, spans in by_source.items()
+    }
+
+
+def traces_in_sessions(
+    project_id: str, trace_ids: list[str], session_ids: list[str]
+) -> set[tuple[str, str]]:
+    """Each of ``trace_ids`` the project holds in one of ``session_ids``, with that
+    session, both as given: a session is read as every trace in it, so a call or
+    trace of the session is part of what a read of the session holds. A session is
+    matched through its consolidation (its survivor), as Observe reads one; a trace
+    whose root is deleted is left out. Bounded reads of the traces' roots
+    (``trace_units``) and of the sessions' remaps."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    traces = list(dict.fromkeys(trace_ids))
+    if not traces or not session_ids:
+        return set()
+    units: dict[str, TraceUnit] = {}
+    with get_reader() as reader:
+        for start in range(0, len(traces), _TRACE_BATCH):
+            units.update(
+                reader.trace_units(
+                    traces[start : start + _TRACE_BATCH], project_id=project_id
+                )
+            )
+        survivors = reader.remap_groups("trace_session_id_remap", session_ids)
+    sessions: dict[str, list[str]] = defaultdict(list)
+    for session_id in dict.fromkeys(session_ids):
+        canonical = _canonical(session_id)
+        sessions[_canonical(survivors.get(canonical, canonical))].append(session_id)
+    given = {_canonical(trace_id): trace_id for trace_id in traces}
+    return {
+        (given[_canonical(trace_id)], session_id)
+        for trace_id, unit in units.items()
+        if unit.session_id and _canonical(trace_id) in given
+        for session_id in sessions.get(_canonical(unit.session_id), ())
     }
 
 

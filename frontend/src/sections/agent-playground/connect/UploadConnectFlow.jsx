@@ -1,7 +1,7 @@
 import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -30,6 +30,11 @@ import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX, MONO } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
+import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
+import {
+  parseProjectLinkConflict,
+  tracingProjectRequestFields,
+} from "../connected/detail/autoTracerCatalog";
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
@@ -44,8 +49,15 @@ export default function UploadConnectFlow({
   onComplete,
   draftKey,
   onConnected,
+  prefillProjectId: prefillProjectIdProp = null,
+  prefillProjectName: prefillProjectNameProp = null,
 }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const prefillProjectId =
+    prefillProjectIdProp || searchParams.get("projectId") || null;
+  const prefillProjectName =
+    prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canConnect =
@@ -65,6 +77,16 @@ export default function UploadConnectFlow({
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
+  const [tracingProject, setTracingProject] = useState(() =>
+    prefillProjectId
+      ? {
+          mode: "existing",
+          projectId: prefillProjectId,
+          existingName: prefillProjectName || undefined,
+        }
+      : draft.tracingProject || { mode: "create", projectName: "" },
+  );
+  const [projectConflict, setProjectConflict] = useState(null);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
@@ -73,7 +95,16 @@ export default function UploadConnectFlow({
 
   useEffect(() => {
     if (!keepsDraft) return;
-    const next = { stage, folder, scanId, picked, manual, name, named };
+    const next = {
+      stage,
+      folder,
+      scanId,
+      picked,
+      manual,
+      name,
+      named,
+      tracingProject,
+    };
     if (draftHasProgress(next)) {
       saveConnectDraft(next, UPLOAD_SOURCE, draftKey);
     } else {
@@ -89,6 +120,7 @@ export default function UploadConnectFlow({
     manual,
     name,
     named,
+    tracingProject,
   ]);
 
   const source = folder?.sourceId
@@ -168,15 +200,20 @@ export default function UploadConnectFlow({
     setStage("details");
   };
 
-  const connectAgent = () => {
+  const projectMissing =
+    tracingProject?.mode === "existing" && !tracingProject.projectId;
+
+  const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
     connecting.current = true;
+    setProjectConflict(null);
     connect.mutate(
       {
         ...source,
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, envNames),
+        ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
         onSuccess: (data) => {
@@ -197,7 +234,14 @@ export default function UploadConnectFlow({
             });
           else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
-        onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onError: (e) => {
+          const conflict = parseProjectLinkConflict(e);
+          if (conflict) {
+            setProjectConflict(conflict);
+            return;
+          }
+          enqueueSnackbar(errorMessage(e), { variant: "error" });
+        },
         onSettled: () => {
           connecting.current = false;
         },
@@ -331,6 +375,21 @@ export default function UploadConnectFlow({
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
           }
         />
+        <ConnectTracingProjectLine
+          agentName={name}
+          agentKind="code"
+          value={tracingProject}
+          onChange={(next) => {
+            setTracingProject(next);
+            setProjectConflict(null);
+          }}
+          prefillProjectId={prefillProjectId}
+          prefillProjectName={prefillProjectName}
+          disabled={connect.isPending}
+          conflict={projectConflict}
+          busy={connect.isPending}
+          onConfirmMove={() => connectAgent(true)}
+        />
         <RuntimePreflight
           status={check.status}
           canRun={!!name.trim() && canConnect}
@@ -343,19 +402,26 @@ export default function UploadConnectFlow({
     );
     hint = !name.trim()
       ? "Name the agent"
-      : !check.ready
-        ? check.status === "done" || check.status === "error"
-          ? "Fix what preflight found, then run it again"
-          : "Run preflight first"
-        : "We read the agent once it's connected";
+      : projectMissing
+        ? "Pick a tracing project"
+        : !check.ready
+          ? check.status === "done" || check.status === "error"
+            ? "Fix what preflight found, then run it again"
+            : "Run preflight first"
+          : "We read the agent once it's connected";
     action = (
       <Button
         variant="contained"
         color="primary"
         disabled={
-          !name.trim() || !check.ready || !canConnect || connect.isPending
+          !name.trim() ||
+          projectMissing ||
+          !check.ready ||
+          !canConnect ||
+          connect.isPending ||
+          Boolean(projectConflict?.activePoller)
         }
-        onClick={connectAgent}
+        onClick={() => connectAgent(false)}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
         sx={ACTION_SX}
       >
@@ -410,4 +476,6 @@ UploadConnectFlow.propTypes = {
   draftKey: PropTypes.string,
   // An environment's connect drawer takes the new agent back instead of opening it.
   onConnected: PropTypes.func,
+  prefillProjectId: PropTypes.string,
+  prefillProjectName: PropTypes.string,
 };

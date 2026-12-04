@@ -7,6 +7,7 @@ import {
   FIX_LIVE_STATES,
   useFixRun,
 } from "src/api/simulate-environments/fixRuns";
+import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import EmptyState from "../../components/EmptyState";
 
@@ -55,7 +56,7 @@ export default function FixRunPage({ fixId, runTestId }) {
               fix={fix}
               onReview={(candidateId) => {
                 setReviewing(candidateId);
-                setTab("changes");
+                setTab(isVerifyChange(fix) ? "scenarios" : "changes");
               }}
             />
           )

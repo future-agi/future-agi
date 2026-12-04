@@ -18,6 +18,8 @@ ROUTED_PREFIXES = [
 ]
 # The Langfuse-compatible ingestion endpoint, routed without a trailing slash.
 LANGFUSE_INGESTION = "/api/public/ingestion"
+# The single-span OTel ingest endpoint; its body is a JSON list of spans.
+SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
@@ -118,6 +120,77 @@ def test_a_langfuse_ingestion_request_body_is_not_captured(settings, path, captu
             {"batch": [{"type": "trace-create", "body": {"input": marker}}]}
         ),
         content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert attributes["http.route"] == path
+    assert ("http.request.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        (
+            "/simulate/agents/connect/",
+            {
+                "kind": "archive",
+                "name": "Support",
+                "env_values": {"DATABASE_URL": "postgres://u:p@h/db"},
+            },
+        ),
+        (
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "connect_agent",
+                "params": {"env_values": {"DATABASE_URL": "postgres://u:p@h/db"}},
+            },
+        ),
+        (
+            "/mcp/internal/tool-call/",
+            {"params": {"a": {"b": {"c": {"d": {"x": "postgres://u:p@h/db"}}}}}},
+        ),
+        (
+            "/tracer/example/",
+            {"agent": {"env": {"DATABASE_URL": "postgres://u:p@h/db"}}},
+        ),
+    ],
+)
+def test_env_values_in_a_request_body_are_not_captured(settings, path, body):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    request = RequestFactory().post(
+        path, data=json.dumps(body), content_type="application/json"
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert "http.request.body" in attributes
+    assert "postgres://u:p@h/db" not in str(attributes)
+
+
+@pytest.mark.parametrize(
+    "path,captured",
+    [
+        (SINGLE_SPAN_INGEST, False),
+        (SINGLE_SPAN_INGEST.rstrip("/"), False),
+        ("/tracer/example/", True),
+    ],
+)
+def test_a_single_span_ingest_request_body_is_not_captured(settings, path, captured):
+    """Its spans carry raw content and resource attributes, before PII redaction.
+    The list body is not masked, so the path is excluded. An ordinary path, as a
+    control, still has the same body captured."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    otel_span = {
+        "attributes": {"input.value": marker},
+        "resource": {"attributes": {"user.query": marker}},
+    }
+    request = RequestFactory().post(
+        path, data=json.dumps([otel_span]), content_type="application/json"
     )
     request.user = MagicMock(is_authenticated=False)
     span = MagicMock()

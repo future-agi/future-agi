@@ -68,6 +68,7 @@ import ReviewSources from "./designReview/ReviewSources";
 import BuildStrip from "./designReview/BuildStrip";
 import { REVIEW_COPY } from "./designReview/designReview.constants";
 import AgentMoveBanner from "./AgentMoveBanner";
+import ContinueFixingBanner from "./ContinueFixingBanner";
 import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
@@ -1127,6 +1128,7 @@ export default function EnvironmentWorkspace() {
               setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" })
             }
           />
+          <ContinueFixingBanner ready={envLive} />
         </>
       )}
 

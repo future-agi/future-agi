@@ -35,7 +35,7 @@ from simulate.tests.test_harness_release_fit import (  # noqa: F401 (fixtures)
 )
 
 
-def _built(organization, suite, modality=None, key="desk"):
+def _built(organization, suite, modality="chat", key="desk"):
     """A finished Build from scratch environment whose suite is `suite`."""
     payload = designs.design_payload(
         organization, name="Refund desk", requirements="", modality=modality
@@ -117,6 +117,19 @@ class TestConnectTarget:
                 target=voice,
             )
         assert refused.value.code == "agent_type_mismatch"
+
+    def test_an_undecided_type_takes_no_agent(self, organization, suite):
+        undecided = _built(organization, suite, modality=None, key="undecided")
+        with pytest.raises(HostedHarnessError) as refused:
+            releases.adaptation_payload(
+                organization,
+                suite=suite,
+                agent=_connection(),
+                agent_version=_version(organization),
+                name="Refund desk",
+                target=undecided,
+            )
+        assert refused.value.code == "agent_type_undecided"
 
     def test_the_adaptation_names_the_environment_it_connects_to(
         self, organization, suite, built
@@ -576,3 +589,50 @@ class TestConnectRequest:
         response = self._post(auth_client, shopmate, unfinished.id)
         assert response.status_code == 409, response.content
         assert response.json()["error"] == "environment_not_connectable"
+
+
+@pytest.mark.django_db
+class TestConnectKeepsItsAgent:
+    def test_a_saved_agent_with_the_same_assistant_does_not_replace_it(
+        self, settings, organization, workspace
+    ):
+        from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+        from simulate.services.harness_agent_versions import (
+            create_agent_version,
+            reused_agent_runtime,
+        )
+
+        settings.HARNESS_VERSIONING_ENABLED = True
+        definition = AgentDefinition.objects.create(
+            agent_name="riley",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            provider="vapi",
+            assistant_id="asst-1",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        create_agent_version(
+            definition,
+            parent=None,
+            env=None,
+            source={"kind": "provider"},
+            agent_payload={
+                "connector": "vapi",
+                "mode": "connect_only",
+                "config": {"assistant_id": "asst-1", "inbound": True},
+            },
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+        payload = {
+            "agent": {
+                "connector": "vapi",
+                "mode": "provider_import",
+                "config": {"assistant_id": "asst-1"},
+            },
+            "metadata": {"name": "Refund desk"},
+        }
+        assert reused_agent_runtime(organization.id, workspace.id, payload) is not None
+
+        payload["metadata"]["adaptation"] = {"agent_version_id": "v1"}
+        assert reused_agent_runtime(organization.id, workspace.id, payload) is None

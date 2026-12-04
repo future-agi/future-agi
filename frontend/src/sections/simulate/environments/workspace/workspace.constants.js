@@ -437,6 +437,8 @@ export const AGENT_VERSIONS_COPY = {
   },
   missing: (names) => `Missing: ${names.join(", ")}`,
   invalid: (names) => `Rejected by the provider: ${names.join(", ")}`,
+  unverified: (names) =>
+    `Couldn't verify ${names.join(", ")}: the provider answers the same whether or not the key is valid. Check the key and the base URL.`,
   checkError: (code) => `The check couldn't finish (${code}).`,
   // Why a version whose check passed is not this environment's default.
   activation: {
@@ -1040,7 +1042,8 @@ export const BUILD_STOPPED_COPY = {
 
 export const TAB_UNAVAILABLE_COPY = {
   runs: "Runs opens once this environment has a run. Showing the Overview.",
-  improvements: "Epochs opens once a fix has run here. Showing the Overview.",
+  improvements:
+    "Epochs opens once an Epoch has run here. Showing the Overview.",
   versions: "History is off for this environment. Showing the Overview.",
   actors: "This environment has no actors to show. Showing the Overview.",
 };
