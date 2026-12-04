@@ -3454,9 +3454,16 @@ class EvaluationRunner:
                     else ""
                 )
             )
-            api_call_type = _get_api_call_type(
+            column_model = (
                 getattr(self.user_eval_metric, "model", None)
                 or ModelChoices.TURING_LARGE.value
+            )
+            # Can only remove the Jev label from what the column gives.
+            api_call_type = _without_unconfigured_jev_label(
+                _get_api_call_type(column_model),
+                column_model,
+                getattr(self.user_eval_metric, "template", None),
+                getattr(self.user_eval_metric, "config", None),
             )
             if check_usage is not None:
                 usage_check = check_usage(org_id, api_call_type)
