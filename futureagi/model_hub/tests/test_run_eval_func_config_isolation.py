@@ -157,3 +157,34 @@ def test_run_eval_func_still_honours_text_stored_by_the_caller(
 
     assert fake_evaluator.seen[-1]["rule_prompt"] == "draft"
     assert caller == before
+
+
+def test_a_run_refused_for_two_models_is_refused_before_anything_is_logged(
+    template, organization, workspace, monkeypatch
+):
+    """The caller names a Jev model, the template and the run setting an
+    ordinary one: the engine refuses the build, before the usage check, the
+    row and any usage event."""
+    from unittest.mock import patch
+
+    from ee.decisions.errors import DecisionMappingError
+
+    template.config = {**template.config, "model": "gpt-4o"}
+    template.save(update_fields=["config"])
+    with (
+        patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False),
+        patch.object(evals_module, "log_and_deduct_cost_for_api_request") as logged,
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        with pytest.raises(DecisionMappingError) as refused:
+            evals_module.run_eval_func(
+                config={"run_config": {"model": "gpt-4o"}},
+                mappings={"input": "hello"},
+                template=template,
+                org=organization,
+                model="jev-latest",
+                workspace=workspace,
+            )
+    assert refused.value.code == "DECISION_MODEL_CONFLICT"
+    logged.assert_not_called()
+    emit.assert_not_called()
