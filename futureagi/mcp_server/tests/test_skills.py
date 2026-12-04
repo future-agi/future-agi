@@ -284,7 +284,7 @@ def test_skills_openapi_has_all_routes_and_errors():
             legacy_paths[path]
         ) == allowed, path
     assert len(legacy_paths) == 50
-    assert len(paths) == 153
+    assert len(paths) == 154
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
