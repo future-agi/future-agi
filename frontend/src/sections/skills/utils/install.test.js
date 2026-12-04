@@ -52,7 +52,12 @@ describe('skill plan commands', () => {
   it.each(['file:///tmp/api', 'http://example.invalid', 'https://user:password@example.invalid', 'https://example.invalid/?secret=x', 'not a url'])('rejects unsafe API origin %s', (origin) => {
     expect(() => buildSkillPlan({ ...plan, origin })).toThrow('HTTPS origin');
   });
-  it('rejects a missing workspace identity', () => expect(() => buildSkillPlan({ ...plan, workspaceId: undefined })).toThrow('explicit workspace identity'));
+  it('exports an API path prefix with the origin, without a trailing slash', () => {
+    expect(buildSkillPlan({ ...plan, origin: 'https://app.example.invalid/api' }).split('\n')[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+    expect(buildSkillUpdate({ ...scope, origin: 'https://app.example.invalid/api/', name: 'support-policy', project: '.' }).split('\n')[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+    expect(buildSkillPlan({ ...plan, origin: 'https://api.example.invalid/' }).split('\n')[0]).toBe(env[0]);
+  });
+  it('rejects a missing workspace identity',() => expect(() => buildSkillPlan({ ...plan, workspaceId: undefined })).toThrow('explicit workspace identity'));
   it('quotes user-supplied project locations', () => expect(buildSkillPlan({ ...plan, project: "folder with ' quotes" })).toContain("--project 'folder with '\"'\"' quotes'"));
   it('applies the skill plan under its own plan file', () => expect(cliApplyCommand('skill')).toBe("python -m fi.skills apply --plan 'skill-plan.json' --quiescent"));
   it('checks for an update and then writes a plan to review', () => {
@@ -117,7 +122,14 @@ describe('fallback without Python', () => {
     expect(script).toMatch(/\n\(\nset -eu\n/);
     expect(script.trimEnd().endsWith('\n)')).toBe(true);
   });
-  it('refuses paths that leave the install folder', () => expect(buildCurlInstall(input)).toContain('/*|..|../*|*/..|*/../*) echo "Refusing unsafe path'));
+  it('keeps an API path prefix in the origin the curl requests use', () => {
+    const prefixed = { ...input, origin: 'https://app.example.invalid/api/' };
+    const lines = buildCurlResolve(prefixed).split('\n');
+    expect(lines[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+    expect(lines.at(-1)).toContain('"$FI_CONTEXT_ORIGIN/model-hub/skills/consumption/resolve/"');
+    expect(buildCurlInstall(prefixed).split('\n')[0]).toBe("export FI_CONTEXT_ORIGIN='https://app.example.invalid/api'");
+  });
+  it('refuses paths that leave the install folder',() => expect(buildCurlInstall(input)).toContain('/*|..|../*|*/..|*/../*) echo "Refusing unsafe path'));
   it('quotes a folder with spaces and quotes', () => expect(buildCurlInstall({ ...input, dir: "my skills/it's" })).toContain(`dir='my skills/it'"'"'s/support-policy'`));
   it('rejects a folder that could be read as an option, and mixed selectors', () => {
     expect(() => buildCurlInstall({ ...input, dir: '-rf' })).toThrow('install folder');

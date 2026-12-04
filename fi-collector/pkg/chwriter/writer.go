@@ -16,21 +16,29 @@
 //     hand off observations merely because the response status was 200.
 //   - Any batch that exhausts retries is appended verbatim to a local
 //     dead-letter file (one JSONEachRow line per row) so the operator can
-//     replay it later via `clickhouse-client -q "INSERT INTO spans FORMAT
-//     JSONEachRow" < dead_letter.jsonl`.
+//     replay it later via `clickhouse-client --database <db>
+//     --input_format_skip_unknown_fields=1 --input_format_null_as_default=1
+//     -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl`, with
+//     <db> the writer's Config.Database (the README's "Replaying the
+//     dead-letter file" section is the source of truth). There is no replay
+//     command in the collector; pass both settings explicitly rather than
+//     relying on the server's or profile's defaults (see the next item for
+//     why).
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
 //     type) is left out of its insert, counted (Stats.RowsUnencodable), and
 //     dead-lettered with those values as null (left out of a float map) plus
 //     a `_dead_letter_reason` field naming the columns: one dead-letter write
 //     per insert for all such rows of it. Each is then logged by trace and
 //     span id (rate-limited; Stats.UnencodableLogsSuppressed counts the lines
-//     left out). On replay ClickHouse skips the unknown reason field
-//     (input_format_skip_unknown_fields, on by default) and stores a
-//     column's default for each null. The other rows of the batch are
-//     inserted as usual.
+//     left out). Replaying such a line needs input_format_skip_unknown_fields=1,
+//     so ClickHouse skips the reason field instead of refusing the row, and
+//     input_format_null_as_default=1, so it stores a column's default for each
+//     null instead of refusing it. The other rows of the batch are inserted
+//     as usual.
 //   - No silent drops. Dead-letter writes are flushed before the error
 //     surface back to the caller — at-least-once semantics are violated only
-//     if the disk write fails too, which itself is a hard error.
+//     if the disk write fails too, which itself is a hard error, counted in
+//     Stats.DeadLetterWriteFailures and Stats.RowsLost.
 package chwriter
 
 import (
@@ -47,7 +55,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -100,6 +107,16 @@ type Stats struct {
 	// not be encoded as null; one dead-lettered that way is in
 	// RowsDeadLettered too. It does not add to BatchesFailed.
 	RowsUnencodable uint64
+	// DeadLetterWriteFailures counts span dead-letter writes that failed (the
+	// file could not be opened, written or synced): one per write, which may
+	// hold many rows.
+	DeadLetterWriteFailures uint64
+	// RowsLost counts span rows that were neither confirmed inserted nor
+	// durably dead-lettered: every row of a failed dead-letter write. It can
+	// overcount: rows of an unconfirmed HTTP 200 may have been stored, and a
+	// write that failed part-way (or at its sync) may have left some lines in
+	// the file.
+	RowsLost uint64
 
 	// Best-effort curated-dimension path (end_users / trace_sessions).
 	CuratedBatchesInserted uint64
@@ -345,40 +362,59 @@ func (w *Writer) InsertConfirmedWith(ctx context.Context, rows []map[string]any,
 	return confirmed, held, err
 }
 
-// markHeld marks rows [start, end) as held, except the positions in skip
-// (rows left out as unencodable, already dead-lettered); a nil held marks
-// nothing.
-func markHeld(held []bool, start, end int, skip []int) {
+// isSkipped reports whether position i of the batch was left out of its
+// insert as unencodable. skip is indexed by position in the batch, made once
+// per batch when its first such row is found (nil until then), so a lookup is
+// O(1) whatever the number of rows left out.
+func isSkipped(skip []bool, i int) bool {
+	return i < len(skip) && skip[i]
+}
+
+// markSkipped records position i of a batch of n rows as left out of its
+// insert as unencodable, making skip on the batch's first such row.
+func markSkipped(skip []bool, i, n int) []bool {
+	if skip == nil {
+		skip = make([]bool, n)
+	}
+	skip[i] = true
+	return skip
+}
+
+// markHeld marks rows [start, end) as held, except the positions marked in
+// skip (rows left out as unencodable, already dead-lettered); a nil held
+// marks nothing.
+func markHeld(held []bool, start, end int, skip []bool) {
 	for i := start; i < end && i < len(held); i++ {
-		if !slices.Contains(skip, i) {
+		if !isSkipped(skip, i) {
 			held[i] = true
 		}
 	}
 }
 
-// confirm marks disjoint chunk positions, except the positions in skip (rows
-// left out of the insert as unencodable). Concurrent chunks never share a
-// position, and insertConcurrently waits before publishing the result.
-func (w *Writer) confirm(confirmed []bool, start, end int, skip []int) {
+// confirm marks disjoint chunk positions, except the positions marked in skip
+// (rows left out of the insert as unencodable). Concurrent chunks never share
+// a position, and insertConcurrently waits before publishing the result.
+func (w *Writer) confirm(confirmed []bool, start, end int, skip []bool) {
 	if confirmed == nil || w.cfg.AsyncInsert {
 		return
 	}
 	for i := start; i < end; i++ {
-		if !slices.Contains(skip, i) {
+		if !isSkipped(skip, i) {
 			confirmed[i] = true
 		}
 	}
 }
 
-// keptRows is rows[start:end] without the positions in skip. Without skips it
-// is the subslice itself, no copy.
-func keptRows(rows []map[string]any, start, end int, skip []int) []map[string]any {
-	if len(skip) == 0 {
+// keptRows is rows[start:end] without the positions marked in skip, of which
+// there are nskip in [start, end). Without any it is the subslice itself, no
+// copy.
+func keptRows(rows []map[string]any, start, end int, skip []bool, nskip int) []map[string]any {
+	if nskip == 0 {
 		return rows[start:end]
 	}
-	out := make([]map[string]any, 0, end-start)
+	out := make([]map[string]any, 0, end-start-nskip)
 	for i := start; i < end; i++ {
-		if !slices.Contains(skip, i) {
+		if !isSkipped(skip, i) {
 			out = append(out, rows[i])
 		}
 	}
@@ -568,16 +604,19 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // CH treats &, <, > as plain text; escaping bloats
 	// firstErr is the first insert's failure; dropErr collects the rows left
-	// out as unencodable (Encode writes nothing to buf on error), skipped
-	// their positions in the current insert, and excluded the rows themselves
-	// until the insert's one dead-letter write.
+	// out as unencodable (Encode writes nothing to buf on error), skip marks
+	// their positions in the batch (made on the first), nskip counts them in
+	// the current insert, and excluded holds the rows themselves until the
+	// insert's one dead-letter write.
 	var firstErr, dropErr error
-	var skipped []int
+	var skip []bool
+	nskip := 0
 	var excluded []unencodableRow
 	start := 0
 	for i, r := range rows {
 		if err := enc.Encode(r); err != nil {
-			skipped = append(skipped, i)
+			skip = markSkipped(skip, i, len(rows))
+			nskip++
 			excluded = append(excluded, newUnencodableRow(r, i))
 		}
 		if i < len(rows)-1 && (limit <= 0 || buf.Len() < limit) {
@@ -591,12 +630,12 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		}
 		if buf.Len() == 0 {
 			// Every row of this insert was left out: nothing to send.
-			start, skipped = i+1, nil
+			start, nskip = i+1, 0
 			continue
 		}
-		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skipped), held != nil)
+		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skip, nskip), held != nil)
 		if err == nil {
-			w.confirm(confirmed, start, i+1, skipped)
+			w.confirm(confirmed, start, i+1, skip)
 		}
 		if err != nil && firstErr == nil {
 			firstErr = err
@@ -605,7 +644,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			// The table refused this insert's columns: every later
 			// insert of the batch would be refused too. Hold the rest
 			// unsent for the caller.
-			markHeld(held, start, len(rows), skipped)
+			markHeld(held, start, len(rows), skip)
 			return joinDropped(firstErr, dropErr)
 		}
 		if unavailable && i < len(rows)-1 {
@@ -622,7 +661,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		if i < len(rows)-1 {
 			buf.Grow(size)
 		}
-		start, skipped = i+1, nil
+		start, nskip = i+1, 0
 	}
 	return joinDropped(firstErr, dropErr)
 }
@@ -660,17 +699,22 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 	buf.Grow(size)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	// As in insert: dropErr collects the rows left out as unencodable,
-	// skipped their positions in the current insert, and excluded the rows
-	// until the insert's one dead-letter write. Only this goroutine touches
-	// them; each insert's goroutine gets its own skipped slice.
+	// As in insert: dropErr collects the rows left out as unencodable, skip
+	// marks their positions in the batch (made on the first), nskip counts
+	// them in the current insert, and excluded holds the rows until the
+	// insert's one dead-letter write. Only this goroutine writes them. Each
+	// insert's goroutine gets its own copy of the skip slice header, taken
+	// when it starts, and reads only its own positions, which this goroutine
+	// has stopped writing by then.
 	var dropErr error
-	var skipped []int
+	var skip []bool
+	nskip := 0
 	var excluded []unencodableRow
 	start := 0
 	for i, r := range rows {
 		if err := enc.Encode(r); err != nil {
-			skipped = append(skipped, i)
+			skip = markSkipped(skip, i, len(rows))
+			nskip++
 			excluded = append(excluded, newUnencodableRow(r, i))
 		}
 		if i < len(rows)-1 && (limit <= 0 || buf.Len() < limit) {
@@ -682,10 +726,10 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		}
 		if buf.Len() == 0 {
 			// Every row of this insert was left out: nothing to send.
-			start, skipped = i+1, nil
+			start, nskip = i+1, 0
 			continue
 		}
-		part := keptRows(rows, start, i+1, skipped)
+		part := keptRows(rows, start, i+1, skip, nskip)
 		stop := refused.Load() || unavailable.Load() || w.inserts.Acquire(ctx, 1) != nil
 		if !stop && refused.Load() {
 			// Refused while this insert waited for a slot.
@@ -699,7 +743,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			if refused.Load() && !unavailable.Load() {
 				// An earlier insert of the batch was refused because of
 				// the table's columns: hold what is left for the caller.
-				markHeld(held, start, len(rows), skipped)
+				markHeld(held, start, len(rows), skip)
 				return joinDropped(firstErr, dropErr)
 			}
 			// ClickHouse did not take an earlier insert of the batch after
@@ -707,13 +751,13 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			// left, this insert's rows included, so the drain ends. Rows
 			// already left out as unencodable are dead-lettered already.
 			rest := rows[start:]
-			if len(skipped) > 0 {
+			if nskip > 0 {
 				rest = append(part[:len(part):len(part)], rows[i+1:]...)
 			}
 			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rest))
 		}
 		body := buf.Bytes()
-		first, end, skip := start, i+1, skipped
+		first, end, partSkip := start, i+1, skip
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -722,10 +766,10 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			if err != nil {
 				fail(err)
 			} else {
-				w.confirm(confirmed, first, end, skip)
+				w.confirm(confirmed, first, end, partSkip)
 			}
 			if wasRefused {
-				markHeld(held, first, end, skip)
+				markHeld(held, first, end, partSkip)
 				refused.Store(true)
 			}
 			if gaveUp {
@@ -737,7 +781,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		if i < len(rows)-1 {
 			buf.Grow(size)
 		}
-		start, skipped = i+1, nil
+		start, nskip = i+1, 0
 	}
 	wg.Wait()
 	mu.Lock()
@@ -766,7 +810,9 @@ func (w *Writer) deadLetterUnsent(rows []map[string]any) error {
 
 // deadLetterReasonKey is the field a dead-letter line gets when values of
 // its row could not be JSON-encoded and were written as null. It is not a
-// spans column: a replay skips it (input_format_skip_unknown_fields).
+// spans column: a replay must set input_format_skip_unknown_fields=1 to skip
+// it, and input_format_null_as_default=1 to store each null as the column's
+// default (see the package doc).
 const deadLetterReasonKey = "_dead_letter_reason"
 
 // unencodableRow is a span row that could not be JSON-encoded: its position
@@ -1102,8 +1148,17 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // written with those values as null instead of ending the file write there;
 // it is counted in Stats.RowsUnencodable and logged once the write is done
 // (or its failure is).
+//
+// Every span dead-letter write goes through here (rows left out as
+// unencodable, an insert given up on, the unsent rest of a batch), so a
+// failed write is counted here: once in Stats.DeadLetterWriteFailures, and
+// all its rows in Stats.RowsLost.
 func (w *Writer) appendDeadLetter(rows []map[string]any) error {
 	converted, err := w.writeDeadLetter(rows)
+	if err != nil {
+		atomic.AddUint64(&w.stats.DeadLetterWriteFailures, 1)
+		atomic.AddUint64(&w.stats.RowsLost, uint64(len(rows)))
+	}
 	for _, u := range converted {
 		if err != nil {
 			w.logUnencodable(w.cfg.Table, u.row, u.columns, "unsent row could not be dead-lettered", err)
@@ -1198,6 +1253,8 @@ func (w *Writer) Snapshot() Stats {
 		RowsDeadLettered:          atomic.LoadUint64(&w.stats.RowsDeadLettered),
 		BatchesFailed:             atomic.LoadUint64(&w.stats.BatchesFailed),
 		RowsUnencodable:           atomic.LoadUint64(&w.stats.RowsUnencodable),
+		DeadLetterWriteFailures:   atomic.LoadUint64(&w.stats.DeadLetterWriteFailures),
+		RowsLost:                  atomic.LoadUint64(&w.stats.RowsLost),
 		CuratedBatchesInserted:    atomic.LoadUint64(&w.stats.CuratedBatchesInserted),
 		CuratedBatchesFailed:      atomic.LoadUint64(&w.stats.CuratedBatchesFailed),
 		CuratedRowsUnencodable:    atomic.LoadUint64(&w.stats.CuratedRowsUnencodable),

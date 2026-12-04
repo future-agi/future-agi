@@ -68,14 +68,19 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     """The trainer's endpoint as (base URL, key): public HTTPS only. Its shape is the
     request serializer's; this checks where it points."""
     base_url, api_key = policy["base_url"], policy["api_key"]
-    target = urlsplit(base_url)
-    if target.scheme != "https" or not target.hostname:
+    try:
+        target = urlsplit(base_url)
+        scheme, hostname = target.scheme, target.hostname
+    except ValueError:
+        # ``https://[`` and the like: not a URL at all.
+        scheme, hostname = "", None
+    if scheme != "https" or not hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
     try:
         # The checks the launch's egress makes, so a run is refused here, not in its sandbox.
-        _validate_egress_host(target.hostname.lower())
+        _validate_egress_host(hostname.lower())
         ensure_public_http_url(base_url, "policy.base_url", allow_unresolvable=True)
     except (HostedHarnessError, ValueError) as exc:
         raise _refuse(
@@ -137,6 +142,16 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
     return named[0]
 
 
+def _forget_policy_key(organization_id: Any, name: str) -> None:
+    """Delete a stored trainer key for good, as the sweep does: ``secret.delete()`` is a soft
+    delete that keeps the encrypted value, and the sweep never sees a soft-deleted row. A
+    queryset delete removes the row; ``all_objects`` would filter by the request's workspace,
+    which a trainer key (no workspace) is not in."""
+    HostedHarnessSecret.no_workspace_objects.filter(
+        organization_id=organization_id, name=name
+    ).delete()
+
+
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
@@ -144,10 +159,12 @@ def start_run(
     ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
+    from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.hosted_harness import (
         VersionPicks,
         create_selected_harness_run,
         fail_unscheduled_run,
+        requeue_unscheduled_run,
     )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -162,11 +179,14 @@ def start_run(
         rl_sessions.check_create({"task_spec": task}, playable)
     environment = lock.environment
     _require_eligible(environment)
+    # The plan check the run-create view makes: a hosted run's calls are billable.
+    require_harness_call_usage(environment)
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
         encrypted_value=api_key,
     )
+    endpoint = {"base_url": base_url, "secret": secret.name}
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -178,17 +198,25 @@ def start_run(
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
-            extra_metadata={
-                "policy_endpoint": {"base_url": base_url, "secret": secret.name}
-            },
+            extra_metadata={"policy_endpoint": endpoint},
         )
     except Exception:
-        secret.delete()
+        _forget_policy_key(environment.organization_id, secret.name)
         raise
     if not created:
-        # The repeat keeps the endpoint its run was made with.
-        secret.delete()
-        return run, False
+        earlier = ((run.payload or {}).get("metadata") or {}).get(
+            "policy_endpoint"
+        ) or {}
+        # A repeat of a run the scheduler never took runs it now, with this request's key:
+        # the failed start already deleted the key it was made with.
+        requeued = requeue_unscheduled_run(run, metadata={"policy_endpoint": endpoint})
+        if requeued is None:
+            # The repeat keeps the endpoint its run was made with.
+            _forget_policy_key(environment.organization_id, secret.name)
+            return run, False
+        run = requeued
+        if earlier.get("secret"):
+            _forget_policy_key(environment.organization_id, earlier["secret"])
     try:
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
@@ -204,13 +232,14 @@ def start_run(
     except Exception as exc:
         # A run still queued never launches, so nothing reads its key again.
         if fail_unscheduled_run(run):
-            secret.delete()
+            _forget_policy_key(environment.organization_id, secret.name)
         raise _refuse(
             "scheduler_unavailable",
             "The run could not be scheduled; start it again.",
             503,
         ) from exc
-    return run, True
+    # A requeued repeat answers as a repeat: the run is the one the first request made.
+    return run, created
 
 
 def run_view(run: HostedHarnessJob) -> dict[str, Any]:
@@ -358,6 +387,18 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
     body = receipt.body or {}
     call = body.get("call") or {}
     failure = body.get("failure") or {}
+    from simulate.services.hosted_harness import (
+        _TERMINAL_STATES,
+        PLATFORM_FAILURE_DOMAINS,
+    )
+
+    if (
+        run.state not in _TERMINAL_STATES
+        and failure.get("domain") in PLATFORM_FAILURE_DOMAINS
+    ):
+        # The platform lost this attempt and the run will play it again: no result yet.
+        episode["finished"] = False
+        return episode
     policy_calls = call.get("policy_calls")
     value, code = reward(receipt.status, policy_calls, call.get("reward_definition"))
     episode.update(

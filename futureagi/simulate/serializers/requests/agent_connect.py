@@ -4,6 +4,9 @@ from simulate.serializers.harness_job import (
     BLANK_OR_SUBFOLDER_PATTERN,
     check_credential_values,
 )
+from simulate.serializers.requests.production_project import (
+    ProductionProjectFieldsMixin,
+)
 from tfc.utils.api_serializers import StrictInputSerializer
 
 GITHUB_ONLY_FIELDS = (
@@ -13,6 +16,25 @@ GITHUB_ONLY_FIELDS = (
     "installation_id",
     "repository_id",
 )
+
+
+class ConnectedAgentQuerySerializer(StrictInputSerializer):
+    """A Vapi or Retell assistant, or a LiveKit agent name and URL, an environment
+    build names."""
+
+    connector = serializers.ChoiceField(
+        choices=("vapi", "retell", "retell_chat", "livekit")
+    )
+    assistant_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True
+    )
+    agent_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    livekit_url = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
+    phone_number = serializers.CharField(
+        max_length=32, required=False, allow_blank=True
+    )
 
 
 class AgentSourceRequestSerializer(StrictInputSerializer):
@@ -62,7 +84,9 @@ class AgentSourceRequestSerializer(StrictInputSerializer):
         return attrs
 
 
-class AgentConnectRequestSerializer(AgentSourceRequestSerializer):
+class AgentConnectRequestSerializer(
+    ProductionProjectFieldsMixin, AgentSourceRequestSerializer
+):
     """The agent picked from a source: its folder, the name it gets, and the
     environment values its code reads (names and values, kept as its credentials)."""
 

@@ -1,180 +1,124 @@
 import PropTypes from "prop-types";
-import React, { useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
-  Autocomplete,
+  Alert,
   Box,
   Button,
   Drawer,
   IconButton,
   Link,
   Stack,
-  TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { useQuery } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import {
   useAgentEnvironments,
   useLinkObserveProject,
-  useObserveSetupCode,
   useSetObservability,
 } from "src/api/agents/agentDetail";
-import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import InstructionCodeCopy from "src/sections/project/NewProject/InstructionCodeCopy";
-import InstructionTitle from "src/sections/project/NewProject/InstructionTitle";
-import ObserveInstruments from "src/sections/project/NewProject/ObserveInstuments";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { sourceLabel } from "../connectedAgentLabels";
 import { agentDetailPath } from "./agentDetailTabs";
-import { LineSkeleton } from "./bits";
+import {
+  MOVE_PROJECT_WARNING,
+  isCodeAgentKind,
+  isEndpointOrPhoneAgent,
+  isHostedPollingSource,
+  observeSlugOf,
+  parseProjectLinkConflict,
+} from "./autoTracerCatalog";
 import { observeProjectPath } from "./observeProject";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
+import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
+import ObserveProjectPicker from "./ObserveProjectPicker";
+import SendTracesSetup from "./SendTracesSetup";
 
-const LANGUAGES = [
-  { label: "Python", value: "python", key: "Python" },
-  { label: "TypeScript", value: "typescript", key: "TypeScript" },
-];
+const NEXT_STEPS_HIDDEN_PREFIX = "agent.nextSteps.hidden.";
 
-const snippetOf = (code) =>
-  typeof code === "string"
-    ? code.replace(/^\n+/, "").replace(/\n+$/, "")
-    : "Code not available";
-
-// The Observe drawer's sections: install, keys, telemetry and the
-// instrumentation list, all in the language picked once at the top.
-function SetupCode() {
-  const [language, setLanguage] = useState("python");
-  const { data, isLoading, isSuccess, error } = useObserveSetupCode();
-  const key = LANGUAGES.find((l) => l.value === language).key;
-  const code = (section) => snippetOf(data?.[section]?.[key]);
-
-  if (isLoading) {
+const readHidden = (agentId) => {
+  if (!agentId) return false;
+  try {
     return (
-      <Stack spacing={1.5}>
-        <LineSkeleton width={180} data-testid="setup-code-skeleton" />
-        <LineSkeleton width="60%" />
-        <LineSkeleton width="40%" />
-      </Stack>
+      localStorage.getItem(`${NEXT_STEPS_HIDDEN_PREFIX}${agentId}`) === "1"
     );
+  } catch {
+    return false;
   }
-  if (!isSuccess || !data) {
-    return (
-      <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
-        {error?.message || "Couldn't load the setup code"}
-      </Typography>
-    );
+};
+
+const writeHidden = (agentId, hidden) => {
+  if (!agentId) return;
+  try {
+    const key = `${NEXT_STEPS_HIDDEN_PREFIX}${agentId}`;
+    if (hidden) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
+  } catch {
+    // Ignore storage quota or private-mode failures.
   }
-  return (
-    <Stack spacing={3}>
-      <ToggleButtonGroup
-        exclusive
-        size="small"
-        value={language}
-        onChange={(_, value) => value && setLanguage(value)}
-        aria-label="Language"
-        sx={{ alignSelf: "flex-start" }}
-      >
-        {LANGUAGES.map((l) => (
-          <ToggleButton key={l.value} value={l.value}>
-            {l.label}
-          </ToggleButton>
-        ))}
-      </ToggleButtonGroup>
-      <Stack spacing={1.5}>
-        <InstructionTitle
-          title="Install dependencies"
-          description="For more instructions, check out our "
-          url="https://docs.futureagi.com/docs/observe"
-          urltext="Docs"
-        />
-        <InstructionCodeCopy
-          text={code("installation_guide")}
-          language={language}
-        />
-      </Stack>
-      <Stack spacing={1.5}>
-        <InstructionTitle
-          title="Load API keys"
-          description="Load your Future AGI API keys."
-        />
-        <InstructionCodeCopy text={code("keys")} language={language} />
-      </Stack>
-      <Stack spacing={1.5}>
-        <InstructionTitle
-          title="Set up telemetry"
-          description="Register your app with the project its traces should land in, before any other code runs."
-        />
-        <InstructionCodeCopy
-          text={code("project_add_code")}
-          language={language}
-        />
-      </Stack>
-      <Stack spacing={1.5}>
-        <InstructionTitle
-          title="Set up instrumentation"
-          description="Add tracing for the libraries your agent uses."
-        />
-        <ObserveInstruments
-          data={data.instruments}
-          isLoading={false}
-          isSuccess
-          error={null}
-          languageTab={language}
-          onLanguageChange={setLanguage}
-        />
-      </Stack>
-    </Stack>
-  );
-}
+};
+
+const DRAWER_TITLE = {
+  both: "Set up tracing",
+  link: "Link a tracing project",
+  setup: "Set up tracing",
+};
 
 /**
- * Connect production traces, for a code agent: the setup code, then the
- * Observe project its traces land in. We don't detect traces; linking the
- * project is the user saying they flow. The observability switch, which only
- * exports simulation spans, is left as it is.
+ * Right-hand tracing drawer kept exported for AgentDefinitionTab.
+ * Uses the real 6-language traceAI auto-tracer and grouped Tracing project picker.
  */
-export function ConnectTracesDrawer({ agent, open, onClose, canEdit }) {
+export function ConnectTracesDrawer({
+  agent,
+  open,
+  onClose,
+  canEdit,
+  mode = "both",
+}) {
+  const showSetup = mode !== "link";
+  const showLink = mode !== "setup";
   const { enqueueSnackbar } = useSnackbar();
   const linked = agent.observeProject;
   const [picked, setPicked] = useState(linked);
-  const link = useLinkObserveProject(agent.id);
-  const projects = useQuery({
-    queryKey: ["project-list-observe"],
-    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
-    retry: false,
-    enabled: open,
-  });
-  const options = useMemo(
-    () => (projects.data ?? []).map((p) => ({ id: p.id, name: p.name })),
-    [projects.data],
-  );
+  const [conflict, setConflict] = useState(null);
+  const link = useLinkObserveProject(agent.id, { errorHandled: true });
 
   const close = () => {
     setPicked(linked);
+    setConflict(null);
     onClose();
   };
-  const onLink = () =>
+
+  const submitLink = (confirmMove = false) => {
+    if (!picked) return;
+    setConflict(null);
     link.mutate(
-      { projectId: picked.id },
+      { projectId: picked.id, confirmMove },
       {
         onSuccess: () => {
           enqueueSnackbar(`Linked to ${picked.name}`, { variant: "success" });
           onClose();
         },
-        onError: (e) =>
+        onError: (e) => {
+          const parsed = parseProjectLinkConflict(e);
+          if (parsed) {
+            setConflict(parsed);
+            return;
+          }
           enqueueSnackbar(errorMessage(e) || "Couldn't link that project", {
             variant: "error",
-          }),
+          });
+        },
       },
     );
+  };
+
+  const projectName = linked?.name || picked?.name || observeSlugOf(agent.name);
 
   return (
     <Drawer
@@ -186,7 +130,12 @@ export function ConnectTracesDrawer({ agent, open, onClose, canEdit }) {
         "aria-labelledby": "connect-traces-title",
         sx: { width: { xs: "100%", md: 640 } },
       }}
-      TransitionProps={{ onEnter: () => setPicked(linked) }}
+      TransitionProps={{
+        onEnter: () => {
+          setPicked(linked);
+          setConflict(null);
+        },
+      }}
     >
       <Stack
         direction="row"
@@ -203,69 +152,107 @@ export function ConnectTracesDrawer({ agent, open, onClose, canEdit }) {
           id="connect-traces-title"
           sx={{ typography: "s1_2", fontWeight: 600, flex: 1 }}
         >
-          Connect production traces
+          {DRAWER_TITLE[mode]}
         </Typography>
         <IconButton size="small" onClick={close} aria-label="Close">
           <Iconify icon="solar:close-circle-linear" width={20} />
         </IconButton>
       </Stack>
       <Box sx={{ px: 3, py: 3, flex: 1, overflowY: "auto" }}>
-        {open && <SetupCode />}
-      </Box>
-      <Stack
-        spacing={1}
-        sx={{
-          px: 3,
-          py: 2,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          bgcolor: "background.paper",
-        }}
-      >
-        <Typography
-          component="label"
-          htmlFor="production-project"
-          sx={{ typography: "s2_1", fontWeight: 500 }}
-        >
-          Observe project
-        </Typography>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Autocomplete
-            id="production-project"
-            size="small"
-            options={options}
-            value={picked}
-            loading={projects.isLoading}
-            disabled={!canEdit}
-            onChange={(_, value) => setPicked(value)}
-            getOptionLabel={(o) => o.name}
-            isOptionEqualToValue={(a, b) => a.id === b?.id}
-            noOptionsText={
-              projects.isError
-                ? "Couldn't load projects"
-                : "No Observe projects"
-            }
-            sx={{ flex: 1 }}
-            renderInput={(params) => (
-              <TextField {...params} placeholder="Choose a project" />
-            )}
+        {open && showSetup && (
+          <SendTracesSetup
+            projectName={projectName}
+            agentId={agent.id}
+            agentKind={agent.agentKind}
+            source={agent.source}
+            provider={agent.provider}
+            canEdit={canEdit}
+            hasLinkedProject={Boolean(linked)}
           />
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={
-              !picked || picked.id === linked?.id || !canEdit || link.isPending
-            }
-            onClick={onLink}
+        )}
+        {open && !showSetup && (
+          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
+            This agent already sends traces. Pick the tracing project its app
+            registers them with.
+          </Typography>
+        )}
+      </Box>
+      {showLink && (
+        <Stack
+          spacing={1}
+          sx={{
+            px: 3,
+            py: 2,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+          }}
+        >
+          <Typography
+            component="label"
+            htmlFor="production-project"
+            sx={{ typography: "s2_1", fontWeight: 500 }}
           >
-            Link project
-          </Button>
+            Tracing project
+          </Typography>
+          <Stack direction="row" alignItems="flex-start" spacing={1}>
+            <ObserveProjectPicker
+              id="production-project"
+              value={picked}
+              enabled={open}
+              disabled={!canEdit}
+              currentAgentId={agent.id}
+              placeholder="Choose a tracing project"
+              showMoveWarning
+              onChange={(next) => {
+                setPicked(next);
+                setConflict(null);
+              }}
+            />
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={
+                !picked ||
+                picked.id === linked?.id ||
+                !canEdit ||
+                link.isPending ||
+                Boolean(conflict?.activePoller)
+              }
+              onClick={() => submitLink(false)}
+              sx={{ flexShrink: 0 }}
+            >
+              Link project
+            </Button>
+          </Stack>
+          {conflict && (
+            <Alert
+              severity={conflict.activePoller ? "error" : "warning"}
+              action={
+                !conflict.activePoller ? (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    disabled={link.isPending}
+                    onClick={() => submitLink(true)}
+                  >
+                    Move project here
+                  </Button>
+                ) : undefined
+              }
+            >
+              {conflict.activePoller
+                ? conflict.message
+                : `${conflict.linkedAgent?.name || "Another agent"} uses ${picked?.name || "this project"}. ${MOVE_PROJECT_WARNING}`}
+            </Alert>
+          )}
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            Once your app sends traces, pick the tracing project you registered
+            it with.
+          </Typography>
         </Stack>
-        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          Once your app sends traces, pick the project you registered it with.
-        </Typography>
-      </Stack>
+      )}
     </Drawer>
   );
 }
@@ -275,6 +262,7 @@ ConnectTracesDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   canEdit: PropTypes.bool.isRequired,
+  mode: PropTypes.oneOf(["both", "link", "setup"]),
 };
 
 function PathCell({
@@ -282,13 +270,16 @@ function PathCell({
   title,
   body,
   unlocks,
+  waiting,
   done,
   action,
   secondary,
+  tertiary,
   actionNode,
   primary,
   testId,
 }) {
+  const buttons = [action, secondary, tertiary].filter(Boolean);
   return (
     <Stack
       spacing={0.5}
@@ -314,6 +305,11 @@ function PathCell({
             </Typography>
           </Stack>
         )}
+        {waiting && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {`· ${waiting}`}
+          </Typography>
+        )}
       </Stack>
       <Typography sx={{ typography: "s2_1", fontWeight: 500 }}>
         {title}
@@ -326,18 +322,21 @@ function PathCell({
           {unlocks}
         </Typography>
       )}
-      {/* Pushes the action to the bottom, so both ways' buttons line up
-          however many lines of text sit above them. */}
-      {(actionNode || action) && <Box sx={{ flexGrow: 1 }} />}
+      {(actionNode || buttons.length > 0) && <Box sx={{ flexGrow: 1 }} />}
       {actionNode && (
         <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
           {actionNode}
         </Stack>
       )}
-      {!actionNode && action && (
-        <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-          {/* Only the view's main next step is primary; the rest stay outlined. */}
-          {[action, secondary].filter(Boolean).map((one, i) => (
+      {!actionNode && buttons.length > 0 && (
+        <Stack
+          direction="row"
+          spacing={1}
+          flexWrap="wrap"
+          useFlexGap
+          sx={{ pt: 1 }}
+        >
+          {buttons.map((one, i) => (
             <CustomTooltip
               key={one.label}
               show={!!one.tooltip}
@@ -369,9 +368,11 @@ PathCell.propTypes = {
   title: PropTypes.node,
   body: PropTypes.node,
   unlocks: PropTypes.string,
+  waiting: PropTypes.string,
   done: PropTypes.bool,
   action: PropTypes.object,
   secondary: PropTypes.object,
+  tertiary: PropTypes.object,
   actionNode: PropTypes.node,
   primary: PropTypes.bool,
   testId: PropTypes.string,
@@ -380,48 +381,116 @@ PathCell.propTypes = {
 const CONFIRM = {
   unlink: {
     title: (name) => `Unlink ${name}?`,
-    body: "Next steps stops showing where this agent's production traces land. The project and its traces stay in Observe, and simulation traces are not affected.",
+    body: "Next steps stops showing where this agent's production traces land. The tracing project and its traces stay in Observe, and simulation traces are not affected.",
     action: "Unlink",
   },
   turnOff: {
     title: () => "Turn off observability?",
-    body: "We stop pulling this agent's calls into Observe. Calls already pulled stay there.",
+    body: "We stop pulling this agent's calls into its tracing project. Calls already pulled stay there.",
     action: "Turn off",
   },
 };
 
 /**
- * Next steps, from the designer's agent page: get the agent's traces into an
- * Observe project (production) and build an environment (simulation), side
- * by side. A code agent links the project its production traces land in; a
- * hosted agent's calls are pulled into a project made when observability is
- * turned on. A code agent can be built into an environment from here by
- * someone who can edit it; a hosted agent's Build environment stays disabled.
+ * Next steps on the Agent Detail Overview tab:
+ * - Legacy unlinked agents show a required "Link a tracing project" gate first,
+ *   cannot hide Next steps, and keep Build environment disabled until linked.
+ * - Linked agents can hide Next steps (stored in localStorage) and can build
+ *   an environment immediately, even while waiting for the first trace.
+ * - Supports `?setup=tracing` to auto-open inline Set up tracing.
  */
 export default function AgentNextSteps({ agent }) {
   const navigate = useNavigate();
   const { search } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const denied = (action) =>
     canEdit ? "" : `You don't have permission to ${action}.`;
-  const [connecting, setConnecting] = useState(false);
+
+  const setupRequested = searchParams.get("setup") === "tracing";
+  const [panelMode, setPanelMode] = useState(null);
   const [confirming, setConfirming] = useState(null);
-  const link = useLinkObserveProject(agent.id);
-  const observability = useSetObservability(agent.id);
+  const [hidden, setHidden] = useState(() => readHidden(agent.id));
+
+  const link = useLinkObserveProject(agent.id, { errorHandled: true });
+  const observability = useSetObservability(agent.id, { errorHandled: true });
   const environments = useAgentEnvironments(agent.id);
 
-  const isCode = agent.agentKind === "source";
-  const project = agent.observeProject;
-  const tracesDone = !!project;
+  const isCode = isCodeAgentKind(agent.agentKind, agent.source);
+  const isHosted = isHostedPollingSource(agent.source, agent.provider);
+  const isEndpointOrPhone = isEndpointOrPhoneAgent(
+    agent.agentKind,
+    agent.source,
+    agent.provider,
+  );
+  const project = agent.observeProject ?? null;
+  const noProject = !project;
+  const waitingForFirstTrace =
+    Boolean(project) && !isHosted && project.hasTraces === false;
+  const hostedObsOff =
+    Boolean(project) && isHosted && !agent.observabilityEnabled;
+  const tracesDone =
+    Boolean(project) &&
+    (isHosted
+      ? Boolean(agent.observabilityEnabled)
+      : project.hasTraces !== false);
   const provider = agent.source ?? agent.provider;
   const envs = environments.data ?? [];
   const envDone = agent.environmentCount > 0;
   const busy = link.isPending || observability.isPending;
 
+  useEffect(() => {
+    setHidden(readHidden(agent.id));
+  }, [agent.id]);
+
+  useEffect(() => {
+    if (!setupRequested) return;
+    setHidden(false);
+    if (!project) {
+      setPanelMode("link");
+    } else if (!isHosted) {
+      setPanelMode("setup");
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("setup");
+    setSearchParams(next, { replace: true });
+  }, [setupRequested, project, isHosted, searchParams, setSearchParams]);
+
+  const hideCard = () => {
+    setHidden(true);
+    writeHidden(agent.id, true);
+    enqueueSnackbar("Hidden — everything here is still on the agent's tabs.", {
+      variant: "info",
+    });
+  };
+
+  const showCard = () => {
+    setHidden(false);
+    writeHidden(agent.id, false);
+  };
+
+  // Can hide once linked.
+  if (hidden && !noProject) {
+    return (
+      <Stack direction="row" justifyContent="flex-end">
+        <Button
+          size="small"
+          variant="text"
+          color="inherit"
+          onClick={showCard}
+          sx={{ color: "text.secondary" }}
+        >
+          Show next steps
+        </Button>
+      </Stack>
+    );
+  }
+
   const fail = (fallback) => (e) =>
     enqueueSnackbar(errorMessage(e) || fallback, { variant: "error" });
+
   const confirm = () => {
     const done = () => setConfirming(null);
     if (confirming === "unlink") {
@@ -434,7 +503,7 @@ export default function AgentNextSteps({ agent }) {
             });
             done();
           },
-          onError: fail("Couldn't unlink the project"),
+          onError: fail("Couldn't unlink the tracing project"),
         },
       );
     } else {
@@ -450,6 +519,7 @@ export default function AgentNextSteps({ agent }) {
       );
     }
   };
+
   const turnOn = () =>
     observability.mutate(
       { enabled: true },
@@ -472,72 +542,147 @@ export default function AgentNextSteps({ agent }) {
     </Link>
   );
 
+  const panelOpen = panelMode !== null;
+
   let traces;
-  if (tracesDone) {
+  if (noProject) {
+    const phoneBody =
+      isEndpointOrPhone && agent.source === "phone"
+        ? "No tracing project yet. Link the project its call traces already land in, or create one."
+        : "No tracing project yet. Link one first.";
+    traces = {
+      title: "Get its traces",
+      body: phoneBody,
+      unlocks:
+        "Error Feed finds issues in real calls, and Epoch can repair them.",
+      action: panelOpen
+        ? null
+        : {
+            label: "Link a tracing project",
+            disabled: !canEdit || busy,
+            tooltip: denied("link a tracing project"),
+            onClick: () => setPanelMode("link"),
+          },
+      secondary:
+        !panelOpen && isHosted && provider
+          ? {
+              label: "Turn on observability",
+              disabled: !canEdit || busy,
+              tooltip: denied("turn on observability"),
+              onClick: turnOn,
+            }
+          : null,
+    };
+  } else if (hostedObsOff) {
+    traces = {
+      title: project.name,
+      body: `Linked to ${project.name} — its ${sourceLabel(provider)} calls come in once observability is on.`,
+      unlocks: "Error Feed starts watching once observability is on.",
+      action: panelOpen
+        ? null
+        : {
+            label: "Turn on observability",
+            disabled: !canEdit || busy,
+            tooltip: denied("turn on observability"),
+            onClick: turnOn,
+          },
+      secondary: panelOpen
+        ? null
+        : {
+            label: "Change project",
+            disabled: !canEdit || busy,
+            tooltip: denied("change the tracing project"),
+            onClick: () => setPanelMode("link"),
+          },
+    };
+  } else if (waitingForFirstTrace) {
+    const whereCopy = isCode
+      ? "Add traceAI to its code."
+      : "Add traceAI where it runs.";
+    traces = {
+      title: project.name,
+      body: `Linked to ${project.name} — waiting for its first trace. ${whereCopy}`,
+      unlocks: "Error Feed starts watching with the first trace.",
+      action: panelOpen
+        ? null
+        : {
+            label: "Set up tracing",
+            disabled: false,
+            onClick: () => setPanelMode("setup"),
+          },
+      secondary: panelOpen
+        ? null
+        : {
+            label: "Change project",
+            disabled: !canEdit || busy,
+            tooltip: denied("change the tracing project"),
+            onClick: () => setPanelMode("link"),
+          },
+    };
+  } else if (isHosted) {
     traces = {
       title: project.name,
       body: (
         <>
-          {isCode
-            ? "Observe project · Error Feed watches its real calls"
-            : `Observe project · its ${sourceLabel(provider)} calls are pulled in, and Error Feed watches them`}
-          {" · "}
+          {`Tracing project · its ${sourceLabel(provider)} calls are pulled in, and Error Feed watches them · `}
           {openInObserve}
         </>
       ),
-      action: isCode
-        ? {
+      action: panelOpen
+        ? null
+        : {
             label: "Change project",
             disabled: !canEdit || busy,
-            tooltip: denied("change the project"),
-            onClick: () => setConnecting(true),
-          }
+            tooltip: denied("change the tracing project"),
+            onClick: () => setPanelMode("link"),
+          },
+      secondary: panelOpen
+        ? null
         : {
             label: "Turn off",
             disabled: !canEdit || busy,
             tooltip: denied("turn off observability"),
             onClick: () => setConfirming("turnOff"),
           },
-      secondary: isCode
-        ? {
-            label: "Unlink",
-            disabled: !canEdit || busy,
-            tooltip: denied("unlink the project"),
-            onClick: () => setConfirming("unlink"),
-          }
-        : null,
-    };
-  } else if (isCode) {
-    traces = {
-      title: "Get its traces",
-      body: "Link its Observe project so Error Feed finds issues in real calls and Fix can repair them.",
-      action: {
-        label: "Connect traces",
-        disabled: !canEdit,
-        tooltip: denied("connect traces"),
-        onClick: () => setConnecting(true),
-      },
-    };
-  } else if (!provider) {
-    traces = {
-      title: "Enable observability",
-      body: "Add a provider first, so there are real calls for Error Feed to check.",
     };
   } else {
     traces = {
-      title: "Enable observability",
-      body: `Pull its ${sourceLabel(provider)} calls into Observe, so Error Feed finds issues and Fix can repair them.`,
-      action: {
-        label: "Turn on observability",
-        disabled: !canEdit || busy,
-        tooltip: denied("turn on observability"),
-        onClick: turnOn,
-      },
+      title: project.name,
+      body: (
+        <>
+          {project.hasTraces === true
+            ? "Tracing project · Error Feed watches its real calls · "
+            : "Tracing project · linked · "}
+          {openInObserve}
+        </>
+      ),
+      action: panelOpen
+        ? null
+        : {
+            label: "Change project",
+            disabled: !canEdit || busy,
+            tooltip: denied("change the tracing project"),
+            onClick: () => setPanelMode("link"),
+          },
+      secondary: panelOpen
+        ? null
+        : {
+            label: "Set up tracing",
+            disabled: false,
+            onClick: () => setPanelMode("setup"),
+          },
+      tertiary: panelOpen
+        ? null
+        : {
+            label: "Unlink",
+            disabled: !canEdit || busy,
+            tooltip: denied("unlink the tracing project"),
+            onClick: () => setConfirming("unlink"),
+          },
     };
   }
 
-  // One primary button for the whole card: the first step not done yet that
-  // has something to press. Done steps' actions stay outlined.
+  // One primary button for the whole card: the first undone step with an action.
   const primaryStep =
     !tracesDone && traces.action ? "traces" : !envDone ? "environment" : null;
 
@@ -555,7 +700,8 @@ export default function AgentNextSteps({ agent }) {
       }
     : {
         title: "Build an environment",
-        body: "Run scenarios against simulated tools, data and callers, and let improvements try fixes.",
+        body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
+        waiting: noProject ? "After its tracing project is linked" : undefined,
         actionNode: (
           <BuildEnvironmentButton
             agent={agent}
@@ -585,7 +731,7 @@ export default function AgentNextSteps({ agent }) {
         spacing={1}
         sx={{
           px: 2,
-          minHeight: 36,
+          minHeight: 40,
           borderBottom: "1px solid",
           borderColor: "divider",
         }}
@@ -594,11 +740,92 @@ export default function AgentNextSteps({ agent }) {
           Next steps
         </Typography>
         {!(tracesDone && envDone) && (
-          <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
-            Do either first; the other is here when you need it.
+          <Typography
+            noWrap
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {noProject
+              ? "Link a tracing project first, then either way below."
+              : "Do either first; the other is here when you need it."}
           </Typography>
         )}
+        {tracesDone && envDone && <Box sx={{ flex: 1 }} />}
+        {!noProject && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={hideCard}
+          >
+            Hide
+          </Button>
+        )}
       </Stack>
+
+      {noProject && (
+        <Box
+          data-testid="next-steps-needed-gate"
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography
+            sx={{
+              typography: "s3",
+              fontWeight: 600,
+              color: "text.secondary",
+              mb: 0.75,
+            }}
+          >
+            Needed before its next run or fix · 1 left
+          </Typography>
+          <Stack direction="row" alignItems="center" spacing={1.25}>
+            <Iconify
+              icon="solar:graph-new-linear"
+              width={16}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+                Link a tracing project
+              </Typography>
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                Where its real calls land — Error Feed and Epoch find this agent
+                through it. It does not need traces yet.
+              </Typography>
+            </Box>
+            {!panelOpen && (
+              <CustomTooltip
+                show={!canEdit}
+                title={denied("link a tracing project")}
+                size="small"
+                arrow
+              >
+                <span>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={!canEdit || busy}
+                    onClick={() => setPanelMode("link")}
+                  >
+                    Link
+                  </Button>
+                </span>
+              </CustomTooltip>
+            )}
+          </Stack>
+        </Box>
+      )}
+
       <Box
         sx={{
           display: "grid",
@@ -628,14 +855,17 @@ export default function AgentNextSteps({ agent }) {
           {...environment}
         />
       </Box>
-      {isCode && (
-        <ConnectTracesDrawer
+
+      {panelOpen && (
+        <LinkTracingProjectPanel
           agent={agent}
-          open={connecting}
-          onClose={() => setConnecting(false)}
+          mode={panelMode}
           canEdit={canEdit}
+          onModeChange={setPanelMode}
+          onClose={() => setPanelMode(null)}
         />
       )}
+
       <ConfirmDialog
         open={!!copy}
         onClose={() => (busy ? null : setConfirming(null))}
