@@ -657,7 +657,9 @@ def test_each_task_sub_goals_outcome_comes_beside_the_reward(
     }
 
 
-def test_an_episode_with_no_label_carries_no_sub_goal_outcomes(trainer, chat_agent):
+def test_an_episode_with_no_label_carries_no_sub_goal_outcomes(
+    trainer, chat_agent, started
+):
     response = _start(
         trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
     )
