@@ -253,6 +253,31 @@ def test_old_generator_loads_public_script(script_network, saved_graphs, monkeyp
     assert graph_data["script_info"] == {"has_script": True, "status": "loaded"}
 
 
+@pytest.mark.parametrize("module", [graph_generator, old_graph_generator])
+def test_script_is_fetched_for_the_scenarios_organization(
+    saved_graphs, monkeypatch, module
+):
+    """An upload is loaded only as the scenario's organization's own, so the
+    fetch is told which organization that is."""
+    org_id = "00000000-0000-4000-8000-00000000000a"
+    url = "http://localhost:9005/synthetic-uploads/tempcust/org/a.txt"
+    calls = []
+    monkeypatch.setattr(
+        module, "fetch_script", lambda *args: calls.append(args) or SCRIPT_TEXT
+    )
+    fake_agents = MagicMock()
+    fake_agents.no_workspace_objects.get.return_value = _agent_definition()
+    monkeypatch.setattr(module, "AgentDefinition", fake_agents)
+    scenario = SimpleNamespace(id="scenario-1", metadata=None, organization_id=org_id)
+
+    generator = module.ConversationGraphGenerator(
+        agent_definition_id="agent-1", scenario=scenario, script_url=url
+    )
+
+    assert generator.script_content == SCRIPT_TEXT
+    assert calls == [(url, org_id)]
+
+
 def test_without_script_url_nothing_is_fetched(script_network, saved_graphs):
     _generate_and_save(None)
 

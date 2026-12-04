@@ -53,7 +53,7 @@ def create_scenario(
 
     # Refused before any row is written, as the create API's serializer does.
     if script_url:
-        problem = script_url_error(script_url)
+        problem = script_url_error(script_url, getattr(organization, "id", None))
         if problem:
             return ServiceError(problem, "VALIDATION_ERROR")
 

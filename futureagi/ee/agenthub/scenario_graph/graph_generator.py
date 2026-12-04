@@ -139,8 +139,11 @@ class ConversationGraphGenerator:
             self.script_content = self._download_script_content()
 
     def _download_script_content(self) -> str | None:
-        """The script at script_url through the guarded fetch, or None."""
-        return fetch_script(self.script_url)
+        """The script at script_url through the guarded fetch, or None. An
+        upload is loaded only when it is the scenario's organization's own."""
+        return fetch_script(
+            self.script_url, getattr(self.scenario, "organization_id", None)
+        )
 
     def generate_graph(self, save_to_db: bool = True) -> dict[str, Any]:
         """

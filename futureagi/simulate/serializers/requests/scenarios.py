@@ -146,11 +146,18 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
 
     def validate_script_url(self, value):
         """Refuse a URL the script fetch would never load: not http(s), with a
-        user name or password, or naming a private or internal host as
-        written. The fetch checks the resolved address again every time."""
+        user name or password, naming a private or internal host as written,
+        or naming our upload bucket other than as an upload of the caller's
+        organization. The fetch checks the resolved address again every time."""
         if value is None:
             return value
-        problem = script_url_error(value)
+        request = self.context.get("request")
+        organization = None
+        if request is not None:
+            organization = getattr(request, "organization", None) or getattr(
+                getattr(request, "user", None), "organization", None
+            )
+        problem = script_url_error(value, getattr(organization, "id", None))
         if problem:
             raise serializers.ValidationError(problem)
         return value

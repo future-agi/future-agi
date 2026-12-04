@@ -7,11 +7,13 @@ addresses are synthetic.
 
 import io
 import ipaddress
+import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import urllib3
+from rest_framework import serializers
 from structlog.testing import capture_logs
 
 from simulate.utils import script_url as script_url_module
@@ -23,9 +25,18 @@ from simulate.utils.script_url import (
     script_info,
     script_url_error,
 )
+from tfc.utils.storage import upload_key_prefix
 
 PUBLIC_IP = "93.184.216.34"
 SCRIPT_TEXT = "Agent: Hello, how can I help?\nUser: I want to book a visit."
+
+# Synthetic upload bucket, organizations and object name.
+BUCKET = "synthetic-uploads"
+ORG_A = "00000000-0000-4000-8000-00000000000a"
+ORG_B = "00000000-0000-4000-8000-00000000000b"
+OBJECT = "0b6f6a4e-1d2c-4f3a-9b8c-7d6e5f4a3b2c.txt"
+KEY_A = f"{upload_key_prefix(ORG_A)}/{OBJECT}"
+MINIO_DEFAULT = "http://localhost:9005"
 
 
 @pytest.fixture
@@ -346,3 +357,266 @@ def test_service_refuses_bad_script_url_before_writing(monkeypatch, url):
     assert result.message == SCRIPT_URL_NOT_ALLOWED
     for manager in managers.values():
         assert manager.mock_calls == []
+
+
+# ============================================================================
+# Scripts uploaded to our own storage
+# ============================================================================
+
+
+class _StoredObject:
+    """What the storage client's get_object returns, over synthetic bytes."""
+
+    def __init__(self, body: bytes):
+        self._body = io.BytesIO(body)
+        self.headers = {"Content-Type": "text/plain"}
+        self.served = 0
+        self.closed = False
+        self.released = False
+
+    def read(self, amt=None):
+        chunk = self._body.read(amt)
+        self.served += len(chunk)
+        return chunk
+
+    def close(self):
+        self.closed = True
+
+    def release_conn(self):
+        self.released = True
+
+
+@pytest.fixture
+def own_storage(monkeypatch, settings):
+    """The self-hosted defaults (STORAGE_BACKEND=minio, MinIO behind
+    MINIO_URL=http://localhost:9005, reached internally at minio:9000) with a
+    stand-in storage client holding synthetic objects."""
+    storage_client = script_url_module.storage_client
+    settings.UPLOAD_BUCKET_NAME = BUCKET
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "http://minio:9000")
+    store = SimpleNamespace(objects={}, reads=[], responses=[])
+
+    def use_backend(backend, minio_url=MINIO_DEFAULT):
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", backend)
+        monkeypatch.setenv("MINIO_URL", minio_url)
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        # is_own_storage_url reads the MINIO_URL setting its module imported.
+        monkeypatch.setitem(
+            script_url_module.is_own_storage_url.__globals__, "MINIO_URL", minio_url
+        )
+
+    def get_object(bucket, key):
+        store.reads.append((bucket, key))
+        response = _StoredObject(store.objects[(bucket, key)])
+        store.responses.append(response)
+        return response
+
+    client = MagicMock()
+    client.get_object.side_effect = get_object
+    monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+    store.use_backend = use_backend
+    store.url = lambda key=KEY_A: storage_client.get_object_url(BUCKET, key)
+    use_backend("minio")
+    return store
+
+
+@pytest.mark.parametrize("minio_url", [MINIO_DEFAULT, "http://minio:9000"])
+def test_own_upload_is_accepted_and_read_with_the_storage_client(
+    script_network, own_storage, minio_url
+):
+    own_storage.use_backend("minio", minio_url)
+    url = own_storage.url()
+    assert url == f"{minio_url}/{BUCKET}/tempcust/{ORG_A}/{OBJECT}"
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+
+    assert script_url_error(url, ORG_A) is None
+    assert script_url_error(url, uuid.UUID(ORG_A)) is None
+    assert fetch_script(url, ORG_A) == SCRIPT_TEXT
+    assert own_storage.reads == [(BUCKET, KEY_A)]
+    [response] = own_storage.responses
+    assert response.closed and response.released
+    # Never over HTTP, and the browser-facing host is never resolved.
+    assert script_network.requests == []
+    assert script_network.lookups == []
+
+
+def test_own_upload_on_s3_is_read_with_the_storage_client(script_network, own_storage):
+    own_storage.use_backend("s3")
+    url = own_storage.url()
+    assert url.startswith(f"https://{BUCKET}.s3.us-east-1.amazonaws.com/")
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+
+    assert fetch_script(url, ORG_A) == SCRIPT_TEXT
+    assert own_storage.reads == [(BUCKET, KEY_A)]
+    assert script_network.requests == []
+
+
+def test_own_upload_at_the_cap_still_loads(own_storage):
+    own_storage.objects[(BUCKET, KEY_A)] = b"a" * SCRIPT_MAX_BYTES
+
+    assert fetch_script(own_storage.url(), ORG_A) == "a" * SCRIPT_MAX_BYTES
+
+
+@pytest.mark.parametrize("size", [SCRIPT_MAX_BYTES + 1, 4 * SCRIPT_MAX_BYTES])
+def test_oversize_own_upload_gives_the_generic_state(own_storage, size):
+    own_storage.objects[(BUCKET, KEY_A)] = b"a" * size
+    url = own_storage.url()
+
+    with capture_logs() as events:
+        assert fetch_script(url, ORG_A) is None
+
+    [event] = _failure_events(events)
+    assert event["reason"] == "too_large"
+    assert event["source"] == "storage"
+    [response] = own_storage.responses
+    assert response.served <= SCRIPT_MAX_BYTES + 1
+    assert response.closed and response.released
+    assert script_info(url, None) == {"has_script": False, "status": SCRIPT_UNAVAILABLE}
+
+
+@pytest.mark.parametrize("body", [None, b"", b"  \n"])
+def test_missing_or_empty_own_upload_gives_the_generic_state(own_storage, body):
+    if body is not None:
+        own_storage.objects[(BUCKET, KEY_A)] = body
+
+    with capture_logs() as events:
+        assert fetch_script(own_storage.url(), ORG_A) is None
+
+    [event] = _failure_events(events)
+    assert event["reason"] in {"error", "empty"}
+
+
+@pytest.mark.parametrize("backend", ["minio", "s3", "gcs"])
+@pytest.mark.parametrize("caller", [ORG_B, None, "", "../" + ORG_A])
+def test_another_organizations_upload_is_refused(
+    script_network, own_storage, backend, caller
+):
+    own_storage.use_backend(backend)
+    url = own_storage.url()
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+
+    assert script_url_error(url, caller) == SCRIPT_URL_NOT_ALLOWED
+    assert fetch_script(url, caller) is None
+    # Refused outright: not read with the storage client, and not fetched over
+    # HTTP either, though the S3 and GCS hosts are public.
+    assert own_storage.reads == []
+    assert script_network.requests == []
+    assert script_network.lookups == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Another bucket on our MinIO host.
+        f"{MINIO_DEFAULT}/other-bucket/tempcust/{ORG_A}/{OBJECT}",
+        # Our bucket, but not an upload of the caller's organization.
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{OBJECT}",
+        f"{MINIO_DEFAULT}/{BUCKET}/harness-sources/{ORG_A}/{OBJECT}",
+        f"{MINIO_DEFAULT}/{BUCKET}/knowledge-base/{ORG_A}/{OBJECT}",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/nested/{OBJECT}",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/../../harness-sources/a.txt",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/%2e%2e/{OBJECT}",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/script.txt",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/",
+        f"{MINIO_DEFAULT}/{BUCKET}/",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/{OBJECT}?x=1",
+        f"{MINIO_DEFAULT}/{BUCKET}/tempcust/{ORG_A}/{OBJECT}#f",
+        # Our host in another form than the configured origin.
+        f"http://localhost:9006/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://localhost/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"https://localhost:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://LOCALHOST:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://minio:9000/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://127.0.0.1:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        # Other private hosts.
+        f"http://10.0.0.5:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://192.168.1.20:9000/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://[::1]:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://storage.local/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://minio/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        # User information and port tricks around our host.
+        f"http://evil.example@localhost:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://localhost:9005@evil.example/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://u:p@localhost:9005/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+        f"http://localhost:9005.evil.example/{BUCKET}/tempcust/{ORG_A}/{OBJECT}",
+    ],
+)
+def test_other_storage_and_private_urls_are_refused(script_network, own_storage, url):
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+
+    assert script_url_error(url, ORG_A) == SCRIPT_URL_NOT_ALLOWED
+    assert fetch_script(url, ORG_A) is None
+    assert own_storage.reads == []
+    assert script_network.requests == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "localhost.9005.evil.example",
+        f"{BUCKET}.s3.us-east-1.amazonaws.com.evil.example",
+    ],
+)
+def test_look_alike_host_is_never_read_as_own_storage(
+    script_network, own_storage, host
+):
+    """A public-looking name is not resolved at create time, so it is not
+    refused there; it is never treated as our storage, and the fetch refuses it
+    once it resolves to a private address."""
+    url = f"http://{host}/{BUCKET}/tempcust/{ORG_A}/{OBJECT}"
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+    script_network.addresses[host] = ["127.0.0.1"]
+
+    assert fetch_script(url, ORG_A) is None
+    assert own_storage.reads == []
+    assert script_network.requests == []
+
+
+def test_service_refuses_another_organizations_upload(monkeypatch, own_storage):
+    from simulate.models import AgentDefinition, Scenarios, SimulatorAgent
+    from simulate.services.scenario_service import ServiceError, create_scenario
+
+    managers = {}
+    for model in (AgentDefinition, Scenarios, SimulatorAgent):
+        managers[model] = MagicMock()
+        monkeypatch.setattr(model, "objects", managers[model])
+
+    result = create_scenario(
+        name="Script scenario",
+        description="",
+        scenario_type="script",
+        source_type="agent_definition",
+        agent_definition_id="00000000-0000-0000-0000-000000000001",
+        organization=SimpleNamespace(id=uuid.UUID(ORG_B)),
+        workspace=None,
+        user=None,
+        script_url=own_storage.url(),
+    )
+
+    assert isinstance(result, ServiceError)
+    assert result.message == SCRIPT_URL_NOT_ALLOWED
+    for manager in managers.values():
+        assert manager.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    ("request_org", "accepted"),
+    [(ORG_A, True), (ORG_B, False)],
+)
+def test_serializer_checks_the_upload_against_the_callers_organization(
+    own_storage, request_org, accepted
+):
+    from simulate.serializers.requests.scenarios import ScenarioCreateRequestSerializer
+
+    request = SimpleNamespace(
+        organization=SimpleNamespace(id=uuid.UUID(request_org)), user=None
+    )
+    serializer = ScenarioCreateRequestSerializer(context={"request": request})
+    url = own_storage.url()
+
+    if accepted:
+        assert serializer.validate_script_url(url) == url
+    else:
+        with pytest.raises(serializers.ValidationError):
+            serializer.validate_script_url(url)
