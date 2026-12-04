@@ -279,7 +279,7 @@ export default function VersionsTab({ skill }) {
                   {
                     label: "Move",
                     disabled: label.canMove !== true,
-                    reason: label.canMove === true ? undefined : isProtectedLabel(label) ? "Only workspace admins can move it" : "Your access can't move this label",
+                    reason: label.canMove === true ? undefined : isProtectedLabel(label) ? "Only workspace or organization admins can move it" : "Your access can't move this label",
                     onClick: () => setMove({ label: label.name }),
                   },
                   { label: "History", onClick: () => setHistory(label.name) },

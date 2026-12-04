@@ -78,7 +78,7 @@ describe("VersionsTab", () => {
   });
   it("states the workspace's label rule above the labels; only admins get Change rules", () => {
     const view = renderWithRouter(<VersionsTab skill={{ ...skill, protectedLabelNames: ["production", "staging"], permissions: { canManageLabelProtection: false } }} />);
-    expect(screen.getByText("Protected labels (only workspace admins can move them, and automation can't): production, staging.")).toBeInTheDocument();
+    expect(screen.getByText("Protected labels (only workspace or organization admins can move them, and automation can't): production, staging.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Change rules" })).not.toBeInTheDocument();
     view.rerender(<VersionsTab skill={{ ...skill, protectedLabelNames: [], permissions: { canManageLabelProtection: true } }} />);
     expect(screen.getByText("No labels are protected.")).toBeInTheDocument();
@@ -97,7 +97,7 @@ describe("VersionsTab", () => {
     expect(screen.queryByRole("button", { name: /^History for / })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Actions for production" }));
     expect(screen.getByRole("menuitem", { name: /^Move/ })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("menuitem", { name: /^Move/ })).toHaveTextContent("Only workspace admins can move it");
+    expect(screen.getByRole("menuitem", { name: /^Move/ })).toHaveTextContent("Only workspace or organization admins can move it");
     await user.click(screen.getByRole("menuitem", { name: "History", exact: true }));
     expect(LabelHistoryDrawer).toHaveBeenLastCalledWith(expect.objectContaining({ open: true, label: "production" }), expect.anything());
     await user.click(screen.getByRole("button", { name: "Actions for staging" }));
