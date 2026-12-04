@@ -455,7 +455,10 @@ describe("TaskLogsView totals", () => {
 
     renderView();
 
-    expect(await screen.findByText("No data")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Completed — no evaluation runs in this log"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
     expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Evaluation processing completed"),
