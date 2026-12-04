@@ -2845,7 +2845,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @action(detail=True, methods=["get"], url_path="runs/by-idempotency-key")
     def runs_by_idempotency_key(self, request, pk=None):
         """Resolve a previously submitted run from its Idempotency-Key header value."""
-        if not live_view_enabled(org=request_organization(request)):
+        organization = request_organization(request)
+        if not live_view_enabled(org=organization):
             return Response(
                 build_error_envelope(
                     "Simulation live view is not enabled for this organization.",
@@ -2854,13 +2855,36 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.selectors.harness_submit import (
+            derive_live_run_status,
+            find_submitted_run_by_idempotency_key,
+        )
+        from simulate.selectors.held_back import coding_agent_key
+
+        coder = coding_agent_key(request)
+        run = find_submitted_run_by_idempotency_key(
+            organization=organization,
+            environment_id=pk,
+            idempotency_key=request.validated_query_data["key"],
+            workspace=request_workspace(request),
+            coding_agent_key_id=str(coder.id) if coder is not None else None,
+        )
+        if run is None:
+            return Response(
+                build_error_envelope(
+                    "Submitted run not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="not_found",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
         return Response(
-            build_error_envelope(
-                "Simulation live view runtime handler is pending implementation.",
-                status_code=status.HTTP_501_NOT_IMPLEMENTED,
-                code="not_implemented",
-            ),
-            status=status.HTTP_501_NOT_IMPLEMENTED,
+            {
+                "run_test_id": str(run.run_test_id),
+                "test_execution_id": str(run.test_execution_id),
+                "status": derive_live_run_status(run).value,
+            },
+            status=status.HTTP_200_OK,
         )
 
     @validated_request(
