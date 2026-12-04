@@ -7,7 +7,9 @@
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
+- **evals:** A Protect Flash guardrail check whose model reply has no readable verdict (empty, cut short, or with an unrecognized answer) now returns Failed instead of Passed, matching Protect. Readable replies are unchanged.
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
+- **sdk:** The v1 eval endpoint used by guardrails now returns `null` as the output when an evaluation gives no verdict, instead of an empty string.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **simulate:** For a score eval set to reverse its output, the Runs tab, trend graph, eval summary and SDK analytics and runs averages and percentiles now use the reversed score, so they match the run results page instead of showing the raw score. The older execution detail page still lists each call's raw score below these averages.
 - **simulate:** Version History Compare now shows a file as binary, with no line counts or hunks, when part of it past the first 64 KiB is not valid UTF-8, as the file viewer does. It no longer reports such a file as fully deleted or fully added, and no longer caches that diff.
