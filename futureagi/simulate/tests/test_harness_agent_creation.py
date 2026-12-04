@@ -1750,6 +1750,96 @@ class TestOneAgentPerRepository:
 
         assert job.agent_version_id == named.version.id
 
+    @staticmethod
+    def _named_legacy(user, workspace, names):
+        """An Agents-page agent whose version's row is legacy: names, no values."""
+        named = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=named.version.id
+        ).update(
+            preflight_status="legacy",
+            credential_blob=None,
+            credential_names=list(names),
+            credential_fingerprints={},
+        )
+        AgentDefinition.no_workspace_objects.filter(id=named.definition.id).update(
+            found_checked_at=named.definition.created_at
+        )
+        body = _repo()
+        body["metadata"]["agent_definition_id"] = str(named.definition.id)
+        return named, body
+
+    def test_a_named_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        _named, body = self._named_legacy(user, workspace, names)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "saved before credentials" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_reused_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        # The repository's connected agent is found, not named: the build takes it
+        # through its source, so it is reused and its production version is built.
+        self._named_legacy(user, workspace, names)
+        body = _repo()
+        assert "agent_definition_id" not in body["metadata"]
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "saved before credentials" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_named_legacy_version_without_credential_names_is_bound(
+        self, client, user, workspace, gates
+    ):
+        named, body = self._named_legacy(user, workspace, [])
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == named.version.id
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        assert job.payload["agent"]["secret_refs"] == {}
+
     def test_with_readings_off_the_environment_keeps_its_own_agent(
         self, client, user, workspace, gates, settings
     ):
