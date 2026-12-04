@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
@@ -263,15 +263,32 @@ export default function LiveRunGroupBar({
           bgcolor: "background.paper",
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Iconify
-            icon="solar:layers-linear"
-            width={15}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {RUN_GROUP_COPY.bar.loadError(fallbackMemberCount)}
-          </Typography>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+        >
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Iconify
+              icon="solar:layers-linear"
+              width={15}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {RUN_GROUP_COPY.bar.loadError(fallbackMemberCount)}
+            </Typography>
+          </Stack>
+          <Button
+            size="small"
+            variant="text"
+            disabled={groupQuery.isFetching}
+            onClick={() => groupQuery.retry()}
+          >
+            {groupQuery.isFetching
+              ? RUN_GROUP_COPY.bar.retryingRefresh
+              : RUN_GROUP_COPY.bar.retryRefresh}
+          </Button>
         </Stack>
       </Box>
     );
@@ -360,6 +377,53 @@ export default function LiveRunGroupBar({
           })}
         </Stack>
       </Stack>
+
+      {groupQuery.isStaleError && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+          role="status"
+          data-testid="live-run-group-stale-notice"
+          sx={{
+            mt: 1,
+            px: 1.5,
+            py: 0.5,
+            border: "1px solid",
+            borderColor: "status.warning.border",
+            borderRadius: "8px",
+            bgcolor: "status.warning.bg",
+          }}
+        >
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <Iconify
+              icon="solar:danger-triangle-linear"
+              width={15}
+              sx={{ color: "status.warning.fg", flexShrink: 0 }}
+            />
+            <Typography
+              sx={{
+                typography: "s3",
+                fontWeight: 500,
+                color: "status.warning.fg",
+              }}
+            >
+              {RUN_GROUP_COPY.bar.staleNotice}
+            </Typography>
+          </Stack>
+          <Button
+            size="small"
+            variant="text"
+            disabled={groupQuery.isFetching}
+            onClick={() => groupQuery.retry()}
+          >
+            {groupQuery.isFetching
+              ? RUN_GROUP_COPY.bar.retryingRefresh
+              : RUN_GROUP_COPY.bar.retryRefresh}
+          </Button>
+        </Stack>
+      )}
 
       {failedMembers.length > 0 && (
         <Stack

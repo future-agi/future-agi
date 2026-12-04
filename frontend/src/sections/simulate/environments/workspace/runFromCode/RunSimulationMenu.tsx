@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import {
   Box,
   Button,
@@ -10,6 +11,8 @@ import {
 
 import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
+import { runGroupCandidateCountKey } from "src/api/simulate-environments/runGroups";
 
 import RunInMoreEnvironmentsDialog from "../run/RunInMoreEnvironmentsDialog";
 import { RUN_GROUP_COPY } from "../runs/detail/live/runGroups.constants";
@@ -20,7 +23,14 @@ interface RunSimulationMenuProps {
   env: {
     id: string;
     name?: string;
-    testSubject?: { id?: string; name?: string | null } | null;
+    versioning?: { enabled?: boolean };
+    agentVersion?: { id?: string; version_number?: number } | null;
+    testSubject?: {
+      id?: string;
+      name?: string | null;
+      active_version?: string | null;
+      active_version_id?: string | null;
+    } | null;
   };
   canRun: boolean;
   runBlockedReason?: string;
@@ -36,7 +46,41 @@ interface RunChoice {
   title: string;
   body: string;
   disabled?: boolean;
+  showChevron?: boolean;
   onClick: () => void;
+}
+
+function SameAgentCountProbe({
+  agentDefinitionId,
+  onCount,
+}: {
+  agentDefinitionId: string;
+  onCount: (count: number) => void;
+}) {
+  const { data } = useQuery({
+    queryKey: runGroupCandidateCountKey(agentDefinitionId),
+    queryFn: async () => {
+      const response = await listHarnessEnvironments({
+        page: 1,
+        limit: 1,
+        search: undefined,
+        status: undefined,
+        agentType: undefined,
+        agentDefinitionId,
+      });
+      const total = typeof response?.count === "number" ? response.count : 0;
+      return Math.max(0, total - 1);
+    },
+    staleTime: 30000,
+    meta: { errorHandled: true },
+  });
+
+  useEffect(() => {
+    if (typeof data === "number") {
+      onCount(data);
+    }
+  }, [data, onCount]);
+  return null;
 }
 
 export default function RunSimulationMenu({
@@ -47,13 +91,33 @@ export default function RunSimulationMenu({
   trials,
   onRunHere,
 }: RunSimulationMenuProps) {
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
   const [moreEnvironmentsOpen, setMoreEnvironmentsOpen] = useState(false);
+  const [otherEnvironmentCount, setOtherEnvironmentCount] = useState<
+    number | null
+  >(null);
+  const queryClient = useContext(QueryClientContext);
   const { allowed: liveViewAllowed } = useFeatureAllowed(
     CAPABILITY.SIMULATE_LIVE_VIEW,
   );
+  const currentAgentId = env?.testSubject?.id ?? null;
   const close = () => setAnchor(null);
+
+  const resolveMoreEnvironmentsHint = () => {
+    if (!backed) {
+      return RUN_GROUP_COPY.menu.unsavedHint;
+    }
+    if (!currentAgentId) {
+      return RUN_GROUP_COPY.menu.noAgentHint;
+    }
+    if (otherEnvironmentCount !== null) {
+      return RUN_GROUP_COPY.menu.hintWithCount(otherEnvironmentCount);
+    }
+    return RUN_GROUP_COPY.menu.hint;
+  };
+
   const choices: RunChoice[] = [
     {
       id: "here",
@@ -84,10 +148,9 @@ export default function RunSimulationMenu({
             id: "more-environments",
             icon: "solar:layers-linear",
             title: RUN_GROUP_COPY.menu.title,
-            body: backed
-              ? RUN_GROUP_COPY.menu.hint
-              : RUN_GROUP_COPY.menu.unsavedHint,
-            disabled: !backed,
+            body: resolveMoreEnvironmentsHint(),
+            disabled: !backed || !currentAgentId,
+            showChevron: true,
             onClick: () => {
               close();
               setMoreEnvironmentsOpen(true);
@@ -99,10 +162,21 @@ export default function RunSimulationMenu({
 
   return (
     <>
+      {liveViewAllowed &&
+        backed &&
+        Boolean(queryClient) &&
+        Boolean(anchor) &&
+        Boolean(currentAgentId) && (
+          <SameAgentCountProbe
+            agentDefinitionId={currentAgentId!}
+            onCount={setOtherEnvironmentCount}
+          />
+        )}
       {/* The theme's tooltip; an empty title shows none while it can run. */}
       <Tooltip title={canRun ? "" : runBlockedReason ?? ""} arrow>
         <span>
           <Button
+            ref={buttonRef}
             variant="contained"
             color="primary"
             size="small"
@@ -143,7 +217,7 @@ export default function RunSimulationMenu({
               width={16}
               sx={{ mt: "2px", flexShrink: 0, color: "text.secondary" }}
             />
-            <Box minWidth={0}>
+            <Box minWidth={0} flex={1}>
               <Typography sx={{ typography: "s1", fontWeight: 600 }}>
                 {choice.title}
               </Typography>
@@ -151,6 +225,13 @@ export default function RunSimulationMenu({
                 {choice.body}
               </Typography>
             </Box>
+            {choice.showChevron && (
+              <Iconify
+                icon="solar:alt-arrow-right-linear"
+                width={15}
+                sx={{ mt: "2px", flexShrink: 0, color: "text.secondary" }}
+              />
+            )}
           </MenuItem>
         ))}
       </Menu>
@@ -165,6 +246,7 @@ export default function RunSimulationMenu({
       {liveViewAllowed && backed && moreEnvironmentsOpen && (
         <RunInMoreEnvironmentsDialog
           open={moreEnvironmentsOpen}
+          anchorEl={buttonRef.current}
           onClose={() => setMoreEnvironmentsOpen(false)}
           env={env}
           trials={trials}

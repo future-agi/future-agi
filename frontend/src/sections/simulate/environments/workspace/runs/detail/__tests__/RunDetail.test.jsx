@@ -86,7 +86,12 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
     isError: false,
   }),
   useFeatureAllowed: (feature) => ({
-    allowed: feature === "fix_my_agent" ? fixMyAgentAllowed() : true,
+    allowed:
+      feature === "fix_my_agent"
+        ? fixMyAgentAllowed()
+        : feature === "simulate.liveView"
+          ? false
+          : true,
     isLoading: false,
     isError: false,
   }),

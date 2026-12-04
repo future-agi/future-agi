@@ -28,6 +28,7 @@ import {
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
 import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+import { useLiveRun } from "src/api/simulate-environments/liveRun";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -78,6 +79,7 @@ import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/cod
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import { isCodeSource } from "../../overview/agentLine";
 import { formatAgentVersionLabel } from "../agentVersionLabel";
+import LiveRunGroupBar from "./live/LiveRunGroupBar";
 import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
@@ -170,6 +172,21 @@ export default function RunDetail({
   const hasTrials = optimizationRuns.length > 0;
   const selfImprovementOpen = useSelfImprovementOpen();
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
+  const liveRun = useLiveRun(executionId, {
+    enabled: Boolean(liveViewAllowed && backed && executionId),
+  });
+  const liveGroup =
+    liveRun?.snapshot?.run?.group ??
+    (location.state?.groupId
+      ? {
+          id: location.state.groupId,
+          member_count: location.state.memberCount ?? 0,
+          position: null,
+        }
+      : null);
   // Keep the client bound: `useQueryClient().invalidateQueries` detached from
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
@@ -677,6 +694,14 @@ export default function RunDetail({
             {stopNotice.body}
           </Typography>
         </Alert>
+      )}
+
+      {liveViewAllowed && liveGroup?.id && (
+        <LiveRunGroupBar
+          group={liveGroup}
+          currentExecutionId={executionId}
+          currentEnvironmentId={env?.id}
+        />
       )}
 
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>

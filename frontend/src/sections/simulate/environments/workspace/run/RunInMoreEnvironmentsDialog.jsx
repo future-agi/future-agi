@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
 import {
@@ -10,35 +10,39 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
+  Divider,
   InputAdornment,
   List,
   ListItemButton,
+  Popover,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { useDebounce } from "src/hooks/use-debounce";
 import { paths } from "src/routes/paths";
-import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
 import {
   RUN_GROUP_MAX_ENVIRONMENTS,
+  clearPendingRunGroupSubmission,
+  getPendingRunGroupSubmission,
+  resolveOrCreatePendingRunGroupSubmission,
   runGroupCandidatesKey,
   useCreateRunGroup,
 } from "src/api/simulate-environments/runGroups";
 import { harnessEnvToRow } from "../../helpers/harnessJobToRow";
-import StatusBadge from "src/components/status-badge/StatusBadge";
 import { STATUS_META as ENV_STATUS_META } from "../../myEnvironments.constants";
 import {
   RUN_GROUP_COPY,
   summarizeRunGroupCreateResponse,
 } from "../runs/detail/live/runGroups.constants";
 
-const CANDIDATE_LIST_LIMIT = 100;
+const CANDIDATE_PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 200;
 
 function extractErrorMessage(error) {
   if (!error) {
@@ -52,11 +56,8 @@ function extractErrorMessage(error) {
   );
 }
 
-function buildCandidateMetadata(candidate, isSameAgent) {
+function buildCandidateMetadata(candidate) {
   const parts = [];
-  if (isSameAgent) {
-    parts.push(RUN_GROUP_COPY.picker.sameAgentLabel);
-  }
   if (candidate.envVersion) {
     parts.push(`env ${candidate.envVersion}`);
   }
@@ -66,80 +67,151 @@ function buildCandidateMetadata(candidate, isSameAgent) {
   return parts.join(" · ");
 }
 
+function resolveAgentVersionLabel(defaultVersion, env) {
+  if (defaultVersion?.label) {
+    return defaultVersion.label;
+  }
+  if (env?.agentVersion?.version_number != null) {
+    return `v${env.agentVersion.version_number}`;
+  }
+  if (env?.testSubject?.active_version) {
+    return env.testSubject.active_version;
+  }
+  return null;
+}
+
+/**
+ * @param {{
+ *   open: boolean;
+ *   onClose: () => void;
+ *   anchorEl?: HTMLElement | null;
+ *   env: Record<string, any>;
+ *   trials?: number;
+ *   agentVersionId?: string | null;
+ *   onGroupStarted?: (outcome: any, firstRunUrl: string) => void;
+ * }} props
+ */
 export default function RunInMoreEnvironmentsDialog({
   open,
   onClose,
+  anchorEl = null,
   env,
   trials = 1,
+  agentVersionId: explicitAgentVersionId = null,
   onGroupStarted,
 }) {
   const navigate = useNavigate();
-  const [selectedIds, setSelectedIds] = useState([]);
+  const [selectedEnvironments, setSelectedEnvironments] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [submitError, setSubmitError] = useState(null);
   const [submissionOutcome, setSubmissionOutcome] = useState(null);
-  const idempotencyStateRef = useRef({ signature: null, key: null });
+  const [restoredPendingSubmission, setRestoredPendingSubmission] =
+    useState(false);
 
+  const debouncedSearch = useDebounce(searchQuery.trim(), SEARCH_DEBOUNCE_MS);
   const createMutation = useCreateRunGroup();
 
+  const currentAgentId = env?.testSubject?.id ?? null;
+
+  const versionsQuery = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(
+      open && env?.id && env?.versioning?.enabled && !explicitAgentVersionId,
+    ),
+  });
+
+  const defaultAgentVersion = versionsQuery.data?.defaults?.agent ?? null;
+  const resolvedAgentVersionId =
+    explicitAgentVersionId ??
+    defaultAgentVersion?.id ??
+    env?.agentVersion?.id ??
+    env?.testSubject?.active_version_id ??
+    null;
+  const resolvedAgentVersionLabel = resolveAgentVersionLabel(
+    defaultAgentVersion,
+    env,
+  );
+
   const candidatesQuery = useQuery({
-    queryKey: runGroupCandidatesKey(),
-    queryFn: () => listHarnessEnvironments({ limit: CANDIDATE_LIST_LIMIT }),
-    enabled: Boolean(open),
+    queryKey: runGroupCandidatesKey({
+      agentDefinitionId: currentAgentId,
+      search: debouncedSearch,
+      page,
+      limit: CANDIDATE_PAGE_SIZE,
+    }),
+    queryFn: () =>
+      listHarnessEnvironments({
+        page,
+        limit: CANDIDATE_PAGE_SIZE,
+        search: debouncedSearch || undefined,
+        agentDefinitionId: currentAgentId,
+      }),
+    enabled: Boolean(open && currentAgentId),
+    placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
 
   useEffect(() => {
-    if (open) {
-      setSelectedIds([]);
-      setSearchQuery("");
-      setSubmitError(null);
-      setSubmissionOutcome(null);
-      idempotencyStateRef.current = { signature: null, key: null };
+    setPage(1);
+  }, [debouncedSearch, env?.id]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    setSearchQuery("");
+    setPage(1);
+    setSubmitError(null);
+    setSubmissionOutcome(null);
+
+    const pending = getPendingRunGroupSubmission(env?.id);
+    if (pending && Array.isArray(pending.selectedEnvironments)) {
+      setSelectedEnvironments(pending.selectedEnvironments);
+      setRestoredPendingSubmission(pending.selectedEnvironments.length > 0);
+    } else {
+      setSelectedEnvironments([]);
+      setRestoredPendingSubmission(false);
     }
   }, [open, env?.id]);
 
-  const currentAgentId = env?.testSubject?.id ?? null;
-
   const candidateRows = useMemo(() => {
+    if (!currentAgentId) {
+      return [];
+    }
     const rawItems = Array.isArray(candidatesQuery.data?.results)
       ? candidatesQuery.data.results
       : [];
 
-    const mapped = rawItems
-      .filter((item) => item?.id && item.id !== env?.id)
-      .map((item) => {
-        const row = harnessEnvToRow(item);
-        const agentId = item?.agent?.id ?? null;
-        return {
-          ...row,
-          agentId,
-          isSameAgent: Boolean(currentAgentId && agentId === currentAgentId),
-        };
-      });
-
-    return mapped.sort((left, right) => {
-      if (left.isSameAgent !== right.isSameAgent) {
-        return left.isSameAgent ? -1 : 1;
-      }
-      return (left.name || "").localeCompare(right.name || "");
-    });
+    return rawItems
+      .filter(
+        (item) =>
+          item?.id && item.id !== env?.id && item?.agent?.id === currentAgentId,
+      )
+      .map((item) => harnessEnvToRow(item));
   }, [candidatesQuery.data, currentAgentId, env?.id]);
 
-  const filteredCandidates = useMemo(() => {
-    const normalizedSearch = searchQuery.trim().toLowerCase();
-    if (!normalizedSearch) {
-      return candidateRows;
+  const totalPages = useMemo(() => {
+    const serverTotalPages = candidatesQuery.data?.total_pages;
+    if (typeof serverTotalPages === "number" && serverTotalPages >= 1) {
+      return serverTotalPages;
     }
-    return candidateRows.filter((candidate) =>
-      (candidate.name || "").toLowerCase().includes(normalizedSearch),
-    );
-  }, [candidateRows, searchQuery]);
+    const totalCount = candidatesQuery.data?.count ?? 0;
+    if (totalCount > 0) {
+      return Math.ceil(totalCount / CANDIDATE_PAGE_SIZE);
+    }
+    return 1;
+  }, [candidatesQuery.data]);
+
+  const selectedIdSet = useMemo(
+    () => new Set(selectedEnvironments.map((item) => item.id)),
+    [selectedEnvironments],
+  );
 
   const maxAdditionalSelections = Math.max(0, RUN_GROUP_MAX_ENVIRONMENTS - 1);
-  const totalSelectedCount = 1 + selectedIds.length;
-  const hasSelection = selectedIds.length > 0;
-  const atSelectionLimit = selectedIds.length >= maxAdditionalSelections;
+  const totalSelectedCount = 1 + selectedEnvironments.length;
+  const hasSelection = selectedEnvironments.length > 0;
+  const atSelectionLimit =
+    selectedEnvironments.length >= maxAdditionalSelections;
   const isSubmitting = createMutation.isPending;
 
   const environmentNamesById = useMemo(() => {
@@ -147,26 +219,29 @@ export default function RunInMoreEnvironmentsDialog({
     if (env?.id) {
       map.set(env.id, env.name || env.id);
     }
+    for (const selected of selectedEnvironments) {
+      map.set(selected.id, selected.name || selected.id);
+    }
     for (const candidate of candidateRows) {
       map.set(candidate.id, candidate.name || candidate.id);
     }
     return map;
-  }, [candidateRows, env?.id, env?.name]);
+  }, [candidateRows, env?.id, env?.name, selectedEnvironments]);
 
-  const handleToggleEnvironment = (environmentId) => {
+  const handleToggleEnvironment = (candidate) => {
     if (isSubmitting) {
       return;
     }
     setSubmitError(null);
     setSubmissionOutcome(null);
-    setSelectedIds((previousIds) => {
-      if (previousIds.includes(environmentId)) {
-        return previousIds.filter((existingId) => existingId !== environmentId);
+    setSelectedEnvironments((previous) => {
+      if (previous.some((item) => item.id === candidate.id)) {
+        return previous.filter((item) => item.id !== candidate.id);
       }
-      if (previousIds.length >= maxAdditionalSelections) {
-        return previousIds;
+      if (previous.length >= maxAdditionalSelections) {
+        return previous;
       }
-      return [...previousIds, environmentId];
+      return [...previous, { id: candidate.id, name: candidate.name }];
     });
   };
 
@@ -177,25 +252,21 @@ export default function RunInMoreEnvironmentsDialog({
     onClose?.();
   };
 
-  const resolveIdempotencyKey = (environmentIds) => {
-    const signature = `${[...environmentIds].sort().join(",")}:${trials}`;
-    if (
-      idempotencyStateRef.current.signature === signature &&
-      idempotencyStateRef.current.key
-    ) {
-      return idempotencyStateRef.current.key;
-    }
-    const nextKey = harnessIdempotencyKey();
-    idempotencyStateRef.current = { signature, key: nextKey };
-    return nextKey;
-  };
-
   const handleSubmit = async () => {
-    if (!hasSelection || !env?.id || isSubmitting) {
+    if (!hasSelection || !env?.id || !currentAgentId || isSubmitting) {
       return;
     }
-    const environmentIds = [env.id, ...selectedIds];
-    const idempotencyKey = resolveIdempotencyKey(environmentIds);
+    const environmentIds = [
+      env.id,
+      ...selectedEnvironments.map((item) => item.id),
+    ];
+    const pendingSubmission = resolveOrCreatePendingRunGroupSubmission(env.id, {
+      environmentIds,
+      selectedEnvironments,
+      trials,
+      agentVersionId: resolvedAgentVersionId,
+    });
+
     setSubmitError(null);
     setSubmissionOutcome(null);
 
@@ -204,12 +275,15 @@ export default function RunInMoreEnvironmentsDialog({
         payload: {
           environment_ids: environmentIds,
           trials,
+          ...(resolvedAgentVersionId
+            ? { agent_version_id: resolvedAgentVersionId }
+            : {}),
         },
-        idempotencyKey,
+        idempotencyKey: pendingSubmission.idempotencyKey,
       });
 
-      // Reset key after a completed 202 response so any later submission creates a fresh group.
-      idempotencyStateRef.current = { signature: null, key: null };
+      clearPendingRunGroupSubmission(env.id);
+      setRestoredPendingSubmission(false);
 
       const outcome = summarizeRunGroupCreateResponse(
         response,
@@ -247,6 +321,7 @@ export default function RunInMoreEnvironmentsDialog({
         navigate(firstRunUrl, {
           state: {
             groupId: outcome.groupId,
+            memberCount: outcome.totalCount,
             partialFailures: outcome.failedRuns,
           },
         });
@@ -258,6 +333,7 @@ export default function RunInMoreEnvironmentsDialog({
       navigate(firstRunUrl, {
         state: {
           groupId: outcome.groupId,
+          memberCount: outcome.totalCount,
         },
       });
     } catch (error) {
@@ -265,104 +341,144 @@ export default function RunInMoreEnvironmentsDialog({
     }
   };
 
-  return (
-    <ClosableDialog
-      open={open}
-      onClose={handleClose}
-      maxWidth="sm"
-      fullWidth
-      aria-labelledby="run-in-more-environments-title"
-    >
-      <DialogTitle
-        id="run-in-more-environments-title"
-        sx={{ pb: 0.5, typography: "m3", fontWeight: 600 }}
-      >
-        {RUN_GROUP_COPY.picker.title}
-      </DialogTitle>
-      <Typography
-        sx={{ px: 3, pb: 1.5, typography: "s2", color: "text.secondary" }}
-      >
-        {RUN_GROUP_COPY.picker.subtitle}
-      </Typography>
+  const hasPreviousPage = page > 1;
+  const hasNextPage = Boolean(candidatesQuery.data?.next) || page < totalPages;
+  const showPagination =
+    !candidatesQuery.isLoading && !candidatesQuery.isError && totalPages > 1;
 
-      <DialogContent dividers sx={{ py: 2 }}>
-        <Stack spacing={1.5}>
+  const pickerBody = (
+    <Box
+      role={anchorEl ? "dialog" : undefined}
+      aria-labelledby={anchorEl ? "run-in-more-environments-title" : undefined}
+      sx={{ p: 2 }}
+    >
+      <Stack spacing={1.5}>
+        <Stack spacing={0.5}>
+          <Typography
+            id="run-in-more-environments-title"
+            sx={{ typography: "m3", fontWeight: 600 }}
+          >
+            {RUN_GROUP_COPY.picker.title}
+          </Typography>
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {RUN_GROUP_COPY.picker.subtitle}
+          </Typography>
+        </Stack>
+
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+          sx={{
+            px: 1.25,
+            py: 0.75,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: "8px",
+            bgcolor: "background.neutral",
+          }}
+        >
           <Stack
             direction="row"
             alignItems="center"
-            justifyContent="space-between"
-            spacing={1}
+            spacing={0.75}
+            minWidth={0}
+          >
+            <Iconify
+              icon="solar:layers-linear"
+              width={15}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography noWrap sx={{ typography: "s2", fontWeight: 600 }}>
+              {env?.name}
+            </Typography>
+          </Stack>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            sx={{ flexShrink: 0 }}
+          >
+            {resolvedAgentVersionLabel && (
+              <Typography
+                data-testid="run-group-agent-version"
+                sx={{ typography: "s3", color: "text.secondary" }}
+              >
+                {RUN_GROUP_COPY.picker.agentVersionBadge(
+                  resolvedAgentVersionLabel,
+                )}
+              </Typography>
+            )}
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              · {RUN_GROUP_COPY.picker.trialsSummary(trials)}
+            </Typography>
+          </Stack>
+        </Stack>
+
+        {restoredPendingSubmission && (
+          <Alert severity="info" data-testid="run-group-pending-notice">
+            {RUN_GROUP_COPY.picker.pendingSubmissionNotice}
+          </Alert>
+        )}
+
+        {!currentAgentId && (
+          <Box
+            data-testid="run-group-no-agent"
             sx={{
-              px: 1.5,
-              py: 1,
-              border: "1px solid",
+              py: 2.5,
+              px: 2,
+              textAlign: "center",
+              border: "1px dashed",
               borderColor: "divider",
               borderRadius: "8px",
-              bgcolor: "background.neutral",
             }}
           >
-            <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
-              <Iconify
-                icon="solar:layers-linear"
-                width={16}
-                sx={{ color: "text.secondary", flexShrink: 0 }}
-              />
-              <Typography noWrap sx={{ typography: "s1", fontWeight: 600 }}>
-                {env?.name}
-              </Typography>
-            </Stack>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1}
-              sx={{ flexShrink: 0 }}
-            >
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {RUN_GROUP_COPY.picker.currentBadge}
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                · {RUN_GROUP_COPY.picker.trialsSummary(trials)}
-              </Typography>
-            </Stack>
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {RUN_GROUP_COPY.picker.noAgentConnected}
+            </Typography>
+          </Box>
+        )}
+
+        {currentAgentId && (
+          <TextField
+            size="small"
+            fullWidth
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={RUN_GROUP_COPY.picker.searchPlaceholder}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <Iconify
+                    icon="solar:magnifer-linear"
+                    width={15}
+                    sx={{ color: "text.secondary" }}
+                  />
+                </InputAdornment>
+              ),
+            }}
+          />
+        )}
+
+        {currentAgentId && candidatesQuery.isLoading && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="center"
+            spacing={1}
+            sx={{ py: 3 }}
+          >
+            <CircularProgress size={16} />
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {RUN_GROUP_COPY.picker.loading}
+            </Typography>
           </Stack>
+        )}
 
-          {candidateRows.length > 0 && (
-            <TextField
-              size="small"
-              fullWidth
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={RUN_GROUP_COPY.picker.searchPlaceholder}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <Iconify
-                      icon="solar:magnifer-linear"
-                      width={16}
-                      sx={{ color: "text.secondary" }}
-                    />
-                  </InputAdornment>
-                ),
-              }}
-            />
-          )}
-
-          {candidatesQuery.isLoading && (
-            <Stack
-              direction="row"
-              alignItems="center"
-              justifyContent="center"
-              spacing={1}
-              sx={{ py: 4 }}
-            >
-              <CircularProgress size={16} />
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {RUN_GROUP_COPY.picker.loading}
-              </Typography>
-            </Stack>
-          )}
-
-          {candidatesQuery.isError && !candidatesQuery.isLoading && (
+        {currentAgentId &&
+          candidatesQuery.isError &&
+          !candidatesQuery.isLoading && (
             <Alert
               severity="error"
               action={
@@ -379,247 +495,285 @@ export default function RunInMoreEnvironmentsDialog({
             </Alert>
           )}
 
-          {!candidatesQuery.isLoading &&
-            !candidatesQuery.isError &&
-            candidateRows.length === 0 && (
-              <Box
-                sx={{
-                  py: 3,
-                  px: 2,
-                  textAlign: "center",
-                  border: "1px dashed",
-                  borderColor: "divider",
-                  borderRadius: "8px",
-                }}
-              >
-                <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                  {RUN_GROUP_COPY.picker.emptyList}
-                </Typography>
-              </Box>
-            )}
-
-          {!candidatesQuery.isLoading &&
-            !candidatesQuery.isError &&
-            candidateRows.length > 0 &&
-            filteredCandidates.length === 0 && (
-              <Box
-                sx={{
-                  py: 3,
-                  px: 2,
-                  textAlign: "center",
-                  border: "1px dashed",
-                  borderColor: "divider",
-                  borderRadius: "8px",
-                }}
-              >
-                <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                  {RUN_GROUP_COPY.picker.emptySearch}
-                </Typography>
-              </Box>
-            )}
-
-          {!candidatesQuery.isLoading &&
-            !candidatesQuery.isError &&
-            filteredCandidates.length > 0 && (
-              <List
-                disablePadding
-                aria-label={RUN_GROUP_COPY.picker.title}
-                sx={{
-                  maxHeight: 280,
-                  overflowY: "auto",
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: "8px",
-                }}
-              >
-                {filteredCandidates.map((candidate, index) => {
-                  const isSelected = selectedIds.includes(candidate.id);
-                  const isDisabledByLimit = !isSelected && atSelectionLimit;
-                  const metadata = buildCandidateMetadata(
-                    candidate,
-                    candidate.isSameAgent,
-                  );
-
-                  return (
-                    <ListItemButton
-                      key={candidate.id}
-                      dense
-                      selected={isSelected}
-                      disabled={isDisabledByLimit || isSubmitting}
-                      onClick={() => handleToggleEnvironment(candidate.id)}
-                      sx={{
-                        py: 1,
-                        px: 1.5,
-                        borderBottom:
-                          index < filteredCandidates.length - 1
-                            ? "1px solid"
-                            : "none",
-                        borderColor: "divider",
-                        "&.Mui-selected": {
-                          bgcolor: "action.selected",
-                        },
-                      }}
-                    >
-                      <Checkbox
-                        size="small"
-                        edge="start"
-                        checked={isSelected}
-                        disabled={isDisabledByLimit || isSubmitting}
-                        tabIndex={-1}
-                        disableRipple
-                        inputProps={{ "aria-label": candidate.name }}
-                      />
-                      <Stack
-                        direction="row"
-                        alignItems="center"
-                        justifyContent="space-between"
-                        spacing={1.5}
-                        sx={{ flex: 1, minWidth: 0 }}
-                      >
-                        <Box minWidth={0}>
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s1",
-                              fontWeight: isSelected ? 600 : 500,
-                              color: "text.primary",
-                            }}
-                          >
-                            {candidate.name}
-                          </Typography>
-                          {metadata && (
-                            <Typography
-                              noWrap
-                              sx={{ typography: "s3", color: "text.secondary" }}
-                            >
-                              {metadata}
-                            </Typography>
-                          )}
-                        </Box>
-                        {candidate.status && (
-                          <Box sx={{ flexShrink: 0 }}>
-                            <StatusBadge
-                              status={candidate.status}
-                              label={ENV_STATUS_META[candidate.status]?.label}
-                              role={ENV_STATUS_META[candidate.status]?.role}
-                            />
-                          </Box>
-                        )}
-                      </Stack>
-                    </ListItemButton>
-                  );
-                })}
-              </List>
-            )}
-
-          {atSelectionLimit && (
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {RUN_GROUP_COPY.picker.maxLimitNotice(RUN_GROUP_MAX_ENVIRONMENTS)}
-            </Typography>
+        {currentAgentId &&
+          !candidatesQuery.isLoading &&
+          !candidatesQuery.isError &&
+          candidateRows.length === 0 && (
+            <Box
+              sx={{
+                py: 2.5,
+                px: 2,
+                textAlign: "center",
+                border: "1px dashed",
+                borderColor: "divider",
+                borderRadius: "8px",
+              }}
+            >
+              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+                {debouncedSearch
+                  ? RUN_GROUP_COPY.picker.emptySearch
+                  : RUN_GROUP_COPY.picker.emptyList}
+              </Typography>
+            </Box>
           )}
 
-          {submissionOutcome && submissionOutcome.failedRuns.length > 0 && (
-            <Alert
-              severity={
-                submissionOutcome.startedRuns.length > 0 ? "warning" : "error"
-              }
-              data-testid={
-                submissionOutcome.startedRuns.length > 0
-                  ? "run-group-partial-failure"
-                  : "run-group-all-failed"
-              }
-              action={
-                submissionOutcome.firstRunUrl ? (
-                  <Button
-                    size="small"
-                    color="inherit"
-                    onClick={() => {
-                      onClose?.();
-                      navigate(submissionOutcome.firstRunUrl);
+        {currentAgentId &&
+          !candidatesQuery.isLoading &&
+          !candidatesQuery.isError &&
+          candidateRows.length > 0 && (
+            <List
+              disablePadding
+              aria-label={RUN_GROUP_COPY.picker.title}
+              sx={{
+                maxHeight: 240,
+                overflowY: "auto",
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+              }}
+            >
+              {candidateRows.map((candidate, index) => {
+                const isSelected = selectedIdSet.has(candidate.id);
+                const isDisabledByLimit = !isSelected && atSelectionLimit;
+                const metadata = buildCandidateMetadata(candidate);
+
+                return (
+                  <ListItemButton
+                    key={candidate.id}
+                    dense
+                    selected={isSelected}
+                    disabled={isDisabledByLimit || isSubmitting}
+                    onClick={() => handleToggleEnvironment(candidate)}
+                    sx={{
+                      py: 0.75,
+                      px: 1.25,
+                      borderBottom:
+                        index < candidateRows.length - 1 ? "1px solid" : "none",
+                      borderColor: "divider",
+                      "&.Mui-selected": {
+                        bgcolor: "action.selected",
+                      },
                     }}
                   >
-                    {RUN_GROUP_COPY.picker.openStartedRun}
-                  </Button>
-                ) : undefined
-              }
+                    <Checkbox
+                      size="small"
+                      edge="start"
+                      checked={isSelected}
+                      disabled={isDisabledByLimit || isSubmitting}
+                      tabIndex={-1}
+                      disableRipple
+                      inputProps={{ "aria-label": candidate.name }}
+                    />
+                    <Stack
+                      direction="row"
+                      alignItems="center"
+                      justifyContent="space-between"
+                      spacing={1}
+                      sx={{ flex: 1, minWidth: 0 }}
+                    >
+                      <Box minWidth={0}>
+                        <Typography
+                          noWrap
+                          sx={{
+                            typography: "s2",
+                            fontWeight: isSelected ? 600 : 500,
+                            color: "text.primary",
+                          }}
+                        >
+                          {candidate.name}
+                        </Typography>
+                        {metadata && (
+                          <Typography
+                            noWrap
+                            sx={{ typography: "s3", color: "text.secondary" }}
+                          >
+                            {metadata}
+                          </Typography>
+                        )}
+                      </Box>
+                      {candidate.status && (
+                        <Box sx={{ flexShrink: 0 }}>
+                          <StatusBadge
+                            status={candidate.status}
+                            label={ENV_STATUS_META[candidate.status]?.label}
+                            role={ENV_STATUS_META[candidate.status]?.role}
+                          />
+                        </Box>
+                      )}
+                    </Stack>
+                  </ListItemButton>
+                );
+              })}
+            </List>
+          )}
+
+        {showPagination && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            data-testid="run-group-pagination"
+          >
+            <Button
+              size="small"
+              variant="text"
+              disabled={!hasPreviousPage || candidatesQuery.isFetching}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
             >
-              <Stack spacing={0.5}>
-                <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-                  {submissionOutcome.startedRuns.length > 0
-                    ? RUN_GROUP_COPY.picker.partialFailureTitle(
-                        submissionOutcome.startedRuns.length,
-                        submissionOutcome.totalCount,
-                      )
-                    : RUN_GROUP_COPY.picker.allFailedTitle}
+              {RUN_GROUP_COPY.picker.previousPage}
+            </Button>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {RUN_GROUP_COPY.picker.pageSummary(page, totalPages)}
+            </Typography>
+            <Button
+              size="small"
+              variant="text"
+              disabled={!hasNextPage || candidatesQuery.isFetching}
+              onClick={() => setPage((current) => current + 1)}
+            >
+              {RUN_GROUP_COPY.picker.nextPage}
+            </Button>
+          </Stack>
+        )}
+
+        {atSelectionLimit && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {RUN_GROUP_COPY.picker.maxLimitNotice(RUN_GROUP_MAX_ENVIRONMENTS)}
+          </Typography>
+        )}
+
+        {submissionOutcome && submissionOutcome.failedRuns.length > 0 && (
+          <Alert
+            severity={
+              submissionOutcome.startedRuns.length > 0 ? "warning" : "error"
+            }
+            data-testid={
+              submissionOutcome.startedRuns.length > 0
+                ? "run-group-partial-failure"
+                : "run-group-all-failed"
+            }
+            action={
+              submissionOutcome.firstRunUrl ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => {
+                    onClose?.();
+                    navigate(submissionOutcome.firstRunUrl);
+                  }}
+                >
+                  {RUN_GROUP_COPY.picker.openStartedRun}
+                </Button>
+              ) : undefined
+            }
+          >
+            <Stack spacing={0.5}>
+              <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+                {submissionOutcome.startedRuns.length > 0
+                  ? RUN_GROUP_COPY.picker.partialFailureTitle(
+                      submissionOutcome.startedRuns.length,
+                      submissionOutcome.totalCount,
+                    )
+                  : RUN_GROUP_COPY.picker.allFailedTitle}
+              </Typography>
+              {submissionOutcome.failedRuns.map((failedRun) => (
+                <Typography
+                  key={failedRun.environmentId}
+                  sx={{ typography: "s3" }}
+                >
+                  {RUN_GROUP_COPY.bar.failedDetail(
+                    failedRun.environmentName,
+                    failedRun.message,
+                  )}
                 </Typography>
-                {submissionOutcome.failedRuns.map((failedRun) => (
-                  <Typography
-                    key={failedRun.environmentId}
-                    sx={{ typography: "s3" }}
-                  >
-                    {RUN_GROUP_COPY.bar.failedDetail(
-                      failedRun.environmentName,
-                      failedRun.message,
-                    )}
-                  </Typography>
-                ))}
-              </Stack>
-            </Alert>
-          )}
+              ))}
+            </Stack>
+          </Alert>
+        )}
 
-          {submitError && (
-            <Alert severity="error" data-testid="run-group-submit-error">
-              {submitError}
-            </Alert>
-          )}
+        {submitError && (
+          <Alert severity="error" data-testid="run-group-submit-error">
+            {submitError}
+          </Alert>
+        )}
+
+        <Divider />
+
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+        >
+          <Typography
+            data-testid={
+              hasSelection
+                ? "run-group-selection-summary"
+                : "run-group-validation"
+            }
+            sx={{ typography: "s2", color: "text.secondary" }}
+          >
+            {hasSelection
+              ? RUN_GROUP_COPY.picker.runsSummary(totalSelectedCount)
+              : RUN_GROUP_COPY.picker.pickAtLeastOne}
+          </Typography>
+
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              variant="text"
+              onClick={handleClose}
+              disabled={isSubmitting}
+            >
+              {RUN_GROUP_COPY.picker.cancel}
+            </Button>
+            <LoadingButton
+              size="small"
+              variant="contained"
+              color="primary"
+              loading={isSubmitting}
+              disabled={!hasSelection || !currentAgentId || isSubmitting}
+              onClick={handleSubmit}
+              startIcon={<Iconify icon="solar:play-bold" width={14} />}
+            >
+              {isSubmitting
+                ? RUN_GROUP_COPY.picker.submittingLabel
+                : RUN_GROUP_COPY.picker.submitLabel(totalSelectedCount)}
+            </LoadingButton>
+          </Stack>
         </Stack>
-      </DialogContent>
+      </Stack>
+    </Box>
+  );
 
-      <DialogActions
-        sx={{
-          px: 2.5,
-          py: 1.5,
-          justifyContent: "space-between",
-          alignItems: "center",
+  if (anchorEl) {
+    return (
+      <Popover
+        open={open}
+        anchorEl={anchorEl}
+        onClose={handleClose}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{
+          paper: {
+            sx: { width: 420, maxWidth: "calc(100vw - 32px)", mt: 0.5 },
+          },
         }}
       >
-        <Typography
-          data-testid={
-            hasSelection
-              ? "run-group-selection-summary"
-              : "run-group-validation"
-          }
-          sx={{ typography: "s2", color: "text.secondary" }}
-        >
-          {hasSelection
-            ? RUN_GROUP_COPY.picker.runsSummary(totalSelectedCount)
-            : RUN_GROUP_COPY.picker.pickAtLeastOne}
-        </Typography>
+        {pickerBody}
+      </Popover>
+    );
+  }
 
-        <Stack direction="row" spacing={1}>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={handleClose}
-            disabled={isSubmitting}
-          >
-            {RUN_GROUP_COPY.picker.cancel}
-          </Button>
-          <LoadingButton
-            size="small"
-            variant="contained"
-            color="primary"
-            loading={isSubmitting}
-            disabled={!hasSelection || isSubmitting}
-            onClick={handleSubmit}
-            startIcon={<Iconify icon="solar:play-bold" width={14} />}
-          >
-            {isSubmitting
-              ? RUN_GROUP_COPY.picker.submittingLabel
-              : RUN_GROUP_COPY.picker.submitLabel(totalSelectedCount)}
-          </LoadingButton>
-        </Stack>
-      </DialogActions>
+  return (
+    <ClosableDialog
+      open={open}
+      onClose={handleClose}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby="run-in-more-environments-title"
+    >
+      {pickerBody}
     </ClosableDialog>
   );
 }
@@ -627,14 +781,23 @@ export default function RunInMoreEnvironmentsDialog({
 RunInMoreEnvironmentsDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  anchorEl: PropTypes.any,
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string,
+    versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    agentVersion: PropTypes.shape({
+      id: PropTypes.string,
+      version_number: PropTypes.number,
+    }),
     testSubject: PropTypes.shape({
       id: PropTypes.string,
       name: PropTypes.string,
+      active_version: PropTypes.string,
+      active_version_id: PropTypes.string,
     }),
   }).isRequired,
   trials: PropTypes.number,
+  agentVersionId: PropTypes.string,
   onGroupStarted: PropTypes.func,
 };

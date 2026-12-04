@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { palette } from "src/theme/palette";
 import { paths } from "src/routes/paths";
@@ -11,7 +11,11 @@ import {
   LIVE_VIEW_FIXTURES,
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
-import { LIVE_RUN_STATUS } from "src/api/simulate-environments/runGroups";
+import {
+  LIVE_RUN_STATUS,
+  RUN_GROUP_ERROR_RETRY_BASE_MS,
+  RUN_GROUP_POLL_INTERVAL_MS,
+} from "src/api/simulate-environments/runGroups";
 
 const capabilityState = vi.hoisted(() => ({ liveViewAllowed: true }));
 const axiosGetMock = vi.hoisted(() => vi.fn());
@@ -77,6 +81,10 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
     vi.clearAllMocks();
     capabilityState.liveViewAllowed = true;
     axiosGetMock.mockResolvedValue({ data: LIVE_VIEW_FIXTURES.runGroupDetail });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("renders nothing and skips fetching when simulate.liveView flag is off", () => {
@@ -153,6 +161,79 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
     expect(failureAlert).toHaveTextContent(
       "Billing Escalation Desk didn't start: Environment build is not ready to run.",
     );
+  });
+
+  it("exposes stale-error notice with Retry control during temporary polling failure and updates counts upon recovery (fake timers)", async () => {
+    vi.useFakeTimers();
+
+    const recoveredGroup = {
+      ...LIVE_VIEW_FIXTURES.runGroupDetail,
+      members: [
+        {
+          ...LIVE_VIEW_FIXTURES.runGroupDetail.members[0],
+          status: LIVE_RUN_STATUS.COMPLETED,
+          counts: {
+            total: 4,
+            queued: 0,
+            running: 0,
+            grading: 0,
+            done: 4,
+            passed: 3,
+            failed: 1,
+            not_scored: 0,
+            interrupted: 0,
+            not_started: 0,
+          },
+        },
+        LIVE_VIEW_FIXTURES.runGroupDetail.members[1],
+      ],
+    };
+
+    axiosGetMock
+      .mockResolvedValueOnce({ data: LIVE_VIEW_FIXTURES.runGroupDetail })
+      .mockRejectedValueOnce({ statusCode: 503, detail: "Temporary 503" })
+      .mockResolvedValueOnce({ data: recoveredGroup });
+
+    renderWithProviders(
+      <LiveRunGroupBar
+        group={GROUP_REF}
+        currentExecutionId={LIVE_VIEW_IDS.testExecutionId}
+      />,
+    );
+
+    // 1. Initial load renders 2/4 done.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(
+      screen.getByTestId(`run-group-member-${LIVE_VIEW_IDS.environmentId}`),
+    ).toHaveTextContent("2/4 done · 1 passed · 1 failed");
+    expect(
+      screen.queryByTestId("live-run-group-stale-notice"),
+    ).not.toBeInTheDocument();
+
+    // 2. Temporary 503 poll failure keeps cached members visible AND shows stale notice + Retry.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUN_GROUP_POLL_INTERVAL_MS);
+    });
+    const staleNotice = screen.getByTestId("live-run-group-stale-notice");
+    expect(staleNotice).toHaveTextContent(
+      "Live group status couldn't refresh — showing last known counts.",
+    );
+    expect(
+      within(staleNotice).getByRole("button", { name: "Retry" }),
+    ).toBeEnabled();
+
+    // 3. Automatic bounded retry recovers -> clears stale notice and displays 4/4 done.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RUN_GROUP_ERROR_RETRY_BASE_MS);
+    });
+    expect(
+      screen.queryByTestId("live-run-group-stale-notice"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId(`run-group-member-${LIVE_VIEW_IDS.environmentId}`),
+    ).toHaveTextContent("4/4 done · 3 passed · 1 failed");
   });
 
   it("sorts members by position, links sibling live pages, and formats all count buckets", async () => {
@@ -273,8 +354,11 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
     );
   });
 
-  it("renders a graceful fallback when group detail fails to load", async () => {
-    axiosGetMock.mockRejectedValueOnce(new Error("Network offline"));
+  it("renders a graceful fallback with Retry when initial group detail fails to load", async () => {
+    const user = userEvent.setup();
+    axiosGetMock
+      .mockRejectedValueOnce(new Error("Network offline"))
+      .mockResolvedValueOnce({ data: LIVE_VIEW_FIXTURES.runGroupDetail });
 
     renderWithProviders(
       <LiveRunGroupBar
@@ -288,5 +372,8 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
         "Run group · 2 environments · Couldn't load sibling runs.",
       ),
     ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Customer Support Line")).toBeVisible();
   });
 });

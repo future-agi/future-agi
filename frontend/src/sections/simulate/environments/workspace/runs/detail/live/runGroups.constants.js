@@ -19,6 +19,15 @@ export const RUN_GROUP_COPY = Object.freeze({
   menu: {
     title: "Run in more environments",
     hint: "One run per environment, started together and read side by side.",
+    hintWithCount: (otherCount) => {
+      if (otherCount <= 0) {
+        return "No other environments test this agent yet.";
+      }
+      const noun = otherCount === 1 ? "environment tests" : "environments test";
+      return `${otherCount} other ${noun} this agent — a change can fix one and break another.`;
+    },
+    noAgentHint:
+      "Connect an agent to this environment to run it across more environments.",
     unsavedHint: "Available once the environment is saved in your workspace.",
   },
   picker: {
@@ -26,19 +35,26 @@ export const RUN_GROUP_COPY = Object.freeze({
     subtitle:
       "The same agent version in each — one run per environment, started together and read side by side. Each costs what its own run would.",
     currentBadge: "Current environment",
-    sameAgentLabel: "Same agent",
+    agentVersionBadge: (label) => `Agent ${label}`,
     searchPlaceholder: "Filter environments…",
     loading: "Loading environments…",
     loadError: "Couldn't load environments.",
     retryLoad: "Retry",
-    emptyList: "No other environments available in this workspace.",
-    emptySearch: "No matching environments.",
+    noAgentConnected:
+      "Connect an agent to this environment before running across more environments.",
+    emptyList: "No other environments test this agent yet.",
+    emptySearch: "No matching environments for this agent.",
     pickAtLeastOne: "Pick at least one",
     runsSummary: (totalCount) => `${totalCount} runs, side by side`,
     trialsSummary: (trials) =>
       `${trials} ${trials === 1 ? "repeat" : "repeats"} per scenario`,
     maxLimitNotice: (maxCount) =>
       `You can run up to ${maxCount} environments in one group.`,
+    pendingSubmissionNotice:
+      "Previous submission wasn't confirmed — retrying reuses the same request key so runs aren't duplicated.",
+    pageSummary: (page, totalPages) => `Page ${page} of ${totalPages}`,
+    previousPage: "Previous",
+    nextPage: "Next",
     cancel: "Cancel",
     submitLabel: (totalCount) => `Run in ${totalCount}`,
     submittingLabel: "Starting…",
@@ -66,6 +82,10 @@ export const RUN_GROUP_COPY = Object.freeze({
       `Run group · ${memberCount} ${memberCount === 1 ? "environment" : "environments"} · Loading members…`,
     loadError: (memberCount) =>
       `Run group · ${memberCount} ${memberCount === 1 ? "environment" : "environments"} · Couldn't load sibling runs.`,
+    staleNotice:
+      "Live group status couldn't refresh — showing last known counts.",
+    retryRefresh: "Retry",
+    retryingRefresh: "Retrying…",
   },
 });
 
