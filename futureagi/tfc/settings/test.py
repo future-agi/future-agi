@@ -22,6 +22,12 @@ os.environ.setdefault("EE_LICENSE_KEY", "test-license-key")
 # "Redis is not available" mid-test.
 os.environ.setdefault("REDIS_URL", "redis://localhost:16379/0")
 os.environ.setdefault("REDIS_LOCK_URL", "redis://localhost:16379/2")
+
+# Under pytest-xdist only: each worker gets its own ClickHouse database and
+# Redis db. Must run before the settings below read the environment.
+from .xdist_isolation import isolate_xdist_worker  # noqa: E402
+
+isolate_xdist_worker()
 os.environ.setdefault("FUTURE_AGI_TELEMETRY_URL", "http://127.0.0.1:9")
 # The placeholder EE_LICENSE_KEY above makes licensed code paths reachable,
 # and the license activation client and enterprise heartbeat default to Future

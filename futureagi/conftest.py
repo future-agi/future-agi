@@ -164,7 +164,163 @@ def pytest_configure(config):
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
 
-    _apply_ch25_schema_for_tests()
+    _configure_xdist_worker(config)
+    # Under -n the controller runs no tests; each worker applies its own schema.
+    if not _is_xdist_controller(config):
+        _apply_ch25_schema_for_tests()
+
+
+def pytest_unconfigure(config):
+    if getattr(config, "workerinput", None):
+        _reset_xdist_worker_ch_database(recreate=False)
+
+
+# --- Opt-in pytest-xdist support. Without -n none of this runs. -------------
+
+_XDIST_SERIAL_GROUP = "serial"
+_XDIST_WORKER_CH_DATABASE = re.compile(r"^_?test_[a-z0-9_]+_gw\d+$", re.IGNORECASE)
+
+
+def pytest_cmdline_main(config):
+    """Cap -n at one Redis database per worker."""
+
+    from tfc.settings.xdist_isolation import MAX_XDIST_WORKERS
+
+    # Runs after xdist's own (tryfirst) hook has expanded -n N into --tx specs.
+    workers = sum(
+        int(spec.split("*", 1)[0]) if "*" in spec else 1
+        for spec in config.getoption("tx", None) or []
+    )
+    if workers > MAX_XDIST_WORKERS:
+        raise pytest.UsageError(
+            f"{workers} xdist workers exceed the {MAX_XDIST_WORKERS}-worker cap "
+            f"(one Redis database each); use -n {MAX_XDIST_WORKERS} or fewer"
+        )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_report_to_serializable(config, report):
+    """Under xdist, send subtest kwargs execnet cannot serialize as their repr."""
+
+    if not getattr(config, "workerinput", None) or not hasattr(report, "context"):
+        return None
+    data = report._to_json()
+    context = data.get("_subtest.context")
+    if not context:
+        return None
+    from _pytest._io.saferepr import saferepr
+
+    plain = (str, int, float, bool, type(None))
+    context["kwargs"] = {
+        key: value if type(value) in plain else saferepr(value)
+        for key, value in context["kwargs"].items()
+    }
+    return data
+
+
+def _is_xdist_controller(config: pytest.Config) -> bool:
+    return (
+        config.getoption("dist", "no") != "no"
+        and bool(config.getoption("tx", None))
+        and not config.getoption("collectonly")
+    )
+
+
+def _xdist_base_nodeid(item: pytest.Item) -> str:
+    """Node id without the ``@group`` suffix xdist's loadgroup adds."""
+
+    groups = {
+        str(mark.args[0] if mark.args else mark.kwargs.get("name", "default"))
+        for mark in item.iter_markers("xdist_group")
+    }
+    return (
+        item.nodeid.removesuffix(f"@{'_'.join(sorted(groups))}")
+        if groups
+        else item.nodeid
+    )
+
+
+class _SerialGroupPlugin:
+    """With ``-n N --dist loadgroup``, run ``serial`` tests on one worker."""
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collection_modifyitems(self, items: list[pytest.Item]) -> None:
+        # Runs before xdist suffixes grouped node ids with "@<group>".
+        for item in items:
+            if item.get_closest_marker(_XDIST_SERIAL_GROUP) is not None:
+                item.add_marker(pytest.mark.xdist_group(_XDIST_SERIAL_GROUP))
+
+
+def _configure_xdist_worker(config: pytest.Config) -> None:
+    workerinput = getattr(config, "workerinput", None)
+    if not workerinput:
+        return
+    if config.getoption("loadgroup", False):
+        config.pluginmanager.register(_SerialGroupPlugin(), "fi-xdist-serial-group")
+    _reset_xdist_worker_ch_database(recreate=True)
+
+
+def _reset_xdist_worker_ch_database(*, recreate: bool) -> None:
+    """Drop (and optionally recreate) this xdist worker's ClickHouse database.
+
+    Recreating at start also clears what a killed earlier worker left behind.
+    Uses the live-test guards (named port, no forwarded port, sidecar proof).
+    Unreachable ClickHouse warns, like the schema apply; at start
+    ``FI_CH25_SCHEMA_APPLY_STRICT`` makes it fatal. Unsafe targets always raise.
+    """
+
+    if os.getenv("FI_SKIP_CH25_SCHEMA_APPLY", "").lower() in ("1", "true", "yes"):
+        return
+    database = os.environ.get("CH25_DATABASE", "")
+    if database != os.environ.get("CH_DATABASE"):
+        raise pytest.UsageError(
+            "pytest -n needs CH_DATABASE and CH25_DATABASE to name one database"
+        )
+    if not _XDIST_WORKER_CH_DATABASE.fullmatch(database):
+        raise UnsafeClickHouseTestTarget(
+            f"Refusing to reset {database!r}: an xdist worker database must be "
+            "test_<name>_gwN"
+        )
+    # Same host fallback as _apply_ch25_schema_for_tests.
+    env_host = os.getenv("CH_HOST")
+    host = os.getenv("CH25_HOST") or (
+        env_host if env_host and env_host != "clickhouse" else "localhost"
+    )
+    _require_safe_ch25_test_target(host=host, database=database)
+    try:
+        target = _ch_test_http_port()
+    except pytest.skip.Exception as exc:
+        if recreate:
+            # Without a worker database every CH test on this worker would fail.
+            raise pytest.UsageError(
+                f"pytest -n needs a named ClickHouse test port: {exc}"
+            ) from exc
+        print(f"⚠️  xdist worker ClickHouse reset skipped: {exc}", file=sys.stderr)
+        return
+    try:
+        import clickhouse_connect
+
+        client = clickhouse_connect.get_client(
+            host=host,
+            port=target.port,
+            username=os.getenv("CH25_USER") or os.getenv("CH_USERNAME") or "default",
+            password=os.getenv("CH25_PASSWORD") or os.getenv("CH_PASSWORD") or "",
+        )
+        try:
+            _require_ch_test_sidecar(
+                target, lambda statement: client.query(statement).result_rows
+            )
+            client.command(f"DROP DATABASE IF EXISTS {database} SYNC")
+            if recreate:
+                client.command(f"CREATE DATABASE {database}")
+        finally:
+            client.close()
+    except UnsafeClickHouseTestTarget:
+        raise
+    except (Exception, pytest.skip.Exception) as exc:
+        if recreate and _strict_ch25_apply():
+            raise RuntimeError(f"xdist worker ClickHouse reset failed: {exc}") from exc
+        print(f"⚠️  xdist worker ClickHouse reset skipped: {exc}", file=sys.stderr)
 
 
 def _strict_ch25_apply() -> bool:
@@ -648,14 +804,16 @@ def pytest_collection_modifyitems(config, items):
     )
     quarantine = _load_quarantine_entries()
 
+    loadgroup = config.getoption("loadgroup", False)
     for item in items:
-        if ch25_marker is not None and item.nodeid in skip_ids:
+        nodeid = _xdist_base_nodeid(item) if loadgroup else item.nodeid
+        if ch25_marker is not None and nodeid in skip_ids:
             item.add_marker(ch25_marker)
         if ee_marker is not None and item.get_closest_marker("requires_ee") is not None:
             item.add_marker(ee_marker)
         for entry in quarantine:
             sel = entry["id"]
-            if item.nodeid == sel or item.nodeid.startswith(sel + "::"):
+            if nodeid == sel or nodeid.startswith(sel + "::"):
                 reason = f"quarantined: {entry['reason']} (owner {entry['owner']})"
                 if entry.get("mode", "run") == "skip":
                     item.add_marker(_pytest.mark.skip(reason=reason))
@@ -734,7 +892,10 @@ def _ensure_test_score_tenant_column():
     try:
         import clickhouse_connect
 
-        from tracer.services.clickhouse.schema import CDC_MODEL_HUB_SCORE
+        from tracer.services.clickhouse.schema import (
+            CDC_MODEL_HUB_SCORE,
+            _to_single_node_engine,
+        )
         from tracer.services.clickhouse.v2 import get_v2_config
 
         cfg = get_v2_config()
@@ -753,7 +914,12 @@ def _ensure_test_score_tenant_column():
             # The CH25 SQL set owns direct-write span tables only; a pristine
             # CI sidecar therefore needs the legacy CDC Score table bootstrapped
             # explicitly before its deployed tenant column can be mirrored.
-            client.command(CDC_MODEL_HUB_SCORE)
+            # Worker databases are single-node (see tfc/settings/xdist_isolation.py).
+            client.command(
+                _to_single_node_engine(CDC_MODEL_HUB_SCORE)
+                if os.environ.get("PYTEST_XDIST_WORKER")
+                else CDC_MODEL_HUB_SCORE
+            )
             client.command(
                 "ALTER TABLE model_hub_score "
                 "ADD COLUMN IF NOT EXISTS tracer_project_id UUID"

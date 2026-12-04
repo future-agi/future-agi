@@ -30,6 +30,9 @@ def worker_command(monkeypatch):
     )
     monkeypatch.setattr(command.os, "_exit", exits.append)
     monkeypatch.setattr(command, "disable_litellm_logging_worker", lambda: None)
+    # No DB in these tests; a connection left open by an earlier test would
+    # otherwise make close_old_connections() touch the database.
+    monkeypatch.setattr("django.db.close_old_connections", lambda: None)
     monkeypatch.setattr("tfc.telemetry.temporal.init_otel_for_temporal", lambda _: None)
     monkeypatch.setattr(
         "tfc.telemetry.temporal.get_interceptors_for_client", lambda: []
