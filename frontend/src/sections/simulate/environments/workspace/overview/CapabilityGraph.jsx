@@ -1,20 +1,13 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { useTheme } from "@mui/material/styles";
-import {
-  Box,
-  ButtonBase,
-  Collapse,
-  Stack,
-  Typography,
-  Tab,
-} from "@mui/material";
+import { Box, Button, ButtonBase, Stack, Typography, Tab } from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { contractFor } from "src/api/simulate-environments/_fixtures/contract";
 import { ENV_SHAPE, ENV_STATE_SHAPE } from "./overview.constants";
-import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
+import SectionCard from "../../components/SectionCard";
 
 /**
  * The capability graph.
@@ -23,8 +16,8 @@ import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
  * four kinds of thing hanging off it — Tools, Flows, Personas, Guardrails.
  *
  * A backed env passes real §6 data through `data` (tools names, real_use_cases,
- * world.personas names, hard_constraints); a branch the backend returned empty
- * renders an honest "none yet" leaf rather than a fixture stand-in. Without
+ * world.personas names, hard_constraints); a branch with nothing in it is left
+ * out rather than drawn empty or filled with a fixture stand-in. Without
  * `data` (a non-backed template/fork) it derives from the env + contract fixture.
  *
  * Plain SVG on purpose. MUI's Box routes width/height through the style system
@@ -73,7 +66,6 @@ export default function CapabilityGraph({
   defaultOpen = false,
 }) {
   const theme = useTheme();
-  const reduce = usePrefersReducedMotion();
   const [focus, setFocus] = useState(null);
   // The graph is one more view of the same tools, so it stays folded until
   // asked for.
@@ -107,12 +99,13 @@ export default function CapabilityGraph({
     ...b,
     color: theme.palette.data[b.dataIndex],
     items: branchData[b.id] || [],
-  }));
-  const shown = focus ? branches.filter((b) => b.id === focus) : branches;
+  })).filter((b) => b.items.length > 0);
+  const focused = branches.some((b) => b.id === focus) ? focus : null;
+  const shown = focused ? branches.filter((b) => b.id === focused) : branches;
   // The focused tab shows its branch in full; the "All" view caps each branch at
   // MAX_LEAVES and surfaces the rest in a hover tooltip on "+N more" — no click,
   // so the user is never moved off the view they're on.
-  const cap = focus ? Infinity : MAX_LEAVES;
+  const cap = focused ? Infinity : MAX_LEAVES;
 
   // geometry
   const rowH = 22;
@@ -120,10 +113,7 @@ export default function CapabilityGraph({
   const gap = 26;
   const colX = 250;
   const leafX = 400;
-  // Every branch draws at least one row (a real leaf, the "+N more" line, or the
-  // empty "none yet" placeholder), so the hub never floats over blank space.
   const rowsFor = (b) => {
-    if (b.items.length === 0) return 1;
     const visible = Math.min(b.items.length, cap);
     return visible + (b.items.length > cap ? 1 : 0);
   };
@@ -143,45 +133,41 @@ export default function CapabilityGraph({
 
   const line = theme.palette.divider;
   const dim = theme.palette.text.secondary;
-  const faint = theme.palette.text.disabled;
   const strong = theme.palette.text.primary;
   const medium = theme.typography.fontWeightMedium;
 
-  return (
-    <Box
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: "8px",
-        bgcolor: "background.paper",
-        overflow: "hidden",
-      }}
-    >
+  if (!branches.length) return null;
+
+  if (!open) {
+    return (
       <ButtonBase
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        aria-expanded={false}
         sx={{
           ...focusRing,
           width: "100%",
           justifyContent: "flex-start",
           gap: 1,
-          px: 1.5,
-          py: 1,
+          px: 2,
+          py: 1.25,
+          borderRadius: 1,
+          border: "1px solid",
+          borderColor: "divider",
           "&:hover": { bgcolor: "action.hover" },
         }}
       >
         <Iconify
           icon="solar:graph-new-linear"
-          width={15}
-          sx={{ color: "text.subtitle" }}
+          width={16}
+          sx={{ color: "text.tertiary" }}
         />
-        <Typography sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}>
+        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
           Capability graph
         </Typography>
         <Typography
           sx={{
             typography: "s3",
-            color: "text.subtitle",
+            color: "text.tertiary",
             flex: 1,
             textAlign: "left",
           }}
@@ -191,60 +177,57 @@ export default function CapabilityGraph({
         <Iconify
           icon="solar:alt-arrow-down-linear"
           width={14}
-          sx={{
-            color: "text.subtitle",
-            transform: open ? "rotate(180deg)" : "none",
-            transition: theme.transitions.create("transform", {
-              duration: theme.transitions.duration.shorter,
-            }),
-            "@media (prefers-reduced-motion: reduce)": { transition: "none" },
-          }}
+          sx={{ color: "text.tertiary" }}
         />
       </ButtonBase>
-      <Collapse in={open} timeout={reduce ? 0 : "auto"} unmountOnExit>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          sx={{
-            px: 1.5,
-            py: 0.75,
-            borderTop: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Typography
-            sx={{
-              typography: "s3",
-              color: "text.subtitle",
-              flex: 1,
-              minWidth: 0,
-            }}
-          >
-            Everything read from your agent, as one object rather than four
-            lists
-          </Typography>
-          <SegmentedTabs
-            value={focus || "all"}
-            onChange={(_, v) => setFocus(v === "all" ? null : v)}
-            variant="scrollable"
-            scrollButtons={false}
+    );
+  }
+
+  return (
+    <Box>
+      <SectionCard
+        roomy
+        title="Capability graph"
+        subtitle="Everything read from your agent, as one object rather than four lists"
+        action={
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
             sx={{ flexShrink: 0 }}
           >
-            <Tab value="all" label="All" />
-            {BRANCHES.map((b) => (
-              <Tab key={b.id} value={b.id} label={b.label} />
-            ))}
-          </SegmentedTabs>
-        </Stack>
-        <Box sx={{ p: 1.5, overflowX: "auto" }}>
+            <SegmentedTabs
+              value={focused || "all"}
+              onChange={(_, v) => setFocus(v === "all" ? null : v)}
+              variant="scrollable"
+              scrollButtons={false}
+            >
+              <Tab value="all" label="All" />
+              {branches.map((b) => (
+                <Tab key={b.id} value={b.id} label={b.label} />
+              ))}
+            </SegmentedTabs>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setOpen(false)}
+              startIcon={
+                <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+              }
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              Hide
+            </Button>
+          </Stack>
+        }
+      >
+        <Box sx={{ p: 2.5, overflowX: "auto" }}>
           <svg
             width={W}
             height={H}
             viewBox={`0 0 ${W} ${H}`}
             style={{ maxWidth: "100%", height: "auto", display: "block" }}
           >
-            {/* agent → hub edges */}
             {placed.map((b) => (
               <path
                 key={`e-${b.id}`}
@@ -256,7 +239,6 @@ export default function CapabilityGraph({
               />
             ))}
 
-            {/* the agent */}
             <rect
               x={16}
               y={agentY - 21}
@@ -292,7 +274,6 @@ export default function CapabilityGraph({
               const hidden = b.items.slice(cap);
               return (
                 <g key={b.id}>
-                  {/* hub */}
                   <rect
                     x={colX - 10}
                     y={b.top}
@@ -324,35 +305,6 @@ export default function CapabilityGraph({
                     {b.items.length}
                   </text>
 
-                  {/* empty branch — an honest placeholder drawn like a leaf (edge
-                    + faint dot) so it reads as connected to the hub, not floating */}
-                  {b.items.length === 0 && (
-                    <>
-                      <path
-                        d={`M ${colX + 120} ${b.hubY} C ${colX + 160} ${b.hubY}, ${leafX - 30} ${b.top + headH + 8}, ${leafX - 6} ${b.top + headH + 8}`}
-                        fill="none"
-                        stroke={line}
-                        strokeWidth={1}
-                      />
-                      <circle
-                        cx={leafX - 3}
-                        cy={b.top + headH + 8}
-                        r={2.5}
-                        fill={faint}
-                      />
-                      <text
-                        x={leafX + 8}
-                        y={b.top + headH + 12}
-                        fill={faint}
-                        fontSize={11}
-                        fontStyle="italic"
-                      >
-                        none yet
-                      </text>
-                    </>
-                  )}
-
-                  {/* hub → leaf edges + leaves */}
                   {leaves.map((item, j) => {
                     const y = b.top + headH + j * rowH + 8;
                     return (
@@ -388,8 +340,6 @@ export default function CapabilityGraph({
                     );
                   })}
 
-                  {/* "+N more": hover lists the rest in a tooltip (product flow).
-                    Not clickable — it never moves the user off the current view. */}
                   {hidden.length > 0 && (
                     <CustomTooltip
                       show
@@ -476,7 +426,23 @@ export default function CapabilityGraph({
             from them. Personas are the callers the agent serves.
           </Typography>
         </Stack>
-      </Collapse>
+      </SectionCard>
+      <ButtonBase
+        onClick={() => setOpen(false)}
+        aria-expanded
+        sx={{
+          ...focusRing,
+          mt: 0.75,
+          px: 0.5,
+          typography: "s3",
+          fontWeight: "fontWeightMedium",
+          color: "text.secondary",
+          borderRadius: 0.5,
+          "&:hover": { color: "text.primary" },
+        }}
+      >
+        Hide capability graph
+      </ButtonBase>
     </Box>
   );
 }
@@ -492,6 +458,6 @@ CapabilityGraph.propTypes = {
     personas: PropTypes.arrayOf(PropTypes.string),
     guardrails: PropTypes.arrayOf(PropTypes.string),
   }),
-  // Open on first render, as World & tools shows it.
+  // Open on first render (tests); the tab starts it folded.
   defaultOpen: PropTypes.bool,
 };

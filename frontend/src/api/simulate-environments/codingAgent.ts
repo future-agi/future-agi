@@ -49,17 +49,16 @@ export async function getCodingAgentBrief(
   return res.data;
 }
 
-// The setup a coding agent needs before it can follow the brief: the CLI, its login,
-// and, if it wants the brief and the verdict as tools, the MCP server.
+// The setup a coding agent needs before it can follow the brief: the Future AGI
+// MCP server (recommended, with submit_epoch_attempt) or the CLI and its login.
 export function codingAgentSetup(setupUrl: string): string {
   return [
     "## Set up Future AGI first",
     "",
-    "Skip this if the `fagi` command already works here.",
+    "Use the Future AGI MCP server (recommended) or the `fagi` CLI. Skip this if your coding agent is already connected.",
     "",
-    "1. Install the Future AGI CLI: `npm install -g @future-agi/cli`. To run it without installing, use `npx @future-agi/cli` in place of `fagi` in each command.",
-    "2. Sign in: `fagi auth login`.",
-    `3. Optional: add the Future AGI MCP server to your coding agent, so it can read this brief and the verdict as tools. The steps for Claude Code, Cursor and Codex are at ${setupUrl}.`,
+    `1. **MCP server (Claude Code plugin / Cursor / Codex):** connect the Future AGI MCP server using the steps at ${setupUrl}, then call the \`submit_epoch_attempt\` MCP tool to submit each fix version (each version becomes a candidate, up to ${OUTSIDE_ATTEMPTS_MAX}).`,
+    "2. **Or use the CLI:** install `npm install -g @future-agi/cli` (or use `npx @future-agi/cli` in place of `fagi`), sign in with `fagi auth login`, and submit with `fagi epoch submit`.",
   ].join("\n");
 }
 

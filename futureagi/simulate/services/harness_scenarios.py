@@ -1187,7 +1187,9 @@ def _filtered_rows(rows: ScenarioRows, params) -> ScenarioRows:
 
 
 def apply_filters(queryset: QuerySet, params) -> QuerySet:
-    """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix negates."""
+    """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix
+    negates, and a text field's `__contains`, `__not_contains` or `__starts_with` key matches
+    part of it, ignoring case."""
     if isinstance(queryset, ScenarioRows):
         return _filtered_rows(queryset, params)
     for field, path, values, negated, lookup in _filter_terms(params):
@@ -1491,6 +1493,7 @@ def group_counts(
     queryset: QuerySet | None = None,
     group_by: str = "",
     labels: Mapping[str, HarnessScenarioLabel] | None = None,
+    tags: Mapping[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The sections on this page: `count` on the page, `total` in the whole filtered suite.
     A label grouping counts through ``labels`` (``scenario_labels``)."""
@@ -1507,9 +1510,13 @@ def group_counts(
         return sections
 
     field = GROUP_BY.get(group_by)
-    if group_by in LABEL_GROUP_BY:
-        found = labels or {}
+    if group_by == "tag" and tags is not None:
         values: Iterable[Any] = (
+            tags.get(key) for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif group_by in LABEL_GROUP_BY:
+        found = labels or {}
+        values = (
             getattr(found.get(key), LABEL_GROUP_BY[group_by], None)
             for key in queryset.values_list("scenario_key", flat=True)
         )
