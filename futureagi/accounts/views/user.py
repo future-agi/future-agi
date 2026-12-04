@@ -345,7 +345,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 target_email__iexact=user.email,
                 organization=_login_org,
                 status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED)
+            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
 
             response = Response(
                 {

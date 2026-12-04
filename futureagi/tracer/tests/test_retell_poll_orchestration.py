@@ -4157,14 +4157,40 @@ def test_parse_returns_aware_datetime():
 # --------------------------------------------------------------------------
 
 
+def _vapi_connection(pid, watermark, monkeypatch):
+    from simulate.services import voice_binding
+
+    # No database here: the resolver's answer for a definition key saved before
+    # bindings, which import reads as before while re-entry is not enforced.
+    monkeypatch.setattr(
+        voice_binding,
+        "resolve_voice_binding",
+        lambda **_kwargs: voice_binding.Refused(voice_binding.Reason.AMBIGUOUS),
+    )
+    return SimpleNamespace(
+        id=pid,
+        provider=ProviderChoices.VAPI,
+        last_fetched_at=watermark,
+        organization_id=uuid.uuid4(),
+        workspace=SimpleNamespace(pk=uuid.uuid4()),
+        agent_definition=SimpleNamespace(
+            pk=uuid.uuid4(),
+            provider="vapi",
+            active_version=None,
+            latest_version=None,
+            deleted=False,
+            api_key="test-key",
+            assistant_id="test-assistant",
+        ),
+    )
+
+
 def test_other_provider_advances_after_store_unconditionally(fake_table, monkeypatch):
     pid = uuid.uuid4()
     now = _dt(2026, 1, 1, 12, 0, 0)
     row = _FakeRow(id=pid, last_fetched_at=now - timedelta(hours=1))
     fake_table[pid] = row
-    provider = SimpleNamespace(
-        id=pid, provider=ProviderChoices.VAPI, last_fetched_at=row.last_fetched_at
-    )
+    provider = _vapi_connection(pid, row.last_fetched_at, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4186,9 +4212,7 @@ def test_other_provider_store_exception_does_not_advance_and_propagates(
     wm = now - timedelta(hours=1)
     row = _FakeRow(id=pid, last_fetched_at=wm)
     fake_table[pid] = row
-    provider = SimpleNamespace(
-        id=pid, provider=ProviderChoices.VAPI, last_fetched_at=wm
-    )
+    provider = _vapi_connection(pid, wm, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4229,7 +4253,12 @@ def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
     wm = now - timedelta(hours=1)
     fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
     project = SimpleNamespace(
-        id=uuid.uuid4(), name="voice", organization_id=uuid.uuid4(), metadata=None
+        id=uuid.uuid4(),
+        name="voice",
+        trace_type="observe",
+        organization_id=uuid.uuid4(),
+        workspace_id=None,
+        metadata=None,
     )
     provider = SimpleNamespace(
         id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm, project=project
@@ -4242,7 +4271,7 @@ def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
     monkeypatch.setattr(
         op,
         "get_pii_settings_for_projects",
-        lambda names, _org: dict.fromkeys(names, True),
+        lambda pairs, _org, _workspace: {name: True for name, _type in pairs},
     )
     monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: False)
     normalised: list[dict] = []

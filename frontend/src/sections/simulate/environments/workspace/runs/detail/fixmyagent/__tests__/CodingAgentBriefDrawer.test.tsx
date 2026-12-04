@@ -103,6 +103,8 @@ describe("Fix with your coding agent: the brief drawer", () => {
     const shown = await screen.findByTestId("coding-agent-brief");
     const prompt = codingAgentPrompt(fixtureBrief(), SETUP_URL);
     expect(shown.textContent).toBe(prompt);
+    expect(prompt).toContain("submit_epoch_attempt");
+    expect(prompt).toContain("up to 4");
     for (const key of HELD_BACK_KEYS) expect(shown).not.toHaveTextContent(key);
 
     await user.click(screen.getByRole("button", { name: "Copy brief" }));
