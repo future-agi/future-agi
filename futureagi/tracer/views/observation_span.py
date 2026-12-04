@@ -206,7 +206,10 @@ from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
-from tracer.utils.create_otel_span import create_single_otel_span
+from tracer.utils.create_otel_span import (
+    create_single_otel_span,
+    scrub_pii_in_otel_spans,
+)
 from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
@@ -224,6 +227,7 @@ from tracer.utils.otel import (
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
+from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -1882,6 +1886,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            # Redact the whole request before any span is stored, so a failure
+            # stores none of them.
+            scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 future_to_config = {
                     executor.submit(
@@ -1890,6 +1898,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         organization_id,
                         user_id,
                         workspace_id,
+                        pii_scrubbed=True,
                     ): data
                     for data in data_arr
                 }
@@ -1914,6 +1923,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except ValueError as e:
             logger.warning(f"Invalid OTEL observation span payload: {str(e)}")
             return self._gm.bad_request(str(e))
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error=str(e))
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation span: {str(e)}")
             return self._gm.internal_server_error_response(
