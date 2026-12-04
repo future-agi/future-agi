@@ -1711,6 +1711,9 @@ jobs:
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
+        # About twice the slowest cohort's normal run (22 min), so a hung run frees its
+        # merge group instead of holding it until the job timeout.
+        timeout-minutes: 45
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
       - name: Upload redacted Skills failure screenshots
         if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}
@@ -2002,6 +2005,9 @@ jobs:
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
+        # About twice the slowest cohort's normal run (22 min), so a hung run frees its
+        # merge group instead of holding it until the job timeout.
+        timeout-minutes: 45
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
       - name: Upload redacted Skills failure screenshots
         if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}

@@ -352,6 +352,11 @@ def _hosted_job_cost(job: HostedHarnessJob, *, include_detail: bool) -> dict[str
                 dimension_unit_usd(dimension) * Decimal("100")
             )
         except Exception:
+            logger.exception(
+                "run_cost_rate_lookup_failed job_id=%s dimension=%s",
+                job.id,
+                dimension,
+            )
             rate_credits = None
         result["by_action"] = [
             {
