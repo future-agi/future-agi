@@ -30,7 +30,10 @@ from simulate.services.agent_versions import (
     manual_version,
     set_environment_policy,
 )
-from simulate.services.code_archives import stored_commit_archive
+from simulate.services.code_archives import (
+    store_commit_archive,
+    stored_commit_archive,
+)
 from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
@@ -541,6 +544,51 @@ class TestCommitStoredWithoutAWorkspace:
         _store(organization, body=b"other", workspace_id=other_workspace.id)
 
         assert _stored(organization, other_workspace.id) == b"other"
+
+
+@pytest.mark.usefixtures("storage")
+class TestCommitStoredInTheDefaultWorkspace:
+    def test_an_agent_without_a_workspace_finds_it(self, organization, workspace):
+        _store(organization, body=b"default", workspace_id=workspace.id)
+
+        assert _stored(organization, None) == b"default"
+
+    def test_an_agent_without_a_workspace_does_not_find_another_workspaces_row(
+        self, organization, other_workspace
+    ):
+        _store(organization, body=b"other", workspace_id=other_workspace.id)
+
+        assert _stored(organization, None) is None
+
+    def test_the_row_without_a_workspace_wins(self, organization, workspace):
+        _store(organization, body=b"default", workspace_id=workspace.id)
+        _store(organization, body=b"no-workspace", workspace_id=None)
+
+        assert _stored(organization, None) == b"no-workspace"
+
+    def test_the_build_check_finds_it_for_an_agent_without_a_workspace(
+        self, organization, workspace, code_agent
+    ):
+        version = _connect(code_agent)
+        store_commit_archive(
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+            repository="acme/agent",
+            commit_sha="a" * 40,
+            body=b"default",
+        )
+        AgentDefinition.no_workspace_objects.filter(pk=code_agent.pk).update(
+            workspace=None
+        )
+        code_agent.refresh_from_db()
+
+        checks = agent_versions.build_preflight(code_agent, version)["checks"]
+
+        assert {
+            "name": "code",
+            "status": "ok",
+            "message": "the commit's code is stored",
+        } in checks
 
 
 def _answer(status_code, headers=None, text=""):

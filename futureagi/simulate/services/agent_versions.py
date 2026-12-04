@@ -1164,6 +1164,7 @@ def build_preflight(
     """What a build from this agent would find: the version to build from, its
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
+    from simulate.services.code_archives import archive_scope_q
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
@@ -1174,7 +1175,6 @@ def build_preflight(
     )
     from simulate.services.harness_versioning.archives import archive_exists
     from simulate.services.hosted_harness_gateway import _source_object_key
-    from simulate.services.voice_binding import workspace_scope_q
 
     version = version or production_version(definition) or latest_version(definition)
     checks: list[dict[str, Any]] = []
@@ -1224,7 +1224,9 @@ def build_preflight(
                 repository=str(source.get("repository") or "").lower(),
                 commit_sha=str(source.get("commit_sha") or "").lower(),
             )
-            .filter(workspace_scope_q(definition.workspace, definition.organization_id))
+            .filter(
+                archive_scope_q(definition.organization_id, definition.workspace_id)
+            )
             .exists()
         )
         check(

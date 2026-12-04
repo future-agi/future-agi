@@ -5,19 +5,26 @@ from uuid import UUID
 
 import structlog
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import Case, Q, Value, When
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
-from accounts.models.workspace import Workspace
 from simulate.models import CodeArchive
-from simulate.services.voice_binding import workspace_scope_q
+from simulate.services.voice_binding import workspace_id_scope_q
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 logger = structlog.get_logger(__name__)
 
 _STORAGE_ERRORS = (S3Error, HTTPError)
+
+
+def archive_scope_q(organization_id: UUID, workspace_id: UUID | None) -> Q:
+    if workspace_id is None:
+        return Q(workspace__isnull=True) | Q(
+            workspace__is_default=True, workspace__organization_id=organization_id
+        )
+    return workspace_id_scope_q(workspace_id, organization_id)
 
 
 def stored_commit_archive(
@@ -27,23 +34,16 @@ def stored_commit_archive(
     repository: str,
     commit_sha: str,
 ) -> bytes | None:
-    workspace = (
-        Workspace.no_workspace_objects.filter(pk=workspace_id).first()
-        if workspace_id is not None
-        else None
-    )
     archive = (
         CodeArchive.no_workspace_objects.filter(
             organization_id=organization_id,
             repository=repository.lower(),
             commit_sha=commit_sha.lower(),
         )
-        .filter(
-            workspace_scope_q(workspace, organization_id)
-            if workspace is not None
-            else Q(workspace=workspace_id)
+        .filter(archive_scope_q(organization_id, workspace_id))
+        .order_by(
+            Case(When(Q(workspace_id=workspace_id), then=Value(0)), default=Value(1))
         )
-        .order_by(F("workspace_id").asc(nulls_last=True))
         .first()
     )
     if archive is None:
