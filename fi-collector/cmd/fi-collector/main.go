@@ -13,7 +13,7 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
+//     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -375,6 +375,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			c.Server.IngestMaxWait = d
 		} else {
 			log.Warn("ignoring invalid FI_INGEST_MAX_WAIT (want a duration such as 2s)", "value", v)
+		}
+	}
+	// FI_SHUTDOWN_DRAIN_TIMEOUT: a Go duration ("25s"), how long shutdown
+	// waits on calls and ClickHouse before the rest is dead-lettered.
+	if v := os.Getenv("FI_SHUTDOWN_DRAIN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.ShutdownDrainTimeout = d
+		} else {
+			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 25s)", "value", v)
 		}
 	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds

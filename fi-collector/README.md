@@ -345,6 +345,7 @@ minimum Standalone resources has not been measured, so leave headroom.
 | `FI_OTLP_MAX_CONNECTIONS` (`server.otlp_max_connections`) | 0 (no cap) | open connections per listener |
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
 | `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
+| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 25s | how long, from the start of shutdown, the listeners and the drains at shutdown wait (gRPC calls not answered by then are cut, and their clients retry); then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration; usage reports and dead-letter writes can run about 10s past it, so keep it at least ~10s under the pod's termination grace period |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,
 1,048,576 attributes (array entries included), 64 KiB of resource attributes

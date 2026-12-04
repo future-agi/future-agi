@@ -72,6 +72,10 @@ type Config struct {
 	// once. 0 = 3 from a 512 MiB Go memory limit up (and with none), 2 from
 	// 384 MiB, else 1.
 	InsertConcurrency int `yaml:"insert_concurrency"`
+	// ShutdownDrainTimeout bounds the listeners and drains at shutdown, from
+	// its start: then they stop waiting on calls and ClickHouse, and the
+	// writer dead-letters the rows not stored yet. 0 = 25s.
+	ShutdownDrainTimeout time.Duration `yaml:"shutdown_drain_timeout"`
 }
 
 // Server owns the gRPC + HTTP OTLP listeners and the batch flusher goroutines.
@@ -176,6 +180,10 @@ type Server struct {
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
+	// drainCtx is every drain's context; endDrains ends it at the shutdown
+	// deadline (Config.ShutdownDrainTimeout).
+	drainCtx  context.Context
+	endDrains context.CancelFunc
 }
 
 // Option configures optional Server dependencies.
@@ -250,6 +258,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	}
 	if cfg.BatchMaxAge <= 0 {
 		cfg.BatchMaxAge = 5 * time.Second
+	}
+	if cfg.ShutdownDrainTimeout <= 0 {
+		cfg.ShutdownDrainTimeout = 25 * time.Second
 	}
 	// The gRPC receive cap defaults to the OTLP/HTTP body cap, so both
 	// transports accept the same spans (Go gRPC's own default of 4 MiB
@@ -333,6 +344,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		grpcAge:       grpcMaxConnAge,
 		grpcHandshake: grpcConnTimeout,
 	}
+	s.drainCtx, s.endDrains = context.WithCancel(context.Background())
 	s.grpcAuth, s.requireCreds = authenticator.AuthenticateGRPC, authenticator != nil
 	s.grpcKnown = authenticator.KnownGRPCCredentials
 	s.wire.setMaxWait(limits.maxWait)
@@ -507,19 +519,54 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 // shutdown stops both listeners, waits for the flusher to exit, drains the
 // in-flight batch. Called once from Run on either ctx cancel or a serve
 // error. Safe to call when one of grpc/httpd is nil.
+//
+// Config.ShutdownDrainTimeout after it starts, the drains and listeners stop
+// waiting: gRPC calls not answered yet are cut (clients retry; rows they had
+// enqueued may come twice), and the writer dead-letters the rows not stored
+// (span and curated, each to its own file). One WARN then gives the counts.
 func (s *Server) shutdown() {
+	before := s.writerStats()
+	deadline := time.AfterFunc(s.cfg.ShutdownDrainTimeout, func() {
+		s.endDrains()
+		if s.grpc != nil {
+			s.grpc.Stop() // ends a GracefulStop still waiting on calls
+		}
+	})
+	defer s.endDrains()
 	if s.grpc != nil {
 		s.grpc.GracefulStop()
 	}
 	if s.httpd != nil {
-		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shCtx, cancel := context.WithTimeout(s.drainCtx, 5*time.Second)
 		defer cancel()
 		_ = s.httpd.Shutdown(shCtx)
 	}
 	s.closeAdmission()
 	close(s.stopCh)
 	s.wg.Wait()
-	s.drainNow(context.Background())
+	s.drainNow(s.drainCtx)
+	if !deadline.Stop() {
+		s.logShutdownDeadline(before)
+	}
+}
+
+// writerStats is the span writer's counters, zero without a writer.
+func (s *Server) writerStats() chwriter.Stats {
+	if s.writer == nil {
+		return chwriter.Stats{}
+	}
+	return s.writer.Snapshot()
+}
+
+// logShutdownDeadline logs the deadline WARN, its row counts since shutdown began.
+func (s *Server) logShutdownDeadline(before chwriter.Stats) {
+	after := s.writerStats()
+	s.log.Warn("shutdown drain deadline reached; counts are rows dead-lettered or lost since shutdown began",
+		"event", "shutdown_drain_deadline", "timeout", s.cfg.ShutdownDrainTimeout.String(),
+		"rows_dead_lettered", after.RowsDeadLettered-before.RowsDeadLettered,
+		"rows_lost", after.RowsLost-before.RowsLost,
+		"curated_rows_dead_lettered", after.CuratedRowsDeadLettered-before.CuratedRowsDeadLettered,
+		"curated_rows_lost", after.CuratedRowsLost-before.CuratedRowsLost)
 }
 
 func (s *Server) closeAdmission() {
@@ -1126,9 +1173,9 @@ func (s *Server) flusher(tick <-chan time.Time) {
 		case <-s.stopCh:
 			return
 		case <-tick:
-			s.drainNow(context.Background())
+			s.drainNow(s.drainCtx)
 		case <-s.pendCh:
-			s.drainNow(context.Background())
+			s.drainNow(s.drainCtx)
 		}
 	}
 }
@@ -1220,7 +1267,9 @@ func (s *Server) drainNow(ctx context.Context) {
 		s.logWriteError(s.writer.Policy().Table, n, err)
 	}
 	if len(usages) > 0 {
-		usageCtx, cancelUsage := context.WithTimeout(ctx, usageDrainSubmitTimeout)
+		// Not ended with the drain at the shutdown deadline: the rows are
+		// stored or dead-lettered by now, and their usage is still owed.
+		usageCtx, cancelUsage := context.WithTimeout(context.WithoutCancel(ctx), usageDrainSubmitTimeout)
 		for _, u := range usages {
 			s.emitPendingUsageContext(usageCtx, u, trajFallback)
 		}

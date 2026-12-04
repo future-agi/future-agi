@@ -246,6 +246,59 @@ func TestGRPCMessageNotSentInTimeIsDeadlineExceeded(t *testing.T) {
 	}
 }
 
+// At the shutdown deadline, a call still waiting for its message is cut: the
+// gRPC listener does not hold the final drain past ShutdownDrainTimeout.
+func TestShutdownDeadlineCutsWaitingGRPCCalls(t *testing.T) {
+	_, w := newCHBodies(t)
+	addr := testTCPAddr(t)
+	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour,
+		ShutdownDrainTimeout: 100 * time.Millisecond}, w, nil, nil, nil)
+	s.cfg.HTTPAddr = ""
+	s.readTimeout = 10 * time.Second // far over the deadline
+	entered := make(chan struct{}, 1)
+	s.grpcAuth = func(ctx context.Context) (context.Context, error) {
+		entered <- struct{}{}
+		return ctx, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if !waitPort(addr, 2*time.Second) {
+		t.Fatalf("server didn't listen on %s", addr)
+	}
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	stream, err := conn.NewStream(context.Background(), &grpc.StreamDesc{ClientStreams: true}, exportMethod,
+		grpc.ForceCodec(rawProtoCodec{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered: // the handler runs; the client never sends its message
+	case <-time.After(2 * time.Second):
+		t.Fatal("the call's handler did not run")
+	}
+
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown still waits on the call after 5s")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("shutdown took %v with a call waiting, deadline %v", elapsed, s.cfg.ShutdownDrainTimeout)
+	}
+	var resp []byte
+	if err := stream.RecvMsg(&resp); err == nil {
+		t.Error("the cut call was answered")
+	}
+}
+
 // The rows' share of a call's price stays leased with the pending rows until
 // the drain that stores them ends; the rest is back when the call returns.
 func TestGRPCRowsKeepTheirLeaseUntilTheDrain(t *testing.T) {
