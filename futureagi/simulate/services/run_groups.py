@@ -186,6 +186,12 @@ def _is_claim_held(
     )
 
 
+class _RunGroupFenceLost(Exception):
+    def __init__(self, member: SimulationRunGroupMember) -> None:
+        super().__init__("run group member lease lost")
+        self.member = member
+
+
 def _resolve_fence_lost(
     member: SimulationRunGroupMember,
 ) -> SimulationRunGroupMember:
@@ -407,9 +413,8 @@ def _bind_member_child(
     position: int,
     claim_token: uuid.UUID,
     child: HostedHarnessJob,
-    created: bool,
 ) -> tuple[bool, SimulationRunGroupMember]:
-    """Attach a member child under the active fence and renew the lease before dispatch."""
+    """Attach a recovered member child under the active fence and renew the lease."""
     with transaction.atomic():
         advisory_xact_lock(f"run-group-member:{group.id}:{position}")
         now = timezone.now()
@@ -419,13 +424,6 @@ def _bind_member_child(
             deleted=False,
         )
         if not _is_claim_held(member, claim_token, now):
-            if (
-                created
-                and member.launch_status in _FINAL_LAUNCH_STATES
-                and member.job_id != child.id
-                and child.updated_at + _MEMBER_CLAIM_TTL > now
-            ):
-                delete_unstarted_run(child)
             return False, _resolve_fence_lost(member)
 
         member.job = child
@@ -500,12 +498,8 @@ def _finalize_member_queued(
 def _finalize_member_failed(
     *,
     group: SimulationRunGroup,
-    organization: Organization,
-    environment: HostedHarnessJob,
     position: int,
     claim_token: uuid.UUID,
-    member_idempotency_key: str,
-    coding_agent_key: Any,
     code: str,
     message: str,
 ) -> SimulationRunGroupMember:
@@ -519,21 +513,6 @@ def _finalize_member_failed(
         )
         if not _is_claim_held(member, claim_token, now):
             return _resolve_fence_lost(member)
-
-        stray_child = _find_existing_member_child(
-            organization=organization,
-            environment=environment,
-            member_idempotency_key=member_idempotency_key,
-            coding_agent_key=coding_agent_key,
-        )
-        if stray_child is not None and not delete_unstarted_run(stray_child):
-            return _mark_member_queued_locked(
-                member=member,
-                group=group,
-                position=position,
-                child=stray_child,
-                now=now,
-            )
 
         member.job = None
         member.launch_status = SimulationRunGroupMember.LaunchState.FAILED
@@ -653,15 +632,42 @@ def _launch_and_persist_group_member(
         if environment.deleted:
             return _finalize_member_failed(
                 group=group,
-                organization=organization,
-                environment=environment,
                 position=position,
                 claim_token=claim_token,
-                member_idempotency_key=member_idempotency_key,
-                coding_agent_key=coding_agent_key,
                 code="environment_not_found",
                 message="Environment was removed before this run started.",
             )
+
+        locked_member_holder: list[SimulationRunGroupMember] = []
+
+        def _lock_and_verify_fence() -> None:
+            advisory_xact_lock(f"run-group-member:{group.id}:{position}")
+            now = timezone.now()
+            locked = (
+                SimulationRunGroupMember.no_workspace_objects.select_for_update().get(
+                    group=group,
+                    position=position,
+                    deleted=False,
+                )
+            )
+            if not _is_claim_held(locked, claim_token, now):
+                raise _RunGroupFenceLost(locked)
+            locked_member_holder.clear()
+            locked_member_holder.append(locked)
+
+        def _bind_created_child_in_tx(created_child: HostedHarnessJob) -> None:
+            now = timezone.now()
+            locked = locked_member_holder[0]
+            if not _is_claim_held(locked, claim_token, now):
+                raise _RunGroupFenceLost(locked)
+            locked.job = created_child
+            locked.claim_expires_at = now + _MEMBER_CLAIM_TTL
+            locked.save(update_fields=["job", "claim_expires_at", "updated_at"])
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=created_child.id,
+                state=HostedHarnessJob.State.QUEUED,
+            ).update(updated_at=now)
+
         try:
             try:
                 require_harness_call_usage(environment)
@@ -699,20 +705,20 @@ def _launch_and_persist_group_member(
                 coding_agent_key_id=(
                     str(coding_agent_key.id) if coding_agent_key is not None else None
                 ),
+                before_create_lock=_lock_and_verify_fence,
+                on_child_created=_bind_created_child_in_tx,
             )
             if not created:
                 retry_dispatch = _reset_unscheduled_child_if_needed(child)
                 if retry_dispatch:
                     child.refresh_from_db()
+        except _RunGroupFenceLost as exc:
+            return _resolve_fence_lost(exc.member)
         except HostedHarnessError as exc:
             return _finalize_member_failed(
                 group=group,
-                organization=organization,
-                environment=environment,
                 position=position,
                 claim_token=claim_token,
-                member_idempotency_key=member_idempotency_key,
-                coding_agent_key=coding_agent_key,
                 code=exc.code,
                 message=exc.message,
             )
@@ -723,25 +729,21 @@ def _launch_and_persist_group_member(
             )
             return _finalize_member_failed(
                 group=group,
-                organization=organization,
-                environment=environment,
                 position=position,
                 claim_token=claim_token,
-                member_idempotency_key=member_idempotency_key,
-                coding_agent_key=coding_agent_key,
                 code="run_launch_failed",
                 message="Could not start a run for this environment.",
             )
 
-    bound, bound_member = _bind_member_child(
-        group=group,
-        position=position,
-        claim_token=claim_token,
-        child=child,
-        created=created,
-    )
-    if not bound:
-        return bound_member
+    if not created:
+        bound, bound_member = _bind_member_child(
+            group=group,
+            position=position,
+            claim_token=claim_token,
+            child=child,
+        )
+        if not bound:
+            return bound_member
 
     needs_dispatch = (
         created

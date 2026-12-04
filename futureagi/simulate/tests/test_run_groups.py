@@ -2021,18 +2021,19 @@ def test_crash_after_dispatch_recovers_existing_child_even_after_readiness_and_q
 
 
 @pytest.mark.django_db(transaction=True)
-def test_stale_owner_losing_fence_before_dispatch_cleans_up_unattached_child(
+def test_stale_owner_losing_fence_before_commit_never_leaves_sweepable_orphan(
     user, organization, workspace
 ):
+    from simulate.services import run_groups as run_groups_module
+    from simulate.services.harness_submit import sweep_orphaned_queued_runs
+
     target_env = _make_environment(
         organization, workspace, key="pre-dispatch-fence-env", name="Pre Dispatch Env"
     )
 
-    worker_a_after_create = threading.Event()
+    worker_a_paused_before_create = threading.Event()
     worker_b_done = threading.Event()
     results: dict[str, object] = {}
-
-    from simulate.services import run_groups as run_groups_module
 
     original_create = run_groups_module.create_selected_harness_run
     create_calls = 0
@@ -2044,7 +2045,7 @@ def test_stale_owner_losing_fence_before_dispatch_cleans_up_unattached_child(
             create_calls += 1
             call_number = create_calls
         if call_number == 1:
-            worker_a_after_create.set()
+            worker_a_paused_before_create.set()
             assert worker_b_done.wait(timeout=10)
             return original_create(*args, **kwargs)
         raise HostedHarnessError(
@@ -2079,7 +2080,7 @@ def test_stale_owner_losing_fence_before_dispatch_cleans_up_unattached_child(
     ):
         thread_a = threading.Thread(target=run_worker_a)
         thread_a.start()
-        assert worker_a_after_create.wait(timeout=10)
+        assert worker_a_paused_before_create.wait(timeout=10)
 
         group = SimulationRunGroup.no_workspace_objects.get(
             idempotency_key="idem-pre-dispatch-fence"
@@ -2087,8 +2088,9 @@ def test_stale_owner_losing_fence_before_dispatch_cleans_up_unattached_child(
         member = SimulationRunGroupMember.no_workspace_objects.get(
             group=group, position=1
         )
+        # Expire Worker A's lease well past the 90s claim TTL before Worker B finalizes FAILED.
         SimulationRunGroupMember.no_workspace_objects.filter(id=member.id).update(
-            claim_expires_at=timezone.now() - timedelta(seconds=1)
+            claim_expires_at=timezone.now() - timedelta(minutes=5)
         )
 
         # Worker B steals the expired lease and finalizes FAILED (usage_limit).
@@ -2108,10 +2110,112 @@ def test_stale_owner_losing_fence_before_dispatch_cleans_up_unattached_child(
     assert results["a"] == result_b
     assert result_b["runs"][0]["status"] == RunGroupMemberStatus.FAILED
     assert result_b["runs"][0]["error"]["code"] == "usage_limit"
-    # Stale Worker A created a child after losing the fence, cleaned it up before
-    # dispatch, and never dispatched it to Temporal.
     assert start_workflow.call_count == 0
     assert (
         HostedHarnessJob.no_workspace_objects.filter(environment=target_env).count()
         == 0
     )
+
+    # Running LV-B7's orphan sweeper well past the 2m grace period must find and dispatch
+    # zero hidden children behind the failed member.
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as sweeper_dispatch,
+    ):
+        swept = sweep_orphaned_queued_runs(now=timezone.now() + timedelta(minutes=5))
+    assert swept["dispatched"] == 0
+    assert sweeper_dispatch.call_count == 0
+
+    detail = get_run_group_detail(
+        group_id=group.id,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert detail is not None
+    assert detail["members"][0]["status"] == LiveRunStatus.FAILED
+    assert detail["members"][0]["run_test_id"] is None
+    assert detail["members"][0]["test_execution_id"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_lease_expiry_mid_create_transaction_rolls_back_child_atomically(
+    user, organization, workspace
+):
+    from simulate.services import run_groups as run_groups_module
+    from simulate.services.harness_submit import sweep_orphaned_queued_runs
+
+    target_env = _make_environment(
+        organization, workspace, key="mid-tx-expiry-env", name="Mid Tx Expiry Env"
+    )
+    original_create = run_groups_module.create_selected_harness_run
+
+    def expire_before_on_child_created(*args, **kwargs):
+        original_on_child_created = kwargs["on_child_created"]
+
+        def expiring_on_child_created(child):
+            # Simulate a >90s stall inside create_selected_harness_run's DB transaction
+            # after before_create_lock passed and right before commit.
+            member = SimulationRunGroupMember.no_workspace_objects.get(
+                group__idempotency_key="idem-mid-tx-expiry",
+                position=1,
+            )
+            with patch(
+                "simulate.services.run_groups.timezone.now",
+                return_value=member.claim_expires_at + timedelta(seconds=1),
+            ):
+                return original_on_child_created(child)
+
+        kwargs["on_child_created"] = expiring_on_child_created
+        return original_create(*args, **kwargs)
+
+    with (
+        patch(
+            "simulate.services.run_groups.create_selected_harness_run",
+            side_effect=expire_before_on_child_created,
+        ),
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+        ) as start_workflow,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-mid-tx-expiry",
+            environment_ids=[target_env.id],
+            trials=1,
+        )
+
+    assert exc_info.value.code == "run_group_in_progress"
+    assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+    assert start_workflow.call_count == 0
+    # Entire child creation transaction rolled back cleanly: zero orphan rows in DB.
+    assert (
+        HostedHarnessJob.no_workspace_objects.filter(environment=target_env).count()
+        == 0
+    )
+    assert (
+        SimulationTestExecution.no_workspace_objects.filter(
+            run_test=target_env.run_test
+        ).count()
+        == 0
+    )
+
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as sweeper_dispatch,
+    ):
+        swept = sweep_orphaned_queued_runs(now=timezone.now() + timedelta(minutes=5))
+    assert swept["dispatched"] == 0
+    assert sweeper_dispatch.call_count == 0

@@ -425,6 +425,8 @@ def create_selected_harness_run(
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
     split: str | None = None,
+    before_create_lock: Callable[[], None] | None = None,
+    on_child_created: Callable[[HostedHarnessJob], None] | None = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -584,6 +586,8 @@ def create_selected_harness_run(
             )
 
     with transaction.atomic():
+        if before_create_lock is not None:
+            before_create_lock()
         try:
             environment = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=environment.id
@@ -974,6 +978,8 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        if on_child_created is not None:
+            on_child_created(child)
         return child, True
 
 
