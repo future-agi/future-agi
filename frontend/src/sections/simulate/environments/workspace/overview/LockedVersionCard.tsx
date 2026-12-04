@@ -39,6 +39,15 @@ export interface LockedVersion {
   unlockedBy: string | null;
   train: number;
   test: number;
+  readyRelease: ReadyRelease | null;
+  comparableWithReady: boolean | null;
+}
+
+// The ready release a lock of an environment built from a ready one takes its
+// split from (versions.js::readyLine).
+interface ReadyRelease {
+  id: string;
+  name: string;
 }
 
 // A version as useEnvironmentVersions maps it (versions.js::versionFromApi), with
@@ -62,6 +71,8 @@ interface LockPreview extends VersionPair {
   train: number | null;
   test: number | null;
   testTarget: number | null;
+  readyRelease: ReadyRelease | null;
+  comparableWithReady: boolean | null;
 }
 
 // What the open confirmation acts on: the pair it opened with, and its name, or a
@@ -196,6 +207,14 @@ export default function LockedVersionCard({
     );
   };
   const needsScenarios = ADD_SCENARIOS_FOR.includes(lock.refusal?.code ?? "");
+  // Whose comparison line the scores are on: the lock's, else what a lock would record.
+  const compared = current ?? lock;
+  const comparison = compared.readyRelease
+    ? LOCK_COPY.comparison(
+        compared.readyRelease.name,
+        Boolean(compared.comparableWithReady),
+      )
+    : null;
   const confirmLock = confirm && "lock" in confirm ? confirm : null;
   const confirmUnlock = confirm && "unlock" in confirm ? confirm.unlock : null;
 
@@ -235,6 +254,29 @@ export default function LockedVersionCard({
       >
         {versionLine(defaults)}
       </Typography>
+      {comparison && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          data-testid="lock-comparison"
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <StatusBadge
+            status={comparison.badge}
+            label={comparison.badge}
+            role={comparison.role}
+          />
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {comparison.line}
+          </Typography>
+        </Stack>
+      )}
       <Box component="table" sx={{ width: 1, borderCollapse: "collapse" }}>
         <Box component="thead">
           <Box component="tr" sx={{ borderBottom: 1, borderColor: "divider" }}>

@@ -235,11 +235,12 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
 };
-// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null.
+// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
+// as is the ready release of a lock that takes no ready release's split.
 // A lock refusal has no nested ref; it is listed so its scalar fields keep their null.
 const HARNESS_LOCKED_VERSION_NULLABLE_REFS = {
-  HarnessLockedVersion: ["locked_by", "unlocked_by"],
-  HarnessLockPreview: ["refusal"],
+  HarnessLockedVersion: ["locked_by", "unlocked_by", "ready_release"],
+  HarnessLockPreview: ["refusal", "ready_release"],
   HarnessLockRefusal: [],
 };
 // An environment with no Fix run reads null; a readiness row or worker with nothing to

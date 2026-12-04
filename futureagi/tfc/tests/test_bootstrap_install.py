@@ -252,6 +252,7 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
         "seed_ready_environments",
     ]
     assert ran[0][1] == {"interactive": False, "verbosity": 1}
+    assert ran[2][1]["lock"] is True
     assert connected == ["model_hub_seed_default_prompt_labels"]
     assert any("createcachetable failed (continuing)" in line for line in logged)
 

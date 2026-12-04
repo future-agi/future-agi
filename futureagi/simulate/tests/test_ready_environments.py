@@ -503,7 +503,7 @@ class TestCommand:
 
         call_command("seed_ready_environments", "--list", str(pinned), stdout=out)
 
-        assert "2 registered, 0 already present, 0 failed" in out.getvalue()
+        assert "2 registered, 0 already present, 0 locked, 0 failed" in out.getvalue()
 
     def test_fails_when_one_was_not_registered(
         self, published, fetched, stored, monkeypatch
@@ -522,7 +522,7 @@ class TestCommand:
                 stderr=err,
             )
 
-        assert "1 registered, 0 already present, 1 failed" in out.getvalue()
+        assert "1 registered, 0 already present, 0 locked, 1 failed" in out.getvalue()
         assert "banking:" in err.getvalue()
 
     def test_a_malformed_list_fails(self, tmp_path):

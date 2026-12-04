@@ -44,6 +44,7 @@ from simulate.models import (
     HarnessAgentBinding,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -335,7 +336,9 @@ def organization_agent_version(
     return version
 
 
-def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
+def _suite_summary(
+    suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
+) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
@@ -347,6 +350,7 @@ def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
         "scenario_count": len(scenarios),
         "origins": origins,
         "policy_profile": suite.manifest.get("policy_profile") or {},
+        "lock": lock,
     }
 
 
@@ -375,6 +379,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.harness_release_locks import lock_summary
+
+    locks = {
+        lock.suite_id: lock_summary(lock)
+        for lock in HarnessReleaseLock._base_manager.filter(
+            suite__environment__in=environments
+        )
+    }
     results = []
     for environment in environments:
         rules = (environment.policy or {}).get("rules") or []
@@ -423,7 +435,8 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     ],
                 },
                 "suites": [
-                    _suite_summary(suite) for suite in suites.get(environment.id, [])
+                    _suite_summary(suite, locks.get(suite.id))
+                    for suite in suites.get(environment.id, [])
                 ],
                 "catalogue": (environment.manifest.get("metadata") or {}).get(
                     "catalogue"

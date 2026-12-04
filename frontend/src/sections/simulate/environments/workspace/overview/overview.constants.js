@@ -357,6 +357,20 @@ export const LOCK_COPY = {
     `Lock ${label} is kept; its scores stay, but they're no longer a locked comparison. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
+  // An environment built from a ready one: whether its scores compare with every other
+  // lock of that ready environment, or start a new comparison line (a copy or an edit).
+  comparison: (name, comparable) =>
+    comparable
+      ? {
+          badge: "Comparable",
+          role: "success",
+          line: `Same tasks, split and scorer as the ready environment ${name}, so scores compare with its other locks.`,
+        }
+      : {
+          badge: "Not comparable",
+          role: "warning",
+          line: `Changed from the ready environment ${name}, so scores start a new comparison line and don't compare with its locked scores.`,
+        },
   // An unlocked row says so; a locked one adds nothing.
   earlierLine: (lockedVersion, at) =>
     `Lock ${lockedVersion.label} · ${lockPair(lockedVersion.environmentLabel, lockedVersion.suiteLabel)} · ${at}${lockedVersion.unlockedAt ? " · unlocked" : ""}`,

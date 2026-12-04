@@ -112,6 +112,8 @@ const LOCKED_VERSION: HarnessLockedVersionApi = {
   unlocked_by: null,
   train: 54,
   test: 14,
+  ready_release: null,
+  comparable_with_ready: null,
 };
 const answer = ({
   lockedVersions = [],
@@ -144,6 +146,8 @@ const answer = ({
     train: 54,
     test: 14,
     test_target: 14,
+    ready_release: null,
+    comparable_with_ready: null,
     ...lock,
   },
 });
@@ -484,6 +488,64 @@ describe("LockedVersionCard", () => {
     const { container } = render(<LockedVersionCard envId="env" />);
 
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("an environment built from a ready one", () => {
+  const READY = { id: "ready-1", name: "Retail returns" };
+
+  it("says a lock of the ready scenarios unchanged compares with the ready environment", () => {
+    state.server = answer({
+      lockedVersions: [
+        {
+          ...LOCKED_VERSION,
+          ready_release: READY,
+          comparable_with_ready: true,
+        },
+      ],
+    });
+
+    render(<LockedVersionCard envId="env" />);
+
+    const line = screen.getByTestId("lock-comparison");
+    expect(within(line).getByText("Comparable")).toBeInTheDocument();
+    expect(line).toHaveTextContent(
+      "Same tasks, split and scorer as the ready environment Retail returns",
+    );
+  });
+
+  it("marks a copy or an edit as not comparable before and after it is locked", () => {
+    state.server = answer({
+      lock: { ready_release: READY, comparable_with_ready: false },
+    });
+
+    const { unmount } = render(<LockedVersionCard envId="env" />);
+
+    expect(
+      within(screen.getByTestId("lock-comparison")).getByText("Not comparable"),
+    ).toBeInTheDocument();
+    unmount();
+
+    state.server = answer({
+      lockedVersions: [
+        {
+          ...LOCKED_VERSION,
+          ready_release: READY,
+          comparable_with_ready: false,
+        },
+      ],
+    });
+    render(<LockedVersionCard envId="env" />);
+
+    expect(screen.getByTestId("lock-comparison")).toHaveTextContent(
+      "don't compare with its locked scores",
+    );
+  });
+
+  it("shows no comparison line for an authored environment", () => {
+    render(<LockedVersionCard envId="env" />);
+
+    expect(screen.queryByTestId("lock-comparison")).not.toBeInTheDocument();
   });
 });
 

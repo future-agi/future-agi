@@ -46,6 +46,16 @@ class HarnessSuiteOriginsSerializer(serializers.Serializer):
     custom = serializers.IntegerField()
 
 
+class HarnessReleaseLockSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    digest = serializers.CharField()
+    locked_at = serializers.DateTimeField()
+    train = serializers.IntegerField(min_value=0)
+    test = serializers.IntegerField(min_value=0)
+    scorer_digest = serializers.CharField()
+    rl_access = serializers.BooleanField()
+
+
 class HarnessSuiteSummarySerializer(serializers.Serializer):
     id = serializers.UUIDField()
     digest = serializers.CharField()
@@ -53,6 +63,7 @@ class HarnessSuiteSummarySerializer(serializers.Serializer):
     scenario_count = serializers.IntegerField()
     origins = HarnessSuiteOriginsSerializer()
     policy_profile = serializers.JSONField()
+    lock = HarnessReleaseLockSerializer(allow_null=True)
 
 
 class HarnessReleaseProvenanceSerializer(serializers.Serializer):

@@ -62,6 +62,15 @@ const lockedVersion = {
   unlocked_by: null,
   train: 14,
   test: 6,
+  // An authored environment's lock takes no ready release's split.
+  ready_release: null,
+  comparable_with_ready: null,
+};
+
+// The ready release an environment built from a ready one takes its split from.
+const READY_RELEASE = {
+  id: "3b5d0b1f-8d43-4c55-9d3e-7d4c1a526a10",
+  name: "Retail returns",
 };
 
 const previews = {
@@ -78,6 +87,8 @@ const previews = {
     train: null,
     test: null,
     test_target: null,
+    ready_release: null,
+    comparable_with_ready: null,
   },
   // Too few test tasks: the counts it would get, and no target.
   blocked: {
@@ -92,6 +103,8 @@ const previews = {
     train: 7,
     test: 3,
     test_target: null,
+    ready_release: null,
+    comparable_with_ready: null,
   },
   ready: {
     environment_version_id: lockedVersion.environment_version_id,
@@ -102,6 +115,21 @@ const previews = {
     train: 14,
     test: 6,
     test_target: 6,
+    ready_release: null,
+    comparable_with_ready: null,
+  },
+  // Built from a ready one and changed from it: the ready split, a new comparison line.
+  readyCopy: {
+    environment_version_id: lockedVersion.environment_version_id,
+    suite_version_id: lockedVersion.suite_version_id,
+    proved: true,
+    can_lock: true,
+    refusal: null,
+    train: 25,
+    test: 9,
+    test_target: 9,
+    ready_release: READY_RELEASE,
+    comparable_with_ready: false,
   },
 };
 
@@ -120,7 +148,14 @@ describe.each([
       agent: [version],
       environment: [version],
       suite: [version],
-      locked_versions: [lockedVersion],
+      locked_versions: [
+        lockedVersion,
+        {
+          ...lockedVersion,
+          ready_release: READY_RELEASE,
+          comparable_with_ready: true,
+        },
+      ],
     };
 
     expect(schema.parse(body)).toEqual(body);
