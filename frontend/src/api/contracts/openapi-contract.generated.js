@@ -40473,6 +40473,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
               maxItems: 200,
             },
           },
+          exclude_keys: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+                maxLength: 255,
+                minLength: 1,
+              },
+              maxItems: 200,
+            },
+          },
           trials: {
             required: false,
             schema: {
@@ -40539,6 +40551,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           keys: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+                maxLength: 255,
+                minLength: 1,
+              },
+              maxItems: 200,
+            },
+          },
+          exclude_keys: {
             required: false,
             schema: {
               type: "array",
@@ -41713,6 +41737,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          exclude_scenario_keys: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
           split: {
             required: false,
             schema: {
@@ -42315,6 +42345,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
               items: {
                 $ref: "#/definitions/HarnessSuiteMember",
               },
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
+      {
+        get: {
+          operationId:
+            "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {
+            search: {
+              required: false,
+              schema: {
+                type: "string",
+                maxLength: 200,
+              },
+            },
+            limit: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: 200,
+              },
+            },
+            cursor: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+              },
+            },
+            split: {
+              required: false,
+              schema: {
+                type: "string",
+                enum: ["train", "test"],
+              },
+            },
+          },
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessSuiteMemberPage",
             },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -85083,7 +85163,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessCapabilitySelection: {
-      required: ["scenario_ids"],
       type: "object",
       properties: {
         agent_version_id: {
@@ -85102,6 +85181,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
         },
         scenario_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 1000,
+        },
+        exclude_scenario_ids: {
+          description:
+            "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
           type: "array",
           items: {
             type: "string",
@@ -87989,6 +88079,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           maxItems: 1000,
         },
+        exclude_scenario_ids: {
+          description:
+            "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 1000,
+        },
         split: {
           title: "Split",
           description:
@@ -89678,6 +89779,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessSuiteMemberPage: {
+      required: ["items", "next", "total"],
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSuiteMember",
+          },
+        },
+        next: {
+          title: "Next",
+          description: "The cursor for the next page; null on the last.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          description: "Every match, across all pages.",
+          type: "integer",
         },
       },
     },
@@ -103837,6 +103962,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
           type: "integer",
+          readOnly: true,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          description:
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        started_at: {
+          title: "Started at",
+          description:
+            "When this run started (not when its run test was made).",
+          type: "string",
+          format: "date-time",
           readOnly: true,
         },
         avg_score: {
