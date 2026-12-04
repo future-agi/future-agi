@@ -56,6 +56,7 @@ from simulate.services.run_asks import (
     launch_key_reused,
     launch_run_ask,
     question_definitions,
+    sent_config_templates,
     sent_questions,
 )
 from simulate.views.run_results_v3 import _execution_for_request
@@ -238,11 +239,13 @@ class RunAsksView(APIView):
             # A repeat of a launch that went through returns its ask, before any
             # eval is read again or a gate could refuse what it already spent.
             sent = sent_questions(data["questions"])
+            picked = sent_config_templates(execution, data["questions"])
             earlier = earlier_launch(
                 _asks_of(request, execution),
                 launch_key,
                 sent,
                 data["selection"],
+                picked,
             )
             if earlier is not None:
                 return self._launched(earlier, status.HTTP_200_OK)
@@ -265,6 +268,7 @@ class RunAsksView(APIView):
                     launch_key,
                     sent,
                     data["selection"],
+                    picked,
                 )
                 if earlier is None:
                     raise launch_key_reused() from None
