@@ -24,6 +24,11 @@ launches are driven in their reading-only variant (``certify_only`` with
 stop before the entrypoint. A validation that certifies or proves, and an adaptation,
 are not driven here: a unit test of the decision covers them.
 
+Telephony follows the stored connector only. Admission stores Vapi or Retell for an
+``auto`` job only when its source scan found that provider, the job carries its key
+and no LiveKit URL; a job still stored on ``auto`` with such a key is refused at
+launch.
+
 The Daytona command-string check covers execution and both chat paths. Authoring, the
 agent reading and the scenario writer hand their environment over as ``env=``, not
 in a command string.
@@ -58,9 +63,13 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_gateway import (
     _SIMULATOR_SECRETS_PATH,
     HostedHarnessGateway,
+    _explicit_connector_refusal,
     _launch_may_place_calls,
     _platform_simulator_material,
+    _resolved_egress_domains,
     _runs_hosted_entrypoint,
+    _webrtc_egress_cidrs,
+    resolve_detected_connector,
 )
 from simulate.services.hosted_sandbox.daytona import DaytonaSandbox
 from simulate.services.phone_telephony import sandbox_phone_telephony
@@ -563,7 +572,35 @@ def _launch(
     mode: str = "normal",
     provider: str = "recording",
     secrets: dict[str, str] | None = None,
+    agent: dict[str, Any] | None = None,
 ) -> _Handed:
+    attempt, handed = _launch_attempt(
+        organization,
+        settings,
+        monkeypatch,
+        kind,
+        mode=mode,
+        provider=provider,
+        secrets=secrets,
+        agent=agent,
+    )
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING, attempt.terminal_failure
+    return handed
+
+
+def _launch_attempt(
+    organization,
+    settings,
+    monkeypatch,
+    kind: str,
+    *,
+    mode: str = "normal",
+    provider: str = "recording",
+    secrets: dict[str, str] | None = None,
+    agent: dict[str, Any] | None = None,
+) -> tuple[HostedHarnessAttempt, _Handed]:
+    """Launch one job and return its attempt, whatever its state, and what the
+    sandbox was handed. ``agent`` replaces the job's agent as stored."""
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
     settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
     settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
@@ -588,9 +625,12 @@ def _launch(
             "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
             lambda _self, _job: dict(secrets),
         )
+    payload = _payload(kind, **metadata)
+    if agent is not None:
+        payload["agent"] = copy.deepcopy(agent)
     job, _ = create_hosted_job(
         organization,
-        _payload(kind, **metadata),
+        payload,
         idempotency_key=f"sweep-{kind}-{mode}-{provider}",
     )
     handed = _Handed()
@@ -600,9 +640,8 @@ def _launch(
         job, endpoint_base_url="https://platform.example.com"
     )
 
-    assert attempt.state == HostedHarnessAttempt.State.RUNNING, attempt.terminal_failure
     _collect_sdk_calls(client, handed)
-    return handed
+    return attempt, handed
 
 
 @pytest.mark.django_db
@@ -659,19 +698,191 @@ def test_a_launch_sends_telephony_only_when_its_steps_may_place_a_call(
     assert may_call is sends
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize("name", ["VAPI_API_KEY", "RETELL_API_KEY"])
-def test_an_auto_launch_with_a_provider_named_secret_gets_no_platform_telephony(
-    organization, settings, monkeypatch, name
+_REF = {
+    "manager": "platform-vault",
+    "key": "customer-provider-key",
+    "version": "1",
+    "purpose": "target_provider",
+}
+_WEBRTC_CIDRS = ["143.223.88.0/21", "216.39.248.0/21"]
+# Each voice provider: its key's name, and a host only its connector opens.
+_PROVIDERS = {
+    "vapi": ("VAPI_API_KEY", "*.vapi.ai"),
+    "retell": ("RETELL_API_KEY", "api.retellai.com"),
+}
+
+
+def _auto_agent(name: str) -> dict[str, Any]:
+    return {"connector": "auto", "config": {}, "secret_refs": {name: _REF}}
+
+
+@pytest.mark.parametrize(
+    "detected, refs, config, settled",
+    [
+        pytest.param(["vapi"], ["VAPI_API_KEY"], {}, "vapi", id="vapi"),
+        pytest.param(["retell"], ["RETELL_API_KEY"], {}, "retell", id="retell"),
+        # Credential names alone never settle it.
+        pytest.param([], ["VAPI_API_KEY"], {}, "auto", id="names-only"),
+        # The detected provider's own family must be complete.
+        pytest.param(["vapi"], ["RETELL_API_KEY"], {}, "auto", id="other-family"),
+        pytest.param(["livekit"], ["VAPI_API_KEY"], {}, "auto", id="livekit-scan"),
+        # Two detected providers with complete families: nothing to choose by.
+        pytest.param(
+            ["retell", "vapi"],
+            ["RETELL_API_KEY", "VAPI_API_KEY"],
+            {},
+            "auto",
+            id="ambiguous",
+        ),
+        # A LiveKit URL decides first at launch, by secret ref or by config.
+        pytest.param(
+            ["vapi"], ["VAPI_API_KEY", "LIVEKIT_URL"], {}, "auto", id="livekit-url-ref"
+        ),
+        pytest.param(
+            ["vapi"],
+            ["VAPI_API_KEY"],
+            {"livekit_url": "wss://agent.example.test"},
+            "auto",
+            id="livekit-url-config",
+        ),
+    ],
+)
+def test_admission_settles_auto_only_from_a_detected_provider_with_its_family(
+    detected, refs, config, settled
 ):
-    # A customer names its own secrets: a code agent with a secret named like a
-    # voice provider's key still gets no platform LiveKit or dialer values.
+    payload = _payload("auto")
+    payload["agent"]["secret_refs"] = {name: _REF for name in refs}
+    payload["agent"]["config"] = dict(config)
+
+    resolved = resolve_detected_connector(payload, detected)
+
+    assert resolved["agent"]["connector"] == settled
+    assert payload["agent"]["connector"] == "auto"
+
+
+@pytest.mark.parametrize("connector", ["vapi", "retell", "livekit", "phone"])
+def test_admission_never_changes_an_explicit_connector(connector):
+    payload = _payload("auto")
+    payload["agent"] = {
+        "connector": connector,
+        "config": {},
+        "secret_refs": {"VAPI_API_KEY": _REF, "RETELL_API_KEY": _REF},
+    }
+
+    resolved = resolve_detected_connector(payload, ["vapi"])
+
+    assert resolved["agent"]["connector"] == connector
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("settle", [True, False], ids=["settled-auto", "explicit"])
+@pytest.mark.parametrize("connector", sorted(_PROVIDERS))
+def test_a_vapi_or_retell_launch_gets_its_telephony_egress_and_media_ranges(
+    organization, settings, monkeypatch, connector, settle
+):
+    settings.ALK_HOSTED_WEBRTC_EGRESS_CIDRS = _WEBRTC_CIDRS
+    name, host = _PROVIDERS[connector]
+    if settle:
+        # An ``auto`` job whose source scan found the provider and that carries its
+        # key is stored on the provider's connector.
+        stored = resolve_detected_connector({"agent": _auto_agent(name)}, [connector])
+        agent = stored["agent"]
+        assert agent["connector"] == connector
+    else:
+        agent = {"connector": connector, "config": {}, "secret_refs": {name: _REF}}
+
     handed = _launch(
-        organization, settings, monkeypatch, "auto", secrets={name: "customer-value"}
+        organization,
+        settings,
+        monkeypatch,
+        "auto",
+        secrets={name: "customer-value"},
+        agent=agent,
     )
 
     _assert_absent(handed, NEVER_HOSTED)
-    _assert_absent(handed, set(TELEPHONY))
+    _assert_absent(handed, set(TELEPHONY) - set(LIVEKIT))
+    # The simulated caller joins the platform LiveKit project.
+    _assert_simulator_file_holds(handed, LIVEKIT)
+    [spec] = handed.specs
+    assert host in spec.allowed_domains
+    assert LIVEKIT_HOST in spec.allowed_domains
+    assert spec.allowed_cidrs == tuple(sorted(_WEBRTC_CIDRS))
+    _assert_harness_key_interim(handed)
+
+
+@pytest.mark.parametrize("connector", sorted(_PROVIDERS))
+def test_an_auto_job_with_only_a_provider_key_name_gets_nothing_for_it(
+    settings, connector
+):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_WEBRTC_EGRESS_CIDRS = _WEBRTC_CIDRS
+    name, host = _PROVIDERS[connector]
+    payload = _payload("auto")
+    payload["agent"] = _auto_agent(name)
+    secrets = {name: "customer-value"}
+
+    # No scan detection: admission leaves it on ``auto``.
+    stored = resolve_detected_connector(payload, [])
+
+    assert stored["agent"]["connector"] == "auto"
+    assert sandbox_phone_telephony(stored) == {}
+    assert host not in _resolved_egress_domains(stored, secrets, {}, None)
+    assert _webrtc_egress_cidrs(stored, secrets) == ()
+    # Its launch is refused (see below) rather than run without telephony.
+    refusal = _explicit_connector_refusal(stored, secrets)
+    assert refusal is not None
+    assert refusal.code == "explicit_connector_required"
+    assert refusal.status_code == 422
+    assert refusal.retryable is False
+
+
+@pytest.mark.parametrize(
+    "agent, secrets",
+    [
+        # No voice provider key: it launches as before.
+        pytest.param(_AGENTS["auto"], {"OPENAI_API_KEY": "v"}, id="auto-no-key"),
+        # A LiveKit URL still decides first, as before.
+        pytest.param(
+            _AGENTS["auto"],
+            {"LIVEKIT_URL": "wss://agent.example.test", "VAPI_API_KEY": "v"},
+            id="auto-livekit-url",
+        ),
+        pytest.param(_AGENTS["vapi_web"], {"VAPI_API_KEY": "v"}, id="explicit-vapi"),
+        pytest.param(
+            _AGENTS["retell_web"], {"RETELL_API_KEY": "v"}, id="explicit-retell"
+        ),
+    ],
+)
+def test_only_a_stored_auto_job_with_provider_keys_is_refused(agent, secrets):
+    assert _explicit_connector_refusal({"agent": agent}, secrets) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("connector", sorted(_PROVIDERS))
+def test_a_stored_auto_launch_with_a_provider_key_is_refused_before_any_sandbox(
+    organization, settings, monkeypatch, connector
+):
+    # Stored before admission settled connectors, or its source did not show the
+    # provider: a launch no longer reads Vapi or Retell from the key's name.
+    name, _host = _PROVIDERS[connector]
+
+    attempt, handed = _launch_attempt(
+        organization,
+        settings,
+        monkeypatch,
+        "auto",
+        secrets={name: "customer-value"},
+        agent=_auto_agent(name),
+    )
+
+    assert attempt.state == HostedHarnessAttempt.State.FAILED
+    assert attempt.terminal_failure["code"] == "explicit_connector_required"
+    assert attempt.terminal_failure["domain"] == "environment"
+    # Nothing was launched: no sandbox, no upload, no command.
+    assert handed.specs == []
+    assert handed.uploads == []
+    assert handed.commands == []
 
 
 @pytest.mark.django_db

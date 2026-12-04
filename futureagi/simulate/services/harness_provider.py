@@ -2573,6 +2573,18 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+        from simulate.services.hosted_harness_gateway import resolve_detected_connector
+
+        # Settled once, here, before the job and its agent version are stored: an
+        # ``auto`` job whose source uses Vapi or Retell and that carries that
+        # provider's complete credential family is stored on that connector. Every
+        # launch reads the stored connector and never infers one from key names.
+        # A build of an existing agent version takes that version's connector,
+        # settled when the version itself was checked.
+        if not connected_build:
+            payload = resolve_detected_connector(
+                payload, source_analysis[0] if source_analysis else ()
+            )
         design_runtime = connected_runtime
         if review_pending and replayed is None:
             from simulate.services.harness_design_review import refreshed_agent

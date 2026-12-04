@@ -75,8 +75,9 @@ def sandbox_phone_telephony(payload: Mapping[str, Any]) -> dict[str, str]:
     Retell voice target. The trunk and caller ID go only to a job that dials a number.
     A LiveKit target brings its own project, and a text target needs none of them.
 
-    Only the job's declared connector counts: an ``auto`` job gets none of these,
-    whatever its credentials are named.
+    Only the job's stored connector counts. Admission stores Vapi or Retell for an
+    ``auto`` job whose source scan found that provider; a job still on ``auto`` gets
+    none of these, whatever its credentials are named.
     """
     # Interim, all of it: the phone and Vapi/Retell voice jobs get the platform LiveKit
     # pair, and a dialling job the trunk and caller ID, because the runtime's call
