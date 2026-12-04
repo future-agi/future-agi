@@ -151,8 +151,44 @@ const render = (props = {}, readingEnabled = true) => {
       <BuildEnvironmentDrawer open onClose={onClose} {...props} />
     </QueryClientProvider>,
   );
+  onClose.rerender = (nextProps = {}) =>
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDrawer open onClose={onClose} {...nextProps} />
+      </QueryClientProvider>,
+    );
   onClose.unmount = view.unmount;
   return onClose;
+};
+
+const observeFolderInputs = () => {
+  const mounted = [];
+  const collect = (records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches?.('input[type="file"][webkitdirectory]')) {
+          mounted.push(node);
+        }
+        for (const input of node.querySelectorAll?.(
+          'input[type="file"][webkitdirectory]',
+        ) || []) {
+          mounted.push(input);
+        }
+      }
+    }
+  };
+  const observer = new MutationObserver(collect);
+  observer.observe(document.body, { childList: true, subtree: true });
+  return {
+    mounted,
+    flush: () => collect(observer.takeRecords()),
+    reset: () => {
+      observer.takeRecords();
+      mounted.length = 0;
+    },
+    disconnect: () => observer.disconnect(),
+  };
 };
 
 const row = (name) => screen.getByRole("listitem", { name });
@@ -205,41 +241,24 @@ describe("agent reading availability", () => {
   });
 
   it("never mounts the catalog folder input while resuming an upload link", async () => {
-    const mountedInputs = [];
-    const collect = (records) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          if (node.matches?.('input[type="file"][webkitdirectory]')) {
-            mountedInputs.push(node);
-          }
-          for (const input of node.querySelectorAll?.(
-            'input[type="file"][webkitdirectory]',
-          ) || []) {
-            mountedInputs.push(input);
-          }
-        }
-      }
-    };
-    const observer = new MutationObserver(collect);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const inputs = observeFolderInputs();
     try {
       const drawer = render({ way: "upload" }, null);
-      collect(observer.takeRecords());
-      expect(mountedInputs).toHaveLength(0);
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
       drawer.enableReading();
       await screen.findByTestId("connect-upload-dropzone");
-      collect(observer.takeRecords());
-      expect(mountedInputs).toHaveLength(1);
-      expect(mountedInputs[0].isConnected).toBe(true);
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(1);
+      expect(inputs.mounted[0].isConnected).toBe(true);
       drawer.unmount();
-      observer.takeRecords();
-      mountedInputs.length = 0;
+      inputs.reset();
+
       const cached = render({ way: "upload" }, true);
       await screen.findByTestId("connect-upload-dropzone");
-      collect(observer.takeRecords());
-      expect(mountedInputs).toHaveLength(1);
-      expect(mountedInputs[0].isConnected).toBe(true);
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(1);
+      expect(inputs.mounted[0].isConnected).toBe(true);
 
       fireEvent.click(
         screen.getByRole("button", { name: "Back to build environment" }),
@@ -253,7 +272,60 @@ describe("agent reading availability", () => {
       );
       cached.unmount();
     } finally {
-      observer.disconnect();
+      inputs.disconnect();
+    }
+  });
+
+  it("never mounts the catalog folder input while resuming a ready environment link", async () => {
+    const inputs = observeFolderInputs();
+    try {
+      const drawer = render({ way: "world:rel-1:start" }, true);
+      expect(
+        await screen.findByRole("tab", { name: "Use with my agent" }),
+      ).toBeVisible();
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to build environment" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen
+            .getByTestId("connect-upload-folder")
+            .parentElement.querySelector('input[type="file"][webkitdirectory]'),
+        ).not.toBeNull(),
+      );
+      drawer.unmount();
+    } finally {
+      inputs.disconnect();
+    }
+  });
+
+  it("resets resume state on close so reopening an upload link stays covered", async () => {
+    const inputs = observeFolderInputs();
+    try {
+      const drawer = render({ way: "" }, true);
+      expect(
+        screen
+          .getByTestId("connect-upload-folder")
+          .parentElement.querySelector('input[type="file"][webkitdirectory]'),
+      ).not.toBeNull();
+
+      drawer.rerender({ open: false, way: null });
+      await waitFor(() =>
+        expect(screen.queryByTestId("connect-upload-folder")).toBeNull(),
+      );
+      inputs.reset();
+
+      drawer.rerender({ open: true, way: "upload" });
+      await screen.findByTestId("connect-upload-dropzone");
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(1);
+      expect(inputs.mounted[0].isConnected).toBe(true);
+      drawer.unmount();
+    } finally {
+      inputs.disconnect();
     }
   });
 
