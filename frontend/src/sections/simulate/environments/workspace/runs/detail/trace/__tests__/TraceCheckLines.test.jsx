@@ -77,6 +77,21 @@ describe("TraceCheckLines", () => {
     expect(screen.getAllByText(/^goal_/)).toHaveLength(5);
   });
 
+  it("tags a critical sub-goal and puts it first among its state", () => {
+    render(
+      <TraceCheckLines
+        subGoals={[
+          { name: "greet", passed: false },
+          { name: "refund", passed: false, critical: true },
+        ]}
+      />,
+    );
+
+    const lines = screen.getAllByText(/^(greet|refund)$/);
+    expect(lines.map((line) => line.textContent)).toEqual(["refund", "greet"]);
+    expect(screen.getAllByText("critical")).toHaveLength(1);
+  });
+
   it("counts the required evals that couldn't score", () => {
     render(
       <TraceCheckLines

@@ -53,6 +53,7 @@ function subGoalItem(goal, index) {
     key: `goal-${goal.name}-${index}`,
     name: subGoalLabel(goal) || goal.name,
     state,
+    critical: goal.critical === true,
     detail: [
       goal.evidence?.length ? evidenceLabel(goal.evidence) : null,
       goal.reason || null,
@@ -79,8 +80,10 @@ function evalItem(result) {
   };
 }
 
+// Critical ones lead within each state.
 const byState = (one, other) =>
-  ORDER.indexOf(one.state) - ORDER.indexOf(other.state);
+  ORDER.indexOf(one.state) - ORDER.indexOf(other.state) ||
+  Boolean(other.critical) - Boolean(one.critical);
 
 function countLine(kind, items, notEvaluated) {
   const applicable = items.filter((one) => one.state !== "not_applicable");
@@ -137,6 +140,13 @@ function Row({ item }) {
         >
           {item.name}
         </Typography>
+        {item.critical && (
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
+          >
+            {C.critical}
+          </Typography>
+        )}
       </Stack>
     </CustomTooltip>
   );
@@ -147,6 +157,7 @@ Row.propTypes = {
     name: PropTypes.string.isRequired,
     state: PropTypes.oneOf(Object.keys(STATE)).isRequired,
     detail: PropTypes.string,
+    critical: PropTypes.bool,
   }).isRequired,
 };
 
@@ -229,6 +240,7 @@ TraceCheckLines.propTypes = {
       name: PropTypes.string,
       result: PropTypes.string,
       passed: PropTypes.bool,
+      critical: PropTypes.bool,
       reason: PropTypes.string,
       evidence: PropTypes.arrayOf(PropTypes.string),
     }),

@@ -346,6 +346,7 @@ export const CHECK_LINE_COPY = {
   waitingAll: (total) => `${total} waiting`,
   showMore: (n) => `+ ${n} more`,
   showLess: "Show less",
+  critical: "critical",
   state: {
     failed: "Failed",
     passed: "Passed",
