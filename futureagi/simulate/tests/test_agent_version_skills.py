@@ -660,9 +660,19 @@ def test_service_set_label_raises_label_note_required_without_test_run(
             actor=actor,
             name="production",
             version_number=sv1.number,
+            require_note_without_evidence=True,
         )
     assert exc.value.code == "label_note_required"
     assert exc.value.status == 400
+
+    # Default require_note_without_evidence=False remains additive/backward-compatible.
+    compat = set_label(
+        skill=skill,
+        actor=actor,
+        name="staging",
+        version_number=sv1.number,
+    )
+    assert compat.version_id == sv1.id
 
 
 def test_attach_on_pending_parent_schedules_preflight_instead_of_stalling(
