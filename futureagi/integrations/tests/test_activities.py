@@ -18,6 +18,7 @@ from integrations.models import (
     SyncStatus,
 )
 from integrations.temporal.activities import (
+    _REDACTION_MAX_RUNS,
     _retry_on_429,
     check_integration_error_alerts,
     poll_active_integrations,
@@ -565,6 +566,12 @@ class TestSyncPIIRedaction:
         project.metadata = {"pii_redaction_enabled": enabled}
         project.save(update_fields=["metadata"])
 
+    @staticmethod
+    def _set_window(connection, *, last_synced_at, backfill_completed: bool) -> None:
+        connection.last_synced_at = last_synced_at
+        connection.backfill_completed = backfill_completed
+        connection.save(update_fields=["last_synced_at", "backfill_completed"])
+
     def test_redaction_on_stores_the_redacted_trace(
         self, monkeypatch, sync_env, integration_connection, int_project
     ):
@@ -581,6 +588,26 @@ class TestSyncPIIRedaction:
         log = SyncLog.objects.get(connection=integration_connection)
         assert log.status == SyncStatus.SUCCESS
         assert log.traces_fetched == 1
+
+    def test_redaction_on_without_failures_advances_the_window(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """A first run whose traces all redact moves the sync time and marks the
+        backfill complete, as without redaction."""
+        _pii_engines(monkeypatch)
+        self._set_redaction(int_project, True)
+        self._set_window(
+            integration_connection, last_synced_at=None, backfill_completed=False
+        )
+        self._serve(sync_env.svc, {"lf-pii-1": _pii_trace("lf-pii-1")})
+
+        sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        integration_connection.refresh_from_db()
+        assert integration_connection.last_synced_at is not None
+        assert integration_connection.backfill_completed is True
+        assert integration_connection.status_message == ""
 
     def test_redaction_on_reads_the_setting_once_per_run(
         self, monkeypatch, sync_env, integration_connection, int_project
@@ -662,6 +689,10 @@ class TestSyncPIIRedaction:
     ):
         _pii_engines(monkeypatch, fail_on=PII_FAIL_MARKER)
         self._set_redaction(int_project, True)
+        # A first run: the failed trace must not end the backfill.
+        self._set_window(
+            integration_connection, last_synced_at=None, backfill_completed=False
+        )
         self._serve(
             sync_env.svc,
             {
@@ -688,12 +719,17 @@ class TestSyncPIIRedaction:
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert "1 trace" in integration_connection.status_message
+        # The window is kept, so the next run fetches the failed trace again.
+        assert integration_connection.last_synced_at is None
+        assert integration_connection.backfill_completed is False
+        assert integration_connection.sync_cursor == {"redaction_held_runs": 1}
 
         failed = [
             e for e in logs if e["event"] == "langfuse_sync_trace_redaction_failed"
         ]
         assert len(failed) == 1
         assert failed[0]["trace_id"] == "lf-bad-1"
+        assert failed[0]["stage"] == "sync"
         assert failed[0]["error_type"] == "PIIScrubError"
         assert "exc_info" not in failed[0]
         recorded = json.dumps(
@@ -731,9 +767,14 @@ class TestSyncPIIRedaction:
     def test_scrub_failure_on_retry_stores_nothing_and_logs_no_value(
         self, monkeypatch, sync_env, integration_connection, int_project
     ):
-        """A trace that fails redaction on the retry pass is counted, not stored."""
+        """A trace that fails redaction on the retry pass is counted, not stored,
+        and the sync time stays where it was."""
         _pii_engines(monkeypatch, fail_on=PII_FAIL_MARKER)
         self._set_redaction(int_project, True)
+        last_synced = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
+        self._set_window(
+            integration_connection, last_synced_at=last_synced, backfill_completed=True
+        )
         sync_env.svc.fetch_traces.return_value = {
             "traces": [{"id": "lf-retry-bad"}],
             "has_more": False,
@@ -754,17 +795,22 @@ class TestSyncPIIRedaction:
         assert "1 trace" in log.error_message
         integration_connection.refresh_from_db()
         assert "1 trace" in integration_connection.status_message
+        assert integration_connection.last_synced_at == last_synced
+        assert integration_connection.backfill_completed is True
         self._assert_one_failure_logged(logs, trace_id="lf-retry-bad", stage="retry")
         self._assert_no_value_recorded(logs, log, integration_connection)
 
     def test_scrub_failure_on_backfill_stores_nothing_and_logs_no_value(
         self, monkeypatch, sync_env, integration_connection, int_project
     ):
-        """A backfilled trace that fails redaction is reported, not stored. With
-        no new traces the run is not marked failed: that trace is fetched again
-        on every run."""
+        """A backfilled trace that fails redaction is reported, not stored. It
+        stays without spans, so the next run's backfill pass fetches it again:
+        it does not mark the run failed or hold the window."""
         _pii_engines(monkeypatch, fail_on=PII_FAIL_MARKER)
         self._set_redaction(int_project, True)
+        self._set_window(
+            integration_connection, last_synced_at=None, backfill_completed=False
+        )
         Trace.objects.create(project=int_project, external_id="lf-backfill-bad")
         sync_env.svc.fetch_trace_detail.return_value = _pii_trace(
             "lf-backfill-bad", extra=f"{PII_FAIL_MARKER} x"
@@ -780,10 +826,124 @@ class TestSyncPIIRedaction:
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert "1 trace" in integration_connection.status_message
+        assert integration_connection.last_synced_at is not None
+        assert integration_connection.backfill_completed is True
+        assert Trace.objects.filter(
+            project=int_project, external_id="lf-backfill-bad"
+        ).exists()
         self._assert_one_failure_logged(
             logs, trace_id="lf-backfill-bad", stage="backfill"
         )
         self._assert_no_value_recorded(logs, log, integration_connection)
+
+    def test_scrub_failure_then_fetch_error_keeps_notice_and_window(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """A run that ends in an error after a trace failed redaction still
+        reports that trace and keeps the sync time."""
+        _pii_engines(monkeypatch, fail_on=PII_FAIL_MARKER)
+        self._set_redaction(int_project, True)
+        last_synced = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
+        self._set_window(
+            integration_connection, last_synced_at=last_synced, backfill_completed=True
+        )
+        self._serve(
+            sync_env.svc,
+            {
+                "lf-bad-1": _pii_trace("lf-bad-1", extra=f"{PII_FAIL_MARKER} x"),
+                "lf-good-1": _pii_trace("lf-good-1"),
+            },
+        )
+        # Page 1 lists both traces and says there is more; page 2 fails.
+        page_one = {**sync_env.svc.fetch_traces.return_value, "has_more": True}
+        sync_env.svc.fetch_traces.side_effect = [
+            page_one,
+            RuntimeError("upstream unavailable"),
+        ]
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.status == SyncStatus.PARTIAL
+        assert log.traces_fetched == 1
+        assert "1 trace" in log.error_message
+        assert "upstream unavailable" in log.error_message
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
+        assert "1 trace" in integration_connection.status_message
+        assert "Partial sync" in integration_connection.status_message
+        assert integration_connection.last_synced_at == last_synced
+        assert integration_connection.backfill_completed is True
+        self._assert_one_failure_logged(logs, trace_id="lf-bad-1", stage="sync")
+        self._assert_no_value_recorded(logs, log, integration_connection)
+
+    def test_scrub_failure_on_every_run_moves_the_window_on_the_last_run(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """A trace that fails redaction on every attempt holds the window for a
+        bounded number of runs; the last of them moves it on and skips it."""
+        _pii_engines(monkeypatch, fail_on=PII_FAIL_MARKER)
+        self._set_redaction(int_project, True)
+        self._set_window(
+            integration_connection, last_synced_at=None, backfill_completed=False
+        )
+        self._serve(
+            sync_env.svc,
+            {
+                "lf-bad-1": _pii_trace("lf-bad-1", extra=f"{PII_FAIL_MARKER} x"),
+                "lf-good-1": _pii_trace("lf-good-1"),
+            },
+        )
+
+        for held_runs in range(1, _REDACTION_MAX_RUNS):
+            sync_integration_connection(str(integration_connection.id))
+            integration_connection.refresh_from_db()
+            assert integration_connection.last_synced_at is None
+            assert integration_connection.backfill_completed is False
+            assert integration_connection.sync_cursor == {
+                "redaction_held_runs": held_runs
+            }
+            assert "tries them again" in integration_connection.status_message
+
+        sync_integration_connection(str(integration_connection.id))
+
+        integration_connection.refresh_from_db()
+        assert integration_connection.last_synced_at is not None
+        assert integration_connection.backfill_completed is True
+        assert integration_connection.sync_cursor == {}
+        assert "1 trace" in integration_connection.status_message
+        assert "are skipped" in integration_connection.status_message
+        assert "tries them again" not in integration_connection.status_message
+        logs = SyncLog.objects.filter(connection=integration_connection)
+        assert logs.count() == _REDACTION_MAX_RUNS
+        assert {log.status for log in logs} == {SyncStatus.PARTIAL}
+        # Each run fetched the failed trace again; only the other one is stored.
+        assert sync_env.svc.fetch_trace_detail.call_count == 2 * _REDACTION_MAX_RUNS
+        assert sync_env.upsert.call_count == _REDACTION_MAX_RUNS
+        for call in sync_env.upsert.call_args_list:
+            assert call.kwargs["assembled_trace"]["id"] == "lf-good-1"
+
+    def test_clean_run_after_a_held_run_moves_the_window_and_clears_the_count(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        _pii_engines(monkeypatch)
+        self._set_redaction(int_project, True)
+        last_synced = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
+        self._set_window(
+            integration_connection, last_synced_at=last_synced, backfill_completed=True
+        )
+        integration_connection.sync_cursor = {"redaction_held_runs": 1, "page": 3}
+        integration_connection.save(update_fields=["sync_cursor"])
+        self._serve(sync_env.svc, {"lf-pii-1": _pii_trace("lf-pii-1")})
+
+        sync_integration_connection(str(integration_connection.id))
+
+        integration_connection.refresh_from_db()
+        assert integration_connection.last_synced_at > last_synced
+        assert integration_connection.sync_cursor == {"page": 3}
+        assert integration_connection.status_message == ""
 
     def test_engines_unavailable_fetches_nothing_and_keeps_the_window(
         self, sync_env, integration_connection, int_project
