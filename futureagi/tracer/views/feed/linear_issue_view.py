@@ -338,9 +338,11 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/integrations/linear/teams/
 
     Returns the list of Linear teams for the team picker dropdown.
-    Requires an active Linear integration for the request's organization.
+    Requires an active Linear integration for the user's org.
     """
 
+    # The integration is the one connected for the request's organization and
+    # workspace (``_linear_connection_for_request``), never the profile org's.
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
