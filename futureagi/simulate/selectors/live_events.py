@@ -26,7 +26,16 @@ _MAX_SCENARIO_KEY_LENGTH = 255
 _CURSOR_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)$")
 _LIVE_VIEW_EVENT_TYPES: frozenset[str] = frozenset(LiveViewEventType.values)
 _CALL_MONITOR_EVENT_TYPE: str = str(LiveViewEventType.CALL_MONITOR)
-_FORBIDDEN_LISTEN_KEYS: frozenset[str] = frozenset({"listen_url", "listenurl"})
+_FORBIDDEN_LISTEN_KEYS: frozenset[str] = frozenset(
+    {
+        "listen_url",
+        "listenurl",
+        "livekit_token",
+        "livekittoken",
+        "livekit_api_secret",
+        "livekitapisecret",
+    }
+)
 
 
 class InvalidLiveEventsCursorError(ValueError):

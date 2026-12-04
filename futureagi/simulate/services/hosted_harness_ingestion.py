@@ -66,6 +66,7 @@ from simulate.services.live_listen_cache import (
     clear_trial_listen_url,
     listen_cache_lock,
     store_listen_url,
+    store_livekit_monitor,
 )
 from simulate.services.live_run_realtime import (
     build_live_run_event_item,
@@ -171,7 +172,7 @@ _PROVIDER_PAUSED_KEYS = frozenset(
     {"provider", "status_code", "retry_after_s", "queued"}
 )
 _PROVIDER_RESUMED_KEYS = frozenset({"provider"})
-_CALL_MONITOR_KEYS = frozenset({"scenario_key", "provider", "listen_url", "expires_at"})
+_CALL_MONITOR_BASE_KEYS = frozenset({"scenario_key", "provider", "expires_at"})
 # Closed parallelism-degrade enum, exactly C4 §2's FIVE members (v1.3, FROZEN).
 # ``port_not_consumable`` is deliberately NOT here — it is a TERMINAL JOB FAILURE
 # (decision D28 / C1 v1.3 §4), surfaced via failure.code, never a degrade event.
@@ -1027,7 +1028,7 @@ def _apply_pending_listen_ops(
     if not ops or execution_id is None:
         return
     clear_all = False
-    to_store: dict[str, dict[str, Any]] = {}
+    to_store: dict[tuple[str, str], dict[str, Any]] = {}
     to_clear: set[str] = set()
     for action, scenario_key, data in ops:
         if action == "clear_run":
@@ -1035,12 +1036,13 @@ def _apply_pending_listen_ops(
             to_store.clear()
             to_clear.clear()
         elif action == "clear_trial" and scenario_key is not None:
-            to_store.pop(scenario_key, None)
+            for pending_key in [key for key in to_store if key[0] == scenario_key]:
+                to_store.pop(pending_key, None)
             to_clear.add(scenario_key)
         elif action == "set" and scenario_key is not None and data is not None:
             if allow_store:
                 to_clear.discard(scenario_key)
-                to_store[scenario_key] = data
+                to_store[(scenario_key, str(data["provider"]))] = data
     if not clear_all and not to_clear and not to_store:
         return
     with listen_cache_lock(execution_id):
@@ -1070,12 +1072,12 @@ def _apply_pending_listen_ops(
         ):
             clear_run_listen_urls(
                 execution_id=execution_id,
-                scenario_keys=to_store.keys(),
+                scenario_keys={scenario_key for scenario_key, _ in to_store},
             )
             return
         max_call_seconds = _configured_call_duration_seconds(fresh_job)
         now = timezone.now()
-        for scenario_key, data in to_store.items():
+        for (scenario_key, provider), data in to_store.items():
             if _trial_already_finished(fresh_attempt, scenario_key):
                 clear_listen_url(
                     execution_id=execution_id,
@@ -1089,18 +1091,33 @@ def _apply_pending_listen_ops(
                 if isinstance(expires_at_raw, str)
                 else None
             )
-            store_listen_url(
-                execution_id=execution_id,
-                scenario_key=scenario_key,
-                listen_url=data["listen_url"],
-                provider=data["provider"],
-                expires_at=expires_at,
-                expires_at_raw=expires_at_raw,
-                max_call_seconds=max_call_seconds,
-                call_started_at=call_started_at,
-                deadline_at=fresh_job.deadline_at,
-                now=now,
-            )
+            if provider == CallMonitorProvider.VAPI.value:
+                store_listen_url(
+                    execution_id=execution_id,
+                    scenario_key=scenario_key,
+                    listen_url=data["listen_url"],
+                    provider=provider,
+                    expires_at=expires_at,
+                    expires_at_raw=expires_at_raw,
+                    max_call_seconds=max_call_seconds,
+                    call_started_at=call_started_at,
+                    deadline_at=fresh_job.deadline_at,
+                    now=now,
+                )
+            elif provider == CallMonitorProvider.LIVEKIT.value:
+                store_livekit_monitor(
+                    execution_id=execution_id,
+                    scenario_key=scenario_key,
+                    room_name=data["room_name"],
+                    livekit_url=data["livekit_url"],
+                    provider=provider,
+                    expires_at=expires_at,
+                    expires_at_raw=expires_at_raw,
+                    max_call_seconds=max_call_seconds,
+                    call_started_at=call_started_at,
+                    deadline_at=fresh_job.deadline_at,
+                    now=now,
+                )
 
 
 def _store_event(
@@ -1250,15 +1267,33 @@ def _store_event(
             and attempt.job.cancel_requested_at is None
             and not _trial_already_finished(attempt, scenario_key)
         ):
-            return (
-                "set",
-                scenario_key,
-                {
-                    "listen_url": payload["listen_url"],
-                    "provider": payload["provider"],
-                    "expires_at": payload["expires_at"],
-                },
-            )
+            provider = payload["provider"]
+            if provider == CallMonitorProvider.VAPI.value:
+                return (
+                    "set",
+                    scenario_key,
+                    {
+                        "listen_url": payload["listen_url"],
+                        "provider": provider,
+                        "expires_at": payload["expires_at"],
+                    },
+                )
+            if provider == CallMonitorProvider.LIVEKIT.value:
+                normalized_livekit_url = _normalize_livekit_origin_url(
+                    payload["livekit_url"]
+                )
+                if normalized_livekit_url is None:
+                    return None
+                return (
+                    "set",
+                    scenario_key,
+                    {
+                        "room_name": payload["room_name"],
+                        "livekit_url": normalized_livekit_url,
+                        "provider": provider,
+                        "expires_at": payload["expires_at"],
+                    },
+                )
     if rejection is None and event["type"] == AlkV14EventType.SCENARIO_GRADING:
         return ("clear_trial", event["payload"]["scenario_key"], None)
     if rejection is None and event["type"] == "terminal":
@@ -1416,6 +1451,62 @@ def _is_valid_listen_url(value: object) -> bool:
     return parsed.scheme in {"ws", "wss"} and bool(parsed.hostname)
 
 
+def _is_valid_livekit_room_name(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and len(value) <= 255
+        and value.strip() == value
+        and not any(char.isspace() or ord(char) < 32 for char in value)
+    )
+
+
+def _normalize_livekit_origin_url(value: object) -> str | None:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 2048
+        or not value.startswith(("ws://", "wss://"))
+        or any(char.isspace() or ord(char) < 32 for char in value)
+        or any(marker in value for marker in ("?", "#", ";", "\\", "@"))
+    ):
+        return None
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme not in {"ws", "wss"}
+        or not parsed.netloc
+        or not hostname
+        or parsed.netloc.endswith(":")
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ("", "/")
+        or parsed.query != ""
+        or parsed.fragment != ""
+        or (port is not None and not (1 <= port <= 65535))
+    ):
+        return None
+    scheme = parsed.scheme.lower()
+    normalized_host = hostname.lower()
+    formatted_host = (
+        f"[{normalized_host}]" if ":" in normalized_host else normalized_host
+    )
+    origin = (
+        f"{scheme}://{formatted_host}:{port}"
+        if port is not None
+        else f"{scheme}://{formatted_host}"
+    )
+    return origin if len(origin) <= 2048 else None
+
+
+def _is_valid_livekit_origin_url(value: object) -> bool:
+    return _normalize_livekit_origin_url(value) is not None
+
+
 def _heartbeat_payload_error(payload: dict[str, Any]) -> str | None:
     if not _HEARTBEAT_KEYS.issubset(payload):
         return "heartbeat requires active and queued"
@@ -1545,21 +1636,40 @@ def _provider_resumed_payload_error(payload: dict[str, Any]) -> str | None:
 
 
 def _call_monitor_payload_error(payload: dict[str, Any]) -> str | None:
-    if not _CALL_MONITOR_KEYS.issubset(payload):
-        return "call_monitor requires scenario_key, provider, listen_url, expires_at"
+    if not _CALL_MONITOR_BASE_KEYS.issubset(payload):
+        return "call_monitor requires scenario_key, provider, and expires_at"
     if not _is_nonblank_str(payload["scenario_key"], max_length=255):
         return "call_monitor requires a non-empty scenario_key up to 255 chars"
-    if (
-        not isinstance(payload["provider"], str)
-        or payload["provider"] not in _CALL_MONITOR_PROVIDERS
-    ):
-        return "call_monitor provider must be vapi"
-    if not _is_valid_listen_url(payload["listen_url"]):
-        return "call_monitor listen_url must be a valid ws:// or wss:// URI up to 2048 chars"
+    provider = payload["provider"]
+    if not isinstance(provider, str) or provider not in _CALL_MONITOR_PROVIDERS:
+        return "call_monitor provider must be one of vapi, livekit"
     expires_at = payload["expires_at"]
     if expires_at is not None and _parse_rfc3339_datetime(expires_at) is None:
         return "call_monitor expires_at must be an RFC 3339 timestamp with timezone or null"
-    return None
+    if provider == CallMonitorProvider.VAPI.value:
+        if "listen_url" not in payload or not _is_valid_listen_url(
+            payload["listen_url"]
+        ):
+            return "call_monitor listen_url must be a valid ws:// or wss:// URI up to 2048 chars"
+        if (
+            payload.get("room_name") is not None
+            or payload.get("livekit_url") is not None
+        ):
+            return "call_monitor vapi payload must not include room_name or livekit_url"
+        return None
+    if provider == CallMonitorProvider.LIVEKIT.value:
+        if "room_name" not in payload or not _is_valid_livekit_room_name(
+            payload["room_name"]
+        ):
+            return "call_monitor room_name must be a non-empty string up to 255 chars without whitespace"
+        if "livekit_url" not in payload or not _is_valid_livekit_origin_url(
+            payload["livekit_url"]
+        ):
+            return "call_monitor livekit_url must be a valid ws:// or wss:// origin up to 2048 chars"
+        if payload.get("listen_url") is not None:
+            return "call_monitor livekit payload must not include listen_url"
+        return None
+    return "call_monitor provider must be one of vapi, livekit"
 
 
 def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) -> None:

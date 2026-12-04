@@ -553,7 +553,7 @@ when trials > 1.
   "title": "AlkCallMonitorEventPayload",
   "type": "object",
   "additionalProperties": true,
-  "required": ["scenario_key", "provider", "listen_url", "expires_at"],
+  "required": ["scenario_key", "provider", "expires_at"],
   "properties": {
     "scenario_key": {
       "type": "string",
@@ -563,23 +563,57 @@ when trials > 1.
     },
     "provider": {
       "type": "string",
-      "enum": ["vapi"],
-      "description": "Monitor provider (only vapi is supported in v1)."
+      "enum": ["vapi", "livekit"],
+      "description": "Monitor provider (vapi for capability WebSocket passthrough, livekit for universal room subscribe)."
     },
     "listen_url": {
-      "type": "string",
+      "type": ["string", "null"],
       "format": "uri",
       "pattern": "^wss?://",
       "minLength": 1,
       "maxLength": 2048,
-      "description": "Ephemeral capability WebSocket URL for live audio monitoring."
+      "description": "Ephemeral capability WebSocket URL for Vapi live audio monitoring."
+    },
+    "room_name": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "LiveKit room name for universal subscribe-only live audio monitoring."
+    },
+    "livekit_url": {
+      "type": ["string", "null"],
+      "format": "uri",
+      "pattern": "^wss?://",
+      "minLength": 1,
+      "maxLength": 2048,
+      "description": "LiveKit WebSocket server origin (ws:// or wss://) for universal live audio monitoring."
     },
     "expires_at": {
       "type": ["string", "null"],
       "format": "date-time",
-      "description": "RFC 3339 UTC timestamp when the listen URL expires, or null if tied to call lifetime."
+      "description": "RFC 3339 UTC timestamp when the listen monitor expires, or null if tied to call lifetime."
     }
-  }
+  },
+  "oneOf": [
+    {
+      "required": ["listen_url"],
+      "properties": {
+        "provider": { "const": "vapi" },
+        "listen_url": { "type": "string" },
+        "room_name": { "type": "null" },
+        "livekit_url": { "type": "null" }
+      }
+    },
+    {
+      "required": ["room_name", "livekit_url"],
+      "properties": {
+        "provider": { "const": "livekit" },
+        "room_name": { "type": "string" },
+        "livekit_url": { "type": "string" },
+        "listen_url": { "type": "null" }
+      }
+    }
+  ]
 }
 ```
 

@@ -1,0 +1,1449 @@
+"""Tests for LV-B14 Listen Live (Vapi WS passthrough + universal LiveKit viewer JWT + T17)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import UTC, timedelta
+from typing import Any
+from unittest.mock import patch
+
+import jwt
+import pytest
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from simulate.constants.live_view import (
+    AlkV14EventType,
+    CallMonitorProvider,
+    LiveAgentConnector,
+    LiveListenMode,
+    LiveListenUnavailableReason,
+    LiveStageType,
+    LiveTrialState,
+    LiveViewEventType,
+)
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    CallExecution,
+    HostedHarnessEvent,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+    HostedHarnessSecret,
+    ProviderCredentials,
+    TestExecution,
+)
+from simulate.selectors.live_events import list_live_run_events
+from simulate.selectors.live_run import build_live_run_snapshot
+from simulate.serializers.live_view import (
+    AlkCallMonitorPayloadSerializer,
+    LiveCallMonitorRedactedPayloadSerializer,
+    LiveTrialListenSerializer,
+    SharedRunReportResponseSerializer,
+)
+from simulate.services.canonical_json import canonical_digest
+from simulate.services.hosted_harness import (
+    begin_scenarios,
+    create_hosted_job,
+    provision_scenarios,
+    register_attempt,
+    request_cancellation,
+)
+from simulate.services.hosted_harness_ingestion import (
+    _event_payload_error,
+    ingest_event_batch,
+    ingest_result_receipt,
+)
+from simulate.services.live_listen import (
+    LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
+    resolve_trial_listen,
+)
+from simulate.services.live_listen_cache import (
+    get_listen_monitor,
+    get_listen_url,
+    get_livekit_monitor,
+    listen_url_cache_key,
+    livekit_monitor_cache_key,
+    store_listen_url,
+    store_livekit_monitor,
+)
+from simulate.services.live_run_realtime import (
+    build_live_run_event_item,
+    sanitize_live_run_event_payload,
+)
+from tfc.middleware.workspace_context import workspace_context
+
+pytestmark = pytest.mark.django_db
+
+_SECRET_VAPI_TOKEN = "vapi_cap_secret_9f8e7d6c5b"
+_SECRET_VAPI_URL = (
+    f"wss://monitor.vapi.example/calls/call-42/listen?sig={_SECRET_VAPI_TOKEN}"
+)
+_PLATFORM_LK_URL = "wss://platform-lk.futureagi.example"
+_PLATFORM_LK_KEY = "lk_platform_key_sentinel_01"
+_PLATFORM_LK_SECRET = "lk_platform_secret_sentinel_0123456789abcdef"
+_CUSTOMER_LK_URL = "https://customer-lk.acme.example:7880"
+_CUSTOMER_LK_WS_URL = "wss://customer-lk.acme.example:7880"
+_CUSTOMER_LK_KEY = "lk_customer_key_sentinel_99"
+_CUSTOMER_LK_SECRET = "lk_customer_secret_sentinel_fedcba9876543210"
+_SECRET_ROOM_NAME = "harness-room-secret-42"
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache_around_test():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def _job_payload(
+    *,
+    connector: str,
+    source_kind: str = "remote",
+    secret_refs: dict[str, dict[str, Any]] | None = None,
+    max_duration_seconds: int = 600,
+) -> dict[str, Any]:
+    source: dict[str, Any] = {
+        "kind": source_kind,
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    if (
+        connector in {"vapi", "retell", "livekit", "phone"}
+        and source_kind == "provider"
+    ):
+        source["provider"] = connector
+    return {
+        "schema_version": "futureagi.harness-job.v1",
+        "source": source,
+        "agent": {
+            "connector": connector,
+            "config": {},
+            "secret_refs": dict(secret_refs or {}),
+        },
+        "scenario_count": 1,
+        "seed": 7,
+        "runtime": {
+            "isolation": "dedicated_vm",
+            "cpu_units": 2,
+            "memory_mb": 4096,
+            "parallelism": 1,
+            "concurrency_weight": 1,
+            "max_duration_seconds": max_duration_seconds,
+            "network_policy": "live",
+        },
+        "security": {
+            "untrusted_source": True,
+            "read_only_source": True,
+            "allow_privileged": False,
+            "allow_host_runtime_control": False,
+            "allowed_egress_domains": ["agent.example.com"],
+        },
+        "retry": {
+            "max_infrastructure_attempts": 2,
+            "initial_backoff_seconds": 1,
+            "max_backoff_seconds": 15,
+            "retryable_domains": ["infrastructure", "connectivity"],
+        },
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1024,
+        },
+        "metadata": {},
+    }
+
+
+def _setup_hosted_voice_or_text_run(
+    organization,
+    workspace,
+    *,
+    connector: str,
+    source_kind: str = "remote",
+    idempotency_key: str,
+    scenario_key: str = "cancel-subscription__t1",
+    agent_version: AgentVersion | None = None,
+    agent_definition: AgentDefinition | None = None,
+    secret_refs: dict[str, dict[str, Any]] | None = None,
+    max_duration_seconds: int = 600,
+) -> tuple[HostedHarnessJob, TestExecution, CallExecution, Any]:
+    job, _ = create_hosted_job(
+        organization,
+        _job_payload(
+            connector=connector,
+            source_kind=source_kind,
+            secret_refs=secret_refs,
+            max_duration_seconds=max_duration_seconds,
+        ),
+        idempotency_key=idempotency_key,
+    )
+    job.workspace = workspace
+    if agent_version is not None:
+        job.agent_version = agent_version
+    job.save(update_fields=["workspace", "agent_version", "updated_at"])
+
+    capability = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-live-listen-1",
+    )
+    modality = (
+        "voice" if connector in {"vapi", "retell", "livekit", "phone"} else "chat"
+    )
+    provisioned = provision_scenarios(
+        capability.attempt,
+        {
+            "operation": "provision",
+            "name": "Listen live suite",
+            "modality": modality,
+            "personas": [
+                {
+                    "scenario_key": scenario_key,
+                    "name": "Caller 1",
+                    "situation": "Needs help",
+                    "outcome": "Resolved",
+                }
+            ],
+        },
+    )["result"]
+    capability.attempt.job.refresh_from_db()
+    capability.attempt.refresh_from_db()
+    begin_scenarios(
+        capability.attempt,
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": [scenario_key],
+        },
+    )
+    job.refresh_from_db()
+    capability.attempt.refresh_from_db()
+    job.state = HostedHarnessJob.State.RUNNING
+    job.current_stage = "running"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+
+    execution = TestExecution.no_workspace_objects.get(id=job.test_execution_id)
+    if agent_definition is not None:
+        execution.agent_definition = agent_definition
+        execution.save(update_fields=["agent_definition", "updated_at"])
+    run_test = execution.run_test
+    run_test.workspace = workspace
+    run_test.save(update_fields=["workspace", "updated_at"])
+
+    harness_execution = HostedHarnessExecution.no_workspace_objects.filter(
+        job=job, execution_key=scenario_key
+    ).first()
+    if harness_execution is not None and harness_execution.call_execution_id:
+        call = CallExecution.no_workspace_objects.get(
+            id=harness_execution.call_execution_id
+        )
+    else:
+        registration = HostedHarnessScenario.no_workspace_objects.get(
+            job=job, scenario_key=scenario_key
+        )
+        call = CallExecution.no_workspace_objects.get(id=registration.call_execution_id)
+    call.status = CallExecution.CallStatus.ONGOING
+    call.save(update_fields=["status", "updated_at"])
+    return job, execution, call, capability
+
+
+def _build_signed_event(
+    capability,
+    *,
+    sequence: int,
+    event_type: str,
+    payload: dict[str, Any],
+    stage: str = "running",
+    event_id: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "event_id": event_id
+        or f"evt_{capability.attempt.id.hex[:8]}_{sequence:04d}_{uuid.uuid4().hex[:4]}",
+        "job_id": str(capability.attempt.job_id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "sequence": sequence,
+        "stage": stage,
+        "type": event_type,
+        "emitted_at": timezone.now().astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "payload": payload,
+        "digest": canonical_digest(payload),
+    }
+
+
+def _build_signed_receipt(
+    job: HostedHarnessJob,
+    capability,
+    *,
+    scenario_key: str,
+) -> dict[str, Any]:
+    now_iso = timezone.now().astimezone(UTC).isoformat().replace("+00:00", "Z")
+    registration = HostedHarnessScenario.no_workspace_objects.get(
+        job=job, scenario_key=scenario_key
+    )
+    body: dict[str, Any] = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "scenario_key": scenario_key,
+        "scenario_id": str(registration.scenario_id),
+        "scenario_attempt": 1,
+        "world_index": 0,
+        "status": "passed",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": {
+            "started_at": now_iso,
+            "ended_at": now_iso,
+            "duration_ms": 15000,
+            "turns": 2,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+        },
+        "failure": None,
+    }
+    body["digest"] = canonical_digest(body)
+    return body
+
+
+def _platform_livekit_settings() -> dict[str, str]:
+    return {
+        "LIVEKIT_URL": _PLATFORM_LK_URL,
+        "LIVEKIT_API_KEY": _PLATFORM_LK_KEY,
+        "LIVEKIT_API_SECRET": _PLATFORM_LK_SECRET,
+    }
+
+
+def _decode_and_assert_subscribe_only_jwt(
+    *,
+    token: str,
+    api_key: str,
+    api_secret: str,
+    expected_room: str,
+    max_ttl_seconds: int,
+    now_epoch: float,
+) -> dict[str, Any]:
+    decoded = jwt.decode(token, api_secret, algorithms=["HS256"])
+    assert decoded["iss"] == api_key
+    assert isinstance(decoded["sub"], str)
+    assert decoded["sub"].startswith("live-viewer-")
+    assert len(decoded["sub"]) > len("live-viewer-")
+
+    video = decoded["video"]
+    assert video["room"] == expected_room
+    assert video["roomJoin"] is True
+    assert video["canSubscribe"] is True
+    assert video["canPublish"] is False
+    assert video["canPublishData"] is False
+    assert video["hidden"] is True
+    assert video.get("roomAdmin") is None
+    assert video.get("roomCreate") is None
+    assert video.get("roomList") is None
+    assert video.get("roomRecord") is None
+
+    assert decoded["nbf"] <= now_epoch + 5
+    assert decoded["exp"] <= now_epoch + max_ttl_seconds + 5
+    assert decoded["exp"] > now_epoch
+    return decoded
+
+
+def test_t17_vapi_call_monitor_ingest_resolve_and_lifecycle_clearing(
+    organization, workspace, caplog
+) -> None:
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        idempotency_key="lvb14-vapi-lifecycle",
+    )
+    future_expiry = (timezone.now() + timedelta(minutes=4)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    event = _build_signed_event(
+        capability,
+        sequence=1,
+        event_type=AlkV14EventType.CALL_MONITOR.value,
+        payload={
+            "scenario_key": "cancel-subscription__t1",
+            "provider": CallMonitorProvider.VAPI.value,
+            "listen_url": _SECRET_VAPI_URL,
+            "expires_at": future_expiry,
+        },
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        res = ingest_event_batch(capability.attempt, [event])
+
+    assert res == {"acked_through_sequence": 1, "rejected": []}
+
+    stored = HostedHarnessEvent.no_workspace_objects.get(
+        attempt=capability.attempt, sequence=1
+    )
+    assert stored.payload == {
+        "scenario_key": "cancel-subscription__t1",
+        "provider": CallMonitorProvider.VAPI.value,
+        "expires_at": future_expiry,
+        "redacted": True,
+    }
+    assert "listen_url" not in stored.payload
+    assert _SECRET_VAPI_TOKEN not in json.dumps(stored.payload)
+
+    with caplog.at_level(logging.DEBUG):
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+
+    assert resolved == {
+        "available": True,
+        "mode": LiveListenMode.VAPI_WS.value,
+        "provider": CallMonitorProvider.VAPI.value,
+        "url": _SECRET_VAPI_URL,
+        "livekit_url": None,
+        "livekit_token": None,
+        "expires_at": future_expiry,
+        "reason": None,
+    }
+    serializer = LiveTrialListenSerializer(data=resolved)
+    assert serializer.is_valid(), serializer.errors
+    assert _SECRET_VAPI_TOKEN not in caplog.text
+
+    # Receipt clears cache and flips listen to call_ended.
+    receipt = _build_signed_receipt(
+        job, capability, scenario_key="cancel-subscription__t1"
+    )
+    ingest_result_receipt(capability.attempt, receipt, replay_usage=False)
+    assert (
+        get_listen_url(
+            execution_id=execution.id, scenario_key="cancel-subscription__t1"
+        )
+        is None
+    )
+    after_receipt = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert after_receipt["available"] is False
+    assert after_receipt["url"] is None
+    assert after_receipt["reason"] == LiveListenUnavailableReason.CALL_ENDED.value
+
+    # Cancel also clears cache for a fresh run.
+    job2, execution2, call2, cap2 = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        idempotency_key="lvb14-vapi-cancel",
+    )
+    ingest_event_batch(
+        cap2.attempt,
+        [
+            _build_signed_event(
+                cap2,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": _SECRET_VAPI_URL,
+                    "expires_at": future_expiry,
+                },
+            )
+        ],
+    )
+    assert (
+        resolve_trial_listen(job2, call2, execution2, trial_is_running=True)[
+            "available"
+        ]
+        is True
+    )
+    request_cancellation(job2, "user_canceled")
+    job2.refresh_from_db()
+    assert (
+        get_listen_url(
+            execution_id=execution2.id, scenario_key="cancel-subscription__t1"
+        )
+        is None
+    )
+    after_cancel = resolve_trial_listen(job2, call2, execution2, trial_is_running=True)
+    assert after_cancel["available"] is False
+    assert after_cancel["reason"] == LiveListenUnavailableReason.CALL_ENDED.value
+
+
+@pytest.mark.parametrize(
+    "connector",
+    [
+        LiveAgentConnector.RETELL.value,
+        LiveAgentConnector.PHONE.value,
+        LiveAgentConnector.VAPI.value,
+    ],
+)
+def test_universal_livekit_call_monitor_mints_subscribe_only_hidden_jwt_for_platform_voice_providers(
+    organization, workspace, caplog, connector: str
+) -> None:
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=connector,
+        idempotency_key=f"lvb14-lk-{connector}",
+    )
+    long_expiry = (timezone.now() + timedelta(seconds=600)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    event = _build_signed_event(
+        capability,
+        sequence=1,
+        event_type=AlkV14EventType.CALL_MONITOR.value,
+        payload={
+            "scenario_key": "cancel-subscription__t1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": _SECRET_ROOM_NAME,
+            "livekit_url": _PLATFORM_LK_URL,
+            "expires_at": long_expiry,
+        },
+    )
+
+    with (
+        override_settings(**_platform_livekit_settings()),
+        caplog.at_level(logging.DEBUG),
+    ):
+        res = ingest_event_batch(capability.attempt, [event])
+        assert res == {"acked_through_sequence": 1, "rejected": []}
+
+        # Stored DB row MUST be redacted strictly (no room_name or livekit_url).
+        stored = HostedHarnessEvent.no_workspace_objects.get(
+            attempt=capability.attempt, sequence=1
+        )
+        assert stored.payload == {
+            "scenario_key": "cancel-subscription__t1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "expires_at": long_expiry,
+            "redacted": True,
+        }
+        assert "room_name" not in stored.payload
+        assert "livekit_url" not in stored.payload
+        assert "listen_url" not in stored.payload
+
+        before_epoch = timezone.now().timestamp()
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+        resolved_second = resolve_trial_listen(
+            job, call, execution, trial_is_running=True
+        )
+
+    assert resolved["available"] is True
+    assert resolved["mode"] == LiveListenMode.LIVEKIT.value
+    assert resolved["provider"] == CallMonitorProvider.LIVEKIT.value
+    assert resolved["url"] is None
+    assert resolved["livekit_url"] == _PLATFORM_LK_URL
+    assert resolved["livekit_token"] is not None
+    assert resolved["expires_at"] is not None
+    assert resolved["reason"] is None
+
+    serializer = LiveTrialListenSerializer(data=resolved)
+    assert serializer.is_valid(), serializer.errors
+
+    claims_first = _decode_and_assert_subscribe_only_jwt(
+        token=resolved["livekit_token"],
+        api_key=_PLATFORM_LK_KEY,
+        api_secret=_PLATFORM_LK_SECRET,
+        expected_room=_SECRET_ROOM_NAME,
+        max_ttl_seconds=LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
+        now_epoch=before_epoch,
+    )
+    assert resolved_second["livekit_token"] is not None
+    claims_second = _decode_and_assert_subscribe_only_jwt(
+        token=resolved_second["livekit_token"],
+        api_key=_PLATFORM_LK_KEY,
+        api_secret=_PLATFORM_LK_SECRET,
+        expected_room=_SECRET_ROOM_NAME,
+        max_ttl_seconds=LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
+        now_epoch=before_epoch,
+    )
+    assert claims_first["sub"] != claims_second["sub"]
+
+    # Zero leaks in logs.
+    assert _PLATFORM_LK_KEY not in caplog.text
+    assert _PLATFORM_LK_SECRET not in caplog.text
+    assert resolved["livekit_token"] not in caplog.text
+    assert _SECRET_ROOM_NAME not in caplog.text
+
+
+def test_livekit_viewer_token_ttl_clamped_to_remaining_monitor_ttl(
+    organization, workspace
+) -> None:
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.RETELL.value,
+        idempotency_key="lvb14-lk-short-ttl",
+    )
+    short_expiry = (timezone.now() + timedelta(seconds=75)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    res = ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": f"{_PLATFORM_LK_URL}/",
+                    "expires_at": short_expiry,
+                },
+            )
+        ],
+    )
+    assert res == {"acked_through_sequence": 1, "rejected": []}
+    cached_lk = get_livekit_monitor(
+        execution_id=execution.id, scenario_key="cancel-subscription__t1"
+    )
+    assert cached_lk is not None
+    assert cached_lk["livekit_url"] == _PLATFORM_LK_URL
+    with override_settings(**_platform_livekit_settings()):
+        before_epoch = timezone.now().timestamp()
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+
+    assert resolved["available"] is True
+    assert resolved["livekit_token"] is not None
+    claims = _decode_and_assert_subscribe_only_jwt(
+        token=resolved["livekit_token"],
+        api_key=_PLATFORM_LK_KEY,
+        api_secret=_PLATFORM_LK_SECRET,
+        expected_room=_SECRET_ROOM_NAME,
+        max_ttl_seconds=75,
+        now_epoch=before_epoch,
+    )
+    assert claims["exp"] - claims["nbf"] <= 75
+
+
+def test_customer_livekit_agent_uses_encrypted_provider_credentials_not_platform(
+    user, organization, workspace, caplog
+) -> None:
+    agent_definition = AgentDefinition.objects.create(
+        organization=organization,
+        workspace=workspace,
+        agent_name="Customer LiveKit Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        inbound=True,
+        description="Help the caller.",
+    )
+    agent_version = AgentVersion.objects.create(
+        organization=organization,
+        agent_definition=agent_definition,
+        version_number=1,
+        version_name="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+        description="Initial LiveKit version",
+        commit_message="Initial LiveKit version",
+    )
+    ProviderCredentials.objects.create(
+        agent_version=agent_version,
+        provider_type=ProviderCredentials.ProviderType.LIVEKIT,
+        server_url=_CUSTOMER_LK_URL,
+        api_key=_CUSTOMER_LK_KEY,
+        api_secret=_CUSTOMER_LK_SECRET,
+    )
+
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.LIVEKIT.value,
+        idempotency_key="lvb14-customer-lk-provider-creds",
+        agent_version=agent_version,
+        agent_definition=agent_definition,
+    )
+    future_expiry = (timezone.now() + timedelta(minutes=3)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-room-99",
+                    "livekit_url": _CUSTOMER_LK_WS_URL,
+                    "expires_at": future_expiry,
+                },
+            )
+        ],
+    )
+
+    with (
+        override_settings(**_platform_livekit_settings()),
+        caplog.at_level(logging.DEBUG),
+    ):
+        before_epoch = timezone.now().timestamp()
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+
+    assert resolved["available"] is True
+    assert resolved["mode"] == LiveListenMode.LIVEKIT.value
+    assert resolved["livekit_url"] == _CUSTOMER_LK_WS_URL
+    assert resolved["livekit_token"] is not None
+
+    with pytest.raises(jwt.InvalidSignatureError):
+        jwt.decode(resolved["livekit_token"], _PLATFORM_LK_SECRET, algorithms=["HS256"])
+
+    _decode_and_assert_subscribe_only_jwt(
+        token=resolved["livekit_token"],
+        api_key=_CUSTOMER_LK_KEY,
+        api_secret=_CUSTOMER_LK_SECRET,
+        expected_room="customer-room-99",
+        max_ttl_seconds=180,
+        now_epoch=before_epoch,
+    )
+    assert _CUSTOMER_LK_KEY not in caplog.text
+    assert _CUSTOMER_LK_SECRET not in caplog.text
+    assert resolved["livekit_token"] not in caplog.text
+
+    # Cross-org isolation: ProviderCredentials belonging to another org MUST NOT be used.
+    other_org = Organization.objects.create(name="Other LiveKit Org")
+    other_workspace = Workspace.no_workspace_objects.create(
+        organization=other_org,
+        name="Other LiveKit Workspace",
+        created_by=user,
+    )
+    with workspace_context(other_workspace, organization=other_org):
+        job_cross, exec_cross, call_cross, cap_cross = _setup_hosted_voice_or_text_run(
+            other_org,
+            other_workspace,
+            connector=LiveAgentConnector.LIVEKIT.value,
+            idempotency_key="lvb14-customer-lk-cross-org",
+            agent_version=agent_version,
+        )
+    ingest_event_batch(
+        cap_cross.attempt,
+        [
+            _build_signed_event(
+                cap_cross,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-room-99",
+                    "livekit_url": _CUSTOMER_LK_WS_URL,
+                    "expires_at": future_expiry,
+                },
+            )
+        ],
+    )
+    cross_result = resolve_trial_listen(
+        job_cross, call_cross, exec_cross, trial_is_running=True
+    )
+    assert cross_result["available"] is False
+    assert cross_result["livekit_token"] is None
+    assert cross_result["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+
+def test_customer_livekit_agent_resolves_secret_refs_and_fails_closed_when_missing(
+    organization, workspace
+) -> None:
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="customer_lk_url",
+        version="1",
+        encrypted_value=_CUSTOMER_LK_WS_URL,
+    )
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="customer_lk_key",
+        version="1",
+        encrypted_value=_CUSTOMER_LK_KEY,
+    )
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="customer_lk_secret",
+        version="1",
+        encrypted_value=_CUSTOMER_LK_SECRET,
+    )
+
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.LIVEKIT.value,
+        idempotency_key="lvb14-customer-lk-secret-refs",
+        secret_refs={
+            "LIVEKIT_URL": {
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "key": "customer_lk_url",
+                "version": "1",
+            },
+            "LIVEKIT_API_KEY": {
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "key": "customer_lk_key",
+                "version": "1",
+            },
+            "LIVEKIT_API_SECRET": {
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "key": "customer_lk_secret",
+                "version": "1",
+            },
+        },
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-vault-room-1",
+                    "livekit_url": _CUSTOMER_LK_WS_URL,
+                    "expires_at": None,
+                },
+            )
+        ],
+    )
+
+    with override_settings(**_platform_livekit_settings()):
+        before_epoch = timezone.now().timestamp()
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+
+    assert resolved["available"] is True
+    assert resolved["livekit_token"] is not None
+    _decode_and_assert_subscribe_only_jwt(
+        token=resolved["livekit_token"],
+        api_key=_CUSTOMER_LK_KEY,
+        api_secret=_CUSTOMER_LK_SECRET,
+        expected_room="customer-vault-room-1",
+        max_ttl_seconds=LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
+        now_epoch=before_epoch,
+    )
+
+    # Customer LiveKit job with NO customer credentials MUST NOT fall back to platform creds.
+    job_missing, exec_missing, call_missing, cap_missing = (
+        _setup_hosted_voice_or_text_run(
+            organization,
+            workspace,
+            connector=LiveAgentConnector.LIVEKIT.value,
+            idempotency_key="lvb14-customer-lk-missing-creds",
+            secret_refs={},
+        )
+    )
+    ingest_event_batch(
+        cap_missing.attempt,
+        [
+            _build_signed_event(
+                cap_missing,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-no-creds-room",
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": None,
+                },
+            )
+        ],
+    )
+    with override_settings(**_platform_livekit_settings()):
+        missing_result = resolve_trial_listen(
+            job_missing, call_missing, exec_missing, trial_is_running=True
+        )
+    assert missing_result["available"] is False
+    assert missing_result["livekit_token"] is None
+    assert missing_result["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+
+def test_vapi_and_livekit_monitors_coexist_prefer_vapi_fallback_to_livekit_and_clear_both(
+    organization, workspace
+) -> None:
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        idempotency_key="lvb14-vapi-lk-coexist",
+    )
+    now = timezone.now()
+    vapi_expiry = (now + timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    livekit_expiry = (now + timedelta(seconds=300)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    # Send Vapi first, then LiveKit in the SAME batch — LiveKit MUST NOT overwrite Vapi!
+    res = ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": _SECRET_VAPI_URL,
+                    "expires_at": vapi_expiry,
+                },
+            ),
+            _build_signed_event(
+                capability,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": livekit_expiry,
+                },
+            ),
+        ],
+    )
+    assert res == {"acked_through_sequence": 2, "rejected": []}
+    assert (
+        get_listen_monitor(
+            execution_id=execution.id, scenario_key="cancel-subscription__t1"
+        )
+        is not None
+    )
+    assert (
+        get_livekit_monitor(
+            execution_id=execution.id, scenario_key="cancel-subscription__t1"
+        )
+        is not None
+    )
+
+    with override_settings(**_platform_livekit_settings()):
+        preferred = resolve_trial_listen(
+            job, call, execution, trial_is_running=True, now=now + timedelta(seconds=5)
+        )
+        assert preferred["available"] is True
+        assert preferred["mode"] == LiveListenMode.VAPI_WS.value
+        assert preferred["url"] == _SECRET_VAPI_URL
+
+        # Once Vapi expires, LiveKit monitor remains intact and serves as universal fallback!
+        fallback = resolve_trial_listen(
+            job, call, execution, trial_is_running=True, now=now + timedelta(seconds=65)
+        )
+        assert fallback["available"] is True
+        assert fallback["mode"] == LiveListenMode.LIVEKIT.value
+        assert fallback["provider"] == CallMonitorProvider.LIVEKIT.value
+        assert fallback["url"] is None
+        assert fallback["livekit_url"] == _PLATFORM_LK_URL
+        assert fallback["livekit_token"] is not None
+
+    # Re-populate Vapi too and verify scenario_grading clears BOTH keys.
+    store_listen_url(
+        execution_id=execution.id,
+        scenario_key="cancel-subscription__t1",
+        listen_url=_SECRET_VAPI_URL,
+        expires_at=now + timedelta(seconds=200),
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=3,
+                event_type=AlkV14EventType.SCENARIO_GRADING.value,
+                payload={"scenario_key": "cancel-subscription__t1"},
+            )
+        ],
+    )
+    assert (
+        cache.get(listen_url_cache_key(execution.id, "cancel-subscription__t1")) is None
+    )
+    assert (
+        cache.get(livekit_monitor_cache_key(execution.id, "cancel-subscription__t1"))
+        is None
+    )
+
+
+def test_livekit_origin_mismatch_and_missing_credentials_fail_closed(
+    organization, workspace, caplog
+) -> None:
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.RETELL.value,
+        idempotency_key="lvb14-origin-mismatch",
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": "wss://attacker.evil.example",
+                    "expires_at": None,
+                },
+            )
+        ],
+    )
+
+    with (
+        override_settings(**_platform_livekit_settings()),
+        caplog.at_level(logging.DEBUG),
+    ):
+        mismatch = resolve_trial_listen(job, call, execution, trial_is_running=True)
+
+    assert mismatch["available"] is False
+    assert mismatch["livekit_token"] is None
+    assert mismatch["reason"] == LiveListenUnavailableReason.NOT_READY.value
+    assert "attacker.evil.example" not in caplog.text
+    assert _PLATFORM_LK_SECRET not in caplog.text
+
+    # Scheme downgrade (wss configured -> ws reported) also fails closed.
+    store_livekit_monitor(
+        execution_id=execution.id,
+        scenario_key="cancel-subscription__t1",
+        room_name=_SECRET_ROOM_NAME,
+        livekit_url="ws://platform-lk.futureagi.example",
+    )
+    with override_settings(**_platform_livekit_settings()):
+        downgrade = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert downgrade["available"] is False
+    assert downgrade["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+    # Missing platform LiveKit credentials fails closed even when origin matches.
+    store_livekit_monitor(
+        execution_id=execution.id,
+        scenario_key="cancel-subscription__t1",
+        room_name=_SECRET_ROOM_NAME,
+        livekit_url=_PLATFORM_LK_URL,
+    )
+    with (
+        override_settings(LIVEKIT_URL="", LIVEKIT_API_KEY="", LIVEKIT_API_SECRET=""),
+        patch.dict(
+            "os.environ",
+            {"LIVEKIT_URL": "", "LIVEKIT_API_KEY": "", "LIVEKIT_API_SECRET": ""},
+        ),
+    ):
+        no_creds = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert no_creds["available"] is False
+    assert no_creds["livekit_token"] is None
+    assert no_creds["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+
+@pytest.mark.parametrize(
+    ("connector", "source_kind"),
+    [
+        (LiveAgentConnector.GITHUB.value, "github"),
+        (LiveAgentConnector.REMOTE.value, "remote"),
+        (LiveAgentConnector.HOSTED_AGENT.value, "github"),
+        (LiveAgentConnector.RETELL_CHAT.value, "remote"),
+        (LiveAgentConnector.MCP_CLIENT.value, "remote"),
+    ],
+)
+def test_non_voice_connectors_return_not_supported_for_provider(
+    organization, workspace, connector: str, source_kind: str
+) -> None:
+    job, execution, call, _capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=connector,
+        source_kind=source_kind,
+        idempotency_key=f"lvb14-non-voice-{connector}",
+    )
+    store_livekit_monitor(
+        execution_id=execution.id,
+        scenario_key="cancel-subscription__t1",
+        room_name=_SECRET_ROOM_NAME,
+        livekit_url=_PLATFORM_LK_URL,
+    )
+    with override_settings(**_platform_livekit_settings()):
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert resolved["available"] is False
+    assert resolved["url"] is None
+    assert resolved["livekit_token"] is None
+    assert (
+        resolved["reason"]
+        == LiveListenUnavailableReason.NOT_SUPPORTED_FOR_PROVIDER.value
+    )
+
+
+def test_finished_and_not_ready_states_return_expected_reasons(
+    organization, workspace
+) -> None:
+    job, execution, call, _capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.PHONE.value,
+        idempotency_key="lvb14-states",
+    )
+
+    not_ready = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert not_ready["available"] is False
+    assert not_ready["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+    queued = resolve_trial_listen(
+        job,
+        call,
+        execution,
+        trial_is_running=False,
+        trial_state=LiveTrialState.QUEUED,
+    )
+    assert queued["available"] is False
+    assert queued["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+    store_livekit_monitor(
+        execution_id=execution.id,
+        scenario_key="cancel-subscription__t1",
+        room_name=_SECRET_ROOM_NAME,
+        livekit_url=_PLATFORM_LK_URL,
+    )
+    with override_settings(**_platform_livekit_settings()):
+        ended = resolve_trial_listen(job, call, execution, trial_is_running=False)
+        assert ended["available"] is False
+        assert ended["livekit_token"] is None
+        assert ended["reason"] == LiveListenUnavailableReason.CALL_ENDED.value
+
+        job.state = HostedHarnessJob.State.COMPLETED
+        job.terminal_at = timezone.now()
+        job.save(update_fields=["state", "terminal_at", "updated_at"])
+        terminal = resolve_trial_listen(job, call, execution, trial_is_running=True)
+        assert terminal["available"] is False
+        assert terminal["livekit_token"] is None
+        assert terminal["reason"] == LiveListenUnavailableReason.CALL_ENDED.value
+
+
+@pytest.mark.parametrize(
+    "invalid_payload",
+    [
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "livekit_url": "wss://lk.example.com",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "",
+            "livekit_url": "wss://lk.example.com",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room with space",
+            "livekit_url": "wss://lk.example.com",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "r" * 256,
+            "livekit_url": "wss://lk.example.com",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "https://lk.example.com",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://user:secret@lk.example.com",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com/rtc",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com//",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com?token=secret",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com#frag",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com:99999",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com:",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com",
+            "listen_url": _SECRET_VAPI_URL,
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.VAPI.value,
+            "listen_url": _SECRET_VAPI_URL,
+            "room_name": "room-1",
+            "expires_at": None,
+        },
+        {
+            "scenario_key": "s1",
+            "provider": "retell",
+            "room_name": "room-1",
+            "livekit_url": "wss://lk.example.com",
+            "expires_at": None,
+        },
+    ],
+)
+def test_call_monitor_livekit_validation_rejects_malformed_payloads_without_leaking_values(
+    invalid_payload: dict[str, Any],
+) -> None:
+    error = _event_payload_error(
+        AlkV14EventType.CALL_MONITOR.value, "running", invalid_payload
+    )
+    assert error is not None
+    assert "secret" not in error
+    assert _SECRET_VAPI_TOKEN not in error
+
+
+def test_call_monitor_serializers_support_vapi_and_livekit() -> None:
+    vapi_ser = AlkCallMonitorPayloadSerializer(
+        data={
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.VAPI.value,
+            "listen_url": _SECRET_VAPI_URL,
+            "expires_at": None,
+        }
+    )
+    assert vapi_ser.is_valid(), vapi_ser.errors
+
+    lk_ser = AlkCallMonitorPayloadSerializer(
+        data={
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": _SECRET_ROOM_NAME,
+            "livekit_url": _PLATFORM_LK_URL,
+            "expires_at": None,
+        }
+    )
+    assert lk_ser.is_valid(), lk_ser.errors
+
+    redacted_lk = LiveCallMonitorRedactedPayloadSerializer(
+        data={
+            "scenario_key": "s1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "expires_at": None,
+            "redacted": True,
+        }
+    )
+    assert redacted_lk.is_valid(), redacted_lk.errors
+
+
+def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
+    auth_client, organization, workspace
+) -> None:
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.RETELL.value,
+        idempotency_key="lvb14-t17-surfaces",
+    )
+    future_expiry = (timezone.now() + timedelta(minutes=5)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": "cancel-subscription__t1"},
+            ),
+            _build_signed_event(
+                capability,
+                sequence=2,
+                event_type=LiveViewEventType.CALL_CONNECTED.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider_call_id": "retell-call-1",
+                },
+            ),
+            _build_signed_event(
+                capability,
+                sequence=3,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": _SECRET_ROOM_NAME,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+
+    with override_settings(**_platform_livekit_settings()):
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert resolved["available"] is True
+    minted_token = resolved["livekit_token"]
+    assert minted_token is not None
+
+    # 1. /live/ snapshot (selector + HTTP endpoint) shows listen_live available=True for Retell without leaking room/url/token.
+    snapshot = build_live_run_snapshot(execution)
+    assert snapshot["run"]["agent"]["type_stage"] == LiveStageType.CALL.value
+    assert snapshot["run"]["agent"]["connector"] == LiveAgentConnector.RETELL.value
+    assert snapshot["run"]["listen_live"] == {"available": True, "reason": None}
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        live_resp = auth_client.get(
+            f"/simulate/v3/test-executions/{execution.id}/live/"
+        )
+    assert live_resp.status_code == 200
+    snapshot_json = live_resp.content.decode("utf-8")
+    for forbidden in (
+        _SECRET_ROOM_NAME,
+        _PLATFORM_LK_URL,
+        _PLATFORM_LK_KEY,
+        _PLATFORM_LK_SECRET,
+        minted_token,
+        "livekit_token",
+        "listen_url",
+    ):
+        assert forbidden not in snapshot_json
+
+    # 2. /live/events/ returns strictly redacted call_monitor and strips injected tokens on corrupt rows.
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id="corrupt_lk_event_row",
+        attempt=capability.attempt,
+        sequence=4,
+        live_seq=4,
+        stage="running",
+        event_type=LiveViewEventType.SCENARIO_TURN.value,
+        payload={
+            "scenario_key": "cancel-subscription__t1",
+            "turn": 0,
+            "role": "agent",
+            "participant": "Agent",
+            "start_ms": 0,
+            "end_ms": 100,
+            "text": "Hello",
+            "truncated": False,
+            "interrupted": False,
+            "tool_calls": [],
+            "handoff": None,
+            "livekit_token": minted_token,
+            "livekit_api_secret": _PLATFORM_LK_SECRET,
+        },
+        digest="sha256:" + "a" * 64,
+        emitted_at=timezone.now(),
+        accepted=True,
+    )
+    events_page = list_live_run_events(execution)
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        events_resp = auth_client.get(
+            f"/simulate/v3/test-executions/{execution.id}/live/events/"
+        )
+    assert events_resp.status_code == 200
+    events_json = events_resp.content.decode("utf-8")
+    for forbidden in (
+        _SECRET_ROOM_NAME,
+        _PLATFORM_LK_URL,
+        _PLATFORM_LK_KEY,
+        _PLATFORM_LK_SECRET,
+        minted_token,
+        "livekit_token",
+        "livekit_api_secret",
+        "listen_url",
+    ):
+        assert forbidden not in events_json
+    monitor_events = [
+        item
+        for item in events_page["events"]
+        if item["type"] == LiveViewEventType.CALL_MONITOR.value
+    ]
+    assert len(monitor_events) == 1
+    assert monitor_events[0]["payload"] == {
+        "scenario_key": "cancel-subscription__t1",
+        "provider": CallMonitorProvider.LIVEKIT.value,
+        "expires_at": future_expiry,
+        "redacted": True,
+    }
+
+    # 3. WebSocket event sanitizer strips room_name, livekit_url, livekit_token, livekit_api_secret.
+    raw_ws_event = build_live_run_event_item(
+        seq=3,
+        event_type=LiveViewEventType.CALL_MONITOR.value,
+        emitted_at=timezone.now(),
+        payload={
+            "scenario_key": "cancel-subscription__t1",
+            "provider": CallMonitorProvider.LIVEKIT.value,
+            "room_name": _SECRET_ROOM_NAME,
+            "livekit_url": _PLATFORM_LK_URL,
+            "livekit_token": minted_token,
+            "livekit_api_secret": _PLATFORM_LK_SECRET,
+            "expires_at": future_expiry,
+        },
+    )
+    sanitized_ws, stripped = sanitize_live_run_event_payload(raw_ws_event)
+    assert stripped is True
+    assert sanitized_ws["payload"] == {
+        "scenario_key": "cancel-subscription__t1",
+        "provider": CallMonitorProvider.LIVEKIT.value,
+        "expires_at": future_expiry,
+        "redacted": True,
+    }
+    ws_json = json.dumps(sanitized_ws)
+    for forbidden in (
+        _SECRET_ROOM_NAME,
+        _PLATFORM_LK_URL,
+        _PLATFORM_LK_SECRET,
+        minted_token,
+        "livekit_token",
+        "listen_url",
+    ):
+        assert forbidden not in ws_json
+
+    # 4. Public /shared/ serializer exposes zero listen fields.
+    shared_fields = set(SharedRunReportResponseSerializer().fields.keys())
+    assert shared_fields.isdisjoint(
+        {"listen", "listen_live", "listen_url", "livekit_url", "livekit_token"}
+    )
