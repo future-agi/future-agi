@@ -8771,6 +8771,10 @@ def test_observe_span_long_filter_cursor_reaches_bounded_reader() -> None:
     assert response[0] == "ok"
     bounded_reader.assert_called_once()
     assert bounded_reader.call_args.kwargs["bounded_continuation"] is True
+    assert bounded_reader.call_args.kwargs["carry_continuation_slice_width"] is True
+    assert bounded_reader.call_args.kwargs["carried_slice_width_cap"] == timedelta(
+        hours=4
+    )
     assert bounded_reader.call_args.kwargs.get("retry_wide_read_budget", False) is False
     analytics.execute_ch_query.assert_not_called()
 
@@ -11560,6 +11564,79 @@ def test_empty_cursor_carries_adaptive_slice_growth_across_requests() -> None:
     assert second.continuation_slice_start == END - timedelta(hours=7)
     assert second.continuation_slice_end == END - timedelta(hours=3)
     assert second.continuation_before_start_time is None
+
+
+@pytest.mark.parametrize(
+    ("cap", "expected_width"),
+    [(None, timedelta(days=2)), (timedelta(hours=4), timedelta(hours=4))],
+)
+def test_carried_slice_without_a_width_policy_is_capped_when_asked(
+    cap, expected_width
+) -> None:
+    """A builder with no seed width policy replays a carried slice verbatim.
+
+    The caller's cap keeps that first, unmeasured statement within the width a
+    policy lane may read; the older remainder is the next contiguous slice.
+    """
+
+    request_start = END - timedelta(days=365)
+    builder = _CursorZeroProbeWideInitialFakeBuilder(
+        [],
+        start=request_start,
+        end=END,
+        match_rows=[],
+        recommended_batch_size=2,
+        recommended_seed_batch_size=2,
+    )
+    assert getattr(builder, "filter_seed_width_policy", lambda: None)() is None
+    executor = _FakeExecutor(builder)
+    carried_end = END - timedelta(days=3)
+    page = read_bounded_filter_page(
+        builder=builder,
+        analytics=executor,
+        filters=[_time_filter(request_start, END)],
+        key_field="id",
+        page_number=0,
+        page_size=2,
+        deadline_ms=8_000,
+        max_seed_attempts=1,
+        max_candidates=2,
+        max_query_count=50,
+        classify_batch_size=2,
+        include_incomplete_rows=True,
+        bounded_continuation=True,
+        carry_continuation_slice_width=True,
+        carried_slice_width_cap=cap,
+        continuation_slice_start=carried_end - timedelta(days=2),
+        continuation_slice_end=carried_end,
+    )
+
+    first_seed = executor.calls[0][1]
+    assert first_seed["slice_end"] == carried_end
+    assert first_seed["slice_end"] - first_seed["slice_start"] == expected_width
+    # The uncovered older part is not skipped: the next slice starts where this
+    # one ended.
+    assert page.continuation_slice_end == first_seed["slice_start"]
+
+
+def test_carried_slice_width_cap_must_be_positive() -> None:
+    builder = _CursorZeroProbeWideInitialFakeBuilder(
+        [], start=END - timedelta(days=1), end=END, match_rows=[]
+    )
+    with pytest.raises(ValueError, match="carried slice width cap"):
+        read_bounded_filter_page(
+            builder=builder,
+            analytics=_FakeExecutor(builder),
+            filters=[_time_filter(END - timedelta(days=1), END)],
+            key_field="id",
+            page_number=0,
+            page_size=2,
+            deadline_ms=8_000,
+            include_incomplete_rows=True,
+            bounded_continuation=True,
+            carry_continuation_slice_width=True,
+            carried_slice_width_cap=timedelta(0),
+        )
 
 
 def test_cursor_seed_uses_page_sentinel_and_ten_candidate_classify_batches() -> None:

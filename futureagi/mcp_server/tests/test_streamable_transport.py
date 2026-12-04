@@ -1,4 +1,5 @@
 import json
+import time
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 from uuid import uuid4
@@ -7,13 +8,22 @@ import httpx
 import pytest
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.core.cache import cache
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.auth import OAuthClientInformationFull
 
 from accounts.models.user import OrgApiKey
 from mcp_server import mcp_app
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.models.usage import MCPUsageRecord
+from mcp_server.oauth_provider import (
+    CODE_PREFIX,
+    CODE_TTL,
+    FutureAGIAuthorizationCode,
+    FutureAGIOAuthProvider,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -68,19 +78,22 @@ def oauth_protocol_client(user, workspace, monkeypatch):
     """
 
     @asynccontextmanager
-    async def connect(token_user=None, token_workspace=None, expires_in=3600):
+    async def connect(
+        token_user=None, token_workspace=None, expires_in=3600, token=None
+    ):
         from mcp_server.oauth_utils import generate_oauth_token
 
-        principal = token_user or user
-        bound = token_workspace if token_workspace is not None else workspace
-        token, _ = await sync_to_async(generate_oauth_token)(
-            principal.id,
-            principal.organization_id,
-            bound.id if bound is not None else None,
-            "test-client",
-            "context datasets",
-            expires_in=expires_in,
-        )
+        if token is None:
+            principal = token_user or user
+            bound = token_workspace if token_workspace is not None else workspace
+            token, _ = await sync_to_async(generate_oauth_token)(
+                principal.id,
+                principal.organization_id,
+                bound.id if bound is not None else None,
+                "test-client",
+                "context datasets",
+                expires_in=expires_in,
+            )
         monkeypatch.setattr(mcp_app, "_streamable_app", None)
         monkeypatch.setattr(mcp_app, "_session_manager", None)
         mcp_app.get_mcp_streamable_app()
@@ -267,6 +280,93 @@ async def test_streamable_http_requires_credentials():
     assert response.json()["error_description"] == "Authentication required"
 
 
+_REVOCATION_CLIENT = OAuthClientInformationFull(
+    client_id="revocation-test-client",
+    redirect_uris=["https://client.example.com/callback"],
+)
+
+
+def _oauth_provider():
+    return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+
+
+async def _issue_access_token(user, workspace):
+    """Issue an access token by exchanging an approved authorization code,
+    the same provider call the /token route makes."""
+    code = FutureAGIAuthorizationCode(
+        code=f"revocation-{uuid4().hex}",
+        scopes=["context", "datasets"],
+        expires_at=time.time() + CODE_TTL,
+        client_id=_REVOCATION_CLIENT.client_id,
+        code_challenge="challenge-value",
+        redirect_uri="https://client.example.com/callback",
+        redirect_uri_provided_explicitly=True,
+        user_id=str(user.id),
+        organization_id=str(user.organization_id),
+        workspace_id=str(workspace.id),
+    )
+    await sync_to_async(cache.set)(
+        f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL
+    )
+    issued = await _oauth_provider().exchange_authorization_code(
+        _REVOCATION_CLIENT, code
+    )
+    return issued.access_token
+
+
+async def _post_list_tools(authorization):
+    """POST a tools/list request with a raw header, so a refused token's 401
+    can be observed directly."""
+    mcp_app.get_mcp_streamable_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
+        base_url="http://localhost",
+    ) as http_client:
+        return await http_client.post(
+            "/mcp",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "Authorization": authorization,
+            },
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+
+
+async def test_revoked_bearer_token_is_refused_while_another_still_lists_tools(
+    oauth_protocol_client, user, workspace
+):
+    """Of two tokens issued to the same active account, the revoked one gets a
+    401 on its next request and the other keeps listing tools."""
+    revoked = await _issue_access_token(user, workspace)
+    control = await _issue_access_token(user, workspace)
+    assert revoked != control
+
+    for token in (revoked, control):
+        async with oauth_protocol_client(token=token) as client:
+            listing = await client.list_tools()
+        assert listing.tools
+
+    # /revoke loads the presented token, then revokes whatever loaded.
+    provider = _oauth_provider()
+    loaded = await provider.load_access_token(revoked)
+    assert loaded is not None
+    await provider.revoke_token(loaded)
+
+    async with oauth_protocol_client(token=control) as client:
+        refused = await _post_list_tools(f"Bearer {revoked}")
+        # Base64 decoding skips stray characters, so this spelling of the
+        # revoked token may still decrypt; it must be refused all the same.
+        respelled = await _post_list_tools(f"Bearer {revoked}!")
+        still_listed = await client.list_tools()
+
+    assert refused.status_code == 401
+    assert refused.json()["error"] == "invalid_token"
+    assert "oauth-protected-resource" in refused.headers["WWW-Authenticate"]
+    assert respelled.status_code == 401
+    assert still_listed.tools
+
+
 @pytest.mark.parametrize(
     "enabled",
     [True, False],
@@ -395,7 +495,11 @@ async def test_streamable_http_lists_and_executes_generated_tools(
         )()
         assert {tool.name for tool in tools.tools} == expected
         listed = {tool.name: tool for tool in tools.tools}
-        for name in ("add_dataset_prompt", "update_dataset_prompt", "create_scenario"):
+        for name in (
+            "add_dataset_prompt",
+            "update_dataset_prompt",
+            "create_environment_build",
+        ):
             assert listed[name].annotations.openWorldHint is True
         assert (
             listed["list_agents"].inputSchema["properties"]["limit"]["maximum"] == 100
@@ -415,6 +519,47 @@ async def test_protocol_rejects_oversized_pages_before_api_dispatch(protocol_cli
         resolve.assert_not_called()
         accepted = await client.call_tool("list_agents", {"limit": 100})
         assert accepted.isError is False
+
+
+async def test_streamable_http_keeps_env_values_out_of_usage_records(
+    protocol_client, user
+):
+    database_url = "postgres://u:p@h/db"
+    async with protocol_client() as client:
+        connected = await client.call_tool(
+            "connect_agent",
+            {
+                "kind": "archive",
+                "archive_artifact_id": str(uuid4()),
+                "name": "Support",
+                "env_values": {"DATABASE_URL": database_url, "MODE": "x"},
+            },
+        )
+        invalid = await client.call_tool(
+            "connect_agent",
+            {"kind": "archive", "name": "Support", "env_values": database_url},
+        )
+
+    assert invalid.isError is True
+    assert database_url not in invalid.content[0].text
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="connect_agent"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    assert records[0].request_params["env_values"] == {
+        "DATABASE_URL": "[Filtered]",
+        "MODE": "[Filtered]",
+    }
+    assert records[1].request_params["env_values"] == "[Filtered]"
+    for record in records:
+        stored = json.dumps(record.request_params) + record.error_message
+        assert database_url not in stored
+        assert '"x"' not in stored
+    assert database_url not in connected.content[0].text
 
 
 async def test_streamable_http_hands_the_api_key_to_the_executor(
@@ -857,14 +1002,14 @@ async def test_protocol_reads_requested_prompt_version(
         assert missing.structuredContent["error"]["code"] == "HTTP_404"
 
 
-async def test_protocol_agent_scenario_and_simulation_handoff(
+async def test_protocol_agent_version_and_environment_run_reads(
     protocol_client, user, workspace, settings
 ):
-    from model_hub.models.choices import StatusType
-    from simulate.models import AgentDefinition, RunTest, Scenarios, TestExecution
+    from simulate.models import AgentDefinition, RunTest, TestExecution
 
-    settings.HOSTED_RUNNER_ENABLED = False
-    settings.TEMPORAL_TEST_EXECUTION_ENABLED = False
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    prompt = "Answer in one sentence."
     async with protocol_client() as client:
         created = await client.call_tool(
             "create_agent",
@@ -881,100 +1026,64 @@ async def test_protocol_agent_scenario_and_simulation_handoff(
             {"agent_id": agent_id, "description": "Updated configuration"},
         )
         assert not updated.isError, updated
-        versioned = await client.call_tool(
-            "create_agent_version",
-            {"agent_id": agent_id, "commit_message": "Simulation version"},
-        )
-        assert not versioned.isError, versioned
         agent = await sync_to_async(AgentDefinition.objects.get)(pk=agent_id)
-        version = await sync_to_async(lambda: agent.active_version)()
-        assert version.description == "Updated configuration"
+        assert agent.description == "Updated configuration"
 
-        with (
-            patch("tfc.ee_gating.check_ee_feature", return_value=None),
-            patch(
-                "simulate.views.scenarios.start_create_script_scenario_workflow_sync"
-            ) as generate,
-        ):
-            scenario_result = await client.call_tool(
-                "create_scenario",
-                {
-                    "name": "Support scenario",
-                    "kind": "script",
-                    "agent_definition_id": agent_id,
-                    "script_url": "https://example.com/script.txt",
-                    "no_of_rows": 10,
-                },
-            )
-        assert not scenario_result.isError, scenario_result
-        generate.assert_called_once()
-        scenario_id = scenario_result.structuredContent["scenario"]["id"]
-        edited = await client.call_tool(
-            "update_scenario", {"scenario_id": scenario_id, "name": "Support checks"}
+        changed = await client.call_tool(
+            "change_agent_version",
+            {"agent_id": agent_id, "kind": "manual", "prompt": prompt},
         )
-        assert not edited.isError, edited
-        saved = await client.call_tool(
-            "create_simulation_test",
-            {
-                "name": "MCP simulation",
-                "agent_definition_id": agent_id,
-                "agent_version": str(version.id),
-                "scenario_ids": [scenario_id],
-            },
+        assert not changed.isError, changed
+        assert changed.structuredContent["created"] is True
+        assert changed.structuredContent["version"]["description"] == prompt
+        version_id = changed.structuredContent["version"]["id"]
+        again = await client.call_tool(
+            "change_agent_version",
+            {"agent_id": agent_id, "kind": "manual", "prompt": prompt},
         )
-        assert not saved.isError, saved
-        run_test_id = saved.structuredContent["id"]
-        test = await sync_to_async(RunTest.objects.get)(pk=run_test_id)
-        assert test.workspace_id == workspace.id
-        assert test.agent_version_id == version.id
-        detail = await client.call_tool(
-            "get_simulation_test", {"run_test_id": run_test_id}
+        assert not again.isError, again
+        assert again.structuredContent["up_to_date"] is True
+        assert again.structuredContent["version"]["id"] == version_id
+
+        read = await client.call_tool(
+            "get_agent_version", {"agent_id": agent_id, "version_id": version_id}
         )
-        assert not detail.isError, detail
-        listing = await client.call_tool("list_simulation_tests", {})
+        assert not read.isError, read
+        assert read.structuredContent["description"] == prompt
+        listing = await client.call_tool("list_agent_versions", {"agent_id": agent_id})
         assert not listing.isError, listing
-        assert run_test_id in str(listing.structuredContent)
+        assert version_id in str(listing.structuredContent)
+        preflight = await client.call_tool(
+            "get_build_preflight", {"agent_id": agent_id, "version_id": version_id}
+        )
+        assert not preflight.isError, preflight
+        assert preflight.structuredContent["version_id"] == version_id
 
-        # An asynchronous scenario is not executable until generation completes.
-        with patch("simulate.views.run_test.TestExecutor.execute_test") as executor:
-            blocked = await client.call_tool(
-                "run_simulation", {"run_test_id": run_test_id}
-            )
-        assert blocked.isError
-        executor.assert_not_called()
-
-        # Seed the background worker's completed scenario, then verify dispatch
-        # and the real result-read API. No paid LLM or provider call is made.
-        await sync_to_async(Scenarios.objects.filter(pk=scenario_id).update)(
-            status=StatusType.COMPLETED.value
+        # An environment run is a test execution under a run test; seed one and
+        # read it through the run tools. No paid LLM or provider call is made.
+        agent = await sync_to_async(AgentDefinition.objects.get)(pk=agent_id)
+        test = await sync_to_async(RunTest.objects.create)(
+            name="Environment run",
+            agent_definition=agent,
+            organization=user.organization,
+            workspace=workspace,
         )
         execution = await sync_to_async(TestExecution.objects.create)(
             run_test=test,
             total_scenarios=1,
             status="pending",
+            execution_metadata={"harness_job_id": str(uuid4())},
         )
-        receipt = {
-            "success": True,
-            "execution_id": str(execution.id),
-            "run_test_id": run_test_id,
-            "status": "pending",
-            "total_scenarios": 1,
-            "total_calls": 0,
-        }
-        with patch(
-            "simulate.views.run_test.TestExecutor.execute_test", return_value=receipt
-        ) as execute:
-            started = await client.call_tool(
-                "run_simulation", {"run_test_id": run_test_id}
-            )
-        assert not started.isError, started
-        assert started.structuredContent["execution_id"] == str(execution.id)
-        assert execute.call_args.kwargs["scenario_ids"] == [scenario_id]
-        read = await client.call_tool(
-            "get_test_execution", {"test_execution_id": str(execution.id)}
+        run = await client.call_tool(
+            "list_run_calls", {"test_execution_id": str(execution.id)}
         )
-        assert not read.isError, read
-        assert read.structuredContent["status"] == "pending"
+        assert not run.isError, run
+        assert run.structuredContent["execution"]["status"] == "pending"
+        runs = await client.call_tool(
+            "list_environment_runs", {"run_test_id": str(test.id)}
+        )
+        assert not runs.isError, runs
+        assert str(execution.id) in str(runs.structuredContent)
 
 
 async def test_protocol_online_eval_pause_edit_resume(protocol_client, user, workspace):

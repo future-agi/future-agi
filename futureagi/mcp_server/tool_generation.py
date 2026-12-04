@@ -294,11 +294,14 @@ def _build_input_schema(
         location = parameter["in"]
         if location != "body":
             name = parameter["name"]
-            add_property(
-                name, _parameter_schema(parameter), parameter.get("required", False)
-            )
-            if location == "header" and name not in ALLOWED_REQUEST_HEADERS:
-                raise ToolGenerationError(f"Caller header mapping is forbidden: {name}")
+            schema = _parameter_schema(parameter)
+            if location == "header":
+                if name not in ALLOWED_REQUEST_HEADERS:
+                    raise ToolGenerationError(
+                        f"Caller header mapping is forbidden: {name}"
+                    )
+                schema["format"] = "uuid"
+            add_property(name, schema, parameter.get("required", False))
             request_mapping.setdefault(location, []).append(name)
             continue
 
@@ -399,6 +402,16 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             )
 
         parameters = _operation_parameters(path_item, operation, contract)
+        if entry.get("idempotency_header"):
+            # A documented HTTP header uses the catalog's stable SDK argument.
+            parameters = [
+                param
+                for param in parameters
+                if not (
+                    param.get("in") == "header"
+                    and param.get("name") == "Idempotency-Key"
+                )
+            ]
         # A path parameter can take another name in the tool when the body has a
         # field of the same name, such as an environment `{id}` beside an actor `id`.
         for old, new in (entry.get("path_names") or {}).items():

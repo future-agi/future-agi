@@ -105,6 +105,7 @@ func Split(
 		}
 		return true
 	})
+	deriveMetadataScalars(attrsString, attrsNumber, attrsBool, overflow)
 }
 
 // OverflowToJSON serialises the overflow map as JSON text suitable for the
