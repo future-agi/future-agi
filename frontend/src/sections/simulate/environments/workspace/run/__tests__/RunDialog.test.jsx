@@ -1819,7 +1819,7 @@ describe("RunDialog split of a locked version", () => {
       const list = within(screen.getByTestId("run-scenarios"));
       expect(list.getByRole("checkbox", { name: "k2" })).toBeChecked();
       expect(
-        list.getByText("Calls to issue_refund is blocked"),
+        list.getByText("Calls to issue_refund are blocked"),
       ).toBeInTheDocument();
       expect(list.queryByTestId("run-scenarios-cant-run")).toBeNull();
     });
@@ -1836,7 +1836,7 @@ describe("RunDialog split of a locked version", () => {
       expect(list.getByTestId("run-scenarios-cant-run")).toHaveTextContent(
         "Can't run",
       );
-      expect(list.queryByText("Calls to issue_refund is blocked")).toBeNull();
+      expect(list.queryByText("Calls to issue_refund are blocked")).toBeNull();
       expect(runButton()).toBeDisabled();
     });
 

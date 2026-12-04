@@ -337,6 +337,15 @@ export default function EnvironmentWorkspace() {
     }
     runMutation.mutate({ ids, trials, seed, exclude });
   };
+  // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
+  const startRunFromTab = (ids, trials, options = {}) => {
+    if (runDialog && !options.initialPicks) {
+      setRunPlanKeys(ids, options.exclude);
+      openRunPlan();
+      return;
+    }
+    startRun(ids, trials, options);
+  };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
     if (!runDialog) {
@@ -1229,7 +1238,7 @@ export default function EnvironmentWorkspace() {
               contractChat={contractChat}
               contractScenarios={contractScenarios}
               tabWaits={waitsByTab}
-              onStartRun={startRun}
+              onStartRun={startRunFromTab}
               runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
               runPlan={
                 runDialog

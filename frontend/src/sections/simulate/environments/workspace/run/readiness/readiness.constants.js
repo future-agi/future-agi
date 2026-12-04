@@ -179,8 +179,7 @@ export const RUN_PLAN_COPY = {
   scenariosTitle: "Scenarios",
   cantRunHere: (n) => `${n} can't run here`,
   // On a scenario the run still sends: the backend blocks only these tools' calls.
-  callsBlocked: (tools) =>
-    `Calls to ${tools.join(", ")} ${tools.length === 1 ? "is" : "are"} blocked`,
+  callsBlocked: (tools) => `Calls to ${tools.join(", ")} are blocked`,
   heldCount: (n) => `${n} held back`,
   selectEvery: "Select every scenario that can run",
   searchScenarios: "Search scenarios",
