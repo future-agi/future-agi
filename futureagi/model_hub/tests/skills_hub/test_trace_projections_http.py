@@ -850,9 +850,7 @@ def test_other_workspace_skill_stays_unknown_even_when_archived(
             response = http(projection="detail", trace_id=trace)
             assert response.status_code == 200, response.data
             [row] = response.data["result"]["skills"]
-            assert (
-                row["name"] == "Unknown skill" and row["digest_status"] == "mismatch"
-            )
+            assert row["name"] == "Unknown skill" and row["digest_status"] == "mismatch"
             assert row["skill_id"] is row["version_id"] is row["version"] is None
 
 
