@@ -38,6 +38,7 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
+import { useLiveRun } from "src/api/simulate-environments/liveRun";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -49,7 +50,7 @@ import {
 import StatusChip from "../StatusChip";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
-import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
+import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
 import AddEvaluationDrawer from "../../evals/AddEvaluationDrawer";
@@ -89,6 +90,13 @@ import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
+import "./live/stages";
+import LiveRunView from "./live/LiveRunView";
+import LiveStopBanner from "./live/LiveStopBanner";
+import {
+  LIVE_STOP_BANNER_VARIANT,
+  resolveStopBannerModel,
+} from "./live/liveStop.constants";
 
 /**
  * The designer-style run/execution detail page.
@@ -107,6 +115,7 @@ export default function RunDetail({
   onStartRun,
   runStarting = false,
   creditBanner = null,
+  liveSlots = null,
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -143,9 +152,25 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
+  const liveRun = useLiveRun(executionId, {
+    enabled: liveViewAllowed && Boolean(executionId),
+  });
+  const liveSnapshotActive = Boolean(
+    liveViewAllowed && liveRun.snapshot && !liveRun.isTerminal,
+  );
+  const liveSnapshotPending = Boolean(
+    liveViewAllowed &&
+      Boolean(executionId) &&
+      liveRun.isLoading &&
+      !liveRun.snapshot &&
+      !liveRun.error,
+  );
   const { identity, stats } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    callsShown: tab === "tasks" || liveSnapshotActive,
   });
   const callNav = useCallListNavigation({
     executionId,
@@ -170,9 +195,6 @@ export default function RunDetail({
   const hasTrials = optimizationRuns.length > 0;
   const selfImprovementOpen = useSelfImprovementOpen();
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
-  const { allowed: liveViewAllowed } = useFeatureAllowed(
-    CAPABILITY.SIMULATE_LIVE_VIEW,
-  );
   // Keep the client bound: `useQueryClient().invalidateQueries` detached from
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
@@ -202,6 +224,28 @@ export default function RunDetail({
     }
   }, [executionStatus, scoringPending, executionId, queryClient]);
 
+  const previousLiveViewRef = useRef({ executionId, wasLiveActive: false });
+  useEffect(() => {
+    const previousLive = previousLiveViewRef.current;
+    previousLiveViewRef.current = {
+      executionId,
+      wasLiveActive: liveSnapshotActive,
+    };
+    if (
+      previousLive.executionId === executionId &&
+      previousLive.wasLiveActive &&
+      liveRun.isTerminal
+    ) {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
+      queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
+      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+    }
+  }, [executionId, liveSnapshotActive, liveRun.isTerminal, queryClient]);
+
   const openOptimization = (row) =>
     navigate(
       `${paths.dashboard.simulate.test}/${testId}/${executionId}/${row.id}`,
@@ -215,7 +259,18 @@ export default function RunDetail({
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
-  const stopNotice = stopNoticeOf(identity, live);
+  const showLiveView =
+    liveSnapshotActive || (liveSnapshotPending && (!identity || live));
+  const stopBannerVariant = live
+    ? LIVE_STOP_BANNER_VARIANT.LIVE
+    : LIVE_STOP_BANNER_VARIANT.RESULTS;
+  const hasStopNotice = Boolean(
+    identity?.stop &&
+      resolveStopBannerModel(identity.stop, {
+        voice: Boolean(identity?.voice),
+        variant: stopBannerVariant,
+      }),
+  );
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
   // is the guard, and the drawer shows it. An unknown connected count fails closed
@@ -334,6 +389,19 @@ export default function RunDetail({
     }
   };
 
+  if (showLiveView) {
+    return (
+      <LiveRunView
+        env={env}
+        executionId={executionId}
+        liveRun={liveRun}
+        onBack={back}
+        creditBanner={creditBanner}
+        {...liveSlots}
+      />
+    );
+  }
+
   return (
     <Box
       sx={{
@@ -419,6 +487,7 @@ export default function RunDetail({
               <StopRunControl
                 executionId={executionId}
                 stoppable={!!identity?.stoppable}
+                runStatus={identity?.status}
                 label="Stop simulation"
               />
             )}
@@ -659,52 +728,17 @@ export default function RunDetail({
         />
       )}
 
-      {stopNotice?.live && (
-        <Typography
+      {hasStopNotice && (
+        <Box
           data-testid="run-stop-notice"
-          sx={{
-            mx: 2,
-            mt: 1.5,
-            px: 1.5,
-            py: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "8px",
-            typography: "s2",
-            color: "text.secondary",
-            flexShrink: 0,
-          }}
+          sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
         >
-          {stopNotice.body}
-        </Typography>
-      )}
-      {stopNotice && !stopNotice.live && (
-        <Alert
-          data-testid="run-stop-notice"
-          severity={stopNotice.bad ? "warning" : "info"}
-          icon={
-            <Iconify
-              icon={
-                stopNotice.bad
-                  ? "solar:danger-triangle-linear"
-                  : "solar:stop-circle-linear"
-              }
-              width={16}
-            />
-          }
-          sx={{
-            mx: 2,
-            mt: 1.5,
-            flexShrink: 0,
-          }}
-        >
-          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            {stopNotice.title}
-          </Typography>
-          <Typography sx={{ typography: "s2", mt: 0.25 }}>
-            {stopNotice.body}
-          </Typography>
-        </Alert>
+          <LiveStopBanner
+            stop={identity.stop}
+            voice={Boolean(identity?.voice)}
+            variant={stopBannerVariant}
+          />
+        </Box>
       )}
 
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -994,18 +1028,5 @@ RunDetail.propTypes = {
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
+  liveSlots: PropTypes.object,
 };
-
-function stopNoticeOf(identity, live) {
-  const stop = identity?.stop;
-  if (!stop) return null;
-  const voice = Boolean(identity?.voice);
-  if (live) return { live: true, body: stopLiveLineOf(stop, { voice }) };
-  const note = stopNoteOf(stop, { voice });
-  return note
-    ? {
-        ...note,
-        bad: ["unconfirmed", "cleanup_failed"].includes(stop.status),
-      }
-    : null;
-}
