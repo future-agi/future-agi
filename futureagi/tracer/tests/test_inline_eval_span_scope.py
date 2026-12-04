@@ -173,9 +173,16 @@ def unassigned_span(organization):
 def _loaded(span):
     """The span as the handoff and the worker read it."""
     queryset = ObservationSpan.no_workspace_objects.select_related(
-        "project", "project__workspace"
+        "project", "project__workspace", "trace"
     )
     return queryset.get(pk=span.pk)
+
+
+@pytest.fixture
+def crossed_span(project, other_org):
+    """A span in the caller's own project whose trace is in a project of
+    another organization, as older rows linked by trace id alone can be."""
+    return _span(project, other_org.span.trace, "crossed")
 
 
 @pytest.fixture
@@ -543,6 +550,38 @@ def test_default_workspace_of_another_org_holds_none_of_the_org_spans(
 
     assert span_in_scope(span, organization.id)
     assert not span_in_scope(span, organization.id, other_org.workspace)
+
+
+def test_handoff_skips_an_own_span_whose_trace_is_in_another_org(
+    user, organization, workspace, sdk_template, crossed_span
+):
+    span = _loaded(crossed_span)
+    assert span.trace.project_id != span.project_id
+    assert not span_in_scope(span, organization.id, workspace)
+    evaluation = _evaluation(
+        user, organization, workspace, sdk_template, crossed_span.id
+    )
+
+    trigger_inline_eval(evaluation)
+
+    assert not InlineEval.no_workspace_objects.filter(evaluation=evaluation).exists()
+
+
+def test_worker_fails_an_own_span_whose_trace_is_in_another_org(
+    user, organization, workspace, sdk_template, project, trace, crossed_span, other_org
+):
+    evaluation = _evaluation(
+        user, organization, workspace, sdk_template, crossed_span.id
+    )
+    inline_eval = _pending_inline_eval(evaluation, crossed_span.id)
+
+    _run_worker()
+
+    _assert_nothing_written(inline_eval, project, crossed_span.id)
+    _assert_nothing_written_to(other_org.project, other_org.span.id)
+    assert not EvalLogger.all_objects.filter(
+        trace_id__in=[trace.id, crossed_span.trace_id]
+    ).exists()
 
 
 def test_worker_writes_to_a_project_without_workspace_for_the_default_workspace(

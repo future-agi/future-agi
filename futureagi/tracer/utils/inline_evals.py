@@ -1,6 +1,6 @@
 import structlog
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 
 logger = structlog.get_logger(__name__)
 from model_hub.models.error_localizer_model import (
@@ -17,17 +17,20 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 
 
 def span_in_scope(span, organization_id, workspace=None) -> bool:
-    """Whether ``span`` (loaded with its project) is in a live project of
-    ``organization_id`` and, when given, of ``workspace``.
+    """Whether ``span`` (loaded with its project and trace) is in a live
+    project of ``organization_id`` and, when given, of ``workspace``.
 
-    A default workspace also holds the organization's projects in no
-    workspace and those of any other default workspace in the organization,
-    as in the request workspace scope.
+    The span's trace must be in the span's own project: the eval result is
+    written onto both. A default workspace also holds the organization's
+    projects in no workspace and those of any other default workspace in the
+    organization, as in the request workspace scope.
     """
     project = span.project
     if organization_id is None or project is None or project.deleted:
         return False
     if project.organization_id != organization_id:
+        return False
+    if span.trace_id is not None and span.trace.project_id != span.project_id:
         return False
     if workspace is None:
         return True
@@ -159,10 +162,12 @@ def process_in_line_evals():
     span_ids = [eval.span_id for eval in evals_to_process]
     organization_ids = {eval.organization_id for eval in evals_to_process}
     # Primary, like the Exists() that selected these evals: a span ingested a
-    # moment ago may not be on the replica yet.
+    # moment ago may not be on the replica yet. A span whose trace is in
+    # another project is left out, so its inline eval fails below.
     spans = (
         ObservationSpan.objects.using("default")
         .filter(id__in=span_ids, project__organization_id__in=organization_ids)
+        .filter(trace__project_id=F("project_id"))
         .select_related("project", "project__workspace", "trace")
     )
     spans_map = {str(span.id): span for span in spans}
@@ -285,11 +290,12 @@ def trigger_inline_eval(evaluation: Evaluation):
 
     # A span ingested after the eval is not here yet: the inline eval waits
     # for it, and processing checks its organization then. A span already
-    # here must be in the evaluation's organization and workspace.
+    # here must be in the evaluation's organization and workspace, with its
+    # trace in its own project.
     span = (
         ObservationSpan.no_workspace_objects.using("default")
         .filter(id=span_id)
-        .select_related("project", "project__workspace")
+        .select_related("project", "project__workspace", "trace")
         .first()
     )
     if span is not None and not span_in_scope(
