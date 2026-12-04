@@ -35,6 +35,7 @@ from sdk.serializers.contracts import (
     SDKErrorResponseSerializer,
     SDKEvalTemplateResponseSerializer,
     SDKEvaluationDenialResponseSerializer,
+    SDKEvaluationFailedResponseSerializer,
     SDKGetEvalsResponseSerializer,
     SDKStandaloneEvalRequestSerializer,
     SDKStandaloneEvalResponseSerializer,
@@ -437,7 +438,7 @@ class StandaloneEvalView_v2(APIView):
                 "items' entries (graded ones were charged) and failed_index the "
                 "item that failed, which was not charged. Later items were not "
                 "run.",
-                SDKErrorResponseSerializer,
+                SDKEvaluationFailedResponseSerializer,
             ),
             402: openapi.Response(
                 "Billing or usage limit. For a partial batch, resume at failed_index; "
