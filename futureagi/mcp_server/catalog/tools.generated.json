@@ -19032,6 +19032,11 @@
                 "type": "null"
               }
             ]
+          },
+          "notify_me": {
+            "title": "Notify me",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -19065,7 +19070,8 @@
             "allowed_models",
             "reply_latency_margin_pct",
             "cost_margin_pct",
-            "cost_limit_usd"
+            "cost_limit_usd",
+            "notify_me"
           ]
         }
       },
@@ -19816,6 +19822,11 @@
               }
             ]
           },
+          "notify_me": {
+            "title": "Notify me",
+            "type": "boolean",
+            "default": false
+          },
           "case_ids": {
             "description": "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
             "type": "array",
@@ -19870,6 +19881,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "notify_me",
             "case_ids",
             "diagnosis_override"
           ]
