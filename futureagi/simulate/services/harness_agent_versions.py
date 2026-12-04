@@ -21,17 +21,20 @@ from enum import Enum
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import JSONField, Max, Q
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.selectors.agent_environments import (
     environment_jobs,
     in_scope,
@@ -1940,7 +1943,16 @@ def _report(
             {
                 str(alias)
                 for item in probe
-                if not item.get("ok")
+                if not item.get("ok") and not item.get("unverified")
+                for alias in item.get("aliases") or []
+            }
+        ),
+        # Keys the provider could not tell from a bad one: not passed, but not refused either.
+        "unverified": sorted(
+            {
+                str(alias)
+                for item in probe
+                if not item.get("ok") and item.get("unverified")
                 for alias in item.get("aliases") or []
             }
         ),
@@ -4086,6 +4098,96 @@ def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
     own, typed for that connector. Reuse and binding both decide with this."""
     agent = payload.get("agent") or {}
     return str(agent.get("connector") or "auto").strip().lower() == "auto"
+
+
+def agent_type_fixed(definition_id: Any, agent_type: str) -> bool:
+    """Whether an agent keeps its type against ``agent_type``: a document of another
+    type is stored for it, or it has run calls."""
+    Types = AgentDefinition.AgentTypeChoices
+    stored = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition_id=definition_id,
+        status=AgentVersionSetup.Status.STORED,
+    )
+    other = (
+        stored.exclude(agent_type=Types.VOICE)
+        if agent_type == Types.VOICE
+        else stored.filter(agent_type=Types.VOICE)
+    )
+    return (
+        other.exists()
+        or CallExecution.all_objects.filter(
+            test_execution__agent_definition_id=definition_id
+        ).exists()
+    )
+
+
+def set_agent_type(
+    definition_id: Any, agent_type: str, version_ids: Iterable[Any] | None = None
+) -> None:
+    """Give an agent ``agent_type``, with the type in its versions' snapshots (all of
+    them, or only ``version_ids``). Only the type key of a snapshot is written."""
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).exclude(
+        agent_type=agent_type
+    ).update(agent_type=agent_type, updated_at=timezone.now())
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    if version_ids is not None:
+        versions = versions.filter(id__in=list(version_ids))
+    versions.filter(
+        ~Q(configuration_snapshot__agent_type=str(agent_type))
+        | Q(configuration_snapshot__agent_type__isnull=True)
+    ).update(
+        configuration_snapshot=RawSQL(
+            "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
+            " '{agent_type}', %s::jsonb)",
+            (json.dumps(str(agent_type)),),
+            output_field=JSONField(),
+        )
+    )
+
+
+def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
+    """Give a repository agent the type its code was authored as, while nothing has
+    fixed it yet (``agent_type_fixed``). True when the agent has that type now. A
+    provider agent, an environment's own agent, or an agent whose type is fixed
+    keeps its type, so a run of another type is refused."""
+    Types = AgentDefinition.AgentTypeChoices
+    wanted = {"voice": Types.VOICE, "text": Types.TEXT}.get(modality)
+    if wanted is None:
+        return False
+    with transaction.atomic():
+        definition = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(id=definition_id, deleted=False)
+            .only("id", "agent_type", "provider")
+            .first()
+        )
+        if definition is None:
+            return False
+        if definition.agent_type == wanted:
+            return True
+        repository_agent = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id,
+            trigger=Trigger.CONNECT,
+            source_kind__in=(
+                HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            ),
+            agent_payload__definition_owner=CONNECTED_OWNER,
+        ).exists()
+        if definition.provider or not repository_agent:
+            return False
+        if agent_type_fixed(definition.id, wanted):
+            return False
+        set_agent_type(definition.id, wanted)
+    logger.info(
+        "harness_agent_type_aligned definition=%s from=%s to=%s",
+        definition.id,
+        definition.agent_type,
+        wanted,
+    )
+    return True
 
 
 def reused_agent_runtime(

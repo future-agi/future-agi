@@ -40,8 +40,14 @@ export function PreflightReport({
   const checks = Array.isArray(report?.checks) ? report.checks : [];
   const missing = Array.isArray(report?.missing) ? report.missing : [];
   const invalid = Array.isArray(report?.invalid) ? report.invalid : [];
+  const unverified = Array.isArray(report?.unverified) ? report.unverified : [];
   const hasReportContent = Boolean(
-    report && (checks.length || missing.length || invalid.length || report.error),
+    report &&
+      (checks.length ||
+        missing.length ||
+        invalid.length ||
+        unverified.length ||
+        report.error),
   );
   const isLive = status === "pending";
   const isFailed = status === "failed";
@@ -66,7 +72,6 @@ export function PreflightReport({
   const hasErrorExcerpt = Boolean(
     isFailed && preflightLog && errorExcerptOf(preflightLog),
   );
-
   const line = (text, color = "text.secondary") => (
     <Typography sx={{ typography: "s3", color }}>{text}</Typography>
   );
@@ -87,6 +92,8 @@ export function PreflightReport({
       ))}
       {missing.length > 0 && line(COPY.missing(missing), "status.danger.fg")}
       {invalid.length > 0 && line(COPY.invalid(invalid), "status.danger.fg")}
+      {unverified.length > 0 &&
+        line(COPY.unverified(unverified), "status.danger.fg")}
       {report?.error && line(COPY.checkError(report.error), "status.danger.fg")}
       {hasErrorExcerpt && (
         <Box sx={{ pt: 0.5 }}>
