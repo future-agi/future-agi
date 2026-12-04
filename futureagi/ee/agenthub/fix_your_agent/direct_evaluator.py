@@ -28,6 +28,10 @@ from model_hub.utils.scoring import score_eval_output
 logger = structlog.get_logger(__name__)
 
 
+def _not_measured_reason(entry: dict[str, Any]) -> str:
+    return f"Not measured: {entry['eval']} ({entry['reason']})"
+
+
 def _run_async(coro):
     """Run a coroutine from sync context, handling the case where an event loop is already running."""
     try:
@@ -145,9 +149,11 @@ class DirectEvaluator:
                 raise
             except Exception as e:
                 # A refused input is not measured; scoring it 0.0 would steer
-                # the optimiser with a grade nobody gave.
-                if input_too_large_refusal(e):
-                    raise
+                # the optimiser with a grade nobody gave, and raising it would
+                # fail the whole pass into a retry that grades every row again.
+                refused = input_too_large_refusal(e)
+                if refused:
+                    return self._row_not_measured(input_data, refused)
                 logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
                 return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
 
@@ -210,12 +216,13 @@ class DirectEvaluator:
             llm_output = await self._call_llm_async(filled_prompt)
 
             loop = asyncio.get_event_loop()
-            eval_scores = []
-            # Evals refused before anything was sent: not measured, so they
-            # stay out of the score instead of counting as 0.0.
+            # One (score, reason) pair per eval config, in order: the stored
+            # evaluations are matched to the configs by position. An eval
+            # refused before anything was sent keeps its place with a score of
+            # None and is listed in not_measured with that position.
+            eval_scores: list[tuple[float | None, str]] = []
             not_measured = []
-            refusal = None
-            for eval_config in self.user_eval_configs:
+            for position, eval_config in enumerate(self.user_eval_configs):
                 try:
                     score, reason = await loop.run_in_executor(
                         None,
@@ -231,30 +238,41 @@ class DirectEvaluator:
                 except Exception as e:
                     refused = input_too_large_refusal(e)
                     if refused:
-                        refusal = refusal or refused
-                        not_measured.append(
-                            {
-                                "eval": self._eval_name(eval_config),
-                                "reason": str(refused),
-                            }
-                        )
+                        entry = {
+                            "eval": self._eval_name(eval_config),
+                            "reason": str(refused),
+                            "position": position,
+                        }
+                        not_measured.append(entry)
+                        eval_scores.append((None, _not_measured_reason(entry)))
                         continue
                     logger.warning(f"Eval failed: {e}", exc_info=True)
                     eval_scores.append((0.0, str(e)))
 
-            if refusal is not None and not eval_scores:
-                # Every configured eval was refused: nothing was measured, so
-                # stop with the refusal rather than the "no evals" fallback.
-                raise refusal
+            metadata = {
+                "input": input_vars,
+                "output": llm_output,
+                "filled_prompt": filled_prompt,
+                "individual_scores": eval_scores,
+            }
+            if not_measured:
+                metadata["not_measured"] = not_measured
 
-            scores_only = [s for s, _ in eval_scores]
+            scores_only = [s for s, _ in eval_scores if s is not None]
+            if not_measured and not scores_only:
+                # Every configured eval was refused: this row says nothing
+                # about the prompt. It is not measured, not scored, and the
+                # rest of the pass goes on.
+                return EvaluationResult(
+                    score=0.0,
+                    reason="; ".join(r for _, r in eval_scores),
+                    metadata=metadata,
+                    measured=False,
+                )
+
             if scores_only:
                 final_score = sum(scores_only) / len(scores_only)
                 reasons = [r for _, r in eval_scores if r]
-                reasons += [
-                    f"Not measured: {item['eval']} ({item['reason']})"
-                    for item in not_measured
-                ]
                 reason_text = (
                     "; ".join(reasons) if reasons else "Evaluated successfully"
                 )
@@ -277,15 +295,6 @@ class DirectEvaluator:
                 output_len=len(llm_output) if llm_output else 0,
             )
 
-            metadata = {
-                "input": input_vars,
-                "output": llm_output,
-                "filled_prompt": filled_prompt,
-                "individual_scores": eval_scores,
-            }
-            if not_measured:
-                metadata["not_measured"] = not_measured
-
             return EvaluationResult(
                 score=final_score,
                 reason=reason_text,
@@ -295,10 +304,33 @@ class DirectEvaluator:
         except EvaluationDenied:
             raise
         except Exception as e:
-            if input_too_large_refusal(e):
-                raise
+            refused = input_too_large_refusal(e)
+            if refused:
+                return self._row_not_measured(input_data, refused)
             logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
             return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
+
+    def _row_not_measured(self, input_data, refused) -> EvaluationResult:
+        """A row refused as a whole: every eval keeps its place, unmeasured."""
+        not_measured = [
+            {
+                "eval": self._eval_name(eval_config),
+                "reason": str(refused),
+                "position": position,
+            }
+            for position, eval_config in enumerate(self.user_eval_configs)
+        ]
+        reasons = [_not_measured_reason(entry) for entry in not_measured]
+        return EvaluationResult(
+            score=0.0,
+            reason="; ".join(reasons) or f"Not measured: {refused}",
+            metadata={
+                "input": input_data.get("input", {}),
+                "individual_scores": [(None, reason) for reason in reasons],
+                "not_measured": not_measured,
+            },
+            measured=False,
+        )
 
     @staticmethod
     def _eval_name(eval_config) -> str:

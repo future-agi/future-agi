@@ -109,12 +109,19 @@ def test_refused_eval_is_left_out_of_the_score(fake_eval):
 
     (result,) = _evaluate(configs)
 
+    assert result.measured is True
     assert result.score == 1.0
     assert result.reason.startswith(
         "Evals: 1.00 [measured_eval: 1.00, refused_eval: not measured] ("
     )
+    # The refused eval keeps its own entry, marked and without a score.
     assert result.metadata["component_evals"] == {
-        "cfg-measured_eval": {"score": 1.0, "reason": "good"}
+        "cfg-measured_eval": {"score": 1.0, "reason": "good"},
+        "cfg-refused_eval": {
+            "score": None,
+            "reason": f"Not measured: {_refusal()}",
+            "not_measured": True,
+        },
     }
     assert result.metadata["not_measured"] == [
         {"eval": "refused_eval", "reason": str(_refusal())}
@@ -122,13 +129,21 @@ def test_refused_eval_is_left_out_of_the_score(fake_eval):
     assert sorted(fake_eval.runs) == ["pass", "refuse"]
 
 
-def test_every_eval_refused_raises_the_refusal(fake_eval):
-    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+def test_a_scenario_with_every_eval_refused_is_kept_not_measured(fake_eval):
+    (result,) = _evaluate([_config("refused_eval", "refuse")])
 
-    with pytest.raises(InputTooLargeNotSent) as raised:
-        _evaluate([_config("refused_eval", "refuse")])
-
-    assert str(raised.value) == str(_refusal())
+    # Returned, not raised: the rest of the pass goes on without it.
+    assert result.measured is False
+    assert result.metadata["not_measured"] == [
+        {"eval": "refused_eval", "reason": str(_refusal())}
+    ]
+    assert result.metadata["component_evals"] == {
+        "cfg-refused_eval": {
+            "score": None,
+            "reason": f"Not measured: {_refusal()}",
+            "not_measured": True,
+        }
+    }
     assert fake_eval.runs == ["refuse"]
 
 
@@ -208,12 +223,36 @@ def test_a_scenario_task_keeps_which_evals_were_not_measured():
         score=1.0,
         reason="Evals: 1.00",
         metadata={"output": "t", "component_evals": {}, "not_measured": not_measured},
+        measured=True,
     )
 
     out = _scenario_task(result)
 
     assert out["score"] == 1.0
     assert out["not_measured"] == not_measured
+
+
+def test_a_not_measured_scenario_comes_back_refused_not_scored():
+    from ee.agent_opt.types import EvaluationResult
+
+    not_measured = [{"eval": "refused_eval", "reason": str(_refusal())}]
+    result = EvaluationResult(
+        score=0.0,
+        reason="Evals: not measured",
+        metadata={"output": "t", "not_measured": not_measured},
+        measured=False,
+    )
+
+    out = _scenario_task(result)
+
+    # Its placeholder score never crosses the activity boundary.
+    assert "score" not in out
+    assert out["refused"] == {
+        "code": "input_too_large_not_sent",
+        "message": str(_refusal()),
+    }
+    assert out["not_measured"] == not_measured
+    assert out["transcript"] == "t"
 
 
 def _via_temporal(temporal_results):
@@ -233,17 +272,27 @@ def _via_temporal(temporal_results):
         )
 
 
-def test_the_temporal_route_raises_a_scenario_with_every_eval_refused():
-    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
-
+def test_the_temporal_route_keeps_a_refused_scenario_not_measured():
     refused = {
         "call_execution_id": "call-1",
         "agent_prompt": "the prompt",
         "refused": {"code": "input_too_large_not_sent", "message": str(_refusal())},
     }
 
-    with pytest.raises(InputTooLargeNotSent):
-        _via_temporal([refused])
+    (result,) = _via_temporal([refused])
+
+    assert result.measured is False
+    assert result.reason == f"Not measured: {_refusal()}"
+    assert result.metadata["not_measured"] == [
+        {"eval": "measured_eval", "reason": str(_refusal())}
+    ]
+    assert result.metadata["component_evals"] == {
+        "cfg-measured_eval": {
+            "score": None,
+            "reason": f"Not measured: {_refusal()}",
+            "not_measured": True,
+        }
+    }
 
 
 def test_the_temporal_route_keeps_which_evals_were_not_measured():

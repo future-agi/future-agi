@@ -2,8 +2,15 @@ import random
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from evaluations.engine.refusals import input_too_large_refusal
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
+from tfc.utils.evaluation_denials import (
+    EvaluationDenied,
+    NothingMeasured,
+    raise_if_evaluation_denied,
+)
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -23,6 +30,7 @@ from ee.agent_opt.types import (
     OptimizationResult,
     EvaluationResult,
     IterationHistory,
+    average_score,
 )
 
 from .transcript_simulator import TranscriptSimulator
@@ -41,6 +49,33 @@ from agentic_eval.core.llm.llm import LLM
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.scoring import score_eval_output
 from simulate.models import SimulateEvalConfig
+
+
+def _stop_if_nothing_measured(results: list[EvaluationResult]) -> None:
+    """Stop for good when the baseline measured no row of the dataset.
+
+    The baseline runs on every row, so if each one was refused before
+    anything was sent, no prompt can be scored. A row refused on its own is
+    only left out; a trial pass is never stopped this way, as it may hold one
+    row or a sample.
+    """
+    if not results or any(result.measured for result in results):
+        return
+    reasons = [
+        entry.get("reason")
+        for result in results
+        for entry in result.metadata.get("not_measured") or []
+    ]
+    message = next((reason for reason in reasons if reason), results[0].reason)
+    raise NothingMeasured(
+        f"No row could be graded, so nothing was optimised: {message}",
+        code=INPUT_TOO_LARGE_NOT_SENT,
+    )
+
+
+def _not_measured_eval(reason: str) -> dict[str, Any]:
+    """A refused eval's own entry: marked, with no score to store."""
+    return {"score": None, "reason": reason, "not_measured": True}
 
 
 class SimulationEvaluator(Evaluator):
@@ -346,12 +381,19 @@ class SimulationEvaluator(Evaluator):
 
                 # Compute final score
                 component_evals = {}
+                if use_evals and self.user_eval_configs and refusal is not None:
+                    # A refused eval keeps its own entry, marked, with no
+                    # score: it is stored as nothing, never as a 0.
+                    for cfg, score, reason_txt in zip(
+                        self.user_eval_configs, eval_scores, eval_reasons, strict=True
+                    ):
+                        if score is None:
+                            component_evals[cfg.id] = _not_measured_eval(reason_txt)
                 if all_scores:
                     final_score = sum(all_scores) / len(all_scores)
                     reason = " | ".join(reason_parts)
 
-                    # Populate component_evals for metadata. A not-measured
-                    # eval has no score, so it gets no component record.
+                    # Populate component_evals for metadata.
                     if self.use_evals and self.user_eval_configs:
                         for cfg, score, reason_txt in zip(
                             self.user_eval_configs, eval_scores, eval_reasons
@@ -364,9 +406,23 @@ class SimulationEvaluator(Evaluator):
                             }
 
                 elif refusal is not None:
-                    # Nothing was measured for this scenario: stop with the
-                    # refusal rather than invent a score.
-                    raise refusal
+                    # Nothing was measured for this scenario: it says nothing
+                    # about the prompt, so it is not scored, and the rest of
+                    # the pass goes on.
+                    results.append(
+                        EvaluationResult(
+                            score=0.0,
+                            reason=" | ".join(reason_parts),
+                            metadata={
+                                "component_evals": component_evals,
+                                "input": agent_prompt,
+                                "output": transcript,
+                                "not_measured": not_measured,
+                            },
+                            measured=False,
+                        )
+                    )
+                    continue
                 else:
                     logger.info(
                         f"[EVALUATE] No issues or eval configs enabled, using default scoring"
@@ -393,14 +449,44 @@ class SimulationEvaluator(Evaluator):
             except EvaluationDenied:
                 raise
             except Exception as e:
-                if input_too_large_refusal(e):
-                    raise
+                refused = input_too_large_refusal(e)
+                if refused:
+                    results.append(
+                        self._scenario_not_measured(
+                            str(refused), input_data.get("agent_prompt", "")
+                        )
+                    )
+                    continue
                 logger.error(f"Evaluation failed for input {i + 1}: {e}", exc_info=True)
                 results.append(
                     EvaluationResult(score=0.0, reason=f"Evaluation failed: {str(e)}")
                 )
 
         return results
+
+    def _scenario_not_measured(
+        self, refusal_message, agent_prompt, transcript="", not_measured=None
+    ) -> EvaluationResult:
+        """A scenario with every eval refused unsent: kept, but not measured."""
+        if not_measured is None:
+            not_measured = [
+                {"eval": cfg.name, "reason": refusal_message}
+                for cfg in self.user_eval_configs
+            ]
+        return EvaluationResult(
+            score=0.0,
+            reason=f"Not measured: {refusal_message}",
+            metadata={
+                "component_evals": {
+                    cfg.id: _not_measured_eval(f"Not measured: {refusal_message}")
+                    for cfg in self.user_eval_configs
+                },
+                "input": agent_prompt,
+                "output": transcript,
+                "not_measured": not_measured,
+            },
+            measured=False,
+        )
 
     def _evaluate_via_temporal(
         self, inputs: List[Dict[str, Any]]
@@ -457,13 +543,17 @@ class SimulationEvaluator(Evaluator):
         for tr in temporal_results:
             raise_if_evaluation_denied(tr)
             if tr.get("refused"):
-                # Every eval of this scenario was refused unsent: raised, as
-                # the local route raises it, never scored as a zero.
-                from ee.evals.llm.agent_evaluator.evaluator import (
-                    InputTooLargeNotSent,
+                # Every eval of this scenario was refused unsent: not
+                # measured, as on the local route, never scored as a zero.
+                results.append(
+                    self._scenario_not_measured(
+                        tr["refused"].get("message", ""),
+                        tr.get("agent_prompt", ""),
+                        transcript=tr.get("transcript", ""),
+                        not_measured=tr.get("not_measured"),
+                    )
                 )
-
-                raise InputTooLargeNotSent()
+                continue
             metadata = {
                 "component_evals": tr.get("component_evals", {}),
                 "input": tr.get("agent_prompt", ""),
@@ -498,7 +588,9 @@ class SimulationEvaluator(Evaluator):
             "Not measured: ", and its refusal is kept so a caller with
             nothing measured can raise it. Other entries' refusal is ``None``.
         """
-        eval_scores = [0.5] * len(self.user_eval_configs)  # Default scores
+        eval_scores: list[float | None] = [0.5] * len(
+            self.user_eval_configs
+        )  # Default scores
         eval_reasons = ["Not evaluated"] * len(
             self.user_eval_configs
         )  # Default reasons
@@ -1229,6 +1321,7 @@ class FixYourAgent:
 
             try:
                 baseline_results_list = evaluator.evaluate(baseline_inputs)
+                _stop_if_nothing_measured(baseline_results_list)
 
                 # Convert list of results to dict keyed by call_execution_id
                 baseline_results_dict = {}
@@ -1236,12 +1329,7 @@ class FixYourAgent:
                     call_id = example.get("call_execution_id", "unknown")
                     baseline_results_dict[call_id] = res
 
-                baseline_avg_score = (
-                    sum(r.score for r in baseline_results_list)
-                    / len(baseline_results_list)
-                    if baseline_results_list
-                    else 0.0
-                )
+                baseline_avg_score = average_score(baseline_results_list)
 
                 baseline_history = IterationHistory(
                     prompt=initial_agent_prompt,

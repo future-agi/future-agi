@@ -247,6 +247,22 @@ def evaluate_scenario_task(
             }
 
         result = results[0]
+        if not result.measured:
+            # Every eval of the scenario was refused before anything was sent:
+            # sent back as refused, so the parent keeps it unmeasured rather
+            # than reading its placeholder score.
+            not_measured = result.metadata.get("not_measured") or []
+            return {
+                "call_execution_id": scenario.get("call_execution_id", ""),
+                "agent_prompt": agent_prompt,
+                "transcript": result.metadata.get("output", ""),
+                "not_measured": not_measured,
+                "refused": {
+                    "code": INPUT_TOO_LARGE_NOT_SENT,
+                    "message": (not_measured[0].get("reason") if not_measured else None)
+                    or result.reason,
+                },
+            }
         scored = {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": agent_prompt,

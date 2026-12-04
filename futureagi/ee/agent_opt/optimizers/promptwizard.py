@@ -14,7 +14,11 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import (
+    IterationHistory,
+    OptimizationResult,
+    average_score,
+)
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import PromptWizardStepper
 
@@ -396,7 +400,14 @@ class PromptWizardOptimizer(BaseOptimizer):
             for gen_out, ex in zip(generated_outputs, subset)
         ]
         results = evaluator.evaluate(eval_inputs)
-        scored = sorted(enumerate(results), key=lambda x: x[1].score)
+        # A row refused unsent has no score to rank: it is not an error
+        # example. With nothing measured there is none to learn from.
+        scored = sorted(
+            ((i, res) for i, res in enumerate(results) if res.measured),
+            key=lambda x: x[1].score,
+        )
+        if not scored:
+            return []
         num_errors = max(1, len(scored) // 2)
         errors = [
             {"inputs": subset[i], "output": generated_outputs[i], "score": res.score}
@@ -437,9 +448,9 @@ class PromptWizardOptimizer(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            # A row whose every eval was refused unsent is not measured: it
+            # is kept in the results but left out of the average.
+            avg_score = average_score(results)
             logger.debug(
                 f"  - Scored prompt {i + 1}/{len(prompts)} (Avg Score: {avg_score:.4f}): '{prompt[:100]}...'"
             )

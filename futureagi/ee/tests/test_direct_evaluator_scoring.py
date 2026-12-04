@@ -262,22 +262,53 @@ class TestRefusedEvalIsNotMeasured:
         )
 
         refusal_text = str(_refusal())
+        not_measured = f"Not measured: refused_eval ({refusal_text})"
+        assert result.measured is True
         assert result.score == 1.0
-        assert result.metadata["individual_scores"] == [(1.0, "good")]
-        assert result.metadata["not_measured"] == [
-            {"eval": "refused_eval", "reason": refusal_text}
+        # The refused eval keeps its place: scores match evals by position.
+        assert result.metadata["individual_scores"] == [
+            (1.0, "good"),
+            (None, not_measured),
         ]
-        assert result.reason == (f"good; Not measured: refused_eval ({refusal_text})")
+        assert result.metadata["not_measured"] == [
+            {"eval": "refused_eval", "reason": refusal_text, "position": 1}
+        ]
+        assert result.reason == f"good; {not_measured}"
         assert runner.call_count == 2
         assert refusing_eval_class.runs == 0
 
-    def test_every_eval_refused_raises_the_refusal(self, refusing_eval_class):
-        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+    def test_a_refused_eval_between_two_keeps_the_last_in_its_place(
+        self, refusing_eval_class
+    ):
+        (result,), _ = _evaluate(
+            [
+                _NamedEvalConfig("first_eval"),
+                _NamedEvalConfig("refused_eval"),
+                _NamedEvalConfig("last_eval"),
+            ]
+        )
 
-        with pytest.raises(InputTooLargeNotSent) as raised:
-            _evaluate([_NamedEvalConfig("refused_eval")])
+        scores = result.metadata["individual_scores"]
+        assert [score for score, _ in scores] == [1.0, None, 1.0]
+        assert [item["position"] for item in result.metadata["not_measured"]] == [1]
+        assert result.score == 1.0
 
-        assert str(raised.value) == str(_refusal())
+    def test_a_row_with_every_eval_refused_is_kept_not_measured(
+        self, refusing_eval_class
+    ):
+        refusal_text = str(_refusal())
+        (result,), runner = _evaluate([_NamedEvalConfig("refused_eval")])
+
+        # Returned, not raised: the rest of the pass goes on without it.
+        assert result.measured is False
+        assert result.metadata["not_measured"] == [
+            {"eval": "refused_eval", "reason": refusal_text, "position": 0}
+        ]
+        assert result.metadata["individual_scores"] == [
+            (None, f"Not measured: refused_eval ({refusal_text})")
+        ]
+        assert result.reason == f"Not measured: refused_eval ({refusal_text})"
+        assert runner.call_count == 1
         assert refusing_eval_class.runs == 0
 
     def test_runner_refusal_is_not_sent_to_the_fallback(self, refusing_eval_class):
