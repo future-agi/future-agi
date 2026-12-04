@@ -2258,8 +2258,8 @@ class TestOssPasswordResetLink:
     def test_a_new_reset_invalidates_the_previous_link(
         self, api_client, user, no_outbound_email
     ):
-        """Ganesh RK: an older reset link must not still change the password
-        after a newer one was requested."""
+        """An older reset link must not still change the password after a
+        newer one was requested."""
         from django.contrib.auth.hashers import check_password
         from django.urls import reverse
 

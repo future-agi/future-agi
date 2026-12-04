@@ -31,7 +31,6 @@ from accounts.models.auth_token import (
 )
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
 from accounts.serializers import UserSerializer
-from accounts.services.token_service import invalidate_password_reset_tokens
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsAccessTokenResponseSerializer,
@@ -46,6 +45,7 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UserOnboardingSerializer
 from accounts.services.simulate_access import restrict_simulate_to_environments
+from accounts.services.token_service import invalidate_password_reset_tokens
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
