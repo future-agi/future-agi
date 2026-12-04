@@ -20,7 +20,14 @@ import pytest
 from django.db.models import Sum
 from django.utils import timezone
 
-from simulate.models import AgentDefinition, AgentVersion, Scenarios
+from accounts.models.organization import Organization
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    CallExecutionSnapshot,
+    HostedHarnessJob,
+    Scenarios,
+)
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
@@ -44,7 +51,9 @@ from simulate.services.types.chat import (
 )
 from simulate.tasks.chat_sim import (
     monitor_chat_test_executions,
+    monitor_chat_timeout_call_executions,
     monitor_test_execution_for_chat,
+    process_prompt_based_chat_simulations,
     run_single_prompt_chat,
     store_chat_messages,
 )
@@ -1431,6 +1440,477 @@ class TestMonitorChatTestExecutions:
 
         # Assert - all 3 should be processed
         assert mock_monitor_task.call_count == 3
+
+
+# ============================================================================
+# Tests for monitor_chat_timeout_call_executions
+# ============================================================================
+
+
+def _backdate(call, *, created_minutes, started_minutes=None):
+    """Age a call as if it was created (and last saved) that long ago."""
+    now = timezone.now()
+    fields = {
+        "created_at": now - timedelta(minutes=created_minutes),
+        "updated_at": now - timedelta(minutes=created_minutes),
+    }
+    if started_minutes is not None:
+        fields["started_at"] = now - timedelta(minutes=started_minutes)
+    CallExecution.objects.filter(id=call.id).update(**fields)
+
+
+def _hosted_run(run_test, agent_definition):
+    """A run the hosted runner drives: it has a hosted harness job."""
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        agent_definition=agent_definition,
+    )
+    HostedHarnessJob.no_workspace_objects.create(
+        organization=run_test.organization,
+        workspace=run_test.workspace,
+        run_test=run_test,
+        test_execution=execution,
+        name="hosted-run",
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={"source": {"kind": "github"}, "metadata": {}},
+    )
+    return execution
+
+
+def _text_call(execution, scenario, status, **fields):
+    return CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=status,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        call_metadata=fields.pop("call_metadata", {}),
+        **fields,
+    )
+
+
+@pytest.mark.integration
+@patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
+class TestMonitorChatTimeoutCallExecutions:
+    """The 30-minute chat timeout times only native chats that started, from
+    their last activity, and rolls up the run of every chat it fails."""
+
+    def test_started_chat_idle_for_31_minutes_is_failed_with_a_reason(
+        self, mock_monitor, ongoing_call_execution, test_execution
+    ):
+        _backdate(ongoing_call_execution, created_minutes=31, started_minutes=31)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.ended_reason
+        assert call.completed_at is not None
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_timeout_is_measured_from_started_at_not_created_at(
+        self, mock_monitor, ongoing_call_execution
+    ):
+        # Only the start is old: the row itself was written just now.
+        CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+            started_at=timezone.now() - timedelta(minutes=31)
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.ended_reason
+
+    def test_chat_created_long_ago_but_started_recently_keeps_running(
+        self, mock_monitor, ongoing_call_execution
+    ):
+        _backdate(ongoing_call_execution, created_minutes=31, started_minutes=5)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.ONGOING
+        assert call.ended_reason is None
+        mock_monitor.assert_not_called()
+
+    def test_chat_with_a_recent_message_keeps_running(
+        self, mock_monitor, ongoing_call_execution, organization, workspace
+    ):
+        _backdate(ongoing_call_execution, created_minutes=40, started_minutes=40)
+        ChatMessageModel.objects.create(
+            call_execution=ongoing_call_execution,
+            role=ChatRole.USER,
+            messages=["Still here"],
+            content=[{"role": "user", "content": "Still here"}],
+            session_id="test-session-123",
+            organization=organization,
+            workspace=workspace,
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.ONGOING
+        mock_monitor.assert_not_called()
+
+    def test_pending_native_chat_is_not_timed_out_before_it_starts(
+        self, mock_monitor, call_execution
+    ):
+        _backdate(call_execution, created_minutes=31)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=call_execution.id)
+        assert call.status == CallExecution.CallStatus.PENDING
+        assert call.completed_at is None
+
+    def test_externally_driven_chats_are_left_alone(
+        self, mock_monitor, test_execution, run_test, scenario, agent_definition
+    ):
+        # An ALK call flipped ONGOING by its start ping has no started_at.
+        alk_call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.ONGOING,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={"call_channel": "chat", "external_runner": "alk"},
+        )
+        _backdate(alk_call, created_minutes=40)
+        # A call on a hosted run is that runner's to end, even with its
+        # marker cleared by a rerun.
+        hosted = _hosted_run(run_test, agent_definition)
+        executor_call = CallExecution.objects.create(
+            test_execution=hosted,
+            scenario=scenario,
+            status=CallExecution.CallStatus.ONGOING,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        )
+        _backdate(executor_call, created_minutes=40, started_minutes=40)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        alk_call.refresh_from_db()
+        executor_call.refresh_from_db()
+        assert alk_call.status == CallExecution.CallStatus.ONGOING
+        assert executor_call.status == CallExecution.CallStatus.ONGOING
+        mock_monitor.assert_not_called()
+
+    def test_queued_prompt_chat_stays_queued(
+        self, mock_monitor, organization, workspace, scenario
+    ):
+        prompt_run = RunTest.objects.create(
+            name="Prompt chat run",
+            organization=organization,
+            workspace=workspace,
+            source_type=RunTest.SourceTypes.PROMPT,
+        )
+        execution = TestExecution.objects.create(
+            run_test=prompt_run,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            total_scenarios=1,
+            total_calls=1,
+        )
+        queued = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.REGISTERED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={"source_type": "prompt"},
+        )
+        _backdate(queued, created_minutes=31)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=queued.id)
+        assert call.status == CallExecution.CallStatus.REGISTERED
+        assert call.completed_at is None
+        mock_monitor.assert_not_called()
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_prompt_chat_claimed_after_a_long_queue_is_timed_from_its_claim(
+        self, mock_run_chat, mock_monitor, organization, workspace, scenario
+    ):
+        prompt_run = RunTest.objects.create(
+            name="Prompt chat run",
+            organization=organization,
+            workspace=workspace,
+            source_type=RunTest.SourceTypes.PROMPT,
+        )
+        execution = TestExecution.objects.create(
+            run_test=prompt_run,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            total_scenarios=1,
+            total_calls=1,
+        )
+        queued = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.REGISTERED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={"source_type": "prompt"},
+        )
+        _backdate(queued, created_minutes=31)
+
+        # Claimed now; its worker has not stamped started_at yet.
+        assert process_prompt_based_chat_simulations._original_func() == 1
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=queued.id)
+        assert call.status == CallExecution.CallStatus.ONGOING
+        assert call.started_at is None
+        mock_monitor.assert_not_called()
+
+    @patch("simulate.tasks.chat_sim.notify_simulation_update")
+    def test_run_of_a_timed_out_chat_is_rolled_up_when_dispatch_fails(
+        self, mock_notify, mock_monitor, ongoing_call_execution, test_execution
+    ):
+        mock_monitor.side_effect = RuntimeError("broker down")
+        _backdate(ongoing_call_execution, created_minutes=31, started_minutes=31)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.FAILED
+
+    def test_claimed_chat_whose_worker_never_started_is_timed_from_its_claim(
+        self, mock_monitor, ongoing_call_execution
+    ):
+        # Claimed 31 minutes ago, and its worker never stamped started_at.
+        _backdate(ongoing_call_execution, created_minutes=31)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.started_at is None
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.ended_reason
+
+    def test_idle_native_chat_in_a_run_a_rerun_flagged_is_timed_out(
+        self, mock_monitor, run_test, agent_definition, scenario
+    ):
+        # An eval-only rerun accepted mid-run flags the run until it ends.
+        flagged = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            agent_definition=agent_definition,
+            picked_up_by_executor=True,
+        )
+        chat = _text_call(flagged, scenario, CallExecution.CallStatus.ONGOING)
+        _backdate(chat, created_minutes=40, started_minutes=40)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        chat.refresh_from_db()
+        assert chat.status == CallExecution.CallStatus.FAILED
+        mock_monitor.assert_called_once_with(args=(str(flagged.id),))
+
+    def test_unstarted_rows_of_an_abandoned_sdk_batch_are_closed_and_rolled_up(
+        self, mock_monitor, test_execution, scenario
+    ):
+        rows = [
+            _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+            for _ in range(2)
+        ]
+        for row in rows:
+            _backdate(row, created_minutes=121)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        for row in rows:
+            row.refresh_from_db()
+            assert row.status == CallExecution.CallStatus.FAILED
+            assert row.completed_at is not None
+            assert "never started" in row.ended_reason
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_unstarted_rows_of_a_batch_still_in_progress_are_left_alone(
+        self, mock_monitor, test_execution, scenario
+    ):
+        waiting = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(waiting, created_minutes=130)
+        # The SDK started the batch's previous chat ten minutes ago.
+        current = _text_call(test_execution, scenario, CallExecution.CallStatus.ONGOING)
+        _backdate(current, created_minutes=130, started_minutes=10)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        waiting.refresh_from_db()
+        current.refresh_from_db()
+        assert waiting.status == CallExecution.CallStatus.PENDING
+        assert current.status == CallExecution.CallStatus.ONGOING
+        mock_monitor.assert_not_called()
+
+    def test_a_recent_message_on_another_chat_keeps_the_batch_open(
+        self, mock_monitor, test_execution, scenario, organization, workspace
+    ):
+        waiting = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(waiting, created_minutes=130)
+        finished = _text_call(
+            test_execution, scenario, CallExecution.CallStatus.COMPLETED
+        )
+        _backdate(finished, created_minutes=130, started_minutes=130)
+        # The batch's previous chat was still talking a few minutes ago.
+        message = ChatMessageModel.objects.create(
+            call_execution=finished,
+            role=ChatRole.USER,
+            messages=["Thanks, that's all"],
+            content=[{"role": "user", "content": "Thanks, that's all"}],
+            session_id="test-session-123",
+            organization=organization,
+            workspace=workspace,
+        )
+        ChatMessageModel.objects.filter(id=message.id).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        waiting.refresh_from_db()
+        assert waiting.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+    def test_an_unstarted_row_left_with_a_stale_start_claim_is_closed(
+        self, mock_monitor, test_execution, scenario
+    ):
+        # The SDK claimed the row to start it, then its process died.
+        claimed = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(claimed, created_minutes=130, started_minutes=125)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        claimed.refresh_from_db()
+        assert claimed.status == CallExecution.CallStatus.FAILED
+        assert "never started" in claimed.ended_reason
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_a_fresh_start_claim_keeps_the_batch_open(
+        self, mock_monitor, test_execution, scenario
+    ):
+        claimed = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(claimed, created_minutes=130, started_minutes=5)
+        waiting = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(waiting, created_minutes=130)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        claimed.refresh_from_db()
+        waiting.refresh_from_db()
+        assert claimed.status == CallExecution.CallStatus.PENDING
+        assert waiting.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+    def test_a_recent_rerun_reset_keeps_the_batch_open(
+        self, mock_monitor, test_execution, scenario
+    ):
+        reset = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(reset, created_minutes=130)
+        snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=reset,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        reset.refresh_from_db()
+        assert reset.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+        # Once the reset itself is two hours old, the row is closed.
+        CallExecutionSnapshot.objects.filter(id=snapshot.id).update(
+            created_at=timezone.now() - timedelta(minutes=125)
+        )
+        monitor_chat_timeout_call_executions._original_func()
+
+        reset.refresh_from_db()
+        assert reset.status == CallExecution.CallStatus.FAILED
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_a_run_whose_hosted_job_was_deleted_is_still_left_to_its_runner(
+        self, mock_monitor, run_test, agent_definition, scenario
+    ):
+        hosted = _hosted_run(run_test, agent_definition)
+        HostedHarnessJob._base_manager.filter(test_execution=hosted).update(
+            deleted=True
+        )
+        unstarted = _text_call(hosted, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(unstarted, created_minutes=130)
+        running = _text_call(hosted, scenario, CallExecution.CallStatus.ONGOING)
+        _backdate(running, created_minutes=40, started_minutes=40)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        unstarted.refresh_from_db()
+        running.refresh_from_db()
+        assert unstarted.status == CallExecution.CallStatus.PENDING
+        assert running.status == CallExecution.CallStatus.ONGOING
+        mock_monitor.assert_not_called()
+
+    def test_unstarted_rows_of_a_hosted_run_without_their_marker_are_left_alone(
+        self, mock_monitor, run_test, agent_definition, scenario
+    ):
+        # A rerun cleared the row's metadata; the run is still hosted.
+        hosted = _hosted_run(run_test, agent_definition)
+        row = _text_call(hosted, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(row, created_minutes=130)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        row.refresh_from_db()
+        assert row.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
+
+    def test_queued_prompt_chat_is_never_closed_as_abandoned(
+        self, mock_monitor, organization, workspace, scenario
+    ):
+        prompt_run = RunTest.objects.create(
+            name="Prompt chat run",
+            organization=organization,
+            workspace=workspace,
+            source_type=RunTest.SourceTypes.PROMPT,
+        )
+        execution = TestExecution.objects.create(
+            run_test=prompt_run,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            total_scenarios=1,
+            total_calls=1,
+        )
+        queued = _text_call(
+            execution,
+            scenario,
+            CallExecution.CallStatus.REGISTERED,
+            call_metadata={"source_type": "prompt"},
+        )
+        _backdate(queued, created_minutes=130)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        queued.refresh_from_db()
+        assert queued.status == CallExecution.CallStatus.REGISTERED
+        mock_monitor.assert_not_called()
+
+    def test_unstarted_rows_of_a_stopping_run_are_left_for_the_stop(
+        self, mock_monitor, test_execution, scenario
+    ):
+        TestExecution.objects.filter(id=test_execution.id).update(
+            status=TestExecution.ExecutionStatus.CANCELLING
+        )
+        row = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(row, created_minutes=130)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        row.refresh_from_db()
+        assert row.status == CallExecution.CallStatus.PENDING
+        mock_monitor.assert_not_called()
 
 
 # ============================================================================
@@ -3917,3 +4397,124 @@ class TestChatSendMessageViewInitiateOnce:
         assert text_calls[0].amount >= self.TURNS * self.TURN_TOKENS
         assert text_calls[0].properties["outcome"] == "completed"
         _assert_attempt_event_id(text_calls, call_execution)
+
+
+# ============================================================================
+# Tests for process_prompt_based_chat_simulations
+# ============================================================================
+
+
+def _prompt_calls(organization, scenario, status, count, created_at):
+    """``count`` prompt-based TEXT calls of one organization, one second apart
+    from ``created_at``; returns their ids, oldest first."""
+    run = RunTest.objects.create(
+        name="Prompt run",
+        source_type=RunTest.SourceTypes.PROMPT,
+        organization=organization,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        total_scenarios=1,
+        total_calls=count,
+    )
+    ids = []
+    for offset in range(count):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=status,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        # created_at is auto_now_add, so the queue order is set afterwards.
+        CallExecution.objects.filter(id=call.id).update(
+            created_at=created_at + timedelta(seconds=offset)
+        )
+        ids.append(call.id)
+    return ids
+
+
+@pytest.mark.integration
+class TestProcessPromptBasedChatSimulations:
+    """One organization's prompt-simulation backlog must never stop other
+    organizations' calls from being dispatched."""
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_busy_org_backlog_does_not_block_other_org(
+        self, mock_dispatch, organization, scenario
+    ):
+        long_ago = timezone.now() - timedelta(hours=1)
+        _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.ONGOING, 10, long_ago
+        )
+        busy_queue = _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.REGISTERED, 60, long_ago
+        )
+        other = Organization.objects.create(name="Second prompt-sim organization")
+        (other_call,) = _prompt_calls(
+            other, scenario, CallExecution.CallStatus.REGISTERED, 1, timezone.now()
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 1
+        mock_dispatch.assert_called_once_with(args=(str(other_call),))
+        assert (
+            CallExecution.objects.get(id=other_call).status
+            == CallExecution.CallStatus.ONGOING
+        )
+        still_queued = CallExecution.objects.filter(
+            id__in=busy_queue, status=CallExecution.CallStatus.REGISTERED
+        )
+        assert still_queued.count() == 60
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_batch_limit_is_shared_between_orgs(
+        self, mock_dispatch, monkeypatch, organization, scenario
+    ):
+        monkeypatch.setenv("PROMPT_SIM_MAX_CONCURRENT_PER_ORG", "100")
+        long_ago = timezone.now() - timedelta(hours=1)
+        big_queue = _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.REGISTERED, 60, long_ago
+        )
+        other = Organization.objects.create(name="Second prompt-sim organization")
+        (other_call,) = _prompt_calls(
+            other, scenario, CallExecution.CallStatus.REGISTERED, 1, timezone.now()
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 50
+        assert mock_dispatch.call_count == 50
+        assert (
+            CallExecution.objects.get(id=other_call).status
+            == CallExecution.CallStatus.ONGOING
+        )
+        started = set(
+            CallExecution.objects.filter(
+                id__in=big_queue, status=CallExecution.CallStatus.ONGOING
+            ).values_list("id", flat=True)
+        )
+        # The big organization still gets every other slot, oldest calls first.
+        assert started == set(big_queue[:49])
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_per_org_cap_still_applies(self, mock_dispatch, organization, scenario):
+        long_ago = timezone.now() - timedelta(hours=1)
+        _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.ONGOING, 8, long_ago
+        )
+        queue = _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.REGISTERED, 15, long_ago
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 2
+        sent = {call.kwargs["args"][0] for call in mock_dispatch.call_args_list}
+        assert sent == {str(call_id) for call_id in queue[:2]}
+        still_queued = CallExecution.objects.filter(
+            id__in=queue, status=CallExecution.CallStatus.REGISTERED
+        )
+        assert still_queued.count() == 13

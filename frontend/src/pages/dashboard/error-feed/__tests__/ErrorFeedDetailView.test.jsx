@@ -7,6 +7,12 @@ import { downloadFile } from "../exportTracesCsv";
 
 const CLUSTER_ID = "E-9C01E76F";
 const exportMutate = vi.hoisted(() => vi.fn());
+const detailMock = vi.hoisted(() => ({
+  status: "escalating",
+  project_id: "proj-1",
+  status_origin: "system",
+  status_changed_at: null,
+}));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -23,8 +29,11 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
     data: {
       row: {
         cluster_id: CLUSTER_ID,
+        project_id: detailMock.project_id,
         error: { name: "Agent picks the wrong region", type: "llm" },
-        status: "escalating",
+        status: detailMock.status,
+        status_origin: detailMock.status_origin,
+        status_changed_at: detailMock.status_changed_at,
         severity: "high",
         trace_count: 5,
       },
@@ -68,12 +77,25 @@ vi.mock("../components/TracesTab", () => ({ default: () => null }));
 vi.mock("../components/TrendsTab", () => ({ default: () => null }));
 vi.mock("../components/ClusterHeadlineCard", () => ({ default: () => null }));
 vi.mock("../components/AnalyzeTab", () => ({ default: () => null }));
-vi.mock("../epoch/IssueEpochAction", () => ({ default: () => null }));
+vi.mock("../epoch/IssueEpochAction", () => ({
+  default: () => <button type="button" data-testid="header-epoch-action" />,
+}));
 vi.mock("../epoch/IssueEpochStrip", () => ({ default: () => null }));
-vi.mock("../epoch/RunEpochDrawer", () => ({ default: () => null }));
+vi.mock("../epoch/RunEpochDrawer", () => ({
+  default: ({ open }) => (open ? <div data-testid="run-epoch-open" /> : null),
+}));
+vi.mock("src/hooks/useCapabilities", () => ({
+  CAPABILITY: { FIX_MY_AGENT: "fix_my_agent" },
+  useFeatureAllowed: () => ({ allowed: true, isLoading: false }),
+}));
+vi.mock("src/api/errorFeed/epochFromIssue", () => ({
+  useIssueEpoch: () => ({ status: null, known: true }),
+}));
 
 describe("Error Feed detail: Copy cluster ID", () => {
   beforeEach(() => {
+    detailMock.status = "escalating";
+    detailMock.status_changed_at = null;
     vi.mocked(copyToClipboard).mockReset();
     vi.mocked(enqueueSnackbar).mockReset();
   });
@@ -175,5 +197,44 @@ describe("Error Feed detail: Export", () => {
       "## Suggested change\n\nRead the region from the current request.",
     );
     expect(markdown).toContain("### t-1");
+  });
+});
+
+describe("Error Feed detail: openEpoch query param (C4)", () => {
+  beforeEach(() => {
+    detailMock.status = "escalating";
+    detailMock.status_changed_at = null;
+  });
+
+  it("auto-opens RunEpochDrawer when ?openEpoch=1 is present and clears the param", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/dashboard/error-feed/${CLUSTER_ID}?openEpoch=1`,
+    );
+    render(<ErrorFeedDetailView />);
+    expect(await screen.findByTestId("run-epoch-open")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+});
+
+describe("Error Feed detail: Reopened banner", () => {
+  beforeEach(() => {
+    detailMock.status = "reopened";
+    detailMock.status_origin = "system";
+    detailMock.status_changed_at = new Date(
+      Date.now() - 15 * 60_000,
+    ).toISOString();
+  });
+
+  it("renders ReopenedBanner, suppresses duplicate header Run Epoch, and opens RunEpochDrawer on Fix again click", async () => {
+    render(<ErrorFeedDetailView />);
+
+    expect(screen.getByTestId("reopened-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("header-epoch-action")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("run-epoch-open")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("reopened-fix-again"));
+    expect(screen.getByTestId("run-epoch-open")).toBeInTheDocument();
   });
 });

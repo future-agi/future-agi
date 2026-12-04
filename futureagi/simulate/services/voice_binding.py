@@ -1,4 +1,4 @@
-"""Version-owned voice credentials. Import, execution, recording and verification reads are not switched."""
+"""Version-owned voice credentials. Worker call-log fetches are switched; import, recording, verification and other execution reads are not."""
 
 from __future__ import annotations
 

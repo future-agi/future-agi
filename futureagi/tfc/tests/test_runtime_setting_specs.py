@@ -61,6 +61,17 @@ def test_numeric_settings_accept_mapping_and_object_overrides():
     assert values["DASHBOARD_FILTER_VALUE_LEGACY_MAX"] == 500
 
 
+def test_span_export_row_cap_has_a_bounded_integer_override():
+    name = "TRACER_SPAN_EXPORT_MAX_ROWS"
+    spec = INTERACTIVE_READ_SETTING_SPECS[name]
+    assert spec.parse(name) == 1_000
+    assert spec.parse(name, "3") == 3
+    assert spec.parse(name, "5000") == 5_000
+    for invalid in ("0", "5001"):
+        with pytest.raises(ValueError, match=name):
+            spec.parse(name, invalid)
+
+
 def test_population_worker_budget_is_separate_and_can_be_lowered():
     defaults = load_numeric_settings(INTERACTIVE_READ_SETTING_SPECS, source={})
     assert defaults["FILTER_SELECTOR_MAX_THREADS"] == 1
