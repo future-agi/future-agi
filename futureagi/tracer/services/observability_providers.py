@@ -11,6 +11,7 @@ from typing import Any
 
 import requests
 import structlog
+from django.db.models import Q
 from django.utils import timezone
 
 from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
@@ -171,8 +172,10 @@ def _normalize_voice_call_status(value: object) -> str | None:
 
 
 def _binding_stamped(agent: AgentDefinition, version) -> bool:
-    """Whether the version, or the owner of the row a pre-binding read would
-    take, carries a binding marker. Such a key is never read as a pre-binding one."""
+    """Whether the version, or the owner of its own row (else of the definition's
+    legacy row), carries a binding marker. Such a key is never read as a
+    pre-binding one. An earlier version's row is not checked here: that read
+    skips a marked owner in its own query."""
     from simulate.services.voice_binding import MARKER
 
     def stamped(owner) -> bool:
@@ -189,6 +192,22 @@ def _binding_stamped(agent: AgentDefinition, version) -> bool:
         and row.agent_version_id is not None
         and stamped(row.agent_version)
     )
+
+
+def _retell_pre_binding_target(agent: AgentDefinition, row) -> str:
+    """The Retell agent id read with a key saved before bindings, from the level
+    the key came from, as for Vapi: a version's row names it, else that version's
+    snapshot does. Only a definition-level key (its own row, or the plain field)
+    takes the definition's id, which can since have moved to another agent."""
+    if row is not None and row.assistant_id:
+        return row.assistant_id
+    owner = row.agent_version if row is not None and row.agent_version_id else None
+    if owner is None:
+        return agent.assistant_id or ""
+    snapshot = owner.configuration_snapshot
+    if not isinstance(snapshot, dict):
+        return ""
+    return str(snapshot.get("assistant_id") or "")
 
 
 class ObservabilityService:
@@ -634,35 +653,95 @@ class ObservabilityService:
 
     @staticmethod
     def _resolve_retell_key(provider: ObservabilityProvider) -> tuple[str, str]:
-        """Retell-only key resolution: versioned credential row beats the legacy one.
+        """The key and Retell agent id one import page lists calls with.
 
-        Version status is deliberately ignored; soft-deleted rows are excluded
-        by the default manager on both query arms.
+        Both come from the linked agent's production version (its active one,
+        else its latest), resolved as a Retell import destination, so a newer
+        draft, failed or discarded version's key does not replace it. Until re-entry is
+        enforced, a key saved before bindings is read as before, but only from
+        that version's own row, then an archived earlier version's that was never
+        through a check (or only a legacy one) and carries no binding marker,
+        then the definition's own row (one no version owns), then its plain
+        field; any other refusal stops the page
+        before anything is listed. The Retell agent id is read at the level the
+        key came from, as for Vapi: a version's row names it, else that version's
+        snapshot does; only a definition-level key takes the definition's id.
         """
+        from simulate.models.harness_versioning import HarnessAgentVersionRuntime
+        from simulate.services.voice_binding import (
+            CURRENT,
+            MARKER,
+            Bound,
+            Reason,
+            Refused,
+            resolve_voice_binding,
+            scope_workspace,
+        )
+        from simulate.services.voice_binding_writer import reentry_enforced
+
+        Preflight = HarnessAgentVersionRuntime.PreflightStatus
         try:
             agent = provider.agent_definition
         except AgentDefinition.DoesNotExist as exc:
             raise RetellConfigurationError(
                 "Retell observability needs a linked agent"
             ) from exc
+        # Selected once, so a refusal and a pre-binding read concern one version.
+        version = agent.active_version or agent.latest_version
+        workspace = provider.workspace
+        if workspace is None:
+            workspace = agent.workspace
+        binding = resolve_voice_binding(
+            organization_id=provider.organization_id,
+            workspace=scope_workspace(workspace, provider.organization_id),
+            definition_id=agent.pk,
+            expected_provider=ProviderChoices.RETELL.value,
+            purpose="import",
+            selection=version.pk if version is not None else CURRENT,
+        )
+        if isinstance(binding, Bound):
+            return binding.api_key, binding.target
+        if isinstance(binding, Refused) and binding.reason == Reason.UNREADABLE:
+            raise RetellConfigurationError("Retell credential could not be decrypted")
+        if not (
+            isinstance(binding, Refused)
+            and binding.reason in (Reason.AMBIGUOUS, Reason.KEY)
+            and not reentry_enforced()
+            and not _binding_stamped(agent, version)
+        ):
+            reason = binding.reason.value if isinstance(binding, Refused) else "keyless"
+            raise RetellConfigurationError(
+                f"Retell import credentials refused: {reason}"
+            )
 
-        rows = (
-            ProviderCredentials.objects.filter(
+        rows = ProviderCredentials.objects.filter(
+            provider_type=ProviderCredentials.ProviderType.RETELL
+        )
+        rows = rows.exclude(api_key="")
+        chosen = None
+        if version is not None:
+            # A settings-only copy of unstamped history gives the new version no
+            # row of its own; it keeps reading the row of a version it replaced.
+            # Activation archives every sibling, drafts and discarded ones too,
+            # and no field records which archived version was once production:
+            # a draft archived after passing its check looks like one that was.
+            # So only a version never checked, or checked only as legacy, is read
+            # as one this version replaced. A version carrying a binding marker
+            # is skipped too: its key is never read as a pre-binding one.
+            earlier = rows.filter(
+                Q(agent_version__harness_runtime__isnull=True)
+                | Q(agent_version__harness_runtime__preflight_status=Preflight.LEGACY),
                 agent_version__agent_definition=agent,
-                provider_type=ProviderCredentials.ProviderType.RETELL,
-            )
-            .exclude(api_key="")
-            .order_by("-agent_version__version_number")
-        )
-        legacy = (
-            ProviderCredentials.objects.filter(
-                agent_definition=agent,
-                provider_type=ProviderCredentials.ProviderType.RETELL,
-            )
-            .exclude(api_key="")
-            .first()
-        )
-        chosen = rows.first() or legacy
+                agent_version__status="archived",
+                agent_version__version_number__lt=version.version_number,
+            ).exclude(agent_version__configuration_snapshot__has_key=MARKER)
+            earlier = earlier.order_by("-agent_version__version_number").first()
+            chosen = rows.filter(agent_version=version).first() or earlier
+        if chosen is None:
+            # The definition's own row only: a row a version also owns (a newer
+            # draft's, say) is that version's, read above or not at all.
+            own = rows.filter(agent_definition=agent, agent_version__isnull=True)
+            chosen = own.first()
         try:
             key = chosen.get_api_key() if chosen else (agent.api_key or None)
         except ValueError as exc:
@@ -673,11 +752,12 @@ class ObservabilityService:
             raise RetellConfigurationError(
                 "Retell API key is not configured for this agent"
             )
-        if not agent.assistant_id:
+        target = _retell_pre_binding_target(agent, chosen)
+        if not target:
             raise RetellConfigurationError(
                 "Retell agent id is not configured for this agent"
             )
-        return key, agent.assistant_id
+        return key, target
 
     @staticmethod
     def fetch_retell_page(

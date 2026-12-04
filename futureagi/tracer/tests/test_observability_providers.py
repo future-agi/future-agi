@@ -16,6 +16,7 @@ import requests
 from requests.exceptions import HTTPError
 from structlog.testing import capture_logs
 
+from simulate.services import voice_binding
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_providers import (
     RETELL_HYDRATION_WORKERS,
@@ -397,9 +398,16 @@ class _EmptyCredentialsQuerySet(list):
 def no_extra_credentials():
     """Patches ProviderCredentials.objects so key resolution falls back to
     the Mock agent's plaintext ``api_key`` field without touching the DB."""
-    with patch(
-        "tracer.services.observability_providers.ProviderCredentials.objects"
-    ) as mock_manager:
+    from simulate.services import voice_binding
+
+    # The resolver's answer for a definition key saved before bindings.
+    refused = voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)
+    with (
+        patch.object(voice_binding, "resolve_voice_binding", return_value=refused),
+        patch(
+            "tracer.services.observability_providers.ProviderCredentials.objects"
+        ) as mock_manager,
+    ):
         mock_manager.filter.return_value = _EmptyCredentialsQuerySet()
         yield mock_manager
 
@@ -1860,6 +1868,86 @@ class TestFetchRetellPageResumeAndDeadline:
         assert page.consumed == 3
 
 
+_OWNER_REFUSED = "Retell import credentials refused: credential_owner_mismatch"
+
+
+def _retell_refusal_id(binding):
+    if isinstance(binding, voice_binding.Refused):
+        return binding.reason.value
+    return "keyless"
+
+
+def _retell_bind(selected, *, key, assistant, provider="retell"):
+    """A credential saved with its binding marker, as the writer saves it."""
+    from simulate.models import AgentVersion
+    from simulate.models.agent_definition import ProviderCredentials
+
+    row = ProviderCredentials.objects.create(
+        agent_version=selected,
+        provider_type=provider,
+        api_key=key,
+        assistant_id=assistant,
+    )
+    row.refresh_from_db()
+    snapshot = {
+        **selected.configuration_snapshot,
+        "provider": provider,
+        "assistant_id": assistant,
+        voice_binding.MARKER: voice_binding.marker(
+            selected, row, provider, assistant, ""
+        ),
+    }
+    AgentVersion.no_workspace_objects.filter(pk=selected.pk).update(
+        configuration_snapshot=snapshot
+    )
+    selected.refresh_from_db()
+    return row
+
+
+def _retell_place(provider, connection_workspace, agent_workspace):
+    """The connection and its agent in the given workspaces, the agent in its
+    workspace's organization. Read as a worker reads them: with no request
+    workspace in scope."""
+    from simulate.models.agent_definition import AgentDefinition
+    from tfc.middleware.workspace_context import clear_workspace_context
+    from tracer.models.observability_provider import ObservabilityProvider
+
+    clear_workspace_context()
+    ObservabilityProvider.all_objects.filter(pk=provider.pk).update(
+        workspace=connection_workspace
+    )
+    agents = AgentDefinition.no_workspace_objects.filter(
+        observability_provider_id=provider.pk
+    )
+    agents.update(organization=agent_workspace.organization, workspace=agent_workspace)
+    return ObservabilityProvider.all_objects.get(pk=provider.pk)
+
+
+@pytest.fixture
+def retell_second_workspace(organization, user):
+    from accounts.models import Workspace
+
+    return Workspace.objects.create(
+        name="Second workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+
+
+@pytest.fixture
+def retell_foreign_workspace(user):
+    from accounts.models import Workspace
+    from accounts.models.organization import Organization
+
+    return Workspace.objects.create(
+        name="Foreign workspace",
+        organization=Organization.objects.create(name="Another organization"),
+        is_active=True,
+        created_by=user,
+    )
+
+
 @pytest.mark.django_db
 class TestRetellKeyResolution:
     """§3 key resolution, transcribed literally; verified against real models."""
@@ -1966,7 +2054,7 @@ class TestRetellKeyResolution:
             "Bearer decrypted-key"
         )
 
-    def test_highest_agent_version_number_wins(
+    def test_latest_version_wins_without_an_active_one(
         self, test_project, organization, workspace
     ):
         from simulate.models.agent_definition import ProviderCredentials
@@ -1993,6 +2081,587 @@ class TestRetellKeyResolution:
             ObservabilityService.fetch_retell_page(provider, None, end)
 
         assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer v2-key"
+
+    def _active_v1_and_newer_v2(self, agent, newer_status):
+        from simulate.models.agent_definition import ProviderCredentials
+
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v1,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v1-key",
+        )
+        v2 = agent.create_version(
+            description="v2", commit_message="v2", status=newer_status
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v2,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v2-key",
+        )
+
+    @pytest.mark.parametrize("newer_status", ["draft", "deprecated"])
+    def test_active_version_key_beats_a_newer_draft_or_discarded_one(
+        self, test_project, organization, workspace, newer_status
+    ):
+        provider, agent = self._agent(test_project, organization, workspace)
+        self._active_v1_and_newer_v2(agent, newer_status)
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            "v1-key",
+            "agent-real-1",
+        )
+        with patch(
+            "tracer.services.observability_providers.requests.post"
+        ) as mock_post:
+            mock_post.return_value = _list_response([])
+            ObservabilityService.fetch_retell_page(provider, None, _end())
+
+        assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer v1-key"
+
+    def test_pre_binding_key_is_read_from_the_active_version(
+        self, test_project, organization, workspace, monkeypatch
+    ):
+        from simulate.services import voice_binding
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)),
+        )
+        provider, agent = self._agent(test_project, organization, workspace)
+        self._active_v1_and_newer_v2(agent, "draft")
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            "v1-key",
+            "agent-real-1",
+        )
+
+    def test_rowless_active_version_reads_the_replaced_version_not_a_draft(
+        self, test_project, organization, workspace
+    ):
+        from simulate.models.agent_definition import ProviderCredentials
+
+        provider, agent = self._agent(test_project, organization, workspace)
+        self._active_v1_and_newer_v2(agent, "draft")
+        agent.versions.filter(version_number=1).update(status="archived")
+        agent.create_version(description="v3", commit_message="v3", status="active")
+        draft = agent.create_version(description="v4", commit_message="v4")
+        ProviderCredentials.objects.create(
+            agent_version=draft,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v4-key",
+        )
+
+        assert ObservabilityService._resolve_retell_key(provider)[0] == "v1-key"
+
+    # "passed": a draft that passed its check but was never made production is
+    # archived by the activation all the same; it is not a version v3 replaced.
+    @pytest.mark.parametrize("preflight", ["pending", "failed", "discarded", "passed"])
+    def test_a_draft_archived_by_activation_never_supplies_the_key(
+        self, test_project, organization, workspace, monkeypatch, preflight
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.services import voice_binding
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.KEY)),
+        )
+        provider, agent = self._agent(test_project, organization, workspace)
+        self._active_v1_and_newer_v2(agent, "draft")
+        v2 = agent.versions.get(version_number=2)
+        HarnessAgentVersionRuntime.objects.create(
+            agent_version=v2,
+            agent_definition=agent,
+            organization=organization,
+            hash="sha256:" + "2" * 64,
+            source_kind="provider",
+            trigger="credentials",
+            preflight_status=preflight,
+        )
+        # A settings-only copy: the new production version has no row of its own,
+        # and activating it archives v1 and the draft alike.
+        v3 = agent.create_version(description="v3", commit_message="v3")
+        v3.activate()
+
+        assert agent.versions.get(version_number=2).status == "archived"
+        assert ObservabilityService._resolve_retell_key(provider)[0] == "v1-key"
+
+    # "passed" is the known limit: no field records which archived version was
+    # production, so a passed predecessor reads like a draft archived with it.
+    @pytest.mark.parametrize(
+        "preflight,expected", [("legacy", "v1-key"), ("passed", "plain-key")]
+    )
+    def test_an_archived_predecessor_is_read_only_if_never_or_legacy_checked(
+        self, test_project, organization, workspace, monkeypatch, preflight, expected
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.models.agent_definition import ProviderCredentials
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.KEY)),
+        )
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v1,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v1-key",
+        )
+        HarnessAgentVersionRuntime.objects.create(
+            agent_version=v1,
+            agent_definition=agent,
+            organization=organization,
+            hash="sha256:" + "1" * 64,
+            source_kind="provider",
+            trigger="credentials",
+            preflight_status=preflight,
+        )
+        # A settings-only copy replaced v1 and has no row of its own.
+        agent.versions.filter(version_number=1).update(status="archived")
+        agent.create_version(description="v2", commit_message="v2", status="active")
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            expected,
+            "agent-real-1",
+        )
+
+    def test_a_marked_predecessors_key_is_not_read_as_a_pre_binding_one(
+        self, test_project, organization, workspace, monkeypatch
+    ):
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)),
+        )
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        _retell_bind(v1, key="bound-key", assistant="bound-agent")
+        # A settings-only copy replaced v1: no row and no marker of its own.
+        agent.versions.filter(version_number=1).update(status="archived")
+        v2 = agent.create_version(
+            description="v2", commit_message="v2", status="active"
+        )
+        assert voice_binding.MARKER not in v2.configuration_snapshot
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            "plain-key",
+            "agent-real-1",
+        )
+
+    def test_a_rolled_back_version_never_reads_a_newer_versions_key(
+        self, test_project, organization, workspace, monkeypatch
+    ):
+        from simulate.models.agent_definition import ProviderCredentials
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.KEY)),
+        )
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        agent.create_version(description="v1", commit_message="v1", status="active")
+        v2 = agent.create_version(description="v2", commit_message="v2")
+        ProviderCredentials.objects.create(
+            agent_version=v2,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v2-key",
+            assistant_id="v2-agent",
+        )
+        # Rolled back: v1, with no row of its own, is production again and the
+        # newer v2 is archived.
+        agent.versions.filter(version_number=2).update(status="archived")
+        assert agent.active_version.version_number == 1
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            "plain-key",
+            "agent-real-1",
+        )
+
+    @pytest.mark.parametrize(
+        "source,expected",
+        [
+            ("own-row", ("v1-key", "agent-real-1")),
+            ("own-row-named", ("v1-key", "row-agent")),
+            ("earlier-row", ("v1-key", "agent-real-1")),
+            # A definition-level key goes with the definition's own id.
+            ("definition-key", ("plain-key", "moved-agent")),
+        ],
+    )
+    def test_pre_binding_agent_id_is_read_where_the_key_was(
+        self, test_project, organization, workspace, monkeypatch, source, expected
+    ):
+        from simulate.models import AgentVersion
+        from simulate.models.agent_definition import (
+            AgentDefinition,
+            ProviderCredentials,
+        )
+        from tracer.models.observability_provider import ObservabilityProvider
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)),
+        )
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        if source != "definition-key":
+            ProviderCredentials.objects.create(
+                agent_version=v1,
+                provider_type=ProviderCredentials.ProviderType.RETELL,
+                api_key="v1-key",
+                assistant_id="row-agent" if source == "own-row-named" else "",
+            )
+        if source == "earlier-row":
+            # A settings-only copy replaced v1 and has no row of its own. Its
+            # snapshot names another agent, so the id is told to come from the
+            # row owner's snapshot, not production's.
+            agent.versions.filter(version_number=1).update(status="archived")
+            v2 = agent.create_version(
+                description="v2", commit_message="v2", status="active"
+            )
+            AgentVersion.no_workspace_objects.filter(pk=v2.pk).update(
+                configuration_snapshot={
+                    **v2.configuration_snapshot,
+                    "assistant_id": "v2-agent",
+                }
+            )
+        # The definition has since moved on to another Retell agent.
+        AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+            assistant_id="moved-agent"
+        )
+        provider = ObservabilityProvider.all_objects.get(pk=provider.pk)
+        assert provider.agent_definition.assistant_id == "moved-agent"
+
+        assert ObservabilityService._resolve_retell_key(provider) == expected
+        with patch(
+            "tracer.services.observability_providers.requests.post"
+        ) as mock_post:
+            mock_post.return_value = _list_response([])
+            ObservabilityService.fetch_retell_page(provider, None, _end())
+
+        assert mock_post.call_args.kwargs["headers"]["Authorization"] == (
+            f"Bearer {expected[0]}"
+        )
+        assert mock_post.call_args.kwargs["json"]["filter_criteria"]["agent"] == [
+            {"agent_id": expected[1]}
+        ]
+
+    def test_a_newer_drafts_row_is_not_read_as_the_definitions_own(
+        self, test_project, organization, workspace, monkeypatch
+    ):
+        from simulate.models.agent_definition import ProviderCredentials
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)),
+        )
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        agent.create_version(description="v1", commit_message="v1", status="active")
+        draft = agent.create_version(description="v2", commit_message="v2")
+        # Linked to both, as some older rows are: the draft owns it.
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            agent_version=draft,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="draft-key",
+            assistant_id="draft-agent",
+        )
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            "plain-key",
+            "agent-real-1",
+        )
+
+    def test_the_definitions_own_row_is_still_read(
+        self, test_project, organization, workspace, monkeypatch
+    ):
+        from simulate.models.agent_definition import ProviderCredentials
+
+        monkeypatch.setattr(
+            voice_binding,
+            "resolve_voice_binding",
+            Mock(return_value=voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)),
+        )
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        agent.create_version(description="v1", commit_message="v1", status="active")
+        ProviderCredentials.objects.create(
+            agent_definition=agent,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="definition-row-key",
+        )
+
+        assert ObservabilityService._resolve_retell_key(provider) == (
+            "definition-row-key",
+            "agent-real-1",
+        )
+
+    @pytest.mark.parametrize(
+        "gate,reason",
+        [
+            # A stamped key rotated outside the writer: refused for re-entry, a
+            # reason a key saved before bindings is read for; only the marker
+            # keeps it out.
+            ("stamped", "credentials_need_reentry"),
+            ("enforced", "credentials_need_reentry"),
+            ("moved", "credential_destination_changed"),
+            ("owner", "credential_owner_mismatch"),
+            ("target", "provider_agent_id_missing"),
+            # Never named: the message is fixed, like a pre-binding decrypt failure.
+            ("unreadable", None),
+            ("keyless", "keyless"),
+        ],
+    )
+    def test_each_hard_refusal_stops_the_page_before_listing(
+        self, test_project, organization, workspace, settings, gate, reason
+    ):
+        from accounts.models.organization import Organization
+        from simulate.models import AgentVersionSetup
+        from simulate.models.agent_definition import AgentDefinition
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = gate == "enforced"
+        provider, agent = self._agent(
+            test_project,
+            organization,
+            workspace,
+            legacy_api_key="" if gate == "keyless" else "plain-key",
+        )
+        selected = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        if gate == "stamped":
+            row = _retell_bind(selected, key="bound-key", assistant="agent-real-1")
+            row.api_key = "rotated-key"
+            row.save()
+        elif gate == "moved":
+            _retell_bind(
+                selected, key="bound-key", assistant="agent-real-1", provider="vapi"
+            )
+        elif gate == "owner":
+            other = Organization.objects.create(name="Another organization")
+            AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
+                organization=other
+            )
+        elif gate == "target":
+            _retell_bind(selected, key="bound-key", assistant="")
+        elif gate == "unreadable":
+            _retell_bind(selected, key="enc::invalid", assistant="agent-real-1")
+        elif gate == "keyless":
+            AgentVersionSetup.objects.create(
+                agent_version=selected, status="stored", agent_kind="source"
+            )
+        # "enforced": only the definition's own key, saved before bindings.
+
+        message = (
+            f"Retell import credentials refused: {reason}"
+            if reason is not None
+            else "Retell credential could not be decrypted"
+        )
+        self._assert_refused_before_listing(provider, message)
+
+    @pytest.mark.parametrize(
+        "stamped,enforced", [(False, False), (False, True), (True, False)]
+    )
+    @pytest.mark.parametrize(
+        "binding",
+        [*map(voice_binding.Refused, voice_binding.Reason), voice_binding.Keyless()],
+        ids=_retell_refusal_id,
+    )
+    def test_only_a_reentry_or_missing_key_refusal_reads_a_key_saved_before_bindings(
+        self,
+        test_project,
+        organization,
+        workspace,
+        settings,
+        monkeypatch,
+        binding,
+        stamped,
+        enforced,
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        provider, agent = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        selected = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        if stamped:
+            _retell_bind(selected, key="bound-key", assistant="agent-real-1")
+        monkeypatch.setattr(
+            voice_binding, "resolve_voice_binding", Mock(return_value=binding)
+        )
+        # Written out here, not taken from the code under test.
+        allowed = {voice_binding.Reason.AMBIGUOUS, voice_binding.Reason.KEY}
+        if (
+            isinstance(binding, voice_binding.Refused)
+            and binding.reason in allowed
+            and not stamped
+            and not enforced
+        ):
+            assert ObservabilityService._resolve_retell_key(provider) == (
+                "plain-key",
+                "agent-real-1",
+            )
+            return
+        if binding == voice_binding.Refused(voice_binding.Reason.UNREADABLE):
+            message = "Retell credential could not be decrypted"
+        else:
+            reason = _retell_refusal_id(binding)
+            message = f"Retell import credentials refused: {reason}"
+        self._assert_refused_before_listing(provider, message)
+
+    def _source(self, agent, kind):
+        """A production version, in the agent's scope, and the key for it."""
+        from simulate.models.agent_definition import ProviderCredentials
+
+        selected = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+        if kind == "bound":
+            _retell_bind(selected, key="bound-key", assistant="agent-real-1")
+        elif kind == "version-row":
+            # Saved on the version before bindings: no marker.
+            ProviderCredentials.objects.create(
+                agent_version=selected,
+                provider_type=ProviderCredentials.ProviderType.RETELL,
+                api_key="row-key",
+            )
+        # "definition-key": only the agent's own key.
+
+    def _assert_refused_before_listing(self, provider, message):
+        """Refused with exactly *message*: nothing listed, no key in the error."""
+        with patch(
+            "tracer.services.observability_providers.requests.post"
+        ) as mock_post:
+            mock_post.return_value = _list_response([])
+            with pytest.raises(RetellConfigurationError) as exc_info:
+                ObservabilityService.fetch_retell_page(provider, None, _end())
+
+        mock_post.assert_not_called()
+        assert str(exc_info.value) == message
+        for key in ("plain-key", "bound-key", "rotated-key", "row-key"):
+            assert key not in str(exc_info.value)
+
+    @pytest.mark.parametrize("enforced", [False, True])
+    @pytest.mark.parametrize("kind", ["bound", "version-row", "definition-key"])
+    @pytest.mark.parametrize("named", [True, False], ids=["named", "no-workspace"])
+    def test_an_agent_in_another_organization_is_never_imported(
+        self,
+        test_project,
+        organization,
+        workspace,
+        retell_foreign_workspace,
+        settings,
+        named,
+        kind,
+        enforced,
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        provider, _ = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        # The agent and its version sit wholly in the other organization, so only
+        # the comparison with the connection's organization can refuse them; a
+        # connection saved without a workspace is held to its organization too.
+        provider = _retell_place(
+            provider, workspace if named else None, retell_foreign_workspace
+        )
+        self._source(provider.agent_definition, kind)
+
+        self._assert_refused_before_listing(provider, _OWNER_REFUSED)
+
+    @pytest.mark.parametrize("enforced", [False, True])
+    @pytest.mark.parametrize("kind", ["bound", "version-row", "definition-key"])
+    @pytest.mark.parametrize("moved", ["agent", "connection"])
+    def test_an_agent_outside_the_connections_workspace_is_not_imported(
+        self,
+        test_project,
+        organization,
+        workspace,
+        retell_second_workspace,
+        settings,
+        moved,
+        kind,
+        enforced,
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        provider, _ = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        if moved == "agent":
+            provider = _retell_place(provider, workspace, retell_second_workspace)
+        else:
+            provider = _retell_place(provider, retell_second_workspace, workspace)
+        self._source(provider.agent_definition, kind)
+
+        self._assert_refused_before_listing(provider, _OWNER_REFUSED)
+
+    @pytest.mark.parametrize(
+        "kind,enforced,key",
+        [
+            ("bound", False, "bound-key"),
+            ("bound", True, "bound-key"),
+            ("version-row", False, "row-key"),
+            ("definition-key", False, "plain-key"),
+        ],
+    )
+    def test_a_connection_saved_without_a_workspace_imports_its_agents_workspace(
+        self,
+        test_project,
+        organization,
+        workspace,
+        retell_second_workspace,
+        settings,
+        kind,
+        enforced,
+        key,
+    ):
+        """As for Vapi: a connection saved without a workspace reads its agent in
+        the agent's own workspace, held only to the connection's organization."""
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+        provider, _ = self._agent(
+            test_project, organization, workspace, legacy_api_key="plain-key"
+        )
+        provider = _retell_place(provider, None, retell_second_workspace)
+        self._source(provider.agent_definition, kind)
+
+        with patch(
+            "tracer.services.observability_providers.requests.post"
+        ) as mock_post:
+            mock_post.return_value = _list_response([])
+            ObservabilityService.fetch_retell_page(provider, None, _end())
+
+        assert mock_post.call_args.kwargs["headers"]["Authorization"] == (
+            f"Bearer {key}"
+        )
+        assert mock_post.call_args.kwargs["json"]["filter_criteria"]["agent"] == [
+            {"agent_id": "agent-real-1"}
+        ]
 
     def test_vapi_credential_row_is_ignored(
         self, test_project, organization, workspace
