@@ -234,6 +234,122 @@ class TestReadTaxonomyTool:
         assert not result.is_error
         assert "GENERATIVE_LLM" in result.content
 
+    @pytest.mark.django_db
+    def test_read_schema_includes_system_and_workspace_eval_templates(self, tool_context):
+        from model_hub.models.choices import OwnerChoices
+        from model_hub.models.evals_metric import EvalTemplate
+
+        system_template = EvalTemplate.no_workspace_objects.create(
+            name="system-schema-template",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            eval_tags=["built-in"],
+            visible_ui=True,
+        )
+        custom_template = EvalTemplate.no_workspace_objects.create(
+            name="workspace-schema-template",
+            organization=tool_context.organization,
+            workspace=tool_context.workspace,
+            owner=OwnerChoices.USER.value,
+            eval_tags=["custom"],
+            visible_ui=True,
+        )
+
+        result = registry.get("read_schema").run(
+            {"entity_type": "evaluations"}, tool_context
+        )
+
+        assert not result.is_error
+        assert system_template.name in result.content
+        assert custom_template.name in result.content
+
+    @pytest.mark.django_db
+    def test_read_schema_does_not_include_other_workspace_templates(self, tool_context):
+        from model_hub.models.choices import OwnerChoices
+        from model_hub.models.evals_metric import EvalTemplate
+
+        other_workspace = Workspace.objects.create(
+            name="Other Schema Workspace",
+            organization=tool_context.organization,
+            is_default=False,
+            is_active=True,
+            created_by=tool_context.user,
+        )
+        hidden_template = EvalTemplate.no_workspace_objects.create(
+            name="other-workspace-schema-template",
+            organization=tool_context.organization,
+            workspace=other_workspace,
+            owner=OwnerChoices.USER.value,
+            visible_ui=True,
+        )
+
+        result = registry.get("read_schema").run(
+            {"entity_type": "evaluations"}, tool_context
+        )
+
+        assert not result.is_error
+        assert hidden_template.name not in result.content
+
+    @pytest.mark.django_db
+    def test_taxonomy_eval_types_includes_system_and_workspace_templates(self, tool_context):
+        from model_hub.models.choices import OwnerChoices
+        from model_hub.models.evals_metric import EvalTemplate
+
+        system_template = EvalTemplate.no_workspace_objects.create(
+            name="system-taxonomy-template",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            description="Built-in template",
+            eval_tags=["built-in"],
+            visible_ui=True,
+        )
+        custom_template = EvalTemplate.no_workspace_objects.create(
+            name="workspace-taxonomy-template",
+            organization=tool_context.organization,
+            workspace=tool_context.workspace,
+            owner=OwnerChoices.USER.value,
+            description="Workspace template",
+            eval_tags=["custom"],
+            visible_ui=True,
+        )
+
+        result = registry.get("read_taxonomy").run(
+            {"category": "eval_types"}, tool_context
+        )
+
+        assert not result.is_error
+        assert system_template.name in result.content
+        assert custom_template.name in result.content
+
+    @pytest.mark.django_db
+    def test_taxonomy_eval_types_excludes_other_workspace_templates(self, tool_context):
+        from model_hub.models.choices import OwnerChoices
+        from model_hub.models.evals_metric import EvalTemplate
+
+        other_workspace = Workspace.objects.create(
+            name="Other Taxonomy Workspace",
+            organization=tool_context.organization,
+            is_default=False,
+            is_active=True,
+            created_by=tool_context.user,
+        )
+        hidden_template = EvalTemplate.no_workspace_objects.create(
+            name="other-workspace-taxonomy-template",
+            organization=tool_context.organization,
+            workspace=other_workspace,
+            owner=OwnerChoices.USER.value,
+            visible_ui=True,
+        )
+
+        result = registry.get("read_taxonomy").run(
+            {"category": "eval_types"}, tool_context
+        )
+
+        assert not result.is_error
+        assert hidden_template.name not in result.content
+
     def test_taxonomy_eval_types(self, tool_context):
         tool = registry.get("read_taxonomy")
         result = tool.run({"category": "eval_types"}, tool_context)
