@@ -250,8 +250,12 @@ test(
       );
       await banner.getByRole('button', { name: 'Cancel' }).click();
 
-      // Results table shows Not started (never raw usage_exhausted).
+      // Expand grouped rows and verify results table shows Not started (never raw usage_exhausted).
+      await page.getByRole('checkbox', { name: /Expand all/ }).click({ timeout: UI_READY });
       await expect(page.getByText('Not started', { exact: true }).first()).toBeVisible({
+        timeout: UI_READY,
+      });
+      await expect(page.getByText('Not charged', { exact: true }).first()).toBeVisible({
         timeout: UI_READY,
       });
       await expect(page.getByText('usage_exhausted')).toHaveCount(0);
