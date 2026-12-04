@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1426,
+  endpointCount: 1429,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -39260,6 +39260,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/agent-fix-runs/{id}/continue/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_continue_run",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixContinue",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/disposition/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_disposition",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixDisposition",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/notify/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_notify",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixNotify",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixNotifyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/recheck/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_recheck",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixRecheckRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-fix-runs/{id}/retry/": {
       post: {
         operationId: "simulate_api_agent-fix-runs_retry",
@@ -40486,6 +40562,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
               maxItems: 200,
             },
           },
+          exclude_keys: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+                maxLength: 255,
+                minLength: 1,
+              },
+              maxItems: 200,
+            },
+          },
           trials: {
             required: false,
             schema: {
@@ -40552,6 +40640,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           keys: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+                maxLength: 255,
+                minLength: 1,
+              },
+              maxItems: 200,
+            },
+          },
+          exclude_keys: {
             required: false,
             schema: {
               type: "array",
@@ -41726,6 +41826,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          exclude_scenario_keys: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
           split: {
             required: false,
             schema: {
@@ -42328,6 +42434,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
               items: {
                 $ref: "#/definitions/HarnessSuiteMember",
               },
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
+      {
+        get: {
+          operationId:
+            "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {
+            search: {
+              required: false,
+              schema: {
+                type: "string",
+                maxLength: 200,
+              },
+            },
+            limit: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: 200,
+              },
+            },
+            cursor: {
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+              },
+            },
+            split: {
+              required: false,
+              schema: {
+                type: "string",
+                enum: ["train", "test"],
+              },
+            },
+          },
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessSuiteMemberPage",
             },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -65166,6 +65322,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixContinue: {
+      required: ["budget_credits"],
+      type: "object",
+      properties: {
+        budget_credits: {
+          title: "Budget credits",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    AgentFixDisposition: {
+      required: ["closed_as"],
+      type: "object",
+      properties: {
+        closed_as: {
+          title: "Closed as",
+          type: "string",
+          enum: ["superseded", "dismissed"],
+          "x-nullable": true,
+        },
+      },
+    },
     AgentFixEngineReport: {
       required: ["stage"],
       type: "object",
@@ -65242,6 +65427,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Last error",
           type: "string",
           "x-nullable": true,
+        },
+        stopped_at_budget: {
+          $ref: "#/definitions/AgentFixStoppedAtBudget",
         },
       },
     },
@@ -65496,6 +65684,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
         case_ids: {
           description:
             "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
@@ -65616,6 +65809,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     AgentFixLaunchOptions: {
@@ -65717,6 +65915,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixNotify: {
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    AgentFixNotifyResponse: {
+      required: ["notify_me"],
+      type: "object",
+      properties: {
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+        },
+      },
+    },
     AgentFixPullRequest: {
       required: ["pull_request_url"],
       type: "object",
@@ -65726,6 +65944,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    AgentFixRecheckRequest: {
+      type: "object",
+      properties: {
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -65742,6 +65970,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "report",
         "failure",
         "retried_from_id",
+        "closed_at",
+        "closed_by",
         "attempt_of_id",
       ],
       type: "object",
@@ -65859,6 +66089,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Retryable",
           type: "boolean",
           readOnly: true,
+        },
+        continuable: {
+          title: "Continuable",
+          type: "boolean",
+          readOnly: true,
+        },
+        lineage_spent_credits: {
+          title: "Lineage spent credits",
+          type: "number",
+          readOnly: true,
+        },
+        lineage_budget_credits: {
+          title: "Lineage budget credits",
+          type: "number",
+          readOnly: true,
+        },
+        estimated_seconds_remaining: {
+          title: "Estimated seconds remaining",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          readOnly: true,
+        },
+        agent_moved_on: {
+          title: "Agent moved on",
+          type: "boolean",
+          readOnly: true,
+        },
+        current_agent_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
+        },
+        closed_as: {
+          title: "Closed as",
+          type: "string",
+          enum: ["superseded", "dismissed"],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        closed_at: {
+          title: "Closed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        closed_by: {
+          $ref: "#/definitions/HarnessVersionPerson",
         },
         attempt_of_id: {
           title: "Attempt of id",
@@ -65940,6 +66220,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "report",
         "failure",
         "retried_from_id",
+        "closed_at",
+        "closed_by",
         "attempt_of_id",
       ],
       type: "object",
@@ -66057,6 +66339,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Retryable",
           type: "boolean",
           readOnly: true,
+        },
+        continuable: {
+          title: "Continuable",
+          type: "boolean",
+          readOnly: true,
+        },
+        lineage_spent_credits: {
+          title: "Lineage spent credits",
+          type: "number",
+          readOnly: true,
+        },
+        lineage_budget_credits: {
+          title: "Lineage budget credits",
+          type: "number",
+          readOnly: true,
+        },
+        estimated_seconds_remaining: {
+          title: "Estimated seconds remaining",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          readOnly: true,
+        },
+        agent_moved_on: {
+          title: "Agent moved on",
+          type: "boolean",
+          readOnly: true,
+        },
+        current_agent_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
+        },
+        closed_as: {
+          title: "Closed as",
+          type: "string",
+          enum: ["superseded", "dismissed"],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        closed_at: {
+          title: "Closed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        closed_by: {
+          $ref: "#/definitions/HarnessVersionPerson",
         },
         attempt_of_id: {
           title: "Attempt of id",
@@ -66152,6 +66484,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           readOnly: true,
+        },
+        recheck_preview: {
+          $ref: "#/definitions/AgentFixRecheckPreview",
         },
       },
     },
@@ -81214,6 +81549,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
         case_ids: {
           description:
             "The import's drafted cases to keep; every other case of the import is discarded.",
@@ -84912,7 +85252,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessCapabilitySelection: {
-      required: ["scenario_ids"],
       type: "object",
       properties: {
         agent_version_id: {
@@ -84931,6 +85270,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
         },
         scenario_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 1000,
+        },
+        exclude_scenario_ids: {
+          description:
+            "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
           type: "array",
           items: {
             type: "string",
@@ -87818,6 +88168,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           maxItems: 1000,
         },
+        exclude_scenario_ids: {
+          description:
+            "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 1000,
+        },
         split: {
           title: "Split",
           description:
@@ -89507,6 +89868,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessSuiteMemberPage: {
+      required: ["items", "next", "total"],
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSuiteMember",
+          },
+        },
+        next: {
+          title: "Next",
+          description: "The cursor for the next page; null on the last.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          description: "Every match, across all pages.",
+          type: "integer",
         },
       },
     },
@@ -103666,6 +104051,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
           type: "integer",
+          readOnly: true,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          description:
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        started_at: {
+          title: "Started at",
+          description:
+            "When this run started (not when its run test was made).",
+          type: "string",
+          format: "date-time",
           readOnly: true,
         },
         avg_score: {
@@ -120545,6 +120946,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        conflicting_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
       },
       "x-nullable": true,
     },
@@ -120847,6 +121255,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         baseline_spread_pts: {
           title: "Baseline spread pts",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixStoppedAtBudget: {
+      required: ["tried", "of"],
+      type: "object",
+      properties: {
+        tried: {
+          title: "Tried",
+          type: "integer",
+          minimum: 0,
+        },
+        of: {
+          title: "Of",
           type: "integer",
           minimum: 0,
         },
@@ -121215,6 +121640,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+        conflicting_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
         cluster_id: {
           title: "Cluster id",
@@ -121692,6 +122124,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        stopped_at_budget: {
+          $ref: "#/definitions/AgentFixStoppedAtBudget",
+        },
       },
       "x-nullable": true,
     },
@@ -121816,12 +122251,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
         verify_change: {
           $ref: "#/definitions/AgentFixVerifyChangeSpec",
         },
+        recheck: {
+          $ref: "#/definitions/AgentFixRecheckSpec",
+        },
+        continued_from_budget_credits: {
+          title: "Continued from budget credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        lineage_budget_credits: {
+          title: "Lineage budget credits",
+          type: "number",
+          "x-nullable": true,
+        },
         diagnosis_override: {
           title: "Diagnosis override",
           type: "string",
           "x-nullable": true,
         },
       },
+    },
+    HarnessVersionPerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
     },
     AgentFixCandidateDetail: {
       required: [
@@ -121927,6 +122391,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    AgentFixRecheckPreview: {
+      required: [
+        "reuses_baseline",
+        "baseline_run_id",
+        "baseline_run_number",
+        "steps",
+        "scenario_count",
+        "estimated_credits",
+        "target_agent_version",
+      ],
+      type: "object",
+      properties: {
+        reuses_baseline: {
+          title: "Reuses baseline",
+          type: "boolean",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        baseline_run_number: {
+          title: "Baseline run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        steps: {
+          title: "Steps",
+          type: "integer",
+          minimum: 1,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+          minimum: 0,
+        },
+        estimated_credits: {
+          title: "Estimated credits",
+          type: "number",
+          minimum: 0,
+        },
+        target_agent_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
+        },
+      },
+      "x-nullable": true,
     },
     AgentFixListEnvironment: {
       description:
@@ -139480,22 +139992,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
-        },
-      },
-      "x-nullable": true,
-    },
-    HarnessVersionPerson: {
-      required: ["id", "name"],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          title: "Name",
-          type: "string",
         },
       },
       "x-nullable": true,
@@ -164567,6 +165063,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AgentFixChangedFile",
           },
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixRecheckSpec: {
+      required: [
+        "source_fix_run_id",
+        "source_candidate_id",
+        "target_agent_version_id",
+      ],
+      type: "object",
+      properties: {
+        source_fix_run_id: {
+          title: "Source fix run id",
+          type: "string",
+          format: "uuid",
+        },
+        source_fix_run_number: {
+          title: "Source fix run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        source_candidate_id: {
+          title: "Source candidate id",
+          type: "string",
+          format: "uuid",
+        },
+        target_agent_version_id: {
+          title: "Target agent version id",
+          type: "string",
+          format: "uuid",
+        },
+        target_version_number: {
+          title: "Target version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        reused_baseline_run_id: {
+          title: "Reused baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        rebased_candidate_version_id: {
+          title: "Rebased candidate version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        rebased_base_commit: {
+          title: "Rebased base commit",
+          type: "string",
+          default: "",
         },
       },
       "x-nullable": true,
