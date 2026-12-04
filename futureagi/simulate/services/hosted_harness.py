@@ -1821,9 +1821,6 @@ def require_active_pick(
     if not pick or str(pick) == str(default):
         return
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
-    versions = model.no_workspace_objects.filter(
-        job=environment, id=pick, status=VersionStatus.ACTIVE
-    )
     allowed_repro = reproduce_import is not None and (
         (
             piece == "suite"
@@ -1836,12 +1833,16 @@ def require_active_pick(
             == str(getattr(reproduce_import, "check_environment_version_id", ""))
         )
     )
+    filters: dict[str, Any] = {
+        "job": environment,
+        "id": pick,
+        "status": VersionStatus.ACTIVE,
+    }
     if not (run and allowed_repro):
-        versions = versions.filter(evidence_import__isnull=True)
+        filters["evidence_import__isnull"] = True
     if run and piece == "suite" and pick != getattr(fix_run, "suite_version_id", None):
-        # The model is HarnessSuiteVersion here; mypy checks both models.
-        versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
-    if not versions.exists():
+        filters["fix_run__isnull"] = True
+    if not model.no_workspace_objects.filter(**filters).exists():
         raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
