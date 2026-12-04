@@ -308,7 +308,9 @@ def scenario_ref() -> Coalesce:
     )
 
 
-def call_rollups(queryset: QuerySet, *, ended: bool = False) -> dict[str, ScenarioRollup]:
+def call_rollups(
+    queryset: QuerySet, *, ended: bool = False
+) -> dict[str, ScenarioRollup]:
     """Each call's scenario rollup over all of that scenario's trials in
     ``queryset``, keyed by call id: a run's calls, read unfiltered."""
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
