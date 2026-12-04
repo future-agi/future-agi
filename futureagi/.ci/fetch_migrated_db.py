@@ -1,13 +1,34 @@
 """Find the newest saved dump for this checkout's migrate inputs.
 
-Only a dump that a successful Backend CI dev push of this repository saved:
-never one from a fork, a pull request, another branch or another workflow.
+Only a dump that a Backend CI dev push of this repository saved, and only once
+the job that saved it has succeeded: never one from a fork, a pull request,
+another branch or another workflow. That job checks the dump before it saves
+it (a restore round trip, then a compare with a fresh migrate), so its success
+vouches for the dump even while the rest of its run is still going or after
+another job of the run failed; no later job of the saving run checks it. The
+saving job is "Fresh migrate and database dump" in Backend CI and, in E2E CI,
+the stack's shard 3, `e2e (<stack>, 3/<legs>)`. Fails closed: no such job,
+more than one, a jobs reply that cannot be read whole, or a job that has not
+finished with success, and the dump is not used.
+
+Artifacts belong to the run, not to an attempt, and the jobs read are the
+latest attempt's. So the dump must also have been created while that job ran
+(its created_at within the job's started_at and completed_at): a re-run's
+green job whose control saved nothing does not vouch for a dump an earlier
+attempt left behind. A time that is missing or does not parse refuses it.
+
 Called once, by the plan job, which hands it to this run's jobs as a same-run
 artifact. Every job that restores it still checks the full recipe, and the
 control job checks it against a fresh migrate.
 
 E2E CI saves a dump of its own (.ci/e2e_db.py) and fetches it the same way:
 --workflow names the workflow whose dev pushes are trusted, --name the dump.
+The dump's job is derived from the two; there is no flag for it.
+
+A miss says which kind it is: nothing saved under the key at all, or saved
+dumps that were all refused. For the second, the step summary lists each one
+with its run and why it was refused, so the cause of misses can be read off
+the run instead of guessed.
 """
 
 import argparse
@@ -15,32 +36,167 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 WORKFLOW = ".github/workflows/backend-ci.yml"
+E2E_WORKFLOW = ".github/workflows/e2e-ci.yml"
+# The one job that checks a dump and then saves it, by its name in the jobs
+# API; test_fetch_migrated_db.py pins both against the workflow files. E2E
+# saves one dump per stack, from that stack's shard CONTROL_SHARD
+# (.ci/e2e_db.py); the stack is read off the dump's name (inputs_key there).
+BACKEND_PRODUCER = "Fresh migrate and database dump"
+E2E_KEY = re.compile(r"e2e-migrated-db-v\d+-([a-z]+)-[0-9a-f]{40}")
+CONTROL_SHARD = 3
 RECORD = frozenset({"checksums", "dump.sql.gz", "preseed", "recipe"})
 MAX_BYTES = 256 << 20
 # Newest first; a few runs are enough to skip a failed or cancelled push.
 CANDIDATES = 10
+# Pages of 100 jobs read per run: a run of either workflow has well under 100.
+JOB_PAGES = 2
 TOOL = Path(__file__).with_name("db_dump.py")
+
+# The miss report repeats no API text: a fork controls its branch name and the
+# summary and annotations are public. Known values pass, anything else is
+# "other", absent is "-".
+EVENTS = frozenset(
+    {
+        "merge_group",
+        "pull_request",
+        "pull_request_target",
+        "push",
+        "repository_dispatch",
+        "schedule",
+        "workflow_dispatch",
+        "workflow_run",
+    }
+)
+STATUSES = frozenset(
+    {"completed", "in_progress", "pending", "queued", "requested", "waiting"}
+)
+CONCLUSIONS = frozenset(
+    {
+        "action_required",
+        "cancelled",
+        "failure",
+        "neutral",
+        "skipped",
+        "stale",
+        "startup_failure",
+        "success",
+        "timed_out",
+    }
+)
+SHOWN = re.compile(r"[A-Za-z0-9._/-]+")
 
 
 class FetchError(ValueError):
     """A diagnostic safe to include in a workflow annotation."""
 
 
-def eligible(run, repository, workflow=WORKFLOW):
+class MissError(FetchError):
+    """No dump to use; ``summary`` explains why, in fixed tokens and ids only."""
+
+    def __init__(self, message, summary):
+        super().__init__(message)
+        self.summary = summary
+
+
+def producer_job(workflow, name):
+    """The name pattern of the job that saved this dump; None if none is known.
+
+    None for another workflow, or an E2E name that is not a stack's key: then
+    no run is eligible.
+    """
+    if workflow == WORKFLOW:
+        return re.compile(re.escape(BACKEND_PRODUCER))
+    match = E2E_KEY.fullmatch(name) if isinstance(name, str) else None
+    if workflow == E2E_WORKFLOW and match:
+        # A leg cancelled before its matrix expanded keeps the raw template:
+        # no match. The leg total varies by run.
+        return re.compile(rf"e2e \({re.escape(match[1])}, {CONTROL_SHARD}/\d+\)")
+    return None
+
+
+def _instant(value):
+    """An API timestamp with its zone; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    # fromisoformat takes a trailing Z only from Python 3.11.
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def producer_problem(run, jobs, producer, artifact=None):
+    """Why the run's dump job does not vouch for its dump, as a fixed token.
+
+    None when exactly one job of the run is the dump job, it finished with
+    success, and ``artifact`` (the listed dump) was created while it ran.
+    ``jobs`` is the whole list (read_jobs); anything else is unreadable. Job
+    names and times come from the API: none is repeated.
+    """
+    if producer is None:
+        return "no producer job known"
+    if not isinstance(jobs, list) or not all(isinstance(job, dict) for job in jobs):
+        return "producer jobs unreadable"
+    matched = [
+        job
+        for job in jobs
+        if isinstance(job.get("name"), str) and producer.fullmatch(job["name"])
+    ]
+    if not matched:
+        return "producer job not found"
+    if len(matched) > 1:
+        return "producer job ambiguous"
+    job = matched[0]
+    if type(job.get("run_id")) is not int or job["run_id"] != run.get("id"):
+        return "producer job of another run"
+    if job.get("status") != "completed":
+        return "producer job not finished"
+    if job.get("conclusion") != "success":
+        return "producer job not successful"
+    # A re-run's job is the latest attempt's, but an earlier attempt's dump
+    # stays on the run when the re-run saved none: only one made while this
+    # job ran is its own. The API's times are to the second: bounds included.
+    saved = artifact.get("created_at") if isinstance(artifact, dict) else None
+    created = _instant(saved)
+    started = _instant(job.get("started_at"))
+    finished = _instant(job.get("completed_at"))
+    if None in (created, started, finished) or not started <= created <= finished:
+        return "producer job did not save it"
+    return None
+
+
+def dev_push(run, repository, workflow=WORKFLOW):
+    """A push to dev of this repository by that workflow: its jobs are read."""
     return (
         run["event"] == "push"
         and run["head_branch"] == "dev"
-        and run["conclusion"] == "success"
         and run["path"] == workflow
         and (run.get("head_repository") or {}).get("full_name") == repository
         and (run.get("repository") or {}).get("full_name") == repository
     )
+
+
+def eligible(
+    run, repository, workflow=WORKFLOW, *, jobs=None, producer=None, artifact=None
+):
+    """A dev push whose dump job succeeded, whether or not the run has finished.
+
+    The run's own conclusion is not read: the dump's job vouches for it, and
+    without its jobs (``jobs``), its name (``producer``) and the dump it saved
+    (``artifact``) nothing does.
+    """
+    problem = producer_problem(run, jobs, producer, artifact)
+    return dev_push(run, repository, workflow) and problem is None
 
 
 def listed(artifact):
@@ -55,6 +211,154 @@ def listed(artifact):
         and run.get("repository_id") is not None
         and run.get("head_repository_id") == run.get("repository_id")
     )
+
+
+def rejected(
+    run, repository, workflow=WORKFLOW, *, jobs=None, producer=None, artifact=None
+):
+    """Why eligible() refuses a run, as fixed tokens; empty when it accepts.
+
+    Diagnostics only: eligible() alone decides, and the tests pin the two to
+    agree.
+    """
+    reasons = []
+    if run.get("event") != "push":
+        reasons.append("not a push")
+    if run.get("head_branch") != "dev":
+        reasons.append("not dev")
+    if run.get("path") != workflow:
+        reasons.append("other workflow")
+    if (run.get("head_repository") or {}).get("full_name") != repository:
+        reasons.append("fork or other repository")
+    if (run.get("repository") or {}).get("full_name") != repository:
+        reasons.append("other repository")
+    # Only a run that passes the rest has its jobs read, or a reason from them.
+    if not reasons:
+        problem = producer_problem(run, jobs, producer, artifact)
+        if problem is not None:
+            reasons.append(problem)
+    return reasons
+
+
+def dropped(artifact, name):
+    """Why a listed artifact's run was never looked up: listing fields only."""
+    origin = artifact.get("workflow_run")
+    origin = origin if isinstance(origin, dict) else {}
+    reasons = []
+    if artifact.get("name") != name:
+        reasons.append("other name")
+    if artifact.get("expired"):
+        reasons.append("expired")
+    if origin.get("head_branch") != "dev":
+        reasons.append("not dev")
+    if origin.get("repository_id") is None or origin.get(
+        "head_repository_id"
+    ) != origin.get("repository_id"):
+        reasons.append("fork or other repository")
+    # Passed every filter, so only its age kept it out of the lookups.
+    return reasons or [f"not looked up: older than the newest {CANDIDATES}"]
+
+
+def _token(value, known):
+    if value is None:
+        return "-"
+    return value if isinstance(value, str) and value in known else "other"
+
+
+def _ident(value):
+    # bool is an int subclass; only a real id is shown.
+    return str(value) if type(value) is int else "-"
+
+
+def _row(artifact, run, reasons):
+    origin = artifact.get("workflow_run")
+    origin = origin if isinstance(origin, dict) else {}
+    # A run that was not looked up has only what the listing says.
+    source = run if run is not None else {}
+    cells = (
+        _ident(artifact.get("id")),
+        _ident(origin.get("id")),
+        _token(source.get("event"), EVENTS),
+        _token((run if run is not None else origin).get("head_branch"), {"dev"}),
+        _token(source.get("status"), STATUSES),
+        _token(source.get("conclusion"), CONCLUSIONS),
+        ", ".join(reasons),
+    )
+    return "| " + " | ".join(cells) + " |"
+
+
+def miss(name, workflow, repository, listing, looked_up):
+    """Tell the two misses apart: nothing saved, or every saved one refused.
+
+    Built only once no dump was accepted, from responses already read: it
+    makes no API call and cannot change which dump is used.
+    """
+    key = name if SHOWN.fullmatch(name) else "-"
+    trusted = workflow if SHOWN.fullmatch(workflow) else "-"
+    everything = listing["artifacts"]
+    if not everything:
+        return MissError(
+            f"no dump for `{key}`: no artifact for this key",
+            "\n".join(
+                (
+                    f"### Database dump: no artifact for `{key}`",
+                    "",
+                    f"No `{trusted}` dev push has saved a dump under these"
+                    " migrate inputs, or it was deleted. Shards migrate from zero.",
+                    "",
+                    "",
+                )
+            ),
+        )
+    producer = producer_job(workflow, name)
+    rows = [
+        _row(
+            a,
+            run,
+            rejected(
+                run, repository, workflow, jobs=jobs, producer=producer, artifact=a
+            ),
+        )
+        for a, run, jobs in looked_up
+    ]
+    seen = {id(row[0]) for row in looked_up}
+    rows += [_row(a, None, dropped(a, name)) for a in everything if id(a) not in seen]
+    count = len(everything)
+    found = f"{count} candidate artifact{'' if count == 1 else 's'}"
+    lines = [
+        f"### Database dump: none eligible for `{key}`",
+        "",
+        f"{found} under these migrate inputs; none from a `{trusted}` dev push"
+        " of this repository whose dump job succeeded. Shards migrate from zero.",
+    ]
+    total = listing.get("total_count")
+    if type(total) is int and total > count:
+        lines.append(
+            f"{total - count} more under this key were not listed:"
+            " only the first page is read."
+        )
+    lines += [
+        "",
+        "| artifact | run | event | branch | status | conclusion | refused because |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        *rows,
+        "",
+        "",
+    ]
+    return MissError(f"no dump for `{key}`: {found}, none eligible", "\n".join(lines))
+
+
+def summarize(text):
+    """Append a miss report to the step summary, when the job has one."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError:
+        # A hint only: the notice already says the dump missed.
+        return
 
 
 def unpack(raw, digest, name, destination):
@@ -84,6 +388,30 @@ def api(endpoint):
     ).stdout
 
 
+def read_jobs(root, run_id):
+    """The jobs of a run's latest attempt; None unless every one was read.
+
+    A job missing from the pages read is not taken as absent. An API error
+    propagates, as the run lookup's does.
+    """
+    jobs = []
+    for page in range(1, JOB_PAGES + 1):
+        reply = json.loads(
+            api(f"{root}/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}")
+        )
+        if not isinstance(reply, dict):
+            return None
+        listed_jobs, total = reply.get("jobs"), reply.get("total_count")
+        if not isinstance(listed_jobs, list) or type(total) is not int:
+            return None
+        jobs += listed_jobs
+        if len(jobs) >= total:
+            return jobs
+        if not listed_jobs:
+            return None
+    return None
+
+
 def fetch(destination, workflow=WORKFLOW, name=None):
     repository = os.environ["GITHUB_REPOSITORY"]
     root = f"repos/{repository}/actions"
@@ -105,12 +433,24 @@ def fetch(destination, workflow=WORKFLOW, name=None):
         key=lambda a: (a["created_at"], a["id"]),
         reverse=True,
     )
+    producer = producer_job(workflow, name)
+    looked_up = []
     for artifact in artifacts[:CANDIDATES]:
-        run = json.loads(api(f"{root}/runs/{int(artifact['workflow_run']['id'])}"))
-        if eligible(run, repository, workflow):
+        run_id = int(artifact["workflow_run"]["id"])
+        run = json.loads(api(f"{root}/runs/{run_id}"))
+        # One more read, and only for a dev push its dump job could vouch for.
+        jobs = (
+            read_jobs(root, run_id)
+            if producer is not None and dev_push(run, repository, workflow)
+            else None
+        )
+        if eligible(
+            run, repository, workflow, jobs=jobs, producer=producer, artifact=artifact
+        ):
             break
+        looked_up.append((artifact, run, jobs))
     else:
-        raise FetchError(f"no dump from a successful dev push for `{name}`")
+        raise miss(name, workflow, repository, listing, looked_up)
     if artifact["size_in_bytes"] > MAX_BYTES:
         raise FetchError("saved dump archive too large")
     raw = api(f"{root}/artifacts/{int(artifact['id'])}/zip")
@@ -126,6 +466,8 @@ def main(destination, workflow=WORKFLOW, name=None):
         sys.stdout.write(
             f"::notice title=Database dump::{reason}; shards migrate from zero\n"
         )
+        if isinstance(exc, MissError):
+            summarize(exc.summary)
         return 1
     sys.stdout.write(f"Saved database dump from {source}: {recipe}\n")
     return 0

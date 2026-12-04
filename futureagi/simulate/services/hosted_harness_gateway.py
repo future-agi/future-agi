@@ -2384,11 +2384,9 @@ def _explicit_connector_refusal(
             return HostedHarnessError(
                 "explicit_connector_required",
                 f"This agent has {provider} credentials, but its connector is set "
-                f"to automatic, so the run can't place {provider} calls. Choose the "
-                f"{provider} connector for this agent, or create the environment "
-                "again from its source, then start the run again. Agents connected "
-                "from the Agents page will get their connector set automatically "
-                "in an upcoming update.",
+                f"to automatic, so this run can't place {provider} calls and wasn't "
+                f"started. These agents can't run {provider} calls until an upcoming "
+                "update. Contact support if you need it sooner.",
                 status_code=422,
                 retryable=False,
             )
