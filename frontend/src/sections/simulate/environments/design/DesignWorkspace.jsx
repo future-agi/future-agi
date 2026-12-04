@@ -188,7 +188,6 @@ function ProposedPlan({
       ? "Pick the agent type. The builder finishes the design with it, then you approve."
       : null,
   };
-  const keptUseCases = summary.scenarios.length;
   const rowActions = (section, item) => {
     if (!edits.editable) return null;
     const name = NAMED.has(section)
@@ -203,11 +202,6 @@ function ProposedPlan({
         }
         onRemove={() => edits.remove(section, item.index, name)}
         removeLabel={REVIEW_COPY.removeNamed(name)}
-        removeBlocked={
-          section === "use_cases" && keptUseCases <= 1
-            ? SCRATCH_COPY.keepOneUseCase
-            : null
-        }
         disabled={edits.pending}
       />
     );
