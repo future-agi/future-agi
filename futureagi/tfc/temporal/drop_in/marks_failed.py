@@ -52,12 +52,13 @@ def failure_marker(job_name: str) -> Callable[[Callable], Callable]:
 
     It is called with the job's own arguments.
     """
-    return temporal_activity(
+    register: Callable[[Callable], Callable] = temporal_activity(
         name=marker_name(job_name),
         queue=MARKER_QUEUE,
         time_limit=int(MARKER_TIME_LIMIT.total_seconds()),
         max_retries=MARKER_ATTEMPTS - 1,
     )
+    return register
 
 
 @workflow.defn
