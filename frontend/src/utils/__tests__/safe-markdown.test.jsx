@@ -157,4 +157,46 @@ describe("SafeMarkdown", () => {
     expect(container.querySelector("a")).toBeNull();
     expect(screen.getByText("shape")).toBeInTheDocument();
   });
+
+  it("shows a blocked image inside a link as text so the link keeps the click", () => {
+    const { container } = render(
+      <SafeMarkdown>
+        {"[![b](https://other.example/x.svg)](https://site.example)"}
+      </SafeMarkdown>,
+    );
+
+    const anchors = container.querySelectorAll("a");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].href).toBe("https://site.example/");
+    expect(anchors[0]).toHaveTextContent("b");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("shows the URL as text for a blocked image without alt inside a link", () => {
+    const { container } = render(
+      <SafeMarkdown>
+        {"[![](https://other.example/x.svg)](https://site.example)"}
+      </SafeMarkdown>,
+    );
+
+    const anchors = container.querySelectorAll("a");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].href).toBe("https://site.example/");
+    expect(anchors[0]).toHaveTextContent("https://other.example/x.svg");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("still renders an allowed image inside a link", () => {
+    const { container } = render(
+      <SafeMarkdown>
+        {"[![dot](data:image/png;base64,iVBORw0KGgo=)](https://site.example)"}
+      </SafeMarkdown>,
+    );
+
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.querySelector("a img")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+  });
 });

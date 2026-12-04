@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import PropTypes from "prop-types";
+import { createContext, useContext } from "react";
 import ReactMarkdown from "react-markdown";
 
 // Shared react-markdown settings for text the app did not write itself:
@@ -7,7 +8,8 @@ import ReactMarkdown from "react-markdown";
 //
 // - An image loads only from this app's own origin or from an inline
 //   png/jpeg/gif/webp data URL. Any other image shows as a link, so nothing
-//   is fetched until the user clicks it.
+//   is fetched until the user clicks it. Inside a link it shows as text
+//   instead, so the outer link still works.
 // - Links keep http, https and mailto. Any other scheme shows as text.
 // - Inline styles keep a short list of text properties.
 //
@@ -140,6 +142,10 @@ export function safeInlineStyle(style) {
   return Object.keys(kept).length ? kept : undefined;
 }
 
+// True inside a rendered link, where a blocked image must not add a second
+// <a>: nested links are invalid HTML and the inner one would take the click.
+const InsideLinkContext = createContext(false);
+
 function SafeLink({ node, href, target, rel, ping, children, ...rest }) {
   if (!isAllowedLinkHref(href)) return <span>{children}</span>;
   // In-page anchors (e.g. GFM footnotes) stay in the same tab.
@@ -151,7 +157,9 @@ function SafeLink({ node, href, target, rel, ping, children, ...rest }) {
       target={inPage ? undefined : "_blank"}
       rel={LINK_REL}
     >
-      {children}
+      <InsideLinkContext.Provider value={true}>
+        {children}
+      </InsideLinkContext.Provider>
     </a>
   );
 }
@@ -166,6 +174,7 @@ SafeLink.propTypes = {
 };
 
 function SafeImage({ src, alt, title, width, height, className }) {
+  const insideLink = useContext(InsideLinkContext);
   if (isAllowedImageSrc(src)) {
     return (
       <img
@@ -178,6 +187,11 @@ function SafeImage({ src, alt, title, width, height, className }) {
         loading="lazy"
       />
     );
+  }
+  // Inside a link, show text only so the outer link keeps the click.
+  if (insideLink) {
+    const text = alt || (isWebUrl(src) ? src.trim() : "");
+    return text ? <span>{text}</span> : null;
   }
   // Show the image as a link: the browser fetches nothing until a click.
   if (isWebUrl(src)) {
