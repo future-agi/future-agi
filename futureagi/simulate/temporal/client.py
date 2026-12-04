@@ -610,6 +610,17 @@ def start_hosted_harness_gateway_workflow(
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
 ) -> str:
+    from simulate.testing.fake_guest.driver import (
+        dispatch_fake_guest_workflow,
+        is_fake_guest_driver_active,
+    )
+
+    if is_fake_guest_driver_active():
+        return dispatch_fake_guest_workflow(
+            job_id,
+            endpoint_base_url=endpoint_base_url,
+            allow_completed_replay=allow_completed_replay,
+        )
     return async_to_sync(_start_hosted_harness_gateway_workflow_async)(
         job_id,
         endpoint_base_url,
@@ -660,6 +671,14 @@ async def _start_hosted_harness_gateway_workflow_async(
 
 
 def cancel_hosted_harness_gateway_workflow(job_id: str) -> None:
+    from simulate.testing.fake_guest.driver import (
+        is_fake_guest_driver_active,
+        signal_fake_guest_cancel,
+    )
+
+    if is_fake_guest_driver_active():
+        signal_fake_guest_cancel(job_id)
+        return
     async_to_sync(_cancel_hosted_harness_gateway_workflow_async)(job_id)
 
 
@@ -669,6 +688,40 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     client = await get_client()
     handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
     await handle.signal("cancel")
+
+
+def start_deferred_hosted_harness_cancel_workflow(
+    job_id: str, *, reason: str = "user_canceled"
+) -> str:
+    return async_to_sync(_start_deferred_hosted_harness_cancel_workflow_async)(
+        job_id, reason=reason
+    )
+
+
+async def _start_deferred_hosted_harness_cancel_workflow_async(
+    job_id: str, *, reason: str = "user_canceled"
+) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.hosted_harness_gateway import (
+        DeferredHostedHarnessCancelInput,
+    )
+    from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+        DeferredHostedHarnessCancelWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"hosted-harness-cancel-deferred-{job_id}"
+    await client.start_workflow(
+        DeferredHostedHarnessCancelWorkflow.run,
+        DeferredHostedHarnessCancelInput(job_id=job_id, reason=reason),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
 
 
 def start_agent_fix_issue_workflow(job_id: str) -> str:
@@ -846,6 +899,13 @@ async def _agent_fix_workflow_running_async(fix_run_id: str) -> bool:
 
 
 def hosted_harness_gateway_workflow_running(job_id: str) -> bool:
+    from simulate.testing.fake_guest.driver import (
+        is_fake_guest_driver_active,
+        is_fake_guest_workflow_running,
+    )
+
+    if is_fake_guest_driver_active():
+        return is_fake_guest_workflow_running(job_id)
     return async_to_sync(_hosted_harness_gateway_workflow_running_async)(job_id)
 
 

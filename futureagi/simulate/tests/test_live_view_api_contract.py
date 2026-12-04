@@ -15,10 +15,13 @@ from rest_framework.test import APIRequestFactory
 
 from simulate.constants.live_view import (
     ALK_V14_EVENT_SCHEMAS,
+    MAX_LIVE_VIEW_TRIALS,
     PROVIDER_RATE_LIMITED_CODE,
     PROVIDER_RATE_LIMITED_DOMAIN,
     SIMULATE_LIVE_VIEW_CAPABILITY_ID,
     AlkV14EventType,
+    LiveTrialState,
+    LiveTrialVerdict,
     LiveViewEventType,
 )
 from simulate.serializers.harness_environment import (
@@ -319,6 +322,133 @@ def test_counts_invariants_enforced_by_serializers():
     assert "total" in bad_critical.errors
 
 
+def test_non_agent_failure_state_and_verdict_invariants():
+    base_trial = {
+        "call_execution_id": str(uuid.uuid4()),
+        "scenario_id": str(uuid.uuid4()),
+        "scenario_key": "billing-refund__t1",
+        "scenario_name": "Eligible refund request",
+        "persona_label": "Calm caller",
+        "trial_index": 1,
+        "critical": False,
+        "started_at": "2026-12-04T10:12:00.000Z",
+        "ended_at": "2026-12-04T10:13:00.000Z",
+        "turn_count": 4,
+    }
+
+    completed_unscorable = {
+        **base_trial,
+        "state": LiveTrialState.DONE.value,
+        "verdict": LiveTrialVerdict.UNMEASURED.value,
+        "ended_reason": {
+            "code": "grading_error",
+            "domain": "grading",
+            "text": "The call finished, but scoring could not complete.",
+        },
+    }
+    assert LiveTrialRowSerializer(data=completed_unscorable).is_valid()
+
+    rate_limited_interrupted = {
+        **base_trial,
+        "state": LiveTrialState.INTERRUPTED.value,
+        "verdict": None,
+        "ended_reason": {
+            "code": PROVIDER_RATE_LIMITED_CODE,
+            "domain": PROVIDER_RATE_LIMITED_DOMAIN,
+            "text": "Vapi rate-limited this call before it finished.",
+        },
+    }
+    assert LiveTrialRowSerializer(data=rate_limited_interrupted).is_valid()
+
+    never_started = {
+        **base_trial,
+        "state": LiveTrialState.NOT_STARTED.value,
+        "verdict": None,
+        "started_at": None,
+        "ended_at": None,
+        "turn_count": 0,
+        "ended_reason": {
+            "code": "user_canceled",
+            "domain": "infrastructure",
+            "text": "Didn't start — the run was stopped.",
+        },
+    }
+    assert LiveTrialRowSerializer(data=never_started).is_valid()
+
+    # Completed trial MUST carry a non-null verdict; unfinished states MUST carry verdict=None.
+    invalid_pairs = [
+        (LiveTrialState.DONE.value, None),
+        (LiveTrialState.INTERRUPTED.value, LiveTrialVerdict.UNMEASURED.value),
+        (LiveTrialState.INTERRUPTED.value, LiveTrialVerdict.FAILED.value),
+        (LiveTrialState.NOT_STARTED.value, LiveTrialVerdict.UNMEASURED.value),
+        (LiveTrialState.RUNNING.value, LiveTrialVerdict.PASSED.value),
+        (LiveTrialState.GRADING.value, LiveTrialVerdict.PASSED.value),
+        (LiveTrialState.QUEUED.value, LiveTrialVerdict.FAILED.value),
+    ]
+    for state_value, verdict_value in invalid_pairs:
+        candidate = {
+            **base_trial,
+            "state": state_value,
+            "verdict": verdict_value,
+            "ended_reason": None,
+        }
+        serializer = LiveTrialRowSerializer(data=candidate)
+        assert not serializer.is_valid(), (
+            f"Expected ({state_value}, {verdict_value}) to fail validation"
+        )
+        assert "verdict" in serializer.errors
+
+
+def test_contiguous_seq_and_cursor_string_invariant_on_examples():
+    examples = _examples()
+    snapshot_seq = int(examples["snapshot_running"]["cursor"])
+    events = examples["events_page"]["events"]
+    assert events
+    assert [event["seq"] for event in events] == list(
+        range(snapshot_seq + 1, snapshot_seq + 1 + len(events))
+    )
+    assert examples["events_page"]["cursor"] == str(events[-1]["seq"])
+    ws_frame = examples["ws_event_frame"]
+    assert ws_frame["seq"] == ws_frame["event"]["seq"]
+
+
+def test_snapshot_and_shared_report_enforce_v1_max_trials_bound():
+    examples = _examples()
+    template_trial = examples["snapshot_running"]["trials"][0]
+
+    def _build_trials(count: int) -> list[dict]:
+        return [
+            {
+                **template_trial,
+                "call_execution_id": str(uuid.uuid4()),
+                "scenario_key": f"scenario-{index}__t1",
+            }
+            for index in range(count)
+        ]
+
+    snapshot_at_limit = {
+        **examples["snapshot_running"],
+        "trials": _build_trials(MAX_LIVE_VIEW_TRIALS),
+    }
+    assert LiveRunSnapshotSerializer(data=snapshot_at_limit).is_valid()
+
+    snapshot_over_limit = {
+        **examples["snapshot_running"],
+        "trials": _build_trials(MAX_LIVE_VIEW_TRIALS + 1),
+    }
+    over_snapshot = LiveRunSnapshotSerializer(data=snapshot_over_limit)
+    assert not over_snapshot.is_valid()
+    assert "trials" in over_snapshot.errors
+
+    shared_over_limit = {
+        **examples["shared_run_report"],
+        "trials": _build_trials(MAX_LIVE_VIEW_TRIALS + 1),
+    }
+    over_shared = SharedRunReportResponseSerializer(data=shared_over_limit)
+    assert not over_shared.is_valid()
+    assert "trials" in over_shared.errors
+
+
 def test_live_view_event_vocabulary_excludes_log():
     assert "log" not in LiveViewEventType.values
     for v14_event in AlkV14EventType.values:
@@ -384,7 +514,7 @@ def test_alk_v14_event_json_schemas_match_outbound_channels_doc_and_validate_exa
         ),
         (
             AlkV14EventType.HEARTBEAT.value,
-            {"active": ["s1"], "queued": 0, "extra": True},
+            {"active": ["s1"]},
         ),
         (
             AlkV14EventType.SCENARIO_TURN.value,
@@ -455,6 +585,18 @@ def test_alk_v14_event_schemas_reject_invalid_payloads(event_type, invalid_paylo
         jsonschema.validate(
             instance=invalid_payload,
             schema=ALK_V14_EVENT_SCHEMAS[event_type],
+            cls=jsonschema.Draft202012Validator,
+        )
+
+
+def test_alk_v14_event_schemas_ignore_unknown_additive_fields_for_forward_compat():
+    examples = _examples()["alk_v14_events"]
+    for event_type, schema in ALK_V14_EVENT_SCHEMAS.items():
+        assert schema["additionalProperties"] is True, event_type
+        extended = {**examples[event_type], "future_additive_field": "v1.5"}
+        jsonschema.validate(
+            instance=extended,
+            schema=schema,
             cls=jsonschema.Draft202012Validator,
         )
 
@@ -670,8 +812,26 @@ def test_live_view_endpoints_are_gated_behind_feature_flag(auth_client):
         )
         assert bad_query.status_code == status.HTTP_400_BAD_REQUEST
 
-        stub_response = auth_client.get(
+        not_found_live = auth_client.get(
             f"/simulate/v3/test-executions/{execution_id}/live/"
+        )
+        assert not_found_live.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_live.json()["code"] == "not_found"
+
+        not_found_events = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/live/events/"
+        )
+        assert not_found_events.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_events.json()["code"] == "not_found"
+
+        not_found_share = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/share/"
+        )
+        assert not_found_share.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_share.json()["code"] == "not_found"
+
+        stub_response = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/live/trials/{uuid.uuid4()}/"
         )
         assert stub_response.status_code == status.HTTP_501_NOT_IMPLEMENTED
         assert stub_response.json()["code"] == "not_implemented"
@@ -705,6 +865,6 @@ def test_viewer_is_denied_live_view_mutations(organization, workspace):
         )
         assert post_group.status_code == status.HTTP_403_FORBIDDEN
 
-        # Viewers are allowed to read live views.
+        # Viewers are allowed to read live views (404 for unknown execution, never 403).
         get_live = viewer.get(f"/simulate/v3/test-executions/{execution_id}/live/")
-        assert get_live.status_code == status.HTTP_501_NOT_IMPLEMENTED
+        assert get_live.status_code == status.HTTP_404_NOT_FOUND

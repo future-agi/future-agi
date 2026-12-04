@@ -3633,13 +3633,41 @@ class HostedHarnessGateway:
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
             )
-            check_launch_cancelled(job.id)
+            with transaction.atomic():
+                locked_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                    .select_related("job")
+                    .get(id=attempt.id)
+                )
+                cancel_event = _LAUNCH_CANCEL_EVENT.get()
+                if (
+                    (cancel_event is not None and cancel_event.is_set())
+                    or locked_attempt.job.cancel_requested_at is not None
+                    or locked_attempt.job.state == HostedHarnessJob.State.CANCELED
+                    or locked_attempt.cleanup_verified_at is not None
+                ):
+                    raise LaunchCancelledError(
+                        "launch cancelled before sandbox creation"
+                    )
+                locked_attempt.state = HostedHarnessAttempt.State.PROVISIONING
+                locked_attempt.save(update_fields=["state", "updated_at"])
+            attempt.state = HostedHarnessAttempt.State.PROVISIONING
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
+            with transaction.atomic():
+                locked_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                        id=attempt.id
+                    )
+                )
+                locked_attempt.provider_ref = sandbox.id
+                locked_attempt.state = HostedHarnessAttempt.State.PROVISIONING
+                locked_attempt.save(
+                    update_fields=["provider_ref", "state", "updated_at"]
+                )
             attempt.provider_ref = sandbox.id
             attempt.state = HostedHarnessAttempt.State.PROVISIONING
-            attempt.save(update_fields=["provider_ref", "state", "updated_at"])
             check_launch_cancelled(job.id)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
@@ -3997,20 +4025,24 @@ class HostedHarnessGateway:
                 .first()
                 or "user_canceled"
             )
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = cancel_reason
-            attempt.terminal_failure = None
-            attempt.state = HostedHarnessAttempt.State.CANCELED
-            attempt.save(
-                update_fields=[
-                    "terminal_stage",
-                    "terminal_reason",
-                    "terminal_failure",
-                    "state",
-                    "updated_at",
-                ]
-            )
             if sandbox is None:
+                attempt.refresh_from_db()
+                if attempt.cleanup_verified_at is not None:
+                    attempt.job = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+                    return attempt
+                attempt.terminal_stage = "canceled"
+                attempt.terminal_reason = cancel_reason
+                attempt.terminal_failure = None
+                attempt.state = HostedHarnessAttempt.State.CANCELED
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_reason",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                    ]
+                )
                 job = record_cleanup(
                     attempt.id,
                     provider_ref="",
@@ -4019,12 +4051,63 @@ class HostedHarnessGateway:
                     details={"provider": self.client.name, "sandbox_created": False},
                 )
             else:
+                attempt.terminal_stage = "canceled"
+                attempt.terminal_reason = cancel_reason
+                attempt.terminal_failure = None
+                attempt.state = HostedHarnessAttempt.State.CLEANING_UP
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_reason",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                    ]
+                )
                 job = self._delete_and_record(attempt, retry_pending=False)
             forget_attempt_redaction_values(attempt.id)
             confirm_cancel(job)
             attempt.job = job
             return attempt
         except Exception as exc:
+            if (
+                sandbox is None
+                and HostedHarnessJob.no_workspace_objects.filter(
+                    id=job.id, cancel_requested_at__isnull=False
+                ).exists()
+            ):
+                from simulate.services.harness_cancel import confirm_cancel
+
+                cancel_reason = (
+                    HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+                    .values_list("cancel_reason", flat=True)
+                    .first()
+                    or "user_canceled"
+                )
+                attempt.terminal_stage = "canceled"
+                attempt.terminal_reason = cancel_reason
+                attempt.terminal_failure = None
+                attempt.state = HostedHarnessAttempt.State.CANCELED
+                attempt.save(
+                    update_fields=[
+                        "terminal_stage",
+                        "terminal_reason",
+                        "terminal_failure",
+                        "state",
+                        "updated_at",
+                    ]
+                )
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref="",
+                    verified_absent=True,
+                    retry_pending=False,
+                    details={"provider": self.client.name, "sandbox_created": False},
+                )
+                forget_attempt_redaction_values(attempt.id)
+                confirm_cancel(job)
+                attempt.job = job
+                return attempt
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
             provider_message = str(exc).lower()
@@ -5565,7 +5648,9 @@ class HostedHarnessGateway:
             if line.strip()
         ]
         for offset in range(0, len(events), 100):
-            ingest_event_batch(attempt, events[offset : offset + 100])
+            ingest_event_batch(
+                attempt, events[offset : offset + 100], live_delivery=False
+            )
 
         receipt_prefix = "outbound-spool/receipts/"
         receipts = [
@@ -5629,11 +5714,30 @@ class HostedHarnessGateway:
             # Re-run the idempotent telephony backstop so cancelling such a job again
             # also repairs an orphaned SIP call.
             cleanup_hosted_phone_rooms(job)
+            job.refresh_from_db()
             return job
         job = request_cancellation(job, reason)
-        attempt = HostedHarnessAttempt.no_workspace_objects.filter(
-            job=job, attempt_number=job.current_attempt_number
-        ).first()
+        with transaction.atomic():
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .filter(job=job, attempt_number=job.current_attempt_number)
+                .first()
+            )
+            if attempt is not None and attempt.cleanup_verified_at is not None:
+                cleanup_hosted_phone_rooms(job)
+                job.refresh_from_db()
+                return job
+            if (
+                attempt is not None
+                and not attempt.provider_ref
+                and attempt.state == HostedHarnessAttempt.State.PROVISIONING
+            ):
+                raise HostedHarnessError(
+                    "sandbox_creation_pending",
+                    "sandbox creation is still in flight; cleanup will retry once it settles",
+                    status_code=409,
+                    retryable=True,
+                )
         if attempt is None or not attempt.provider_ref:
             cleanup_hosted_phone_rooms(job)
             if attempt is not None:

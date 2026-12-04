@@ -268,11 +268,17 @@ All six v1.4 event types travel inside the unchanged Channel 1 envelope
 `attempt_id`, `attempt_number`, `sequence`, `emitted_at`, `stage`, `type`,
 `payload`, `digest`), with batch size ≤ 100 and per-event `payload` ≤ 32 KB.
 
-**Deployment ordering (Gate G2 → G3):** platform ingestion rejects unknown
-event types per event (`event_type_unknown`). Platform ingestion MUST accept
-all six v1.4 event types before an ALK release that emits them ships. Events
-remain best-effort: if an older platform rejects a v1.4 event, the guest logs
-it and continues the run without failing trials.
+**Deployment ordering & forward compatibility (Gate G2 → G3):** platform
+ingestion rejects unknown event types per event (`event_type_unknown`).
+Platform ingestion MUST accept all six v1.4 event types before an ALK release
+that emits them ships. Events remain best-effort: if an older platform rejects
+a v1.4 event, the guest logs it and continues the run without failing trials.
+To preserve forward compatibility on payload evolution, all v1.4 event payload
+JSON Schemas set `"additionalProperties": true` so platform ingestion ignores
+unknown additive fields (while still validating required fields, enum values,
+bounds, and the 32 KB payload cap). Introducing any new field that platform or
+UI behavior depends on still requires a `kind: "contract"` review and
+platform-first deployment before ALK relies on it.
 
 **Guest liveness rule:** every accepted guest event batch advances
 `HostedHarnessAttempt.last_guest_event_at`. The platform's 15 s sandbox poll
@@ -302,7 +308,7 @@ when trials > 1.
   "$id": "https://futureagi.com/schemas/harness/v1.4/events/heartbeat.json",
   "title": "AlkHeartbeatEventPayload",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": ["active", "queued"],
   "properties": {
     "active": {
@@ -333,7 +339,7 @@ when trials > 1.
   "$id": "https://futureagi.com/schemas/harness/v1.4/events/scenario_turn.json",
   "title": "AlkScenarioTurnEventPayload",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": [
     "scenario_key",
     "turn",
@@ -397,7 +403,7 @@ when trials > 1.
       "maxItems": 100,
       "items": {
         "type": "object",
-        "additionalProperties": false,
+        "additionalProperties": true,
         "required": [
           "id",
           "name",
@@ -439,7 +445,7 @@ when trials > 1.
     },
     "handoff": {
       "type": ["object", "null"],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": ["from", "to"],
       "properties": {
         "from": {
@@ -467,7 +473,7 @@ when trials > 1.
   "$id": "https://futureagi.com/schemas/harness/v1.4/events/scenario_grading.json",
   "title": "AlkScenarioGradingEventPayload",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": ["scenario_key"],
   "properties": {
     "scenario_key": {
@@ -488,7 +494,7 @@ when trials > 1.
   "$id": "https://futureagi.com/schemas/harness/v1.4/events/provider_paused.json",
   "title": "AlkProviderPausedEventPayload",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": ["provider", "status_code", "retry_after_s", "queued"],
   "properties": {
     "provider": {
@@ -525,7 +531,7 @@ when trials > 1.
   "$id": "https://futureagi.com/schemas/harness/v1.4/events/provider_resumed.json",
   "title": "AlkProviderResumedEventPayload",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": ["provider"],
   "properties": {
     "provider": {
@@ -546,7 +552,7 @@ when trials > 1.
   "$id": "https://futureagi.com/schemas/harness/v1.4/events/call_monitor.json",
   "title": "AlkCallMonitorEventPayload",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": ["scenario_key", "provider", "listen_url", "expires_at"],
   "properties": {
     "scenario_key": {
@@ -595,9 +601,9 @@ when trials > 1.
 
 ### New ALK Failure Code (v1.4): `provider_rate_limited`
 
-| Code                    | Domain         | Ownership                           | Billed | Retry / Resume                                                                                                                                          |
-| ----------------------- | -------------- | ----------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider_rate_limited` | `connectivity` | Platform / connectivity (not agent) | No     | Retried after `Retry-After`; queued calls hold; if unrecoverable, trial is `interrupted` / `not_scored` and eligible for Resume ("Retry N interrupted") |
+| Code                    | Domain         | Ownership                           | Billed | Retry / Resume                                                                                                                                                                                                                                              |
+| ----------------------- | -------------- | ----------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider_rate_limited` | `connectivity` | Platform / connectivity (not agent) | No     | Retried after `Retry-After`; queued calls hold; if unrecoverable, trial is `state: "interrupted"`, `verdict: null` (counted in `counts.interrupted`, never counted against agent or in `done`/`not_scored`) and eligible for Resume ("Retry N interrupted") |
 
 `connectivity` is in `PLATFORM_FAILURE_DOMAINS` (`infrastructure`,
 `connectivity`, `platform_sync`), so `provider_rate_limited` is never counted

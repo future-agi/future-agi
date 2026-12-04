@@ -51,3 +51,9 @@ class HostedHarnessPollOutput:
     state: str
     retryable: bool = False
     cancel_requested: bool = False
+
+
+@dataclass
+class DeferredHostedHarnessCancelInput:
+    job_id: str
+    reason: str = "user_canceled"

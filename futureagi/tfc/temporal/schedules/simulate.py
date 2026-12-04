@@ -87,6 +87,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Re-enqueue usage sealing for hosted sandbox cleanups whose seal never ran",
     ),
     ScheduleConfig(
+        schedule_id="sweep-orphaned-queued-harness-runs",
+        activity_name="sweep_orphaned_queued_harness_runs",
+        interval_seconds=60,
+        queue="default",
+        description="Re-dispatch queued hosted harness runs older than 2 minutes whose workflow never started",
+    ),
+    ScheduleConfig(
         schedule_id="harness-github-poll",
         activity_name="poll_harness_github_heads",
         interval_seconds=600,

@@ -71,6 +71,7 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .run_group import SimulationRunGroup, SimulationRunGroupMember
 from .run_share_link import SimulationRunShareLink
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
@@ -133,6 +134,8 @@ __all__ = [
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "SimulationRunGroup",
+    "SimulationRunGroupMember",
     "RunTest",
     "SimulationRunShareLink",
     "SimulateEvalConfig",
