@@ -19,6 +19,7 @@ from unittest.mock import ANY, Mock
 import pytest
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -26,6 +27,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.utils.error_codes import get_error_message
 
 
 def assert_unknown_field(response, field_name):
@@ -518,8 +520,12 @@ class TestUserRoleUpdateAPIView:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_update_role_as_member_success(self, member_client, admin_user):
-        """Member can update roles (with org-level permission)."""
+    def test_update_role_as_member_cannot_change_admin(
+        self, member_client, admin_user, workspace
+    ):
+        """A member who is not an admin of the workspace cannot change the
+        workspace role of an org admin. The ceiling for a workspace admin is
+        covered in TestUserRoleUpdateSetsLevel."""
         response = member_client.post(
             "/accounts/user/role/update/",
             {
@@ -528,8 +534,12 @@ class TestUserRoleUpdateAPIView:
             },
             format="json",
         )
-        # Members with org-level MEMBER role can now update roles
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        assert (
+            _ws_membership(admin_user, workspace).role
+            == OrganizationRoles.WORKSPACE_ADMIN
+        )
 
     def test_update_role_unauthenticated(self, api_client):
         """Unauthenticated request fails."""
@@ -572,6 +582,1272 @@ class TestUserRoleUpdateAPIView:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def _member_with_levels(organization, workspace, org_level, ws_level, *, name):
+    """A user whose org and workspace rows carry an explicit numeric level."""
+    import uuid as _uuid
+
+    member = User.objects.create_user(
+        email=f"{name}-{_uuid.uuid4().hex[:8]}@futureagi.com",
+        password="memberpassword123",
+        name=name,
+        organization=organization,
+        organization_role=Level.to_org_string(org_level),
+    )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=Level.to_org_string(org_level),
+        level=org_level,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=workspace,
+        user=member,
+        role=Level.to_ws_role(ws_level),
+        level=ws_level,
+        organization_membership=org_membership,
+        is_active=True,
+    )
+    return member
+
+
+def _org_level(member, organization):
+    return OrganizationMembership.no_workspace_objects.get(
+        user=member, organization=organization
+    ).level
+
+
+def _ws_membership(member, workspace):
+    return WorkspaceMembership._base_manager.get(workspace=workspace, user=member)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUserRoleUpdateSetsLevel:
+    """POST /accounts/user/role/update/ changes the level access checks read."""
+
+    URL = "/accounts/user/role/update/"
+
+    def _post(self, client, target, new_role, workspace):
+        return client.post(
+            self.URL,
+            {
+                "user_id": str(target.id),
+                "new_role": new_role,
+                "workspace_id": str(workspace.id),
+            },
+            format="json",
+        )
+
+    def test_org_promotion_updates_org_and_workspace_levels(
+        self, auth_client, organization, workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.ADMIN, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        membership = OrganizationMembership.no_workspace_objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.ADMIN
+        assert membership.role == OrganizationRoles.ADMIN
+        ws_membership = _ws_membership(target, workspace)
+        assert ws_membership.level == Level.WORKSPACE_ADMIN
+        assert ws_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+        refreshed = User.objects.get(id=target.id)
+        assert refreshed.get_membership_level(organization) == Level.ADMIN
+
+    def test_org_demotion_lowers_org_and_workspace_levels(
+        self, auth_client, organization, workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="t"
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.MEMBER_VIEW_ONLY, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.VIEWER
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+        refreshed = User.objects.get(id=target.id)
+        assert refreshed.get_membership_level(organization) == Level.VIEWER
+
+    def test_workspace_role_change_sets_workspace_level_only(
+        self, auth_client, organization, workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+        assert _org_level(target, organization) == Level.MEMBER
+
+    def test_workspace_role_reactivates_removed_membership_with_level(
+        self, auth_client, organization, workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_VIEWER, name="t"
+        )
+        removed = _ws_membership(target, workspace)
+        removed.deleted = True
+        removed.is_active = False
+        removed.save()
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.WORKSPACE_MEMBER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        restored = _ws_membership(target, workspace)
+        assert restored.is_active is True
+        assert restored.deleted is False
+        assert restored.level == Level.WORKSPACE_MEMBER
+
+    def test_workspace_role_creates_membership_with_level(
+        self, auth_client, organization, workspace, second_workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        created = _ws_membership(target, second_workspace)
+        assert created.level == Level.WORKSPACE_MEMBER
+
+    def test_org_role_change_updates_pending_invite_level(
+        self, auth_client, organization, workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.MEMBER_VIEW_ONLY, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+
+    def test_owner_can_change_another_owner(self, auth_client, organization, workspace):
+        target = _member_with_levels(
+            organization, workspace, Level.OWNER, Level.WORKSPACE_ADMIN, name="t"
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.ADMIN, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.ADMIN
+
+    def test_stale_owner_role_name_does_not_block_change(
+        self, auth_client, organization, workspace
+    ):
+        # The level says Admin; only the legacy role name on the user says Owner.
+        target = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="t"
+        )
+        User.objects.filter(id=target.id).update(
+            organization_role=OrganizationRoles.OWNER
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.MEMBER, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.MEMBER
+
+    def test_admin_cannot_assign_owner(self, api_client, organization, workspace):
+        actor = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(api_client, target, OrganizationRoles.OWNER, workspace)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert _org_level(target, organization) == Level.MEMBER
+        assert (
+            User.objects.get(id=target.id).organization_role
+            == OrganizationRoles.MEMBER
+        )
+
+    def test_admin_cannot_change_another_admin(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(api_client, target, OrganizationRoles.MEMBER, workspace)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert _org_level(target, organization) == Level.ADMIN
+
+    def test_admin_can_change_member(self, api_client, organization, workspace):
+        actor = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.MEMBER_VIEW_ONLY, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.VIEWER
+
+    def test_member_cannot_grant_workspace_admin(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.VIEWER, Level.WORKSPACE_VIEWER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_ADMIN, workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+
+    def test_member_cannot_demote_workspace_admin(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        ws_membership = _ws_membership(target, workspace)
+        assert ws_membership.level == Level.WORKSPACE_ADMIN
+        assert ws_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+        assert _org_level(target, organization) == Level.MEMBER
+
+    def test_workspace_admin_cannot_demote_another_workspace_admin(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        ws_membership = _ws_membership(target, workspace)
+        assert ws_membership.level == Level.WORKSPACE_ADMIN
+        assert ws_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+
+    @pytest.mark.parametrize("target_org_level", [Level.ADMIN, Level.OWNER])
+    def test_workspace_admin_cannot_change_org_admin_or_owner_workspace_role(
+        self, api_client, organization, workspace, target_org_level
+    ):
+        # The target's workspace row is below the actor's; only their
+        # organization level puts them at or above the actor.
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, target_org_level, Level.WORKSPACE_MEMBER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ROLE_MODIFY_FORBIDDEN") in str(response.json())
+        ws_membership = _ws_membership(target, workspace)
+        assert ws_membership.level == Level.WORKSPACE_MEMBER
+        assert ws_membership.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert _org_level(target, organization) == target_org_level
+
+    def test_org_admin_can_demote_workspace_admin(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        ws_membership = _ws_membership(target, workspace)
+        assert ws_membership.level == Level.WORKSPACE_MEMBER
+        assert ws_membership.role == OrganizationRoles.WORKSPACE_MEMBER
+
+    def test_workspace_admin_can_demote_workspace_member(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+
+    def test_org_member_not_workspace_admin_cannot_change_workspace_role(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.VIEWER, Level.WORKSPACE_VIEWER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+
+    def test_org_member_outside_workspace_cannot_add_workspace_member(
+        self, api_client, organization, workspace, second_workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.VIEWER, Level.WORKSPACE_VIEWER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=target
+        ).exists()
+
+    def test_org_member_workspace_admin_can_raise_workspace_member(
+        self, api_client, organization, workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.VIEWER, Level.WORKSPACE_VIEWER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_MEMBER
+
+    def test_org_admin_outside_workspace_can_add_workspace_member(
+        self, api_client, organization, workspace, second_workspace
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="a"
+        )
+        target = _member_with_levels(
+            organization, workspace, Level.VIEWER, Level.WORKSPACE_VIEWER, name="t"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_MEMBER
+
+    def test_org_demotion_clamps_pending_invite_workspace_access(
+        self, user, auth_client, organization, workspace, second_workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="t"
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.ADMIN,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN},
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_ADMIN,
+                },
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.MEMBER, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
+        invite.accept(target)
+        assert _org_level(target, organization) == Level.MEMBER
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_MEMBER
+        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_MEMBER
+
+    def test_workspace_role_change_rewrites_pending_invite_workspace_access(
+        self, user, auth_client, organization, workspace, second_workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="t"
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.MEMBER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN},
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_MEMBER,
+                },
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        invite.refresh_from_db()
+        invite.accept(target)
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_MEMBER
+        assert _org_level(target, organization) == Level.MEMBER
+
+    def _invite(self, client, organization, email, org_level, workspace_levels):
+        """Invite through the members invite endpoint, which leaves the
+        invitee with inactive org and workspace rows and a pending invite."""
+        response = client.post(
+            "/accounts/organization/invite/",
+            {
+                "emails": [email],
+                "org_level": org_level,
+                "workspace_access": [
+                    {"workspace_id": str(ws.id), "level": level}
+                    for ws, level in workspace_levels
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        invitee = User.objects.get(email=email)
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email__iexact=email,
+            status=InviteStatus.PENDING,
+        )
+        org_row = OrganizationMembership._base_manager.get(
+            user=invitee, organization=organization
+        )
+        assert org_row.is_active is False
+        for ws, _level in workspace_levels:
+            ws_row = _ws_membership(invitee, ws)
+            assert ws_row.is_active is False
+            assert ws_row.deleted is False
+        return invitee, invite
+
+    def _org_row(self, member, organization):
+        return OrganizationMembership._base_manager.get(
+            user=member, organization=organization, deleted=False
+        )
+
+    def test_org_role_change_on_pending_invitee_updates_inactive_rows(
+        self, auth_client, organization, workspace
+    ):
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-org@example.com",
+            Level.MEMBER,
+            [(workspace, Level.WORKSPACE_MEMBER)],
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.MEMBER_VIEW_ONLY, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        org_row = self._org_row(target, organization)
+        assert org_row.level == Level.VIEWER
+        assert org_row.is_active is False
+        ws_row = _ws_membership(target, workspace)
+        assert ws_row.level == Level.WORKSPACE_VIEWER
+        assert ws_row.is_active is False
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+        invite.accept(target)
+        assert _org_level(target, organization) == Level.VIEWER
+        ws_row = _ws_membership(target, workspace)
+        assert ws_row.level == Level.WORKSPACE_VIEWER
+        assert ws_row.is_active is True
+
+    def test_workspace_role_change_on_pending_invitee_updates_inactive_row(
+        self, auth_client, organization, workspace, second_workspace
+    ):
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-ws@example.com",
+            Level.MEMBER,
+            [
+                (workspace, Level.WORKSPACE_MEMBER),
+                (second_workspace, Level.WORKSPACE_MEMBER),
+            ],
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        ws_row = _ws_membership(target, workspace)
+        assert ws_row.level == Level.WORKSPACE_VIEWER
+        assert ws_row.is_active is False
+        invite.refresh_from_db()
+        invite.accept(target)
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_VIEWER
+        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_MEMBER
+        assert _org_level(target, organization) == Level.MEMBER
+
+    def test_same_org_role_keeps_other_pending_invite_workspace_levels(
+        self, auth_client, organization, workspace, second_workspace
+    ):
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-same@example.com",
+            Level.MEMBER,
+            [
+                (workspace, Level.WORKSPACE_MEMBER),
+                (second_workspace, Level.WORKSPACE_ADMIN),
+            ],
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.MEMBER, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        invite.refresh_from_db()
+        levels = {
+            entry["workspace_id"]: entry["level"] for entry in invite.workspace_access
+        }
+        assert levels[str(second_workspace.id)] == Level.WORKSPACE_ADMIN
+        assert levels[str(workspace.id)] == Level.WORKSPACE_MEMBER
+        invite.accept(target)
+        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_ADMIN
+
+    def test_workspace_admin_cannot_change_pending_workspace_admin_invitee(
+        self, auth_client, api_client, organization, workspace
+    ):
+        # The invitee's workspace admin row is not active yet; it still
+        # counts toward their level in the workspace.
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-wsadmin@example.com",
+            Level.MEMBER,
+            [(workspace, Level.WORKSPACE_ADMIN)],
+        )
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="a"
+        )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_VIEWER, workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ROLE_MODIFY_FORBIDDEN") in str(response.json())
+        ws_row = _ws_membership(target, workspace)
+        assert ws_row.level == Level.WORKSPACE_ADMIN
+        assert ws_row.is_active is False
+        invite.refresh_from_db()
+        levels = {
+            entry["workspace_id"]: entry["level"] for entry in invite.workspace_access
+        }
+        assert levels == {str(workspace.id): Level.WORKSPACE_ADMIN}
+
+    @pytest.mark.parametrize(
+        "new_role",
+        [OrganizationRoles.MEMBER_VIEW_ONLY, OrganizationRoles.WORKSPACE_MEMBER],
+    )
+    def test_target_with_only_deleted_org_rows_is_refused(
+        self, auth_client, organization, workspace, second_workspace, new_role
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        OrganizationMembership._base_manager.filter(
+            user=target, organization=organization
+        ).update(deleted=True, is_active=False)
+        WorkspaceMembership._base_manager.filter(user=target).update(
+            deleted=True, is_active=False
+        )
+
+        response = self._post(auth_client, target, new_role, second_workspace)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert get_error_message("MEMBER_NOT_IN_ORG") in str(response.json())
+        assert not OrganizationMembership._base_manager.filter(
+            user=target, organization=organization, deleted=False
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, deleted=False
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "new_role",
+        [OrganizationRoles.MEMBER_VIEW_ONLY, OrganizationRoles.WORKSPACE_VIEWER],
+    )
+    def test_removed_member_without_pending_invite_is_refused(
+        self, auth_client, organization, workspace, new_role
+    ):
+        # Removed as the members remove endpoint does: org and workspace rows
+        # inactive, not deleted, and no pending invite.
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        OrganizationMembership._base_manager.filter(
+            user=target, organization=organization
+        ).update(is_active=False)
+        WorkspaceMembership._base_manager.filter(user=target).update(is_active=False)
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email__iexact=target.email
+        ).exists()
+
+        response = self._post(auth_client, target, new_role, workspace)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert get_error_message("MEMBER_DEACTIVATED_ROLE_UPDATE") in str(
+            response.json()
+        )
+        org_row = self._org_row(target, organization)
+        assert org_row.level == Level.MEMBER
+        assert org_row.role == OrganizationRoles.MEMBER
+        assert org_row.is_active is False
+        ws_row = _ws_membership(target, workspace)
+        assert ws_row.level == Level.WORKSPACE_MEMBER
+        assert ws_row.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert ws_row.is_active is False
+        assert ws_row.deleted is False
+        assert (
+            User.objects.get(id=target.id).organization_role
+            == OrganizationRoles.MEMBER
+        )
+
+    def test_legacy_account_promotion_records_org_level(
+        self, auth_client, organization, second_workspace
+    ):
+        # An account with no membership row, read from the legacy user fields.
+        target = User.objects.create_user(
+            email="legacy-target@futureagi.com",
+            password="memberpassword123",
+            name="legacy",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+
+        response = self._post(
+            auth_client, target, OrganizationRoles.ADMIN, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.ADMIN
+        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_ADMIN
+        refreshed = User.objects.get(id=target.id)
+        assert refreshed.get_membership_level(organization) == Level.ADMIN
+
+    @pytest.mark.parametrize("target_org_level", [Level.ADMIN, Level.OWNER])
+    def test_org_demotion_leaves_no_workspace_admin_row_in_any_workspace(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_workspace,
+        target_org_level,
+    ):
+        target = _member_with_levels(
+            organization, workspace, target_org_level, Level.WORKSPACE_ADMIN, name="t"
+        )
+        target_org_row = OrganizationMembership.no_workspace_objects.get(
+            user=target, organization=organization
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=second_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            organization_membership=target_org_row,
+            is_active=True,
+        )
+        # An inactive workspace admin row in a third workspace and a
+        # soft-deleted one in a fourth.
+        third_workspace = Workspace.objects.create(
+            name="Third Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=target,
+        )
+        WorkspaceMembership._base_manager.create(
+            workspace=third_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            organization_membership=target_org_row,
+            is_active=False,
+            deleted=False,
+        )
+        fourth_workspace = Workspace.objects.create(
+            name="Fourth Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=target,
+        )
+        deleted_at = datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC)
+        WorkspaceMembership._base_manager.create(
+            workspace=fourth_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            organization_membership=target_org_row,
+            is_active=False,
+            deleted=True,
+            deleted_at=deleted_at,
+        )
+        # A workspace admin row in another organization.
+        elsewhere_org = Organization.objects.create(name="Elsewhere Org")
+        elsewhere_org_row = OrganizationMembership.no_workspace_objects.create(
+            user=target,
+            organization=elsewhere_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        elsewhere_workspace = Workspace.objects.create(
+            name="Elsewhere Workspace",
+            organization=elsewhere_org,
+            is_default=True,
+            is_active=True,
+            created_by=target,
+        )
+        WorkspaceMembership._base_manager.create(
+            workspace=elsewhere_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            organization_membership=elsewhere_org_row,
+            is_active=True,
+        )
+        other = _member_with_levels(
+            organization,
+            second_workspace,
+            Level.VIEWER,
+            Level.WORKSPACE_VIEWER,
+            name="o",
+        )
+
+        # The request names only the first workspace.
+        response = self._post(auth_client, target, OrganizationRoles.MEMBER, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.MEMBER
+        assert _ws_membership(target, workspace).level == Level.WORKSPACE_MEMBER
+        second_row = _ws_membership(target, second_workspace)
+        assert second_row.level == Level.WORKSPACE_MEMBER
+        assert second_row.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert second_row.is_active is True
+        # Inactive and soft-deleted rows are lowered too, and keep their
+        # state.
+        inactive_row = _ws_membership(target, third_workspace)
+        assert inactive_row.level_or_legacy < Level.WORKSPACE_ADMIN
+        assert inactive_row.level == Level.WORKSPACE_MEMBER
+        assert inactive_row.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert inactive_row.is_active is False
+        assert inactive_row.deleted is False
+        deleted_row = _ws_membership(target, fourth_workspace)
+        assert deleted_row.level_or_legacy < Level.WORKSPACE_ADMIN
+        assert deleted_row.level == Level.WORKSPACE_MEMBER
+        assert deleted_row.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert deleted_row.is_active is False
+        assert deleted_row.deleted is True
+        assert deleted_row.deleted_at == deleted_at
+        # The row in the other organization is left as it was.
+        elsewhere_row = _ws_membership(target, elsewhere_workspace)
+        assert elsewhere_row.level == Level.WORKSPACE_ADMIN
+        assert elsewhere_row.role == OrganizationRoles.WORKSPACE_ADMIN
+        assert elsewhere_row.is_active is True
+        assert elsewhere_row.deleted is False
+        rows = list(
+            WorkspaceMembership._base_manager.filter(
+                user=target, workspace__organization=organization
+            )
+        )
+        assert len(rows) == 4
+        assert all(row.level_or_legacy < Level.WORKSPACE_ADMIN for row in rows)
+
+        # The former admin no longer passes the workspace admin check in the
+        # second workspace.
+        api_client.force_authenticate(user=target)
+        response = self._post(
+            api_client, other, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        assert _ws_membership(other, second_workspace).level == Level.WORKSPACE_VIEWER
+
+    def _reinvite(self, client, target, role, workspace):
+        # The legacy workspace invite, sent from inside the workspace so the
+        # endpoint finds the target's soft-deleted row there.
+        client.set_workspace(workspace)
+        return client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [target.email],
+                "role": role,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+    def test_restored_workspace_row_does_not_return_as_admin_after_demotion(
+        self, auth_client, api_client, organization, workspace, second_workspace
+    ):
+        target = _member_with_levels(
+            organization, workspace, Level.ADMIN, Level.WORKSPACE_ADMIN, name="t"
+        )
+        WorkspaceMembership._base_manager.create(
+            workspace=second_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            organization_membership=OrganizationMembership.no_workspace_objects.get(
+                user=target, organization=organization
+            ),
+            is_active=False,
+            deleted=True,
+            deleted_at=datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC),
+        )
+        other = _member_with_levels(
+            organization,
+            second_workspace,
+            Level.VIEWER,
+            Level.WORKSPACE_VIEWER,
+            name="o",
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.MEMBER, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert _org_level(target, organization) == Level.MEMBER
+        # The demotion lowers the soft-deleted row while it is still deleted.
+        deleted_row = _ws_membership(target, second_workspace)
+        assert deleted_row.deleted is True
+        assert deleted_row.level_or_legacy < Level.WORKSPACE_ADMIN
+
+        response = self._reinvite(
+            auth_client, target, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        restored = _ws_membership(target, second_workspace)
+        assert restored.deleted is False
+        assert restored.is_active is True
+        assert restored.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert restored.level_or_legacy < Level.WORKSPACE_ADMIN
+        assert restored.level == Level.WORKSPACE_MEMBER
+
+        # The restored row does not pass the workspace admin check.
+        api_client.force_authenticate(user=target)
+        response = self._post(
+            api_client, other, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        assert _ws_membership(other, second_workspace).level == Level.WORKSPACE_VIEWER
+
+    @pytest.mark.parametrize(
+        ("invite_role", "expected_role", "expected_level"),
+        [
+            (
+                OrganizationRoles.WORKSPACE_MEMBER,
+                OrganizationRoles.WORKSPACE_MEMBER,
+                Level.WORKSPACE_MEMBER,
+            ),
+            (
+                OrganizationRoles.WORKSPACE_VIEWER,
+                OrganizationRoles.WORKSPACE_VIEWER,
+                Level.WORKSPACE_VIEWER,
+            ),
+            (
+                OrganizationRoles.MEMBER,
+                OrganizationRoles.WORKSPACE_MEMBER,
+                Level.WORKSPACE_MEMBER,
+            ),
+        ],
+    )
+    def test_reinvite_restores_deleted_workspace_row_at_invited_role_level(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_workspace,
+        invite_role,
+        expected_role,
+        expected_level,
+    ):
+        # A soft-deleted workspace admin row that no demotion has lowered.
+        target = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_MEMBER, name="t"
+        )
+        WorkspaceMembership._base_manager.create(
+            workspace=second_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            organization_membership=OrganizationMembership.no_workspace_objects.get(
+                user=target, organization=organization
+            ),
+            is_active=False,
+            deleted=True,
+            deleted_at=datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC),
+        )
+        other = _member_with_levels(
+            organization,
+            second_workspace,
+            Level.VIEWER,
+            Level.WORKSPACE_VIEWER,
+            name="o",
+        )
+
+        response = self._reinvite(auth_client, target, invite_role, second_workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        restored = _ws_membership(target, second_workspace)
+        assert restored.deleted is False
+        assert restored.is_active is True
+        assert restored.role == expected_role
+        assert restored.level == expected_level
+        assert restored.level_or_legacy == expected_level
+        assert _org_level(target, organization) == Level.MEMBER
+
+        # The restored row does not pass the workspace admin check.
+        api_client.force_authenticate(user=target)
+        response = self._post(
+            api_client, other, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        assert _ws_membership(other, second_workspace).level == Level.WORKSPACE_VIEWER
+
+    @pytest.mark.parametrize(
+        "new_role",
+        [OrganizationRoles.WORKSPACE_MEMBER, OrganizationRoles.MEMBER],
+    )
+    def test_pending_invitee_new_workspace_row_inactive_until_accept(
+        self, auth_client, organization, workspace, second_workspace, new_role
+    ):
+        # The second workspace is not on the invite.
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-new-ws@example.com",
+            Level.MEMBER,
+            [(workspace, Level.WORKSPACE_MEMBER)],
+        )
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=target
+        ).exists()
+
+        response = self._post(auth_client, target, new_role, second_workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        row = _ws_membership(target, second_workspace)
+        assert row.level == Level.WORKSPACE_MEMBER
+        assert row.is_active is False
+        assert row.deleted is False
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace__organization=organization, is_active=True
+        ).exists()
+        assert self._org_row(target, organization).is_active is False
+
+        invite.refresh_from_db()
+        invite.accept(target)
+        row = _ws_membership(target, second_workspace)
+        assert row.is_active is True
+        assert row.level == Level.WORKSPACE_MEMBER
+        assert _ws_membership(target, workspace).is_active is True
+
+    @pytest.mark.parametrize(
+        "new_role",
+        [OrganizationRoles.WORKSPACE_MEMBER, OrganizationRoles.MEMBER],
+    )
+    def test_pending_invitee_deleted_workspace_row_restored_inactive_until_accept(
+        self, auth_client, organization, workspace, second_workspace, new_role
+    ):
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-deleted-ws@example.com",
+            Level.MEMBER,
+            [(workspace, Level.WORKSPACE_MEMBER)],
+        )
+        WorkspaceMembership._base_manager.create(
+            workspace=second_workspace,
+            user=target,
+            role=OrganizationRoles.WORKSPACE_VIEWER,
+            level=Level.WORKSPACE_VIEWER,
+            is_active=False,
+            deleted=True,
+        )
+
+        response = self._post(auth_client, target, new_role, second_workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        row = _ws_membership(target, second_workspace)
+        assert row.deleted is False
+        assert row.is_active is False
+        assert row.level == Level.WORKSPACE_MEMBER
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace__organization=organization, is_active=True
+        ).exists()
+
+        invite.refresh_from_db()
+        invite.accept(target)
+        row = _ws_membership(target, second_workspace)
+        assert row.is_active is True
+        assert row.level == Level.WORKSPACE_MEMBER
+
+    @pytest.mark.parametrize(
+        "new_role",
+        [OrganizationRoles.WORKSPACE_MEMBER, OrganizationRoles.MEMBER],
+    )
+    def test_cancelled_invitee_from_another_org_keeps_no_active_row(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_workspace,
+        new_role,
+    ):
+        # An account active in another organization. Its legacy organization
+        # field still names this organization, so this endpoint can reach it.
+        other_org = Organization.objects.create(name="Elsewhere Org")
+        invitee = User.objects.create_user(
+            email="elsewhere-invitee@example.com",
+            password="memberpassword123",
+            name="Elsewhere",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        other_org_row = OrganizationMembership.no_workspace_objects.create(
+            user=invitee,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        other_workspace = Workspace.objects.create(
+            name="Elsewhere Workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=invitee,
+        )
+        WorkspaceMembership._base_manager.create(
+            workspace=other_workspace,
+            user=invitee,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=other_org_row,
+            is_active=True,
+        )
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            invitee.email,
+            Level.MEMBER,
+            [(workspace, Level.WORKSPACE_MEMBER)],
+        )
+        assert target.id == invitee.id
+
+        response = self._post(auth_client, target, new_role, second_workspace)
+        assert response.status_code == status.HTTP_200_OK
+        assert _ws_membership(target, second_workspace).is_active is False
+
+        response = auth_client.delete(
+            "/accounts/organization/invite/cancel/",
+            {"invite_id": str(invite.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        # Current cancel behaviour for an account active elsewhere: the org
+        # row is soft-deleted and the workspace rows are left in place,
+        # inactive. A separate change will tighten the cancel path; until
+        # then, the rows this endpoint wrote must not be active.
+        assert not OrganizationMembership._base_manager.filter(
+            user=target, organization=organization, deleted=False
+        ).exists()
+        remaining = _ws_membership(target, second_workspace)
+        assert remaining.deleted is False
+        assert remaining.is_active is False
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace__organization=organization, is_active=True
+        ).exists()
+
+        # The former invitee cannot list this organization's users.
+        api_client.force_authenticate(user=target)
+        api_client.set_workspace(other_workspace)
+        response = api_client.get(f"/model-hub/organizations/{organization.id}/users/")
+        assert response.status_code in (
+            status.HTTP_403_FORBIDDEN,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_sole_owner_can_lower_pending_owner_invitee(
+        self, user, auth_client, organization, workspace
+    ):
+        target, invite = self._invite(
+            auth_client,
+            organization,
+            "pending-owner@example.com",
+            Level.OWNER,
+            [(workspace, Level.WORKSPACE_ADMIN)],
+        )
+        active_owners = OrganizationMembership.no_workspace_objects.filter(
+            organization=organization, is_active=True, level__gte=Level.OWNER
+        )
+        assert list(active_owners.values_list("user_id", flat=True)) == [user.id]
+
+        response = self._post(auth_client, target, OrganizationRoles.ADMIN, workspace)
+
+        assert response.status_code == status.HTTP_200_OK
+        org_row = self._org_row(target, organization)
+        assert org_row.level == Level.ADMIN
+        assert org_row.is_active is False
+        assert _ws_membership(target, workspace).is_active is False
+        invite.refresh_from_db()
+        assert invite.level == Level.ADMIN
+
+    @pytest.mark.parametrize("target_has_row", [True, False])
+    def test_workspace_admin_of_one_workspace_cannot_change_role_in_another(
+        self, api_client, organization, workspace, second_workspace, target_has_row
+    ):
+        actor = _member_with_levels(
+            organization, workspace, Level.MEMBER, Level.WORKSPACE_ADMIN, name="a"
+        )
+        if target_has_row:
+            target = _member_with_levels(
+                organization,
+                second_workspace,
+                Level.VIEWER,
+                Level.WORKSPACE_VIEWER,
+                name="t",
+            )
+        else:
+            target = _member_with_levels(
+                organization, workspace, Level.VIEWER, Level.WORKSPACE_VIEWER, name="t"
+            )
+        api_client.force_authenticate(user=actor)
+
+        response = self._post(
+            api_client, target, OrganizationRoles.WORKSPACE_MEMBER, second_workspace
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ADMIN_REQUIRED") in str(response.json())
+        second_rows = WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=target
+        )
+        if target_has_row:
+            row = second_rows.get()
+            assert row.level == Level.WORKSPACE_VIEWER
+            assert row.role == OrganizationRoles.WORKSPACE_VIEWER
+        else:
+            assert not second_rows.exists()
 
 
 # =============================================================================
