@@ -38,7 +38,9 @@ def metric_for(organization, workspace):
         },
     )
 
-    def _make(model, settings):
+    def _make(model, settings, template_type="single"):
+        template.template_type = template_type
+        template.save(update_fields=["template_type"])
         return UserEvalMetric.objects.create(
             name="usage-check metric",
             dataset=dataset,
@@ -215,3 +217,21 @@ def test_the_check_and_the_row_use_one_label(model, settings, metric_for, checke
     run = EvaluationRunner(user_eval_metric_id=metric_for(model, settings).id)
     _run_prompt(run)
     assert checked == [_row_label(run)]
+
+
+@pytest.mark.parametrize(
+    "model,settings,expected",
+    [
+        pytest.param(
+            "jev-latest", ORDINARY, "jev_evaluator", id="jev-column-ordinary-setting"
+        ),
+        pytest.param("turing_small", {}, "turing_small_evaluator", id="ordinary"),
+    ],
+)
+def test_a_composite_experiment_metric_is_checked_by_its_column(
+    model, settings, expected, metric_for, checked
+):
+    """A composite's children choose their own models, so the experiment's
+    check takes the label its column gives, as the parent's row does."""
+    _experiment(metric_for(model, settings, template_type="composite"))
+    assert checked == [expected]
