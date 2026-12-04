@@ -45,7 +45,8 @@ logger = structlog.get_logger(__name__)
 # installs at 33, 34 or 37 re-seed and pick up every change).
 # 39: BLEU and CodeBLEU score short answers over the available n-gram orders.
 # 40: restore add-one smoothing for answers of four or more tokens.
-SYSTEM_EVALS_VERSION = 40
+# 41: CodeBLEU scores on BLEU alone when the reference has no code keywords.
+SYSTEM_EVALS_VERSION = 41
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any

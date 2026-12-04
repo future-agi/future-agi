@@ -3000,10 +3000,11 @@ def calculate_code_bleu(reference, hypothesis, **kwargs):
     }
     ref_kw = set(t for t in ref_tokens if t in code_keywords)
     hyp_kw = set(t for t in hyp_tokens if t in code_keywords)
-    if ref_kw:
-        kw_score = len(ref_kw & hyp_kw) / len(ref_kw)
-    else:
-        kw_score = 1.0
+    if not ref_kw:
+        # No reference keywords to match: score on BLEU alone, no free keyword credit.
+        score = max(0.0, min(1.0, bleu))
+        return {"result": score, "reason": f"CodeBLEU: {score:.4f} (BLEU={bleu:.4f}, no reference keywords)"}
+    kw_score = len(ref_kw & hyp_kw) / len(ref_kw)
 
     # Combined score (weighted average)
     score = 0.7 * bleu + 0.3 * kw_score
