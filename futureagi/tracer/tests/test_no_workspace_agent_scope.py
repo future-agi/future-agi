@@ -2,6 +2,8 @@
 default workspace only; an agent with a workspace still matches it exactly."""
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models.workspace import Workspace
 from model_hub.models.evals_metric import EvalTemplate
@@ -9,6 +11,9 @@ from simulate.models import AgentDefinition
 from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.run_test import RunTest
 from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
+    CurrentDefinitionSource,
+)
 from tracer.services.dashboard_metrics_catalog import (
     resolve_property_catalog_agent_scope,
 )
@@ -93,6 +98,40 @@ def _catalog_scope(workspace, agent):
     return resolve_property_catalog_agent_scope(
         workspace, str(agent.id), deadline=ReadDeadline.start(10_000)
     )
+
+
+def _simulation_config_ids(organization, workspace, agent):
+    scope = {
+        "organization_id": organization.id,
+        "workspace_id": workspace.id,
+        "project_ids": [],
+        "agent_definition_id": str(agent.id),
+    }
+    source = CurrentDefinitionSource(ReadDeadline.start(10_000))
+    with CaptureQueriesContext(connection) as queries:
+        families = list(source._families(scope, {}))
+    assert len(queries) == 0
+    simulations = next(family[5] for family in families if family[2] == "simulation")
+    return set(simulations.values_list("id", flat=True))
+
+
+def test_definition_source_reads_an_agent_without_a_workspace_in_the_default_workspace(
+    organization, workspace
+):
+    agent = _agent(organization, None)
+    eval_config = _eval_config(agent, organization, workspace)
+
+    assert _simulation_config_ids(organization, workspace, agent) == {eval_config.id}
+
+
+def test_definition_source_skips_an_agent_without_a_workspace_in_another_workspace(
+    organization, workspace, user
+):
+    other = _other_workspace(organization, user)
+    agent = _agent(organization, None)
+    _eval_config(agent, organization, other)
+
+    assert _simulation_config_ids(organization, other, agent) == set()
 
 
 def test_catalog_scope_accepts_an_agent_without_a_workspace_in_the_default_workspace(

@@ -8,8 +8,9 @@ from enum import StrEnum
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, Q
 
+from accounts.models.workspace import Workspace
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion, AgentVersionSetup
 from simulate.models.agent_definition import ProviderCredentials
@@ -240,6 +241,20 @@ def workspace_scope_q(workspace, organization_id):
             workspace__organization_id=organization_id,
         )
     return scope
+
+
+def workspace_id_scope_q(workspace_id, organization_id):
+    if workspace_id is None:
+        return Q(workspace__isnull=True)
+    owned = Workspace.no_workspace_objects.filter(
+        pk=workspace_id, organization_id=organization_id
+    )
+    default = Q(workspace__isnull=True, organization_id=organization_id) | Q(
+        workspace__is_default=True, workspace__organization_id=organization_id
+    )
+    return (Q(workspace_id=workspace_id) & Exists(owned)) | (
+        default & Exists(owned.filter(is_default=True))
+    )
 
 
 def scope_matches(instance, organization_id, workspace):
