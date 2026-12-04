@@ -18,6 +18,7 @@ const {
   buildTraceColumns,
   useRunCalls,
   runCallsQueryOptions,
+  scenarioEvaluation,
   toScenarioRows,
 } = await import("../runCalls");
 
@@ -910,6 +911,192 @@ describe("toScenarioRows", () => {
   it("passes a calls response through", () => {
     const calls = payload();
     expect(toScenarioRows(calls)).toBe(calls);
+  });
+
+  const evalColumns = [
+    { id: "policy", name: "Policy" },
+    { id: "help", name: "Helpfulness" },
+    { id: "score", name: "Score" },
+    { id: "tone", name: "Tone" },
+    { id: "pending", name: "Pending" },
+  ];
+  const withScores = () => {
+    const data = scenarioPayload();
+    // Trial 1's own values, which a scenario row must not show.
+    data.results[0] = {
+      ...data.results[0],
+      csat: 9,
+      csat_status: "succeeded",
+      csat_reason: "trial one",
+      scoring_status: "succeeded",
+      required_evals_failed: [],
+      failure_domain: null,
+      sub_goal_results: [{ name: "Verified", passed: true }],
+      evaluations: [
+        {
+          id: "policy",
+          name: "Policy",
+          passed: true,
+          score: 1,
+          status: "succeeded",
+        },
+      ],
+      eval_metrics: { removed: { value: 1 } },
+    };
+    data.results[1] = {
+      ...data.results[1],
+      scoring_status: "pending",
+      required_evals_failed: ["Policy"],
+      failure_domain: "agent",
+      sub_goal_results: [{ name: "Verified", passed: false }],
+    };
+    Object.assign(data.scenarios[0], {
+      csat: 6.5,
+      csat_status: "pending",
+      csat_scored: 1,
+      evaluations: [
+        {
+          id: "policy",
+          name: "Policy",
+          type: "Pass/Fail",
+          required: true,
+          passed: 1,
+          failed: 1,
+          scored: 2,
+          total: 2,
+          score_mean: 0.5,
+          status: "succeeded",
+          values: {},
+        },
+        {
+          id: "help",
+          name: "Helpfulness",
+          type: "Percentage",
+          required: false,
+          passed: 2,
+          failed: 0,
+          scored: 2,
+          total: 2,
+          score_mean: 0.85,
+          status: "succeeded",
+          values: {},
+        },
+        {
+          id: "score",
+          name: "Score",
+          type: "Percentage",
+          required: false,
+          passed: 0,
+          failed: 0,
+          scored: 2,
+          total: 2,
+          score_mean: 0.3,
+          status: "succeeded",
+          values: {},
+        },
+        {
+          id: "tone",
+          name: "Tone",
+          type: "choices",
+          required: false,
+          passed: 0,
+          failed: 0,
+          scored: 2,
+          total: 2,
+          score_mean: null,
+          status: "succeeded",
+          values: { calm: 1, curt: 1 },
+        },
+        {
+          id: "pending",
+          name: "Pending",
+          type: "",
+          required: false,
+          passed: 0,
+          failed: 0,
+          scored: 0,
+          total: 2,
+          score_mean: null,
+          status: "pending",
+          values: {},
+        },
+      ],
+    });
+    return data;
+  };
+
+  it("reads a scenario row's CSAT and evals over all its trials, never trial 1's", () => {
+    const task = mapCallRow(
+      toScenarioRows(withScores()).results[0],
+      evalColumns,
+    );
+    expect(task).toMatchObject({
+      csat: 6.5,
+      csatStatus: "pending",
+      csatReason: null,
+      scoringStatus: "pending",
+      requiredEvalsFailed: ["Policy"],
+      failureDomain: "agent",
+      subGoalResults: [{ name: "Verified", passed: false }],
+    });
+    const cells = Object.fromEntries(
+      task.evalResults.map((one) => [one.id, one]),
+    );
+    // A trial failed it, so the scenario's cell fails, as its result does.
+    expect(cells.policy).toMatchObject({
+      passed: false,
+      score: 0.5,
+      required: true,
+      trials: { passed: 1, failed: 1, scored: 2, total: 2 },
+    });
+    expect(cells.help).toMatchObject({ passed: true, score: 0.85 });
+    // No verdict: a mean with no pass or fail, and a choice tally.
+    expect(cells.score).toMatchObject({ passed: null, score: 0.3 });
+    expect(cells.tone).toMatchObject({
+      passed: null,
+      label: "calm (1), curt (1)",
+    });
+    expect(cells.pending).toMatchObject({ status: "pending", passed: null });
+    // A removed eval survives only in trial 1's stored metrics: not shown.
+    expect(cells.removed).toBeUndefined();
+  });
+
+  it("shows nothing of trial 1's from a server without scenario scores", () => {
+    const data = withScores();
+    delete data.scenarios[0].csat;
+    delete data.scenarios[0].csat_status;
+    delete data.scenarios[0].evaluations;
+    const task = mapCallRow(toScenarioRows(data).results[0], evalColumns);
+    expect(task.csat).toBeNull();
+    expect(task.evalResults).toEqual([]);
+  });
+
+  it("names one choice alone", () => {
+    expect(
+      scenarioEvaluation({
+        id: "tone",
+        name: "Tone",
+        passed: 0,
+        failed: 0,
+        values: { calm: 3 },
+      }).value,
+    ).toBe("calm");
+  });
+
+  it("counts a group's header over its rows under the result filter", () => {
+    const data = scenarioPayload();
+    data.groups[0].matched_result_counts = {
+      passed: 0,
+      flaky: 0,
+      failed: 1,
+      not_scored: 0,
+    };
+    expect(toScenarioRows(data).groups[0].scenario_outcomes).toEqual({
+      passed: 0,
+      flaky: 0,
+      failed: 1,
+      not_scored: 0,
+    });
   });
 
   it("feeds the table hook scenario rows and chip counts", async () => {

@@ -22,6 +22,7 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import { scenarioCountsOf } from "./runs";
 
 /**
  * The run/execution DETAIL data source.
@@ -292,7 +293,11 @@ export function useRunDetail(
   }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
-      total: summary?.total ?? 0,
+      // The run's scenarios, as its Test runs table and chips count them; its
+      // calls from a server that only counts calls.
+      total: execution?.scenarios_total ?? summary?.total ?? 0,
+      calls: summary?.total ?? 0,
+      scenarioCounts: scenarioCountsOf(execution),
       passed: summary?.outcomes?.passed ?? 0,
       failed:
         (summary?.outcomes?.failed ?? 0) + (summary?.outcomes?.error ?? 0),

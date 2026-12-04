@@ -34,6 +34,8 @@ function liveEvalCell(col, data) {
     threshold: 0.5,
     removed: data.removed === true,
     required: data.required === true,
+    // On a scenario row: how many trials passed, failed and were scored.
+    trials: data.trials ?? null,
   };
 }
 
@@ -289,11 +291,95 @@ export function serverCallFilters(filters = {}) {
   return result?.length ? { ...rest, result } : rest;
 }
 
+// The fields a scenario row reads over all of its trials.
+function scenarioScores(scenario, trials, calls) {
+  const trialRows = trials
+    .map((trial) => calls.get(trial.call_execution_id))
+    .filter(Boolean);
+  const causeTrial =
+    trials.find((trial) => trial.outcome === "failed") ??
+    trials.find((trial) => trial.outcome !== "passed");
+  return {
+    // Null from a server that predates scenario scores: no trial's stands in.
+    csat: scenario.csat ?? null,
+    csat_status: scenario.csat_status ?? null,
+    csat_reason: null,
+    csat_scored: scenario.csat_scored ?? null,
+    evaluations: (scenario.evaluations ?? []).map(scenarioEvaluation),
+    eval_metrics: {},
+    scoring_status: trialRows.some((row) => row.scoring_status === "pending")
+      ? "pending"
+      : trialRows[0]?.scoring_status ?? null,
+    required_evals_failed: [
+      ...new Set(trialRows.flatMap((row) => row.required_evals_failed ?? [])),
+    ],
+    sub_goal_results: scenarioSubGoals(trialRows),
+    failure_domain: causeTrial
+      ? calls.get(causeTrial.call_execution_id)?.failure_domain ?? null
+      : null,
+  };
+}
+
+// A choice tally as a cell label: the one choice, or each with its trials.
+function choiceLabel(values) {
+  const entries = Object.entries(values ?? {}).sort(([, a], [, b]) => b - a);
+  if (!entries.length) return null;
+  if (entries.length === 1) return entries[0][0];
+  return entries.map(([choice, n]) => `${choice} (${n})`).join(", ");
+}
+
+/**
+ * A scenario's eval, over its trials, as a live `evaluations[]` entry: failed
+ * when any scored trial failed it, passed when every judged one passed, no
+ * verdict for an eval without pass or fail. Pure.
+ * @param {Object} evaluation  A `scenarios[].evaluations[]` entry.
+ */
+export function scenarioEvaluation(evaluation) {
+  const judged = (evaluation.passed ?? 0) + (evaluation.failed ?? 0);
+  return {
+    id: evaluation.id,
+    name: evaluation.name,
+    type: evaluation.type,
+    required: evaluation.required,
+    status: evaluation.status,
+    score: evaluation.score_mean ?? null,
+    passed: judged ? evaluation.failed === 0 : null,
+    value: choiceLabel(evaluation.values),
+    reason: "",
+    trials: {
+      passed: evaluation.passed ?? 0,
+      failed: evaluation.failed ?? 0,
+      scored: evaluation.scored ?? 0,
+      total: evaluation.total ?? 0,
+    },
+  };
+}
+
+// Each sub-goal over the trials: failed if any trial failed it, passed if all
+// that judged it passed.
+function scenarioSubGoals(trialRows) {
+  const byName = new Map();
+  trialRows.forEach((row) =>
+    (row.sub_goal_results ?? []).forEach((goal) => {
+      const seen = byName.get(goal.name);
+      if (!seen) {
+        byName.set(goal.name, { ...goal });
+      } else if (goal.passed === false) {
+        seen.passed = false;
+      } else if (seen.passed == null && goal.passed === true) {
+        seen.passed = true;
+      }
+    }),
+  );
+  return [...byName.values()];
+}
+
 /**
  * A `rows=scenarios` response in the shape the table reads: `results` holds
  * one row per scenario (its first trial's call, id included) with the
  * scenario's fields, groups list those rows, and the chips read the counts.
- * Any other response passes through. Pure.
+ * A scenario row's CSAT, evals, sub-goals and scoring read all of its trials,
+ * never only the first. Any other response passes through. Pure.
  * @param {Object} data
  */
 export function toScenarioRows(data) {
@@ -325,6 +411,7 @@ export function toScenarioRows(data) {
         outcome: trial.outcome,
       })),
       cause: scenario.cause ?? null,
+      ...scenarioScores(scenario, trials, calls),
     };
   });
   return {
@@ -335,7 +422,9 @@ export function toScenarioRows(data) {
       result_ids: group.scenario_keys
         ? group.scenario_keys.map((key) => idByKey.get(key)).filter(Boolean)
         : group.result_ids,
-      scenario_outcomes: group.result_counts ?? null,
+      // The header counts the group's rows, under every filter.
+      scenario_outcomes:
+        group.matched_result_counts ?? group.result_counts ?? null,
     })),
     scenario_status_counts: data.result_counts ?? null,
   };
