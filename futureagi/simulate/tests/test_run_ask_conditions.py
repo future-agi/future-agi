@@ -81,7 +81,10 @@ ASK_COLUMNS = {
     "asked_by": ("ask_engine.launch_ask", "serializers"),
     "status": ("ask_engine._finish, _stop_ask", "ask_engine, selectors"),
     "stop_cause": ("ask_engine._stop_ask", "serializers"),
-    "engine_run_id": ("ask_engine._queue", "person: the ask's link to its job"),
+    "engine_run_id": (
+        "ask_engine._queue, _queue_again",
+        "person: the ask's link to its job",
+    ),
     "launch_key": ("ask_engine.launch_ask", "views (a repeated launch)"),
 }
 

@@ -35,6 +35,7 @@ import hashlib
 import json
 import math
 import re
+import threading
 import time
 import uuid
 from collections import Counter
@@ -100,6 +101,10 @@ TEMPLATE_MARKS = ("{{", "}}", "{%", "%}", "{#", "#}")
 MAX_GRADING_AT_ONCE_PER_ORG = 4
 # Threads one ask's job grades with. It never exceeds the limit above.
 GRADING_THREADS = MAX_GRADING_AT_ONCE_PER_ORG
+# Asks one organisation can have running at once (a guessed limit). A launch past
+# it is refused: the organisation's asks share its grading places, and each running
+# ask's job takes a place on the shared queue.
+MAX_RUNNING_ASKS_PER_ORG = 3
 # The job's time is worked out from a typed question's grading deadline. A question
 # with a longer deadline (a configured eval) does not stretch it: ``ask_selection``
 # refuses an ask whose gradings, each at its own question's deadline, would not fit.
@@ -120,8 +125,19 @@ RUN_TIME_LIMIT_SECONDS = (
 # A claimed row with no answer after this is taken to have lost its worker (a
 # guess, far above one grading's deadline).
 GRADING_GIVE_UP = timedelta(minutes=30)
-# How long a grading waits for a free place under the organisation's limit.
-BUSY_WAIT_SECONDS = 2
+# How long a job whose organisation is at its limit waits before it is queued
+# again. It gives its place on the queue back meanwhile, instead of waiting in it.
+BUSY_WAIT_SECONDS = 15
+# Kept on the ask (beside what the check showed: it has no column for them), so a
+# job queued again is queued as at launch, with the ask's id only: the job's
+# deadline in wall-clock seconds, set at its first start, and the wait before it is
+# queued again next.
+JOB_DEADLINE_KEY = "job_deadline_at"
+BUSY_WAIT_KEY = "busy_wait_seconds"
+# The id of the one delivery that may run the job next, kept before it is queued
+# again: a retry of an earlier delivery finds another id and does nothing, so the
+# job never runs twice side by side. A job queued without one runs as it is.
+NEXT_RUN_KEY = "next_run_task_id"
 # The wait doubles while the organisation stays at its limit, up to this.
 MAX_BUSY_WAIT_SECONDS = 30
 # After this long since a launch, no delivery of its job can still be grading: the
@@ -654,6 +670,7 @@ def launch_ask(
         )
     at = timezone.now()
     with transaction.atomic():
+        _refuse_over_running_limit(organization, launch_key)
         questions = []
         for index, definition in enumerate(definitions):
             if definition.eval_template_id is not None:
@@ -707,6 +724,37 @@ def launch_ask(
         )
         transaction.on_commit(lambda: _queue(ask.id))
     return ask
+
+
+def _refuse_over_running_limit(organization, launch_key) -> None:
+    """Refuse the launch while the organisation already has
+    ``MAX_RUNNING_ASKS_PER_ORG`` asks running. Counted under a lock held until the
+    launch commits, so two launches at once can't both pass the count."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))",
+            [f"simulate-ask-launch:{organization.id}"],
+        )
+    # Deleted asks don't count, and neither does one still marked running past its
+    # settle window (its settle never ran), so a lost job can't hold the place.
+    cutoff = timezone.now() - (SETTLE_AFTER + SETTLE_MARGIN)
+    running = _asks().filter(
+        organization_id=organization.id,
+        status=SimulateAsk.Status.RUNNING,
+        deleted=False,
+    )
+    if launch_key is not None:
+        # A repeat of this same launch fails to save on its key and gets the first
+        # ask back; it is not refused here.
+        running = running.exclude(launch_key=launch_key)
+    count = running.filter(created_at__gte=cutoff).count()
+    if count >= MAX_RUNNING_ASKS_PER_ORG:
+        raise LaunchRefused(
+            "too_many_running",
+            f"Your organization already has {MAX_RUNNING_ASKS_PER_ORG} asks running, "
+            "so this one wasn't started. Wait for one to finish or stop one, then "
+            "try again.",
+        )
 
 
 def _configured_template(definition: Definition, organization, workspace_id):
@@ -795,29 +843,45 @@ def _queue_settle(ask_id, *, follow_up: bool = False) -> None:
 def run_ask(ask_id: str) -> None:
     """Grade every row of one ask nobody has taken, then close the ask. A row whose
     worker died is closed as an infrastructure error and not run again."""
+    if not _expected_run(ask_id):
+        # A retry of a delivery that already queued the job again: the delivery
+        # it queued runs the job, so this one does nothing.
+        logger.info("simulate_ask_run_superseded", ask_id=str(ask_id))
+        return
     pending = list(
         _results()
         .filter(ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True)
         .order_by("created_at", "id")
         .values_list("id", flat=True)
     )
-    deadline = time.monotonic() + RUN_TIME_LIMIT_SECONDS - JOB_CLOSE_SECONDS
+    # Kept on the ask at the job's first start, so a delivery queued again keeps it.
+    deadline = time.monotonic() + (_job_deadline(ask_id) - time.time())
+    # Set once the organisation is at its limit: the rows left are not tried in
+    # this delivery, and the job is queued again instead of waiting in its worker.
+    busy = threading.Event()
+
+    def one(row_id) -> str:
+        if busy.is_set():
+            return "busy"
+        outcome = _grade_one(str(row_id), deadline)
+        if outcome == "busy":
+            busy.set()
+        return outcome
+
     if GRADING_THREADS <= 1:
         for row_id in pending:
-            _grade_one(str(row_id), deadline)
+            one(row_id)
     else:
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=GRADING_THREADS) as pool:
-            list(
-                pool.map(
-                    lambda row_id: _in_thread(_grade_one, str(row_id), deadline),
-                    pending,
-                )
-            )
-    # Reached only when every row was graded or the job's time ran out. An error
-    # inside the job, or a worker stopped under it, leaves the rows for the job's
-    # next delivery; the settle queued at launch closes what is still left then.
+            list(pool.map(lambda row_id: _in_thread(one, row_id), pending))
+    if busy.is_set() and time.monotonic() < deadline and _queue_again(ask_id):
+        return
+    # Reached only when every row was graded, the job's time ran out or the queue
+    # refused to take the job again. An error inside the job, or a worker stopped
+    # under it, leaves the rows for the job's next delivery; the settle queued at
+    # launch closes what is still left then.
     # Rows still waiting for a free place when the time ran out are not run by
     # anyone; claimed rows of another delivery are left to it.
     _close_unrun(ask_id, "not_run")
@@ -875,16 +939,99 @@ def _grade_one(row_id: str, deadline: float) -> str:
 
 
 def _grade_when_free(row_id: str, deadline: float) -> str:
-    wait = BUSY_WAIT_SECONDS
-    while True:
-        if time.monotonic() >= deadline:
-            # Past the job's time, nothing more is graded or charged.
-            return "not_run"
-        outcome = grade_row(row_id)
-        if outcome != "busy":
-            return outcome
-        time.sleep(wait)
-        wait = min(wait * 2, MAX_BUSY_WAIT_SECONDS)
+    if time.monotonic() >= deadline:
+        # Past the job's time, nothing more is graded or charged.
+        return "not_run"
+    # "busy" when the organisation is at its limit: the job is queued again
+    # rather than waiting here, in its worker.
+    return grade_row(row_id)
+
+
+def _job_deadline(ask_id) -> float:
+    """The job's deadline in wall-clock seconds, kept on the ask at its first start
+    so every delivery keeps it. A job queued without one (by code from before it
+    was kept) gets it here, at its first start."""
+    with transaction.atomic():
+        ask = _lock_ask(ask_id)
+        shown = ask.shown if ask is not None and isinstance(ask.shown, dict) else None
+        stored = None if shown is None else shown.get(JOB_DEADLINE_KEY)
+        if isinstance(stored, int | float):
+            return float(stored)
+        deadline_at = time.time() + RUN_TIME_LIMIT_SECONDS - JOB_CLOSE_SECONDS
+        if shown is not None:
+            _asks().filter(id=ask_id).update(
+                shown={**shown, JOB_DEADLINE_KEY: deadline_at}
+            )
+    return deadline_at
+
+
+def _queue_again(ask_id) -> bool:
+    """Queue the job again after a wait, as it was queued at launch (the ask's id
+    only), so a job whose organisation is at its limit gives its place on the
+    shared queue back instead of waiting in it. Its deadline stays on the ask; the
+    wait, kept there too, doubles each time up to ``MAX_BUSY_WAIT_SECONDS``. When
+    the queue refuses, the rows nobody claimed are closed and this returns False.
+    The new delivery's id is kept on the ask before it is queued (``NEXT_RUN_KEY``),
+    so only that delivery runs the job from here."""
+    # Its own id: this delivery's workflow still holds the job's first one.
+    task_id = f"simulate-ask-{ask_id}-{uuid.uuid4().hex[:12]}"
+    with transaction.atomic():
+        ask = _lock_ask(ask_id)
+        shown = ask.shown if ask is not None and isinstance(ask.shown, dict) else None
+        stored = None if shown is None else shown.get(BUSY_WAIT_KEY)
+        delay = stored if isinstance(stored, int | float) else BUSY_WAIT_SECONDS
+        if shown is not None:
+            _asks().filter(id=ask_id).update(
+                shown={
+                    **shown,
+                    BUSY_WAIT_KEY: min(delay * 2, MAX_BUSY_WAIT_SECONDS),
+                    NEXT_RUN_KEY: task_id,
+                }
+            )
+    try:
+        started = run_ask.apply_async(
+            args=(str(ask_id),),
+            task_id=task_id,
+            start_delay=timedelta(seconds=delay),
+        )
+    except Exception:
+        logger.exception("simulate_ask_requeue_refused", ask_id=str(ask_id))
+        _close_unrun(ask_id, "queue_refused")
+        return False
+    try:
+        _asks().filter(id=ask_id).update(engine_run_id=str(getattr(started, "id", "")))
+    except Exception:
+        # The job is queued; only the id shown for it is lost. A raise here would
+        # fail this delivery, and its retry would only find another id kept.
+        logger.exception("simulate_ask_run_id_not_kept", ask_id=str(ask_id))
+    return True
+
+
+def _current_task_id() -> str | None:
+    """The id this delivery was queued under (``task_id`` of ``apply_async``), or
+    None outside a queued run. The queue names its workflow ``task-`` and that id,
+    and runs the job in it as an activity."""
+    try:
+        from temporalio import activity
+
+        if not activity.in_activity():
+            return None
+        workflow_id = activity.info().workflow_id
+    except Exception:
+        # Unknown: the delivery runs as it did before the id was kept.
+        return None
+    return workflow_id.removeprefix("task-") if workflow_id else None
+
+
+def _expected_run(ask_id) -> bool:
+    """Whether this delivery may run the job: no delivery was named when the job
+    was last queued again, this delivery's id is unknown, or it is the one named."""
+    shown = _asks().filter(id=ask_id).values_list("shown", flat=True).first()
+    expected = shown.get(NEXT_RUN_KEY) if isinstance(shown, dict) else None
+    if not isinstance(expected, str) or not expected:
+        return True
+    current = _current_task_id()
+    return current is None or current == expected
 
 
 def _close_dead(ask_id) -> None:
