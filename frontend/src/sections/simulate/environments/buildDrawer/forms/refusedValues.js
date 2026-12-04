@@ -1,15 +1,8 @@
 export const VALUE_REASON = { MISSING: "missing", REJECTED: "rejected" };
 export const VALUE_KIND = { VALUE: "value", FILE: "file" };
 
-const GOOGLE_FILE = /^GOOGLE_APPLICATION_CREDENTIALS(_JSON)?$/;
-
 const names = (value) =>
   Array.isArray(value) ? value.map(String).filter(Boolean) : [];
-
-const KEY_PROBE = (probe) => {
-  const provider = String(probe?.provider || "");
-  return !provider.endsWith("_target") && provider !== "livekit_routing";
-};
 
 const failedCheckNames = (checks, id) =>
   (Array.isArray(checks) ? checks : [])
@@ -25,10 +18,7 @@ export function valuesToUpdate(missing, rejected, fileNames = []) {
     .map(([name, reason]) => ({
       name,
       reason,
-      kind:
-        files.has(name) || GOOGLE_FILE.test(name)
-          ? VALUE_KIND.FILE
-          : VALUE_KIND.VALUE,
+      kind: files.has(name) ? VALUE_KIND.FILE : VALUE_KIND.VALUE,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -37,11 +27,10 @@ export function valuesFromCreateError(error) {
   const body = error?.response?.data || error;
   if (body?.error === "agent_preflight_failed") {
     const report = body.preflight_report || {};
-    return valuesToUpdate(
-      report.missing,
-      report.rejected ?? report.invalid,
-      failedCheckNames(report.checks, "credential_files"),
-    );
+    return valuesToUpdate(report.missing, report.rejected ?? report.invalid, [
+      ...failedCheckNames(report.checks, "credential_files"),
+      ...names(report.source_scan?.required_files),
+    ]);
   }
   if (body?.error === "credential_missing" && body.name) {
     return valuesToUpdate([body.name], []);
@@ -58,15 +47,15 @@ export function agentOfCreateError(error) {
 
 export function valuesFromPreflight(result) {
   if (!result || result.ready_to_submit) return [];
-  const rejected = (result.credentials?.probe || [])
-    .filter((probe) => probe.rejected && KEY_PROBE(probe))
-    .flatMap((probe) => names(probe.aliases));
   const fileNames = failedCheckNames(result.checks, "credential_files");
   const missing = [
     ...failedCheckNames(result.checks, "credentials_present"),
     ...fileNames,
   ];
-  return valuesToUpdate(missing, rejected, fileNames);
+  return valuesToUpdate(missing, result.rejected, [
+    ...fileNames,
+    ...names(result.credential_files),
+  ]);
 }
 
 export function splitByOrigin(rows, sentNames) {

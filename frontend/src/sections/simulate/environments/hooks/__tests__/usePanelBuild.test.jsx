@@ -58,9 +58,8 @@ const run = async (result, next) => {
 const rejectedProbe = (aliases) => ({
   ready_to_submit: false,
   agent_definition_id: "agent-1",
-  credentials: {
-    probe: [{ provider: "openai", aliases, ok: false, rejected: true }],
-  },
+  rejected: aliases,
+  credentials: { probe: [] },
   checks: [],
 });
 
@@ -165,16 +164,17 @@ describe("usePanelBuild rejected values", () => {
     ]);
   });
 
-  it("does not ask for a key a provider merely failed to answer for", async () => {
+  it("asks only for the keys the server names as rejected", async () => {
     preflightState.data = {
       ready_to_submit: false,
+      rejected: ["VAPI_API_KEY"],
       credentials: {
         probe: [
           {
             provider: "openai",
             aliases: ["OPENAI_API_KEY"],
             ok: false,
-            retryable: false,
+            rejected: true,
           },
         ],
       },
@@ -182,9 +182,41 @@ describe("usePanelBuild rejected values", () => {
     };
     const { result } = renderHook(() => usePanelBuild());
 
-    await run(result, source("OPENAI_API_KEY=sk-live"));
+    await run(result, source("OPENAI_API_KEY=sk-live\nVAPI_API_KEY=sk-dead"));
 
-    expect(result.current.valuesToFix).toEqual([]);
+    expect(result.current.valuesToFix.map((row) => row.name)).toEqual([
+      "VAPI_API_KEY",
+    ]);
     expect(result.current.agentValuesToFix).toEqual([]);
+  });
+
+  it("asks for a file only when the server names it a credential file", async () => {
+    preflightState.data = {
+      ready_to_submit: false,
+      credential_files: ["AGENT_SERVICE_ACCOUNT"],
+      credentials: { probe: [] },
+      checks: [
+        {
+          id: "credentials_present",
+          status: "failed",
+          missing: ["GOOGLE_APPLICATION_CREDENTIALS"],
+        },
+        {
+          id: "credential_files",
+          status: "failed",
+          missing: ["AGENT_SERVICE_ACCOUNT"],
+        },
+      ],
+    };
+    const { result } = renderHook(() => usePanelBuild());
+
+    await run(result, source("OTHER=1"));
+
+    expect(
+      result.current.valuesToFix.map(({ name, kind }) => [name, kind]),
+    ).toEqual([
+      ["AGENT_SERVICE_ACCOUNT", "file"],
+      ["GOOGLE_APPLICATION_CREDENTIALS", "value"],
+    ]);
   });
 });
