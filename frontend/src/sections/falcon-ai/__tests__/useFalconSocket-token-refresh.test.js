@@ -330,6 +330,70 @@ describe("useFalconSocket token handling", () => {
     expect(sockets()).toHaveLength(1);
   });
 
+  it.each([4002, 4402, 4403, 4404])(
+    "does not reconnect after the server refuses the connection with %i",
+    async (code) => {
+      signIn("token-1");
+      localStorage.setItem("accessToken", "token-1");
+
+      renderHook(() => useFalconSocket());
+      await act(async () => {
+        lastSocket().open();
+        lastSocket().closeWith(code);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120000);
+      });
+
+      expect(mocks.get).not.toHaveBeenCalled();
+      expect(sockets()).toHaveLength(1);
+    },
+  );
+
+  it("does not loop on the upgrade-required frame that precedes 4402", async () => {
+    signIn("token-1");
+    localStorage.setItem("accessToken", "token-1");
+
+    renderHook(() => useFalconSocket());
+    // A server frame resets the back-off, so without the stop this tab
+    // would reconnect about once a second.
+    await act(async () => {
+      lastSocket().open();
+      lastSocket().onmessage({
+        data: JSON.stringify({
+          error: "Not available on OSS. Upgrade your plan.",
+          upgrade_required: true,
+          feature: "falcon_ai",
+        }),
+      });
+      lastSocket().closeWith(4402);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000);
+    });
+
+    expect(sockets()).toHaveLength(1);
+  });
+
+  it("backs off exponentially up to a cap while the handshake keeps failing", async () => {
+    signIn("token-1");
+    localStorage.setItem("accessToken", "token-1");
+
+    renderHook(() => useFalconSocket());
+    // A rejected handshake never opens and reaches the page as 1006.
+    const delays = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000];
+    for (const [i, delay] of delays.entries()) {
+      await act(async () => {
+        lastSocket().closeWith(1006);
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(sockets()).toHaveLength(i + 1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(sockets()).toHaveLength(i + 2);
+    }
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
   it("does not open a socket when unmounted while the token refresh is in flight", async () => {
     signIn("token-1");
     localStorage.setItem("accessToken", "token-1");

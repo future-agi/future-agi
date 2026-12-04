@@ -13,6 +13,15 @@ import useFalconStore from "../store/useFalconStore";
 const RECONNECT_BASE_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
 
+// The server refused the connection itself (signed out, no organization,
+// feature not available, organization mismatch, no workspace access,
+// policy). Reconnecting gets the same answer, so stop until the hook
+// reconnects for a new token or workspace. 4003 is a rejected token and has
+// its own refresh path below.
+const FALCON_NO_RETRY_CLOSE_CODES = new Set([
+  4001, 4002, 4401, 4402, 4403, 4404, 1008,
+]);
+
 // Exponential backoff, capped. Token rejections back off on their own count:
 // only a server frame establishes that the connection was usable.
 const backoffDelay = (attempt) =>
@@ -339,8 +348,8 @@ export const useFalconSocket = () => {
       if (socketRef.current !== ws) return;
       socketRef.current = null;
 
-      // Auth-related errors - do NOT retry
-      if ([4001, 4401, 4403, 1008].includes(event.code)) {
+      // Refusals - do NOT retry
+      if (FALCON_NO_RETRY_CLOSE_CODES.has(event.code)) {
         return;
       }
 
