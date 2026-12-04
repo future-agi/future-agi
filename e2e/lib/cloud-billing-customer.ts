@@ -1,4 +1,4 @@
-import { request as pwRequest } from '@playwright/test';
+import { newBackendRequest } from './backend-request';
 import { test as base, expect } from './fixtures';
 import { E2E } from './env';
 import { provisionActor } from './provisioning';
@@ -13,7 +13,7 @@ export const test = base.extend({
   userAgent: CLOUD_BILLING_USER_AGENT,
 
   actor: [async ({}, use, workerInfo) => {
-    const req = await pwRequest.newContext({
+    const req = await newBackendRequest({
       baseURL: E2E.apiUrl,
       userAgent: CLOUD_BILLING_USER_AGENT,
     });
