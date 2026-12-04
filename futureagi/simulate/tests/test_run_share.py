@@ -1340,3 +1340,38 @@ def test_shared_report_preserves_multiple_stops_newest_first_across_resume(
     assert report["stops"][1]["requested_at"] == t0.isoformat()
     assert report["stops"][0]["status"] == RunStopRecord.Status.CONFIRMED
     assert report["stops"][1]["status"] == RunStopRecord.Status.CONFIRMED
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_cleanup_failed_in_cleaning_up_job_state_is_shareable_as_cleanup_failed(
+    auth_client, api_client, user, workspace
+):
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("cleanup-failed-case",),
+        job_state=HostedHarnessJob.State.CLEANING_UP,
+        exec_status=TestExecution.ExecutionStatus.CANCELLING,
+        connector="auto",
+    )
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        cancel_requested_at=now,
+        cancel_confirmed_at=now,
+        cancel_confirmed_by=HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED,
+    )
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.content
+    report = api_client.get(
+        f"/simulate/v3/shared-runs/{create_resp.json()['token']}/"
+    ).json()
+    assert report["status"] == LiveRunStatus.CLEANUP_FAILED.value
