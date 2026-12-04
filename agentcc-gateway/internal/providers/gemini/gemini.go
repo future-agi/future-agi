@@ -111,7 +111,38 @@ func googleVertexEndpoint(base string) bool {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
-	return host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")
+	return host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com") || vertexMultiRegionHost(host)
+}
+
+// vertexMultiRegionHost reports whether host is a Vertex AI rep endpoint,
+// "aiplatform.<location>.rep.googleapis.com" (the eu and us multi-regions use
+// this form): exactly one [a-z0-9-] label between the fixed prefix and suffix,
+// so a look-alike host such as
+// "aiplatform.eu.rep.googleapis.com.example.invalid" does not match.
+func vertexMultiRegionHost(host string) bool {
+	loc, ok := strings.CutPrefix(host, "aiplatform.")
+	if !ok {
+		return false
+	}
+	loc, ok = strings.CutSuffix(loc, ".rep.googleapis.com")
+	if !ok || loc == "" {
+		return false
+	}
+	for _, r := range loc {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// vertexMultiRegionURL reports whether base names a multi-region Vertex AI host.
+func vertexMultiRegionURL(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	return vertexMultiRegionHost(strings.ToLower(u.Hostname()))
 }
 
 func (p *Provider) ID() string { return p.id }
