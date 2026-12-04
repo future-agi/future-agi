@@ -1035,6 +1035,37 @@ def missing_provider_credentials(agent, detected_connectors=()):
     ]
 
 
+# The provider connectors admission may store for an ``auto`` job.
+SETTLED_PROVIDER_CONNECTORS = ("vapi", "retell")
+
+
+def settled_provider_connector(agent, detected_connectors=()) -> str | None:
+    """The provider connector an ``auto`` job is stored with at admission, or ``None``.
+
+    Settled only when the source scan detected the provider, the job carries that
+    provider's complete credential family, the family check above passes, no other
+    detected provider's family is complete as well, and the job carries no LiveKit
+    URL. Credential names alone never settle it: without detection the job stays
+    ``auto``.
+    """
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return None
+    # A LiveKit URL decides first at launch, so admission never stores a provider
+    # over it.
+    if "LIVEKIT_URL" in present_provider_aliases(agent):
+        return None
+    detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
+    if not detected or missing_provider_credentials(
+        {**agent, "connector": "auto"}, detected
+    ):
+        return None
+    complete = set(complete_provider_families(agent))
+    candidates = sorted({name for name in detected if name in complete})
+    if len(candidates) != 1 or candidates[0] not in SETTLED_PROVIDER_CONNECTORS:
+        return None
+    return str(candidates[0])
+
+
 class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
     """A design job's payload (contract §7.9): no agent and no source, because the harness designs
     the environment rather than testing an agent. `metadata.design` is written by the design

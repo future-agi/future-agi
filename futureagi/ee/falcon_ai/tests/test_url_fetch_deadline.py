@@ -110,6 +110,10 @@ def slow_url_server(monkeypatch, tmp_path, request):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert_path, key_path)
         server.socket = context.wrap_socket(server.socket, server_side=True)
+        # The fixture CA stands in for certifi's bundle; configured CA
+        # locations from the environment would take precedence over it.
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("SSL_CERT_DIR", raising=False)
         monkeypatch.setattr(
             "tfc.utils.ssrf_guard.certifi.where", lambda: str(cert_path)
         )
