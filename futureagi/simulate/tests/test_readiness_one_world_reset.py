@@ -20,7 +20,10 @@ FIXED_PORT = (
 )
 
 
-def _reading(isolation, limitations=()):
+def _reading(isolation, limitations=(), runtime=None):
+    certificate = {"limitations": list(limitations)}
+    if runtime is not None:
+        certificate["runtime"] = runtime
     return evidence_module._reset(
         evidence_module.Evidence(
             source="pair_certificate",
@@ -28,10 +31,39 @@ def _reading(isolation, limitations=()):
             tools=[],
             actions=[],
             checked_at=None,
-            certificate={"limitations": list(limitations)},
+            certificate=certificate,
         ),
         None,
     )
+
+
+def test_the_certificate_field_is_read_whatever_the_limitation_says():
+    reading = _reading(
+        "not_applicable",
+        ("isolation is moot: only a single world is ever live",),
+        runtime={"validation_attempts": 1, "one_world_at_a_time": True},
+    )
+
+    assert (reading.finding, reading.reason) == (
+        "limited",
+        "Cases share one world at a time",
+    )
+
+
+def test_a_certificate_without_the_field_is_read_from_its_older_wording():
+    reading = _reading(
+        "not_applicable", (ONE_WORLD,), runtime={"validation_attempts": 1}
+    )
+
+    assert reading.finding == "limited"
+
+
+@pytest.mark.parametrize(
+    "runtime",
+    [{"one_world_at_a_time": False}, {"one_world_at_a_time": "yes"}, "garbled"],
+)
+def test_a_field_that_is_not_true_says_nothing(runtime):
+    assert _reading("not_applicable", (), runtime=runtime).finding == "passed"
 
 
 @pytest.mark.parametrize(
