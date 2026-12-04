@@ -1,0 +1,75 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { Button } from "@mui/material";
+import { LoadingScreen } from "src/components/loading-screen";
+import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
+import { useObserveProjectList } from "src/api/errorFeed/error-feed";
+import { paths } from "src/routes/paths";
+import HubFrame from "./HubFrame";
+import { HUB_TABS, hubTabsFor } from "./insightsHubLinks";
+
+// /dashboard/insights/{ask,reports}: a tab with no project yet. The header's
+// project picker opens the tab for the chosen project.
+//
+// ?state=loading|error|empty previews those states.
+const PREVIEW_STATES = ["loading", "error", "empty"];
+
+function Content() {
+  const [searchParams] = useSearchParams();
+  const preview = PREVIEW_STATES.includes(searchParams.get("state"))
+    ? searchParams.get("state")
+    : null;
+  const projects = useObserveProjectList();
+
+  if (preview === "loading" || (!preview && projects.isLoading)) {
+    return (
+      <LoadingScreen
+        variant="orbit"
+        sx={{ minHeight: "60vh", backgroundColor: "background.paper" }}
+      />
+    );
+  }
+  if (preview === "error" || (!preview && projects.isError)) {
+    return (
+      <ErrorState
+        title="Could not load projects"
+        onRetry={() => projects.refetch()}
+      />
+    );
+  }
+  if (preview === "empty" || !projects.data?.length) {
+    return (
+      <EmptyState
+        icon="solar:widget-linear"
+        title="No projects yet"
+        description="Send traces to an Observe project first."
+        action={
+          <Button
+            component={RouterLink}
+            to={paths.dashboard.observe}
+            variant="contained"
+            color="primary"
+            size="small"
+          >
+            Go to Observe
+          </Button>
+        }
+      />
+    );
+  }
+  return <EmptyState icon="solar:widget-linear" title="Pick a project" />;
+}
+
+export default function PickProject({ tab }) {
+  return (
+    <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null)}>
+      <Content />
+    </HubFrame>
+  );
+}
+
+PickProject.propTypes = {
+  tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+};
