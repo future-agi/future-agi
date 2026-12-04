@@ -38,6 +38,7 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
+import { useLiveRun } from "src/api/simulate-environments/liveRun";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -89,6 +90,8 @@ import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
+import "./live/stages";
+import LiveRunView from "./live/LiveRunView";
 
 /**
  * The designer-style run/execution detail page.
@@ -107,6 +110,7 @@ export default function RunDetail({
   onStartRun,
   runStarting = false,
   creditBanner = null,
+  liveSlots = null,
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -143,9 +147,25 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
+  const liveRun = useLiveRun(executionId, {
+    enabled: liveViewAllowed && Boolean(executionId),
+  });
+  const liveSnapshotActive = Boolean(
+    liveViewAllowed && liveRun.snapshot && !liveRun.isTerminal,
+  );
+  const liveSnapshotPending = Boolean(
+    liveViewAllowed &&
+      Boolean(executionId) &&
+      liveRun.isLoading &&
+      !liveRun.snapshot &&
+      !liveRun.error,
+  );
   const { identity, stats } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    callsShown: tab === "tasks" || liveSnapshotActive,
   });
   const callNav = useCallListNavigation({
     executionId,
@@ -199,6 +219,28 @@ export default function RunDetail({
     }
   }, [executionStatus, scoringPending, executionId, queryClient]);
 
+  const previousLiveViewRef = useRef({ executionId, wasLiveActive: false });
+  useEffect(() => {
+    const previousLive = previousLiveViewRef.current;
+    previousLiveViewRef.current = {
+      executionId,
+      wasLiveActive: liveSnapshotActive,
+    };
+    if (
+      previousLive.executionId === executionId &&
+      previousLive.wasLiveActive &&
+      liveRun.isTerminal
+    ) {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
+      queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
+      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+    }
+  }, [executionId, liveSnapshotActive, liveRun.isTerminal, queryClient]);
+
   const openOptimization = (row) =>
     navigate(
       `${paths.dashboard.simulate.test}/${testId}/${executionId}/${row.id}`,
@@ -212,6 +254,8 @@ export default function RunDetail({
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
+  const showLiveView =
+    liveSnapshotActive || (liveSnapshotPending && (!identity || live));
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
@@ -330,6 +374,19 @@ export default function RunDetail({
       setExporting(false);
     }
   };
+
+  if (showLiveView) {
+    return (
+      <LiveRunView
+        env={env}
+        executionId={executionId}
+        liveRun={liveRun}
+        onBack={back}
+        creditBanner={creditBanner}
+        {...liveSlots}
+      />
+    );
+  }
 
   return (
     <Box
@@ -966,6 +1023,7 @@ RunDetail.propTypes = {
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
+  liveSlots: PropTypes.object,
 };
 
 function stopNoticeOf(identity, live) {
