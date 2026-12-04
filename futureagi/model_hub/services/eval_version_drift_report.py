@@ -160,14 +160,14 @@ def build_report() -> dict:
             for question in questions:
                 if not isinstance(question, dict):
                     continue
-                tid = _normalize_uuid(question.get("eval_template_id"))
+                ask_tid = _normalize_uuid(question.get("eval_template_id"))
                 if (
-                    tid is not None
-                    and tid in differing_template_ids
-                    and tid not in seen
+                    ask_tid is not None
+                    and ask_tid in differing_template_ids
+                    and ask_tid not in seen
                 ):
-                    seen.add(tid)
-                    matched.append(tid)
+                    seen.add(ask_tid)
+                    matched.append(ask_tid)
             if matched:
                 ask_items.append(
                     {
