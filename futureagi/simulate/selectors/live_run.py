@@ -50,6 +50,7 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.selectors.live_epoch import LiveRunEpoch, resolve_live_epoch
 from simulate.selectors.live_pause import (
     ActiveProviderPause,
     LiveRunPause,
@@ -212,13 +213,6 @@ class LiveRunCriticalCounts(TypedDict):
     total: int
     passed: int
     failed: int
-
-
-class LiveRunEpoch(TypedDict):
-    fix_run_id: str
-    issue_id: str | None
-    step: str
-    url: str
 
 
 class LiveRunGroupRef(TypedDict):
@@ -466,6 +460,8 @@ _LIVE_EXECUTION_SELECT_RELATED: tuple[str, ...] = (
     "hosted_harness_job__environment_version",
     "hosted_harness_job__suite_version",
     "hosted_harness_job__environment__environment_version",
+    "hosted_harness_job__fix_run",
+    "hosted_harness_job__fix_run__issue_job__evidence_import__source_issue",
 )
 
 
@@ -2103,7 +2099,7 @@ def _resolve_pause(
 
 
 def _resolve_epoch(job: HostedHarnessJob | None) -> LiveRunEpoch | None:
-    return None
+    return resolve_live_epoch(job)
 
 
 def _resolve_group(job: HostedHarnessJob | None) -> LiveRunGroupRef | None:
