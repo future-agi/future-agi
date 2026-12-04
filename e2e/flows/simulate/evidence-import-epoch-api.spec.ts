@@ -1,6 +1,7 @@
 import { test, expect } from '../../lib/fixtures';
 import { ApiError } from '../../lib/api-client';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '../../lib/simulate-seed';
 
@@ -115,7 +116,7 @@ test(
     // Environment seed (~30 s), the builder stand-in (up to 150 s while the forget activity settles the batch),
     // the runner stand-in (~10 s) and twelve API calls.
     test.setTimeout(360_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const environment = seedEnvironment({
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim52-env-${suffix}`,
       agentVersion: true,

@@ -227,6 +227,41 @@ class TestFindPii:
         ):
             assert find_pii(["john@example.com"]) is None
 
+    def test_underscore_separated_suffix_leaves_identifier_unredacted_and_redacts_email(
+        self,
+    ):
+        from tracer.utils.pii_scrubber import find_pii, redact
+
+        # Includes the exact millisecond instants whose base-36 (mx96y18z) and hex
+        # (19987654321) forms tripped Presidio PERSON and PHONE_NUMBER recognizers,
+        # plus phone-, card-, and IP-shaped digit runs.
+        instants = (
+            1796401288403,
+            1758913184545,
+            1415555013400,
+            4111111111111,
+            1998765432100,
+            1921680010010,
+        )
+        cases = []
+        for worker in (0, 12):
+            worker_token = "_".join(str(worker))
+            for ms in instants:
+                suffix = f"{worker_token}-{'_'.join(str(ms))}"
+                refund = f"e2e-sim55-refund-{suffix}"
+                email = f"e2e-sim55-{suffix}@example.com"
+                ask = f"{refund}: my refund never arrived, write to {email}"
+                cases.append((refund, email, ask))
+
+        results = find_pii([ask for _, _, ask in cases])
+        assert results is not None
+        for (refund, email, ask), found in zip(cases, results, strict=True):
+            assert [(f.entity, f.value) for f in found] == [("EMAIL_ADDRESS", email)]
+            redacted = redact(ask, found)
+            assert refund in redacted
+            assert email not in redacted
+            assert "<EMAIL_ADDRESS>" in redacted
+
 
 # ---------------------------------------------------------------------------
 # find_pii_basic — the fixed-shape stand-in for a server without Presidio
