@@ -39,6 +39,8 @@ export const BENCHMARK_COPY = {
   lockCanceledE2B: "Sealing locked release in E2B sandbox was canceled.",
   pollTimeout:
     "Timed out waiting for E2B sandbox status. The job may still be running — click Retry to check again.",
+  selectedHiddenByFilter: "Selected · hidden by filter",
+  emptyFilterNotice: "No benchmarks match your current filter.",
 };
 
 export function metricLabelForRepeats(repeats) {
@@ -85,20 +87,139 @@ export function lockedParitySummaryOf(parity) {
   return `Matched · ${matched} of ${total}, including ${knownLabel}`;
 }
 
+export const BENCHMARK_CATEGORIES = [
+  { id: "all", label: "All" },
+  { id: "customer_service", label: "Customer & Tool Worlds" },
+  { id: "function_calling", label: "Function Calling" },
+  { id: "coding_swe", label: "Coding & SWE" },
+  { id: "terminal_cli", label: "Terminal & CLI" },
+  { id: "reasoning_math", label: "Reasoning & Math" },
+];
+
+const BENCHMARK_CATEGORY_LABELS = Object.fromEntries(
+  BENCHMARK_CATEGORIES.map((category) => [category.id, category.label]),
+);
+
+export function categoryLabelOf(category) {
+  if (!category) return null;
+  return BENCHMARK_CATEGORY_LABELS[category] || null;
+}
+
+export const GRADER_KIND_LABELS = {
+  tau_bench_db_hash: "τ-bench DB-hash grader",
+  tau2_dual_control: "τ²-bench dual-control grader",
+  bfcl_ast: "BFCL AST grader",
+  bfcl_multi_turn_state: "BFCL multi-turn state grader",
+  toolbench_exec: "ToolBench API execution grader",
+  symbolic_verifier: "Symbolic verifier",
+  numeric_exact: "Canonical numeric verifier",
+  math_symbolic: "Symbolic math verifier",
+  code_sandbox_tests: "Isolated code test harness",
+  terminal_bench_container_tests: "Terminal test suite",
+  terminal_bench_pytest: "Terminal test suite",
+  ctf_flag_verifier: "CTF flag verifier",
+  swe_repo_patch_tests: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+};
+
+export function graderLabelOf(graderKind, fallbackLabel = null) {
+  if (fallbackLabel) return fallbackLabel;
+  if (!graderKind) return null;
+  return GRADER_KIND_LABELS[graderKind] || null;
+}
+
+const KNOWN_BENCHMARK_CATEGORY_IDS = new Set(
+  BENCHMARK_CATEGORIES.filter((category) => category.id !== "all").map(
+    (category) => category.id,
+  ),
+);
+
+const GRADER_KIND_TO_CATEGORY = {
+  tau_bench_db_hash: "customer_service",
+  tau2_dual_control: "customer_service",
+  bfcl_ast: "function_calling",
+  bfcl_multi_turn_state: "function_calling",
+  toolbench_exec: "function_calling",
+  symbolic_verifier: "reasoning_math",
+  numeric_exact: "reasoning_math",
+  math_symbolic: "reasoning_math",
+  code_sandbox_tests: "coding_swe",
+  swe_repo_patch_tests: "coding_swe",
+  terminal_bench_container_tests: "terminal_cli",
+  terminal_bench_pytest: "terminal_cli",
+  ctf_flag_verifier: "terminal_cli",
+};
+
+const WORLD_RUNTIME_TO_CATEGORY = {
+  tau_bench_world: "customer_service",
+  tau2_bench_world: "customer_service",
+  function_calling_world: "function_calling",
+  verifiable_reasoning_world: "reasoning_math",
+  container_shell_world: "terminal_cli",
+  swe_repo_patch_world: "coding_swe",
+};
+
+export function inferBenchmarkCategory(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  if (entry.category === "custom") return null;
+  if (entry.category && KNOWN_BENCHMARK_CATEGORY_IDS.has(entry.category)) {
+    return entry.category;
+  }
+  if (entry.graderKind && GRADER_KIND_TO_CATEGORY[entry.graderKind]) {
+    return GRADER_KIND_TO_CATEGORY[entry.graderKind];
+  }
+  if (entry.worldRuntime && WORLD_RUNTIME_TO_CATEGORY[entry.worldRuntime]) {
+    return WORLD_RUNTIME_TO_CATEGORY[entry.worldRuntime];
+  }
+  return null;
+}
+
 const VERIFICATION_MODE_LABELS = {
   live_upstream_world_replay: "Live upstream world replay",
   pinned_reference_replay: "Pinned reference replay",
+  pinned_reference_trajectory_replay: "Pinned reference replay",
+  bundled_reference_suite: "Bundled reference suite",
+};
+
+export const VERIFICATION_MODE_DESCRIPTIONS = {
+  live_upstream_world_replay:
+    "Replays the pinned upstream benchmark world live in an isolated E2B sandbox and verifies exact score parity.",
+  pinned_reference_replay:
+    "Replays pinned reference trajectories through the benchmark's own grader in an E2B sandbox to confirm score parity.",
+  pinned_reference_trajectory_replay:
+    "Replays pinned reference trajectories through the benchmark's own grader in an E2B sandbox to confirm score parity.",
+  bundled_reference_suite:
+    "Runs the benchmark's bundled reference tasks and grader inside an isolated E2B sandbox to confirm parity before locking.",
 };
 
 const SOURCE_MODE_LABELS = {
   upstream_checkout: "Upstream checkout",
   pinned_archive: "Pinned archive",
   bundled_fixtures: "Pinned reference fixtures",
+  bundled_reference_suite: "Bundled reference suite",
 };
 
 const WORLD_RUNTIME_LABELS = {
   tau_bench_world: "τ-bench world",
   tau2_bench_world: "τ²-bench world",
+  function_calling_world: "Function-calling world",
+  verifiable_reasoning_world: "Verifiable reasoning sandbox",
+  container_shell_world: "Isolated shell workspace",
+  swe_repo_patch_world: "Git repo-patch sandbox",
+};
+
+export const WORLD_RUNTIME_DESCRIPTIONS = {
+  tau_bench_world:
+    "Stateful τ-bench tool world with deterministic database-hash verification (tau_bench_world).",
+  tau2_bench_world:
+    "Dual-control τ²-bench world where both agent and user execute tools against shared state (tau2_bench_world).",
+  function_calling_world:
+    "Structured tool-call runtime grading AST signatures, arguments, and multi-turn API state (function_calling_world).",
+  verifiable_reasoning_world:
+    "Deterministic reasoning and code-execution sandbox with symbolic, numeric, or unit-test verifiers (verifiable_reasoning_world).",
+  container_shell_world:
+    "Isolated shell workspace running terminal commands and filesystem or CTF verification tests (container_shell_world).",
+  swe_repo_patch_world:
+    "Git repository sandbox applying agent patches and running FAIL_TO_PASS and PASS_TO_PASS test suites (swe_repo_patch_world).",
 };
 
 const BENCHMARK_JOB_STATUS_LABELS = {
@@ -173,6 +294,16 @@ export function worldRuntimeLabelOf(runtime) {
   return WORLD_RUNTIME_LABELS[runtime] || null;
 }
 
+export function verificationModeDescriptionOf(mode) {
+  if (!mode) return null;
+  return VERIFICATION_MODE_DESCRIPTIONS[mode] || null;
+}
+
+export function worldRuntimeDescriptionOf(runtime) {
+  if (!runtime) return null;
+  return WORLD_RUNTIME_DESCRIPTIONS[runtime] || null;
+}
+
 export function splitCountsOf(splits) {
   if (!splits || typeof splits !== "object") return null;
   const train = Number.isFinite(splits.train) ? splits.train : 0;
@@ -210,12 +341,13 @@ export function splitsSummaryOf(splits, testOnly) {
 export function frozenSummaryOf(release) {
   if (!release) return "";
   if (release.frozenSummary) return release.frozenSummary;
+  const resolvedGrader = graderLabelOf(release.graderKind, release.graderLabel);
   const parts = [
     release.releaseId && `Release ${release.releaseId}`,
     release.upstream &&
       release.upstreamRevision &&
       `${release.upstream} @ ${release.upstreamRevision}`,
-    release.graderLabel && `Grader: ${release.graderLabel}`,
+    resolvedGrader && `Grader: ${resolvedGrader}`,
     release.repeats &&
       `${release.repeats} repeat${release.repeats === 1 ? "" : "s"}`,
   ].filter(Boolean);

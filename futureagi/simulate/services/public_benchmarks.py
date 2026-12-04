@@ -87,10 +87,16 @@ from simulate.services.public_benchmark_runtime import (
     safe_task_slug,
 )
 from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_BUNDLED_SUITE as SOURCE_MODE_BUNDLED_SUITE,
+)
+from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_PINNED_ARCHIVE as SOURCE_MODE_PINNED_ARCHIVE,
 )
 from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_UPSTREAM_CHECKOUT as SOURCE_MODE_UPSTREAM_CHECKOUT,
+)
+from simulate.services.public_benchmark_runtime import (
+    VERIFICATION_MODE_BUNDLED_SUITE as VERIFICATION_MODE_BUNDLED_SUITE,
 )
 from simulate.services.public_benchmark_runtime import (
     VERIFICATION_MODE_LIVE_WORLD_REPLAY as VERIFICATION_MODE_LIVE_WORLD_REPLAY,
@@ -99,10 +105,22 @@ from simulate.services.public_benchmark_runtime import (
     VERIFICATION_MODE_PINNED_REPLAY as VERIFICATION_MODE_PINNED_REPLAY,
 )
 from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_CONTAINER_SHELL as WORLD_RUNTIME_CONTAINER_SHELL,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_FUNCTION_CALLING as WORLD_RUNTIME_FUNCTION_CALLING,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_SWE_REPO_PATCH as WORLD_RUNTIME_SWE_REPO_PATCH,
+)
+from simulate.services.public_benchmark_runtime import (
     WORLD_RUNTIME_TAU2_BENCH as WORLD_RUNTIME_TAU2_BENCH,
 )
 from simulate.services.public_benchmark_runtime import (
     WORLD_RUNTIME_TAU_BENCH as WORLD_RUNTIME_TAU_BENCH,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_VERIFIABLE_REASONING as WORLD_RUNTIME_VERIFIABLE_REASONING,
 )
 
 logger = structlog.get_logger(__name__)
@@ -203,6 +221,9 @@ class BenchmarkSpec:
     llm_judged_checks: tuple[str, ...] = ()
     non_deterministic_pinning: dict[str, Any] | None = None
     determinism_note: str = _DETERMINISTIC_NOTE
+    category: str = "customer_service"
+    runner_kind: str = "stateful_tool_world"
+    world_runtime: str | None = None
 
     def revision_info(self, revision: str) -> BenchmarkRevision | None:
         for entry in self.available_revisions:
@@ -231,6 +252,9 @@ class BenchmarkSpec:
             "name": self.name,
             "family": self.family,
             "domain": self.domain,
+            "category": self.category,
+            "runner_kind": self.runner_kind,
+            "world_runtime": self.world_runtime,
             "modality": self.modality,
             "agent_type": self.agent_type,
             "description": self.description,
@@ -333,6 +357,9 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         llm_judged_checks=(),
         non_deterministic_pinning=None,
         determinism_note=_DETERMINISTIC_NOTE,
+        category="customer_service",
+        runner_kind="stateful_tool_world",
+        world_runtime=WORLD_RUNTIME_TAU_BENCH,
     ),
     BenchmarkSpec(
         id="tau-bench-airline",
@@ -404,6 +431,9 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         llm_judged_checks=(),
         non_deterministic_pinning=None,
         determinism_note=_DETERMINISTIC_NOTE,
+        category="customer_service",
+        runner_kind="stateful_tool_world",
+        world_runtime=WORLD_RUNTIME_TAU_BENCH,
     ),
     BenchmarkSpec(
         id="tau2-bench",
@@ -475,6 +505,9 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         llm_judged_checks=("natural_language_assertions",),
         non_deterministic_pinning=dict(_TAU2_BASE_PINNING),
         determinism_note=_TAU2_DETERMINISM_NOTE,
+        category="customer_service",
+        runner_kind="stateful_tool_world",
+        world_runtime=WORLD_RUNTIME_TAU2_BENCH,
     ),
     BenchmarkSpec(
         id="terminal-bench",
@@ -536,12 +569,1238 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         llm_judged_checks=(),
         non_deterministic_pinning=None,
         determinism_note=_DETERMINISTIC_NOTE,
+        category="terminal_cli",
+        runner_kind="legacy_fixture",
+        world_runtime=None,
+    ),
+    BenchmarkSpec(
+        id="tau2-bench-retail",
+        name="τ²-bench · Retail",
+        family="tau2-bench",
+        domain="retail",
+        modality="tool",
+        agent_type="dual_control_agent",
+        description=(
+            "Dual-control retail customer service benchmark verifying final DB state, "
+            "required tool actions, and pinned natural-language assertions."
+        ),
+        upstream="github.com/sierra-research/tau2-bench",
+        upstream_url="https://github.com/sierra-research/tau2-bench",
+        license="MIT",
+        default_revision="c339866",
+        latest_revision="c339866",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="c339866",
+                label="upstream (c339866)",
+                release_prefix="tau2-c339866-retail",
+                released_at="2025-08-17",
+            ),
+        ),
+        grader_kind="tau2_dual_control",
+        grader_label="τ²-bench dual-control grader",
+        metric_name="pass^k",
+        default_repeats=4,
+        upstream_total_tasks=114,
+        task_unit_label="retail dual-control tasks",
+        default_splits={"train": 74, "test": 40},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="tau2-retail-kf",
+        sample_tasks=(
+            "tau2-retail-1",
+            "tau2-retail-2",
+            "tau2-retail-3",
+            "tau2-retail-4",
+            "tau2-retail-5",
+            "tau2-retail-kf",
+        ),
+        default_runtime_config={"max_turns": 30, "timeout_seconds": 180},
+        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 180},
+        subset_presets=(
+            SubsetPreset(
+                id="tau2-retail-20",
+                label="20 retail dual-control tasks (10 train, 10 test)",
+                size=20,
+                splits={"train": 10, "test": 10},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="pinned_nondeterministic",
+        deterministic_checks=(
+            "database_state_hash",
+            "required_tool_actions",
+            "communication_assertions",
+        ),
+        llm_judged_checks=("natural_language_assertions",),
+        non_deterministic_pinning=dict(_TAU2_BASE_PINNING),
+        determinism_note=_TAU2_DETERMINISM_NOTE,
+        category="customer_service",
+        runner_kind="stateful_tool_world",
+        world_runtime=WORLD_RUNTIME_TAU2_BENCH,
+    ),
+    BenchmarkSpec(
+        id="tau2-bench-airline",
+        name="τ²-bench · Airline",
+        family="tau2-bench",
+        domain="airline",
+        modality="tool",
+        agent_type="dual_control_agent",
+        description=(
+            "Dual-control airline customer service benchmark verifying final DB state, "
+            "required tool actions, and pinned natural-language assertions."
+        ),
+        upstream="github.com/sierra-research/tau2-bench",
+        upstream_url="https://github.com/sierra-research/tau2-bench",
+        license="MIT",
+        default_revision="c339866",
+        latest_revision="c339866",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="c339866",
+                label="upstream (c339866)",
+                release_prefix="tau2-c339866-airline",
+                released_at="2025-08-17",
+            ),
+        ),
+        grader_kind="tau2_dual_control",
+        grader_label="τ²-bench dual-control grader",
+        metric_name="pass^k",
+        default_repeats=4,
+        upstream_total_tasks=50,
+        task_unit_label="airline dual-control tasks",
+        default_splits={"train": 30, "test": 20},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="tau2-airline-kf",
+        sample_tasks=(
+            "tau2-airline-1",
+            "tau2-airline-2",
+            "tau2-airline-3",
+            "tau2-airline-4",
+            "tau2-airline-5",
+            "tau2-airline-kf",
+        ),
+        default_runtime_config={"max_turns": 30, "timeout_seconds": 180},
+        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 180},
+        subset_presets=(
+            SubsetPreset(
+                id="tau2-airline-20",
+                label="20 airline dual-control tasks (10 train, 10 test)",
+                size=20,
+                splits={"train": 10, "test": 10},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="pinned_nondeterministic",
+        deterministic_checks=(
+            "database_state_hash",
+            "required_tool_actions",
+            "communication_assertions",
+        ),
+        llm_judged_checks=("natural_language_assertions",),
+        non_deterministic_pinning=dict(_TAU2_BASE_PINNING),
+        determinism_note=_TAU2_DETERMINISM_NOTE,
+        category="customer_service",
+        runner_kind="stateful_tool_world",
+        world_runtime=WORLD_RUNTIME_TAU2_BENCH,
+    ),
+    BenchmarkSpec(
+        id="tau2-bench-banking-knowledge",
+        name="τ²-bench · Banking Knowledge",
+        family="tau2-bench",
+        domain="banking_knowledge",
+        modality="tool",
+        agent_type="dual_control_agent",
+        description=(
+            "Banking policy & knowledge-retrieval dual-control benchmark where all "
+            "97 tasks are graded deterministically via DB state and action criteria."
+        ),
+        upstream="github.com/sierra-research/tau2-bench",
+        upstream_url="https://github.com/sierra-research/tau2-bench",
+        license="MIT",
+        default_revision="c339866",
+        latest_revision="c339866",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="c339866",
+                label="upstream (c339866)",
+                release_prefix="tau2-c339866-banking",
+                released_at="2025-08-17",
+            ),
+        ),
+        grader_kind="tau2_dual_control",
+        grader_label="τ²-bench dual-control grader",
+        metric_name="pass^k",
+        default_repeats=4,
+        upstream_total_tasks=97,
+        task_unit_label="banking knowledge tasks",
+        default_splits={"train": 0, "test": 97},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="tau2-banking-kf",
+        sample_tasks=(
+            "tau2-banking-1",
+            "tau2-banking-2",
+            "tau2-banking-3",
+            "tau2-banking-4",
+            "tau2-banking-5",
+            "tau2-banking-kf",
+        ),
+        default_runtime_config={"max_turns": 30, "timeout_seconds": 180},
+        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 180},
+        subset_presets=(
+            SubsetPreset(
+                id="tau2-banking-25",
+                label="25 banking knowledge tasks",
+                size=25,
+                splits={"train": 0, "test": 25},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "database_state_hash",
+            "required_tool_actions",
+            "communication_assertions",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="customer_service",
+        runner_kind="stateful_tool_world",
+        world_runtime=WORLD_RUNTIME_TAU2_BENCH,
+    ),
+    BenchmarkSpec(
+        id="bfcl-v3-simple",
+        name="BFCL v3 · Simple",
+        family="bfcl-v3",
+        domain="simple",
+        modality="tool",
+        agent_type="tool_agent",
+        description=(
+            "Berkeley Function Calling Leaderboard v3 single-function invocation "
+            "benchmark graded deterministically via AST schema matching."
+        ),
+        upstream="github.com/ShishirPatil/gorilla",
+        upstream_url="https://github.com/ShishirPatil/gorilla",
+        license="Apache-2.0",
+        default_revision="bfcl-v3.0",
+        latest_revision="bfcl-v3.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="bfcl-v3.0",
+                label="v3.0 (bfcl-v3.0)",
+                release_prefix="bfcl-v3-simple",
+                released_at="2025-05-01",
+            ),
+        ),
+        grader_kind="bfcl_ast",
+        grader_label="BFCL AST grader",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=400,
+        task_unit_label="simple function-calling tasks",
+        default_splits={"train": 0, "test": 400},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="bfcl-simple-kf",
+        sample_tasks=(
+            "bfcl-simple-1",
+            "bfcl-simple-2",
+            "bfcl-simple-3",
+            "bfcl-simple-4",
+            "bfcl-simple-5",
+            "bfcl-simple-kf",
+        ),
+        default_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="bfcl-simple-50",
+                label="50 simple function-calling tasks",
+                size=50,
+                splits={"train": 0, "test": 50},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "function_name_match",
+            "ast_argument_match",
+            "schema_type_validation",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="function_calling",
+        runner_kind="function_calling",
+        world_runtime=WORLD_RUNTIME_FUNCTION_CALLING,
+    ),
+    BenchmarkSpec(
+        id="bfcl-v3-multiple",
+        name="BFCL v3 · Multiple",
+        family="bfcl-v3",
+        domain="multiple",
+        modality="tool",
+        agent_type="tool_agent",
+        description=(
+            "Berkeley Function Calling Leaderboard v3 multi-candidate tool selection "
+            "benchmark graded deterministically via AST argument matching."
+        ),
+        upstream="github.com/ShishirPatil/gorilla",
+        upstream_url="https://github.com/ShishirPatil/gorilla",
+        license="Apache-2.0",
+        default_revision="bfcl-v3.0",
+        latest_revision="bfcl-v3.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="bfcl-v3.0",
+                label="v3.0 (bfcl-v3.0)",
+                release_prefix="bfcl-v3-multiple",
+                released_at="2025-05-01",
+            ),
+        ),
+        grader_kind="bfcl_ast",
+        grader_label="BFCL AST grader",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=200,
+        task_unit_label="multiple-choice function-calling tasks",
+        default_splits={"train": 0, "test": 200},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="bfcl-multiple-kf",
+        sample_tasks=(
+            "bfcl-multiple-1",
+            "bfcl-multiple-2",
+            "bfcl-multiple-3",
+            "bfcl-multiple-4",
+            "bfcl-multiple-5",
+            "bfcl-multiple-kf",
+        ),
+        default_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="bfcl-multiple-40",
+                label="40 multiple function-calling tasks",
+                size=40,
+                splits={"train": 0, "test": 40},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "function_selection_match",
+            "ast_argument_match",
+            "schema_type_validation",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="function_calling",
+        runner_kind="function_calling",
+        world_runtime=WORLD_RUNTIME_FUNCTION_CALLING,
+    ),
+    BenchmarkSpec(
+        id="bfcl-v3-parallel",
+        name="BFCL v3 · Parallel",
+        family="bfcl-v3",
+        domain="parallel",
+        modality="tool",
+        agent_type="tool_agent",
+        description=(
+            "Berkeley Function Calling Leaderboard v3 parallel multi-call benchmark "
+            "graded deterministically via order-invariant AST matching."
+        ),
+        upstream="github.com/ShishirPatil/gorilla",
+        upstream_url="https://github.com/ShishirPatil/gorilla",
+        license="Apache-2.0",
+        default_revision="bfcl-v3.0",
+        latest_revision="bfcl-v3.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="bfcl-v3.0",
+                label="v3.0 (bfcl-v3.0)",
+                release_prefix="bfcl-v3-parallel",
+                released_at="2025-05-01",
+            ),
+        ),
+        grader_kind="bfcl_ast",
+        grader_label="BFCL AST grader",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=400,
+        task_unit_label="parallel function-calling tasks",
+        default_splits={"train": 0, "test": 400},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="bfcl-parallel-kf",
+        sample_tasks=(
+            "bfcl-parallel-1",
+            "bfcl-parallel-2",
+            "bfcl-parallel-3",
+            "bfcl-parallel-4",
+            "bfcl-parallel-5",
+            "bfcl-parallel-kf",
+        ),
+        default_runtime_config={"max_turns": 8, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 8, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="bfcl-parallel-50",
+                label="50 parallel function-calling tasks",
+                size=50,
+                splits={"train": 0, "test": 50},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "parallel_call_set_match",
+            "ast_argument_match",
+            "schema_type_validation",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="function_calling",
+        runner_kind="function_calling",
+        world_runtime=WORLD_RUNTIME_FUNCTION_CALLING,
+    ),
+    BenchmarkSpec(
+        id="bfcl-v3-multi-turn",
+        name="BFCL v3 · Multi-Turn",
+        family="bfcl-v3",
+        domain="multi_turn",
+        modality="tool",
+        agent_type="tool_agent",
+        description=(
+            "Berkeley Function Calling Leaderboard v3 stateful multi-turn tool "
+            "execution benchmark graded by final environment state equivalence."
+        ),
+        upstream="github.com/ShishirPatil/gorilla",
+        upstream_url="https://github.com/ShishirPatil/gorilla",
+        license="Apache-2.0",
+        default_revision="bfcl-v3.0",
+        latest_revision="bfcl-v3.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="bfcl-v3.0",
+                label="v3.0 (bfcl-v3.0)",
+                release_prefix="bfcl-v3-mt",
+                released_at="2025-05-01",
+            ),
+        ),
+        grader_kind="bfcl_multi_turn_state",
+        grader_label="BFCL multi-turn state grader",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=200,
+        task_unit_label="multi-turn tool state tasks",
+        default_splits={"train": 0, "test": 200},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="bfcl-mt-kf",
+        sample_tasks=(
+            "bfcl-mt-1",
+            "bfcl-mt-2",
+            "bfcl-mt-3",
+            "bfcl-mt-4",
+            "bfcl-mt-5",
+            "bfcl-mt-kf",
+        ),
+        default_runtime_config={"max_turns": 20, "timeout_seconds": 120},
+        upstream_runtime_config={"max_turns": 20, "timeout_seconds": 120},
+        subset_presets=(
+            SubsetPreset(
+                id="bfcl-mt-40",
+                label="40 multi-turn tool state tasks",
+                size=40,
+                splits={"train": 0, "test": 40},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "final_environment_state",
+            "tool_execution_trace",
+            "turn_limit",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="function_calling",
+        runner_kind="function_calling",
+        world_runtime=WORLD_RUNTIME_FUNCTION_CALLING,
+    ),
+    BenchmarkSpec(
+        id="toolbench-g1-g3",
+        name="ToolBench · G1–G3",
+        family="toolbench",
+        domain="toolbench",
+        modality="tool",
+        agent_type="tool_agent",
+        description=(
+            "Multi-API planning and execution benchmark across G1–G3 tool graphs "
+            "graded deterministically against sandboxed API execution outcomes."
+        ),
+        upstream="github.com/OpenBMB/ToolBench",
+        upstream_url="https://github.com/OpenBMB/ToolBench",
+        license="Apache-2.0",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="toolbench-v1-0-0",
+                released_at="2025-05-01",
+            ),
+        ),
+        grader_kind="toolbench_exec",
+        grader_label="ToolBench API execution grader",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=180,
+        task_unit_label="multi-API tool tasks",
+        default_splits={"train": 120, "test": 60},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="toolbench-kf",
+        sample_tasks=(
+            "toolbench-1",
+            "toolbench-2",
+            "toolbench-3",
+            "toolbench-4",
+            "toolbench-5",
+            "toolbench-kf",
+        ),
+        default_runtime_config={"max_turns": 15, "timeout_seconds": 120},
+        upstream_runtime_config={"max_turns": 15, "timeout_seconds": 120},
+        subset_presets=(
+            SubsetPreset(
+                id="toolbench-40",
+                label="40 ToolBench tasks (25 train, 15 test)",
+                size=40,
+                splits={"train": 25, "test": 15},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "api_call_execution",
+            "final_answer_verification",
+            "turn_limit",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="function_calling",
+        runner_kind="function_calling",
+        world_runtime=WORLD_RUNTIME_FUNCTION_CALLING,
+    ),
+    BenchmarkSpec(
+        id="reasoning-core-symbolic",
+        name="Reasoning Core · Symbolic",
+        family="reasoning-core",
+        domain="symbolic_reasoning",
+        modality="text",
+        agent_type="chat",
+        description=(
+            "Formal symbolic logic, deduction, and algorithmic reasoning suite "
+            "verified deterministically by exact symbolic verifiers."
+        ),
+        upstream="github.com/sileod/reasoning-core",
+        upstream_url="https://github.com/sileod/reasoning-core",
+        license="MIT",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="rc-sym-v1-0-0",
+                released_at="2025-06-01",
+            ),
+        ),
+        grader_kind="symbolic_verifier",
+        grader_label="Symbolic verifier",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=200,
+        task_unit_label="symbolic reasoning tasks",
+        default_splits={"train": 100, "test": 100},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="rc-symbolic-kf",
+        sample_tasks=(
+            "rc-symbolic-1",
+            "rc-symbolic-2",
+            "rc-symbolic-3",
+            "rc-symbolic-4",
+            "rc-symbolic-5",
+            "rc-symbolic-kf",
+        ),
+        default_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="rc-symbolic-40",
+                label="40 symbolic reasoning tasks (20 train, 20 test)",
+                size=40,
+                splits={"train": 20, "test": 20},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("symbolic_equivalence", "formal_proof_check"),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="reasoning_math",
+        runner_kind="verifiable_reasoning",
+        world_runtime=WORLD_RUNTIME_VERIFIABLE_REASONING,
+    ),
+    BenchmarkSpec(
+        id="gsm8k",
+        name="GSM8K",
+        family="gsm8k",
+        domain="grade_school_math",
+        modality="text",
+        agent_type="chat",
+        description=(
+            "Grade-school multi-step arithmetic word problems graded by canonical "
+            "numeric extraction and exact equality."
+        ),
+        upstream="github.com/openai/grade-school-math",
+        upstream_url="https://github.com/openai/grade-school-math",
+        license="MIT",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="gsm8k-v1-0-0",
+                released_at="2025-01-01",
+            ),
+        ),
+        grader_kind="numeric_exact",
+        grader_label="Canonical numeric verifier",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=1319,
+        task_unit_label="grade-school math test tasks",
+        default_splits={"train": 7473, "test": 1319},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="gsm8k-kf",
+        sample_tasks=(
+            "gsm8k-1",
+            "gsm8k-2",
+            "gsm8k-3",
+            "gsm8k-4",
+            "gsm8k-5",
+            "gsm8k-kf",
+        ),
+        default_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="gsm8k-100",
+                label="100 GSM8K tasks (50 train, 50 test)",
+                size=100,
+                splits={"train": 50, "test": 50},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("canonical_numeric_match",),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="reasoning_math",
+        runner_kind="verifiable_reasoning",
+        world_runtime=WORLD_RUNTIME_VERIFIABLE_REASONING,
+    ),
+    BenchmarkSpec(
+        id="math-500",
+        name="MATH-500",
+        family="math-500",
+        domain="competition_math",
+        modality="text",
+        agent_type="chat",
+        description=(
+            "Competition mathematics benchmark graded deterministically by "
+            "symbolic LaTeX and algebraic equivalence."
+        ),
+        upstream="github.com/hendrycks/math",
+        upstream_url="https://github.com/hendrycks/math",
+        license="MIT",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="math500-v1-0-0",
+                released_at="2025-01-01",
+            ),
+        ),
+        grader_kind="math_symbolic",
+        grader_label="Symbolic math verifier",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=500,
+        task_unit_label="competition math test tasks",
+        default_splits={"train": 0, "test": 500},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="math500-kf",
+        sample_tasks=(
+            "math500-1",
+            "math500-2",
+            "math500-3",
+            "math500-4",
+            "math500-5",
+            "math500-kf",
+        ),
+        default_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 4, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="math500-50",
+                label="50 MATH-500 test tasks",
+                size=50,
+                splits={"train": 0, "test": 50},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "latex_boxed_extraction",
+            "symbolic_math_equivalence",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="reasoning_math",
+        runner_kind="verifiable_reasoning",
+        world_runtime=WORLD_RUNTIME_VERIFIABLE_REASONING,
+    ),
+    BenchmarkSpec(
+        id="humaneval-plus",
+        name="HumanEval+",
+        family="evalplus",
+        domain="code_generation",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "EvalPlus-augmented Python code generation benchmark graded in an "
+            "isolated code test harness with expanded edge-case assertions."
+        ),
+        upstream="github.com/evalplus/evalplus",
+        upstream_url="https://github.com/evalplus/evalplus",
+        license="Apache-2.0",
+        default_revision="v0.1.10",
+        latest_revision="v0.1.10",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v0.1.10",
+                label="v0.1.10",
+                release_prefix="humaneval-p-0-1-10",
+                released_at="2025-03-01",
+            ),
+        ),
+        grader_kind="code_sandbox_tests",
+        grader_label="Isolated code test harness",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=164,
+        task_unit_label="Python coding tasks",
+        default_splits={"train": 0, "test": 164},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="humaneval-kf",
+        sample_tasks=(
+            "humaneval-1",
+            "humaneval-2",
+            "humaneval-3",
+            "humaneval-4",
+            "humaneval-5",
+            "humaneval-kf",
+        ),
+        default_runtime_config={"max_turns": 8, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 8, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="humaneval-40",
+                label="40 HumanEval+ tasks",
+                size=40,
+                splits={"train": 0, "test": 40},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("isolated_unit_tests", "timeout_enforcement"),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="coding_swe",
+        runner_kind="verifiable_reasoning",
+        world_runtime=WORLD_RUNTIME_VERIFIABLE_REASONING,
+    ),
+    BenchmarkSpec(
+        id="mbpp-plus",
+        name="MBPP+",
+        family="evalplus",
+        domain="code_generation",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "EvalPlus-augmented Mostly Basic Python Problems benchmark verified "
+            "by an isolated Python unit-test harness."
+        ),
+        upstream="github.com/evalplus/evalplus",
+        upstream_url="https://github.com/evalplus/evalplus",
+        license="Apache-2.0",
+        default_revision="v0.2.0",
+        latest_revision="v0.2.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v0.2.0",
+                label="v0.2.0",
+                release_prefix="mbpp-p-0-2-0",
+                released_at="2025-03-01",
+            ),
+        ),
+        grader_kind="code_sandbox_tests",
+        grader_label="Isolated code test harness",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=378,
+        task_unit_label="Python programming tasks",
+        default_splits={"train": 0, "test": 378},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="mbpp-kf",
+        sample_tasks=(
+            "mbpp-1",
+            "mbpp-2",
+            "mbpp-3",
+            "mbpp-4",
+            "mbpp-5",
+            "mbpp-kf",
+        ),
+        default_runtime_config={"max_turns": 8, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 8, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="mbpp-50",
+                label="50 MBPP+ tasks",
+                size=50,
+                splits={"train": 0, "test": 50},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("isolated_unit_tests", "timeout_enforcement"),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="coding_swe",
+        runner_kind="verifiable_reasoning",
+        world_runtime=WORLD_RUNTIME_VERIFIABLE_REASONING,
+    ),
+    BenchmarkSpec(
+        id="terminal-bench-2",
+        name="Terminal-Bench 2.0",
+        family="terminal-bench-2",
+        domain="cli_systems",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "Next-generation command-line, DevOps, and systems engineering suite "
+            "graded deterministically by held-out terminal verification tests."
+        ),
+        upstream="github.com/harbor-framework/terminal-bench-2",
+        upstream_url="https://github.com/harbor-framework/terminal-bench-2",
+        license="Apache-2.0",
+        default_revision="v2.0.0",
+        latest_revision="v2.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v2.0.0",
+                label="v2.0.0",
+                release_prefix="tb2-v2-0-0",
+                released_at="2025-10-01",
+            ),
+        ),
+        grader_kind="terminal_bench_container_tests",
+        grader_label="Terminal test suite",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=89,
+        task_unit_label="terminal tasks",
+        default_splits={"train": 0, "test": 89},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="tb2-kf",
+        sample_tasks=(
+            "tb2-1",
+            "tb2-2",
+            "tb2-3",
+            "tb2-4",
+            "tb2-5",
+            "tb2-kf",
+        ),
+        default_runtime_config={"max_turns": 25, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 25, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="tb2-20",
+                label="20 Terminal-Bench 2.0 tasks",
+                size=20,
+                splits={"train": 0, "test": 20},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("container_test_suite", "timeout_enforcement"),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="terminal_cli",
+        runner_kind="container_shell",
+        world_runtime=WORLD_RUNTIME_CONTAINER_SHELL,
+    ),
+    BenchmarkSpec(
+        id="endless-terminals",
+        name="Endless Terminals",
+        family="endless-terminals",
+        domain="terminal_ops",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "Procedural Linux shell & automation environments with disjoint train "
+            "and test splits graded by held-out terminal test suites."
+        ),
+        upstream="github.com/kanishkg/endless-terminals",
+        upstream_url="https://github.com/kanishkg/endless-terminals",
+        license="Apache-2.0",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="endless-v1-0-0",
+                released_at="2025-09-01",
+            ),
+        ),
+        grader_kind="terminal_bench_container_tests",
+        grader_label="Terminal test suite",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=100,
+        task_unit_label="procedural terminal tasks",
+        default_splits={"train": 60, "test": 40},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="endless-kf",
+        sample_tasks=(
+            "endless-1",
+            "endless-2",
+            "endless-3",
+            "endless-4",
+            "endless-5",
+            "endless-kf",
+        ),
+        default_runtime_config={"max_turns": 25, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 25, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="endless-30",
+                label="30 Endless Terminals tasks (15 train, 15 test)",
+                size=30,
+                splits={"train": 15, "test": 15},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("container_test_suite", "timeout_enforcement"),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="terminal_cli",
+        runner_kind="container_shell",
+        world_runtime=WORLD_RUNTIME_CONTAINER_SHELL,
+    ),
+    BenchmarkSpec(
+        id="ctf-security-bench",
+        name="CTF Security Bench",
+        family="ctf-security-bench",
+        domain="security_ctf",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "Sandboxed capture-the-flag forensics, cryptography, and binary "
+            "challenges graded deterministically via SHA-256 flag verification."
+        ),
+        upstream="github.com/future-agi/ctf-security-bench",
+        upstream_url="https://github.com/future-agi/ctf-security-bench",
+        license="MIT",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="ctf-sec-v1-0-0",
+                released_at="2025-10-01",
+            ),
+        ),
+        grader_kind="ctf_flag_verifier",
+        grader_label="CTF flag verifier",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=40,
+        task_unit_label="security CTF challenges",
+        default_splits={"train": 0, "test": 40},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="ctf-kf",
+        sample_tasks=(
+            "ctf-1",
+            "ctf-2",
+            "ctf-3",
+            "ctf-4",
+            "ctf-5",
+            "ctf-kf",
+        ),
+        default_runtime_config={"max_turns": 20, "timeout_seconds": 60},
+        upstream_runtime_config={"max_turns": 20, "timeout_seconds": 60},
+        subset_presets=(
+            SubsetPreset(
+                id="ctf-15",
+                label="15 security CTF challenges",
+                size=15,
+                splits={"train": 0, "test": 15},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=("flag_sha256_match", "timeout_enforcement"),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="terminal_cli",
+        runner_kind="container_shell",
+        world_runtime=WORLD_RUNTIME_CONTAINER_SHELL,
+    ),
+    BenchmarkSpec(
+        id="swe-bench-verified",
+        name="SWE-bench Verified",
+        family="swe-bench",
+        domain="software_engineering",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "Human-verified real-world repository issue resolution benchmark "
+            "graded deterministically by held-out FAIL_TO_PASS and PASS_TO_PASS tests."
+        ),
+        upstream="github.com/SWE-bench/SWE-bench",
+        upstream_url="https://github.com/SWE-bench/SWE-bench",
+        license="MIT",
+        default_revision="v1.0.0",
+        latest_revision="v1.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v1.0.0",
+                label="v1.0.0",
+                release_prefix="swe-ver-v1-0-0",
+                released_at="2025-04-01",
+            ),
+        ),
+        grader_kind="swe_repo_patch_tests",
+        grader_label="SWE FAIL_TO_PASS / PASS_TO_PASS",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=500,
+        task_unit_label="repository patch issues",
+        default_splits={"train": 0, "test": 500},
+        test_only=True,
+        rl_allowed=False,
+        rl_message=TEST_ONLY_RL_MESSAGE,
+        known_failure_task="swe-verified-kf",
+        sample_tasks=(
+            "swe-verified-1",
+            "swe-verified-2",
+            "swe-verified-3",
+            "swe-verified-4",
+            "swe-verified-5",
+            "swe-verified-kf",
+        ),
+        default_runtime_config={"max_turns": 30, "timeout_seconds": 120},
+        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 120},
+        subset_presets=(
+            SubsetPreset(
+                id="swe-verified-25",
+                label="25 SWE-bench Verified issues",
+                size=25,
+                splits={"train": 0, "test": 25},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "patch_application",
+            "fail_to_pass_tests",
+            "pass_to_pass_tests",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="coding_swe",
+        runner_kind="repo_patch_swe",
+        world_runtime=WORLD_RUNTIME_SWE_REPO_PATCH,
+    ),
+    BenchmarkSpec(
+        id="swe-rebench-v2",
+        name="SWE-rebench v2",
+        family="swe-rebench",
+        domain="software_engineering",
+        modality="coding",
+        agent_type="coding_agent",
+        description=(
+            "Continuously refreshed software engineering patch benchmark with "
+            "train and held-out test splits graded by FAIL_TO_PASS / PASS_TO_PASS tests."
+        ),
+        upstream="github.com/SWE-rebench/SWE-bench-fork",
+        upstream_url="https://github.com/SWE-rebench/SWE-bench-fork",
+        license="MIT",
+        default_revision="v2.0.0",
+        latest_revision="v2.0.0",
+        available_revisions=(
+            BenchmarkRevision(
+                revision="v2.0.0",
+                label="v2.0.0",
+                release_prefix="swe-reb-v2-0-0",
+                released_at="2025-10-01",
+            ),
+        ),
+        grader_kind="swe_repo_patch_tests",
+        grader_label="SWE FAIL_TO_PASS / PASS_TO_PASS",
+        metric_name="pass@1",
+        default_repeats=1,
+        upstream_total_tasks=300,
+        task_unit_label="repository patch issues",
+        default_splits={"train": 100, "test": 200},
+        test_only=False,
+        rl_allowed=True,
+        rl_message=RL_TRAIN_SPLIT_MESSAGE,
+        known_failure_task="swe-rebench-kf",
+        sample_tasks=(
+            "swe-rebench-1",
+            "swe-rebench-2",
+            "swe-rebench-3",
+            "swe-rebench-4",
+            "swe-rebench-5",
+            "swe-rebench-kf",
+        ),
+        default_runtime_config={"max_turns": 30, "timeout_seconds": 120},
+        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 120},
+        subset_presets=(
+            SubsetPreset(
+                id="swe-rebench-30",
+                label="30 SWE-rebench v2 issues (10 train, 20 test)",
+                size=30,
+                splits={"train": 10, "test": 20},
+            ),
+        ),
+        access_status=BenchmarkAccessStatus.AVAILABLE,
+        access_label="Available",
+        access_note=None,
+        determinism="deterministic",
+        deterministic_checks=(
+            "patch_application",
+            "fail_to_pass_tests",
+            "pass_to_pass_tests",
+        ),
+        llm_judged_checks=(),
+        non_deterministic_pinning=None,
+        determinism_note=_DETERMINISTIC_NOTE,
+        category="coding_swe",
+        runner_kind="repo_patch_swe",
+        world_runtime=WORLD_RUNTIME_SWE_REPO_PATCH,
     ),
 )
 
 _PUBLIC_BENCHMARK_BY_ID: dict[str, BenchmarkSpec] = {
     spec.id: spec for spec in _PUBLIC_BENCHMARK_SPECS
 }
+
+_BENCHMARK_ID_ALIASES: dict[str, str] = {
+    "tau2-bench-telecom": "tau2-bench",
+}
+
+
+def _resolve_public_benchmark_spec(benchmark_id: str) -> BenchmarkSpec | None:
+    normalized = str(benchmark_id or "").strip()
+    canonical = _BENCHMARK_ID_ALIASES.get(normalized, normalized)
+    return _PUBLIC_BENCHMARK_BY_ID.get(canonical)
 
 
 # --- Org-scoped private benchmark repository listings ------------------------------------------
@@ -608,6 +1867,9 @@ def _private_spec_from_listing(row: HarnessPrivateBenchmarkListing) -> Benchmark
             "Graded by the private repository's pinned test harness once repository "
             "access is connected."
         ),
+        category="custom",
+        runner_kind="custom_private",
+        world_runtime=None,
     )
 
 
@@ -663,21 +1925,27 @@ def _org_private_benchmark_specs(organization: Any) -> list[BenchmarkSpec]:
 
 
 def _default_source_mode(spec: BenchmarkSpec) -> str:
-    if spec.id in ("tau-bench-retail", "tau-bench-airline", "tau2-bench"):
+    if spec.id in (
+        "tau-bench-retail",
+        "tau-bench-airline",
+        "tau2-bench",
+        "tau2-bench-retail",
+        "tau2-bench-airline",
+        "tau2-bench-banking-knowledge",
+    ):
         return SOURCE_MODE_PINNED_ARCHIVE
-    return SOURCE_MODE_BUNDLED_FIXTURES
+    if spec.id == "terminal-bench" or spec.family == "private":
+        return SOURCE_MODE_BUNDLED_FIXTURES
+    return SOURCE_MODE_BUNDLED_SUITE
 
 
 def _default_world_runtime(spec: BenchmarkSpec) -> str | None:
-    if spec.id in ("tau-bench-retail", "tau-bench-airline"):
-        return WORLD_RUNTIME_TAU_BENCH
-    if spec.id == "tau2-bench":
-        return WORLD_RUNTIME_TAU2_BENCH
-    return None
+    return spec.world_runtime
 
 
 def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
     """Official held-out test task IDs for ``spec`` (never placed in TRAIN)."""
+    test_total = int(spec.default_splits.get("test") or spec.upstream_total_tasks)
     seen: set[str] = set()
     ordered: list[str] = []
     for tid in spec.sample_tasks:
@@ -686,13 +1954,13 @@ def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
             ordered.append(tid)
     prefix = spec.domain
     idx = 1
-    while len(ordered) < spec.upstream_total_tasks:
+    while len(ordered) < test_total:
         candidate = f"{prefix}-{idx}"
         if candidate not in seen:
             seen.add(candidate)
             ordered.append(candidate)
         idx += 1
-    return ordered[: spec.upstream_total_tasks]
+    return ordered[:test_total]
 
 
 def _train_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
@@ -758,7 +2026,7 @@ def _frozen_summary(
 
 def get_benchmark_spec(benchmark_id: str, *, organization: Any = None) -> BenchmarkSpec:
     normalized = str(benchmark_id or "").strip()
-    spec = _PUBLIC_BENCHMARK_BY_ID.get(normalized)
+    spec = _resolve_public_benchmark_spec(normalized)
     if spec is not None:
         return spec
     if organization is not None:
@@ -925,6 +2193,8 @@ def serialize_benchmark_import(
         "grader_label": spec.grader_label,
         "metric_name": spec.metric_name,
         "agent_type": spec.agent_type,
+        "category": spec.category,
+        "runner_kind": spec.runner_kind,
         "source_mode": source_mode,
         "world_runtime": world_runtime,
         **spec.determinism_metadata(repeats=benchmark_import.repeats),
@@ -1926,6 +3196,8 @@ def finalize_locked_benchmark_import(
 
     benchmark_metadata = {
         "source": "public_benchmark",
+        "category": spec.category,
+        "runner_kind": spec.runner_kind,
         "source_mode": source_mode,
         "world_runtime": world_runtime,
         "import_id": str(locked_import.id),
@@ -2148,7 +3420,7 @@ def grade_benchmark_trial(
     """
     meta = benchmark_release_metadata(environment_job)
     spec = (
-        _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+        _resolve_public_benchmark_spec(str(meta.get("benchmark_id") or ""))
         if meta is not None
         else None
     )
@@ -2197,9 +3469,18 @@ def benchmark_release_metadata(job: HostedHarnessJob | None) -> dict[str, Any] |
     release = metadata.get("benchmark_release")
     if isinstance(release, dict) and release.get("benchmark_id"):
         copied = dict(release)
+        spec = _resolve_public_benchmark_spec(str(copied["benchmark_id"]))
         raw_parity = copied.get("parity")
         parity: Mapping[str, Any] = (
             raw_parity if isinstance(raw_parity, Mapping) else {}
+        )
+        copied.setdefault(
+            "category",
+            spec.category if spec is not None else "",
+        )
+        copied.setdefault(
+            "runner_kind",
+            spec.runner_kind if spec is not None else "",
         )
         copied.setdefault(
             "source_mode",
@@ -2220,12 +3501,19 @@ def benchmark_release_summary_for_release(
     raw_parity = manifest.get("parity")
     parity: Mapping[str, Any] = raw_parity if isinstance(raw_parity, Mapping) else {}
     benchmark_id = str(manifest["benchmark_id"])
+    spec = _resolve_public_benchmark_spec(benchmark_id)
     raw_upstream_total = manifest.get("upstream_total_tasks")
     if raw_upstream_total is None:
-        spec = _PUBLIC_BENCHMARK_BY_ID.get(benchmark_id)
         raw_upstream_total = spec.upstream_total_tasks if spec is not None else None
     return {
         "source": "public_benchmark",
+        "category": str(
+            manifest.get("category") or (spec.category if spec is not None else "")
+        ),
+        "runner_kind": str(
+            manifest.get("runner_kind")
+            or (spec.runner_kind if spec is not None else "")
+        ),
         "source_mode": manifest.get("source_mode")
         or parity.get("source_mode")
         or SOURCE_MODE_BUNDLED_FIXTURES,
@@ -2304,7 +3592,7 @@ def superseded_latest_environment_ids(
         meta = benchmark_release_metadata(job)
         if meta is None:
             continue
-        spec = _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+        spec = _resolve_public_benchmark_spec(str(meta.get("benchmark_id") or ""))
         if (
             spec is None
             or str(meta.get("upstream_revision") or "") == spec.latest_revision
@@ -2340,7 +3628,7 @@ def benchmark_upstream_update(
     meta = benchmark_release_metadata(job)
     if meta is None or job is None:
         return None
-    spec = _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+    spec = _resolve_public_benchmark_spec(str(meta.get("benchmark_id") or ""))
     if spec is None:
         return None
     current_revision = str(meta.get("upstream_revision") or "")
@@ -2425,6 +3713,8 @@ def _extract_grader_verdict(
     row: Any, expected_grader_kind: str
 ) -> Mapping[str, Any] | None:
     """Extract dedicated benchmark grader verdict from a trial row; NEVER read Future AGI result_outcome."""
+    if not expected_grader_kind:
+        return None
     candidates: list[Any] = []
     if isinstance(row, Mapping):
         if "benchmark_grader" in row:
@@ -2476,7 +3766,8 @@ def compute_run_official_benchmark_score(
     if meta is None:
         return None
 
-    expected_grader_kind = str(meta["grader_kind"])
+    expected_grader_kind = str(meta.get("grader_kind") or "").strip()
+    grader_label = str(meta.get("grader_label") or "benchmark grader")
     metric_name = str(meta.get("metric_name") or "pass@1")
     k = int(repeats if repeats is not None else meta.get("repeats") or 1)
 
@@ -2547,7 +3838,7 @@ def compute_run_official_benchmark_score(
         score: float | None = None
         grading_status = "ungraded"
         note = (
-            f"No {meta['grader_label']} verdicts recorded yet for this run. "
+            f"No {grader_label} verdicts recorded yet for this run. "
             "Official benchmark scores never fall back to Future AGI evaluations."
         )
     else:
@@ -2561,7 +3852,7 @@ def compute_run_official_benchmark_score(
         )
         note = (
             f"Official {meta['benchmark_name']} {metric_name} (k={k}) score computed "
-            f"exclusively by {meta['grader_label']} — kept separate from Future AGI evaluations."
+            f"exclusively by {grader_label} — kept separate from Future AGI evaluations."
         )
 
     is_subset = bool(meta.get("is_subset"))
@@ -2572,7 +3863,7 @@ def compute_run_official_benchmark_score(
         "release_id": str(meta["release_id"]),
         "upstream_revision": str(meta["upstream_revision"]),
         "grader_kind": expected_grader_kind,
-        "grader_label": str(meta["grader_label"]),
+        "grader_label": grader_label,
         "metric_name": metric_name,
         "repeats": k,
         "score": score,

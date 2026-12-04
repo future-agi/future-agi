@@ -226,6 +226,7 @@ def benchmark_job_payload(
         "action": action,
         "import_id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
+        "runner_kind": str(getattr(spec, "runner_kind", "") or "stateful_tool_world"),
         "upstream_revision": benchmark_import.upstream_revision,
         "release_id": benchmark_import.release_id,
         "name": final_name,

@@ -26,18 +26,25 @@ BENCHMARK_VERDICT_SCHEMA = "futureagi.benchmark-verdict.v1"
 VERIFICATION_MODE_PINNED_REPLAY = "pinned_reference_replay"
 VERIFICATION_MODE_PINNED_TRAJECTORY_REPLAY = "pinned_reference_trajectory_replay"
 VERIFICATION_MODE_LIVE_WORLD_REPLAY = "live_upstream_world_replay"
+VERIFICATION_MODE_BUNDLED_SUITE = "bundled_reference_suite"
 VALID_VERIFICATION_MODES = frozenset(
     {
         VERIFICATION_MODE_LIVE_WORLD_REPLAY,
         VERIFICATION_MODE_PINNED_REPLAY,
         VERIFICATION_MODE_PINNED_TRAJECTORY_REPLAY,
+        VERIFICATION_MODE_BUNDLED_SUITE,
     }
 )
 SOURCE_MODE_UPSTREAM_CHECKOUT = "upstream_checkout"
 SOURCE_MODE_PINNED_ARCHIVE = "pinned_archive"
 SOURCE_MODE_BUNDLED_FIXTURES = "bundled_fixtures"
+SOURCE_MODE_BUNDLED_SUITE = "bundled_reference_suite"
 WORLD_RUNTIME_TAU_BENCH = "tau_bench_world"
 WORLD_RUNTIME_TAU2_BENCH = "tau2_bench_world"
+WORLD_RUNTIME_FUNCTION_CALLING = "function_calling_world"
+WORLD_RUNTIME_VERIFIABLE_REASONING = "verifiable_reasoning_world"
+WORLD_RUNTIME_CONTAINER_SHELL = "container_shell_world"
+WORLD_RUNTIME_SWE_REPO_PATCH = "swe_repo_patch_world"
 DB_HASH_ALGO_TAU_BENCH = "tau_bench_consistent_hash"
 DB_HASH_ALGO_TAU2 = "tau2_dict_hash"
 DB_HASH_ALGO_CANONICAL_JSON = "canonical_json"
@@ -52,6 +59,43 @@ REFERENCE_AGENT_NAME = "pinned-reference-agent"
 
 TERMINAL_BENCH_GRADER_KINDS = frozenset(
     {"terminal_bench_container_tests", "terminal_bench_pytest"}
+)
+
+KNOWN_BENCHMARK_GRADER_KINDS: frozenset[str] = frozenset(
+    {
+        "tau_bench_db_hash",
+        "tau2_dual_control",
+        "bfcl_ast",
+        "bfcl_multi_turn_state",
+        "toolbench_exec",
+        "symbolic_verifier",
+        "numeric_exact",
+        "math_symbolic",
+        "code_sandbox_tests",
+        "terminal_bench_container_tests",
+        "ctf_flag_verifier",
+        "swe_repo_patch_tests",
+    }
+)
+
+GRADER_KIND_LABELS: dict[str, str] = {
+    "tau_bench_db_hash": "τ-bench DB-hash grader",
+    "tau2_dual_control": "τ²-bench dual-control grader",
+    "bfcl_ast": "BFCL AST grader",
+    "bfcl_multi_turn_state": "BFCL multi-turn state grader",
+    "toolbench_exec": "ToolBench API execution grader",
+    "symbolic_verifier": "Symbolic verifier",
+    "numeric_exact": "Canonical numeric verifier",
+    "math_symbolic": "Symbolic math verifier",
+    "code_sandbox_tests": "Isolated code test harness",
+    "terminal_bench_container_tests": "Terminal test suite",
+    "terminal_bench_pytest": "Terminal test suite",
+    "ctf_flag_verifier": "CTF flag verifier",
+    "swe_repo_patch_tests": "SWE FAIL_TO_PASS / PASS_TO_PASS",
+}
+
+_ALLOWED_VERDICT_GRADER_KINDS: frozenset[str] = (
+    KNOWN_BENCHMARK_GRADER_KINDS | TERMINAL_BENCH_GRADER_KINDS | {"custom_private"}
 )
 
 TRUSTED_VERDICT_REQUIRED_REASON = (
@@ -95,15 +139,51 @@ _SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,96}$")
 _HEX_RE = re.compile(r"^[0-9a-f]{7,}$")
 _SENSITIVE_VERDICT_DETAIL_KEYS = frozenset(
     {
-        "output_checks",
-        "missing_actions",
-        "failed_assertions",
         "env_assertion_checks",
+        "expected_answer",
+        "expected_calls",
+        "expected_db_hash",
+        "expected_flag",
+        "expected_flag_sha256",
         "expected_outputs",
+        "expected_patch",
+        "expected_state",
+        "expected_user_db_hash",
+        "failed_assertions",
         "gold_actions",
+        "gold_answer",
+        "gold_calls",
+        "gold_code",
+        "gold_edits",
+        "gold_message",
+        "gold_patch",
+        "gold_solution",
+        "gold_trajectory",
+        "ground_truth",
+        "held_out_tests",
+        "hidden_tests",
+        "kf_answer",
+        "kf_calls",
+        "kf_code",
+        "kf_patch",
+        "known_failure",
+        "missing_actions",
         "nl_assertions",
+        "oracle_command",
+        "output_checks",
+        "possible_answer",
+        "reference_solution",
         "required_actions",
         "required_assertions",
+        "required_calls",
+        "secret_flag",
+        "solution",
+        "solution_code",
+        "test_list",
+        "test_patch",
+        "verifier_ground_truth",
+        "verifier_script",
+        "verifier_spec",
     }
 )
 
@@ -124,18 +204,42 @@ def _revisions_match(expected: str, actual: str) -> bool:
 def _sanitize_verdict_value(value: Any) -> Any:
     if isinstance(value, Mapping):
         return _sanitize_verdict_details(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_sanitize_verdict_value(item) for item in value]
     return value
 
 
 def _sanitize_verdict_details(details: Mapping[str, Any]) -> dict[str, Any]:
-    """Strip held-out ground-truth keys recursively from E2B verdict details before storage."""
+    """Strip held-out ground-truth keys recursively (case-insensitively) before storage."""
     cleaned: dict[str, Any] = {}
     for key, value in details.items():
-        if str(key) in _SENSITIVE_VERDICT_DETAIL_KEYS:
+        key_str = str(key)
+        if key_str.lower() in _SENSITIVE_VERDICT_DETAIL_KEYS:
             continue
-        cleaned[str(key)] = _sanitize_verdict_value(value)
+        cleaned[key_str] = _sanitize_verdict_value(value)
+    return cleaned
+
+
+_TOP_LEVEL_VERDICT_SAFE_HASH_KEYS = frozenset(
+    {"expected_db_hash", "expected_user_db_hash"}
+)
+
+
+def sanitize_benchmark_verdict_payload(verdict: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy of a receipt ``benchmark_verdict`` safe to persist in call metadata."""
+    cleaned: dict[str, Any] = {}
+    for key, value in verdict.items():
+        key_str = str(key)
+        lowered = key_str.lower()
+        if (
+            lowered in _SENSITIVE_VERDICT_DETAIL_KEYS
+            and lowered not in _TOP_LEVEL_VERDICT_SAFE_HASH_KEYS
+        ):
+            continue
+        if key_str == "details":
+            cleaned[key_str] = _sanitize_verdict_value(value)
+        else:
+            cleaned[key_str] = value
     return cleaned
 
 
@@ -217,10 +321,10 @@ def _fail_closed_verdict(
     scenario_key: str | None = None,
 ) -> dict[str, Any]:
     stored: dict[str, Any] = {
-        "grader_kind": str(meta["grader_kind"]),
-        "benchmark_id": str(meta["benchmark_id"]),
-        "release_id": str(meta["release_id"]),
-        "upstream_revision": str(meta["upstream_revision"]),
+        "grader_kind": str(meta.get("grader_kind") or "").strip(),
+        "benchmark_id": str(meta.get("benchmark_id") or "").strip(),
+        "release_id": str(meta.get("release_id") or "").strip(),
+        "upstream_revision": str(meta.get("upstream_revision") or "").strip(),
         "passed": False,
         "reward": 0.0,
         "timed_out": False,
@@ -242,10 +346,21 @@ def _validate_e2b_verdict(
     scenario_key: str | None = None,
 ) -> dict[str, Any]:
     """Validate an authenticated E2B controller verdict against locked release metadata."""
-    expected_grader_kind = str(meta["grader_kind"])
-    expected_benchmark_id = str(meta["benchmark_id"])
-    expected_upstream_revision = str(meta["upstream_revision"])
-    expected_release_id = str(meta["release_id"])
+    expected_grader_kind = str(meta.get("grader_kind") or "").strip()
+    expected_benchmark_id = str(meta.get("benchmark_id") or "").strip()
+    expected_upstream_revision = str(meta.get("upstream_revision") or "").strip()
+    expected_release_id = str(meta.get("release_id") or "").strip()
+
+    if expected_grader_kind not in _ALLOWED_VERDICT_GRADER_KINDS:
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=(
+                f"Locked release grader_kind {expected_grader_kind!r} is not a "
+                "recognized benchmark grader."
+            ),
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
 
     try:
         validate_jsonb_strings(dict(verdict), field="benchmark_verdict")
@@ -339,15 +454,45 @@ def _validate_e2b_verdict(
             scenario_key=scenario_key,
         )
 
+    if raw_passed and raw_errored:
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=(
+                "Contradictory benchmark verdict: 'passed' and 'errored' cannot "
+                "both be true."
+            ),
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
     passed = raw_passed
     errored = raw_errored
     timed_out = raw_timed_out
     nl_ungraded = raw_nl_ungraded
     grading_status = raw_status or "graded"
 
-    # Non-deterministic NL assertion honesty: ungraded NL rubric can NEVER pass.
+    details = verdict.get("details")
+    if errored and "details" in verdict and details is not None:
+        if not isinstance(details, Mapping):
+            return _fail_closed_verdict(
+                meta=meta,
+                reason="Benchmark verdict 'details' must be a mapping when errored=True.",
+                now_iso=now_iso,
+                scenario_key=scenario_key,
+            )
+        failure_domain = str(details.get("failure_domain") or "").strip().lower()
+        if failure_domain not in ("", "agent"):
+            # Infrastructure / environment / grading faults must NEVER count as
+            # agent errors or deflate pass^k — downgrade to ungraded.
+            errored = False
+            passed = False
+            grading_status = "ungraded"
+
+    # Non-deterministic NL assertion honesty & ungraded trials: an ungraded
+    # trial can NEVER count as either a pass or an agent error.
     if nl_ungraded or grading_status == "ungraded":
         passed = False
+        errored = False
         grading_status = "ungraded"
 
     if errored:
@@ -408,6 +553,8 @@ def _validate_e2b_verdict(
         "outputs_matched",
         "env_assertions_matched",
         "nl_assertions_matched",
+        "fail_to_pass_matched",
+        "pass_to_pass_matched",
     ):
         if isinstance(verdict.get(bool_key), bool):
             stored[bool_key] = verdict[bool_key]
@@ -498,7 +645,7 @@ def record_hosted_benchmark_verdict(
             trusted_verdict = receipt_body["benchmark_verdict"]
 
     now_iso = timezone.now().isoformat()
-    expected_grader_kind = str(meta["grader_kind"])
+    expected_grader_kind = str(meta.get("grader_kind") or "").strip()
     runtime_config = dict(
         meta.get("runtime_config")
         or (getattr(spec, "upstream_runtime_config", None) or {})

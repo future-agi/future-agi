@@ -29917,6 +29917,8 @@ export interface HarnessBenchmarkReleaseMetadataApi {
   supersedes_environment_id?: string;
   locked_at: string;
   frozen_summary: string;
+  category?: string;
+  runner_kind?: string;
   source_mode?: string;
   world_runtime?: string;
 }
@@ -38393,6 +38395,8 @@ export interface HarnessBenchmarkReleaseSummaryApi {
   parity?: HarnessBenchmarkParitySummaryApi;
   source_mode?: string;
   world_runtime?: string;
+  category?: string;
+  runner_kind?: string;
 }
 
 export interface HarnessReleaseApi {
@@ -38998,6 +39002,8 @@ export interface HarnessBenchmarkVerdictApi {
   outputs_matched?: boolean;
   env_assertions_matched?: boolean;
   nl_assertions_matched?: boolean;
+  fail_to_pass_matched?: boolean;
+  pass_to_pass_matched?: boolean;
   reward_basis?: string[];
   /**
    * @minimum 0
@@ -58970,6 +58976,8 @@ export interface HarnessBenchmarkCatalogEntryApi {
   name: string;
   family: string;
   domain: string;
+  category?: string;
+  runner_kind?: string;
   modality: string;
   agent_type: string;
   description: string;
@@ -59176,6 +59184,15 @@ export interface HarnessBenchmarkParityReportApi {
   source_digest?: string;
 }
 
+export interface HarnessBenchmarkJobFailureApi {
+  /** @maxLength 128 */
+  code: string;
+  /** @maxLength 2000 */
+  message: string;
+  /** @maxLength 128 */
+  stage?: string;
+}
+
 export interface HarnessBenchmarkLockedReleaseRefApi {
   release_id: string;
   environment_release_id: string;
@@ -59184,15 +59201,6 @@ export interface HarnessBenchmarkLockedReleaseRefApi {
   suite_release_digest?: string;
   environment_id?: string;
   locked_at?: string;
-}
-
-export interface HarnessBenchmarkJobFailureApi {
-  /** @maxLength 128 */
-  code: string;
-  /** @maxLength 2000 */
-  message: string;
-  /** @maxLength 128 */
-  stage?: string;
 }
 
 export interface HarnessBenchmarkImportApi {
@@ -59211,6 +59219,8 @@ export interface HarnessBenchmarkImportApi {
   grader_label: string;
   metric_name: string;
   agent_type: string;
+  category?: string;
+  runner_kind?: string;
   determinism: HarnessBenchmarkImportApiDeterminism;
   deterministic_checks: string[];
   llm_judged_checks: string[];
@@ -59230,6 +59240,11 @@ export interface HarnessBenchmarkImportApi {
   runtime_config: HarnessBenchmarkRuntimeConfigApi;
   parity?: HarnessBenchmarkParityReportApi;
   parity_matched: boolean;
+  parity_job_id?: string;
+  parity_job_status?: HarnessBenchmarkImportApiParityJobStatus;
+  lock_job_id?: string;
+  lock_job_status?: HarnessBenchmarkImportApiLockJobStatus;
+  job_failure?: HarnessBenchmarkJobFailureApi;
   locked_release?: HarnessBenchmarkLockedReleaseRefApi;
   locked_environment_release_id?: string;
   locked_suite_release_id?: string;
@@ -59239,11 +59254,6 @@ export interface HarnessBenchmarkImportApi {
   created_at?: string;
   source_mode?: string;
   world_runtime?: string;
-  parity_job_id?: string;
-  parity_job_status?: HarnessBenchmarkImportApiParityJobStatus;
-  lock_job_id?: string;
-  lock_job_status?: HarnessBenchmarkImportApiLockJobStatus;
-  job_failure?: HarnessBenchmarkJobFailureApi;
 }
 
 export type HarnessBenchmarkImportForbiddenApiType =

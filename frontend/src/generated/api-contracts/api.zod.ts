@@ -64844,6 +64844,8 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           supersedes_environment_id: zod.string().uuid().optional(),
           locked_at: zod.string(),
           frozen_summary: zod.string(),
+          category: zod.string().optional(),
+          runner_kind: zod.string().optional(),
           source_mode: zod.string().optional(),
           world_runtime: zod.string().optional(),
         })
@@ -66030,6 +66032,8 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       supersedes_environment_id: zod.string().uuid().optional(),
       locked_at: zod.string(),
       frozen_summary: zod.string(),
+      category: zod.string().optional(),
+      runner_kind: zod.string().optional(),
       source_mode: zod.string().optional(),
       world_runtime: zod.string().optional(),
     })
@@ -67090,6 +67094,8 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       supersedes_environment_id: zod.string().uuid().optional(),
       locked_at: zod.string(),
       frozen_summary: zod.string(),
+      category: zod.string().optional(),
+      runner_kind: zod.string().optional(),
       source_mode: zod.string().optional(),
       world_runtime: zod.string().optional(),
     })
@@ -77561,6 +77567,8 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
           supersedes_environment_id: zod.string().uuid().optional(),
           locked_at: zod.string(),
           frozen_summary: zod.string(),
+          category: zod.string().optional(),
+          runner_kind: zod.string().optional(),
           source_mode: zod.string().optional(),
           world_runtime: zod.string().optional(),
         })
@@ -78774,6 +78782,8 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         supersedes_environment_id: zod.string().uuid().optional(),
         locked_at: zod.string(),
         frozen_summary: zod.string(),
+        category: zod.string().optional(),
+        runner_kind: zod.string().optional(),
         source_mode: zod.string().optional(),
         world_runtime: zod.string().optional(),
       })
@@ -80077,6 +80087,8 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         supersedes_environment_id: zod.string().uuid().optional(),
         locked_at: zod.string(),
         frozen_summary: zod.string(),
+        category: zod.string().optional(),
+        runner_kind: zod.string().optional(),
         source_mode: zod.string().optional(),
         world_runtime: zod.string().optional(),
       })
@@ -86563,6 +86575,8 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
       supersedes_environment_id: zod.string().uuid().optional(),
       locked_at: zod.string(),
       frozen_summary: zod.string(),
+      category: zod.string().optional(),
+      runner_kind: zod.string().optional(),
       source_mode: zod.string().optional(),
       world_runtime: zod.string().optional(),
     })
@@ -87158,6 +87172,8 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
         supersedes_environment_id: zod.string().uuid().optional(),
         locked_at: zod.string(),
         frozen_summary: zod.string(),
+        category: zod.string().optional(),
+        runner_kind: zod.string().optional(),
         source_mode: zod.string().optional(),
         world_runtime: zod.string().optional(),
       })
@@ -87774,6 +87790,8 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
         supersedes_environment_id: zod.string().uuid().optional(),
         locked_at: zod.string(),
         frozen_summary: zod.string(),
+        category: zod.string().optional(),
+        runner_kind: zod.string().optional(),
         source_mode: zod.string().optional(),
         world_runtime: zod.string().optional(),
       })
@@ -88413,6 +88431,8 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
         supersedes_environment_id: zod.string().uuid().optional(),
         locked_at: zod.string(),
         frozen_summary: zod.string(),
+        category: zod.string().optional(),
+        runner_kind: zod.string().optional(),
         source_mode: zod.string().optional(),
         world_runtime: zod.string().optional(),
       })
@@ -88960,6 +88980,8 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
         supersedes_environment_id: zod.string().uuid().optional(),
         locked_at: zod.string(),
         frozen_summary: zod.string(),
+        category: zod.string().optional(),
+        runner_kind: zod.string().optional(),
         source_mode: zod.string().optional(),
         world_runtime: zod.string().optional(),
       })
@@ -92108,6 +92130,8 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
             .optional(),
           source_mode: zod.string().optional(),
           world_runtime: zod.string().optional(),
+          category: zod.string().optional(),
+          runner_kind: zod.string().optional(),
         })
         .optional(),
     }),
@@ -93584,6 +93608,8 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       outputs_matched: zod.boolean().optional(),
       env_assertions_matched: zod.boolean().optional(),
       nl_assertions_matched: zod.boolean().optional(),
+      fail_to_pass_matched: zod.boolean().optional(),
+      pass_to_pass_matched: zod.boolean().optional(),
       reward_basis: zod
         .array(
           zod
@@ -149723,6 +149749,8 @@ export const SimulateApiHarnessBenchmarksListResponse = zod.object({
       name: zod.string(),
       family: zod.string(),
       domain: zod.string(),
+      category: zod.string().optional(),
+      runner_kind: zod.string().optional(),
       modality: zod.string(),
       agent_type: zod.string(),
       description: zod.string(),
@@ -149964,6 +149992,8 @@ export const SimulateApiHarnessBenchmarksImportsReadResponse = zod.object({
   grader_label: zod.string(),
   metric_name: zod.string(),
   agent_type: zod.string(),
+  category: zod.string().optional(),
+  runner_kind: zod.string().optional(),
   determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
   deterministic_checks: zod.array(zod.string()),
   llm_judged_checks: zod.array(zod.string()),
@@ -150074,25 +150104,6 @@ export const SimulateApiHarnessBenchmarksImportsReadResponse = zod.object({
     })
     .optional(),
   parity_matched: zod.boolean(),
-  locked_release: zod
-    .object({
-      release_id: zod.string(),
-      environment_release_id: zod.string().uuid(),
-      environment_release_digest: zod.string().optional(),
-      suite_release_id: zod.string().uuid(),
-      suite_release_digest: zod.string().optional(),
-      environment_id: zod.string().uuid().optional(),
-      locked_at: zod.string().optional(),
-    })
-    .optional(),
-  locked_environment_release_id: zod.string().uuid().optional(),
-  locked_suite_release_id: zod.string().uuid().optional(),
-  environment_id: zod.string().uuid().optional(),
-  supersedes_environment_id: zod.string().uuid().optional(),
-  locked_at: zod.string().optional(),
-  created_at: zod.string().optional(),
-  source_mode: zod.string().optional(),
-  world_runtime: zod.string().optional(),
   parity_job_id: zod.string().uuid().optional(),
   parity_job_status: zod
     .enum([
@@ -150143,6 +150154,25 @@ export const SimulateApiHarnessBenchmarksImportsReadResponse = zod.object({
         .optional(),
     })
     .optional(),
+  locked_release: zod
+    .object({
+      release_id: zod.string(),
+      environment_release_id: zod.string().uuid(),
+      environment_release_digest: zod.string().optional(),
+      suite_release_id: zod.string().uuid(),
+      suite_release_digest: zod.string().optional(),
+      environment_id: zod.string().uuid().optional(),
+      locked_at: zod.string().optional(),
+    })
+    .optional(),
+  locked_environment_release_id: zod.string().uuid().optional(),
+  locked_suite_release_id: zod.string().uuid().optional(),
+  environment_id: zod.string().uuid().optional(),
+  supersedes_environment_id: zod.string().uuid().optional(),
+  locked_at: zod.string().optional(),
+  created_at: zod.string().optional(),
+  source_mode: zod.string().optional(),
+  world_runtime: zod.string().optional(),
 });
 
 /**

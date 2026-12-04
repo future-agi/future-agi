@@ -85133,6 +85133,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_type: {
           type: "string",
         },
+        category: {
+          type: "string",
+        },
+        runner_kind: {
+          type: "string",
+        },
         determinism: {
           type: "string",
           enum: ["deterministic", "pinned_nondeterministic"],
@@ -85205,46 +85211,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         parity_matched: {
           type: "boolean",
         },
-        locked_release: {
-          $ref: "#/definitions/HarnessBenchmarkLockedReleaseRef",
-          "x-nullable": true,
-        },
-        locked_environment_release_id: {
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        locked_suite_release_id: {
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        environment_id: {
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        supersedes_environment_id: {
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        locked_at: {
-          type: "string",
-          "x-nullable": true,
-        },
-        created_at: {
-          type: "string",
-          "x-nullable": true,
-        },
-        source_mode: {
-          type: "string",
-          "x-nullable": true,
-        },
-        world_runtime: {
-          type: "string",
-          "x-nullable": true,
-        },
         parity_job_id: {
           type: "string",
           format: "uuid",
@@ -85293,6 +85259,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         job_failure: {
           $ref: "#/definitions/HarnessBenchmarkJobFailure",
+          "x-nullable": true,
+        },
+        locked_release: {
+          $ref: "#/definitions/HarnessBenchmarkLockedReleaseRef",
+          "x-nullable": true,
+        },
+        locked_environment_release_id: {
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        locked_suite_release_id: {
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        environment_id: {
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        supersedes_environment_id: {
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        locked_at: {
+          type: "string",
+          "x-nullable": true,
+        },
+        created_at: {
+          type: "string",
+          "x-nullable": true,
+        },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
+          type: "string",
           "x-nullable": true,
         },
       },
@@ -136528,6 +136534,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         domain: {
           type: "string",
         },
+        category: {
+          type: "string",
+        },
+        runner_kind: {
+          type: "string",
+        },
         modality: {
           type: "string",
         },
@@ -138993,6 +139005,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         frozen_summary: {
           type: "string",
         },
+        category: {
+          type: "string",
+        },
+        runner_kind: {
+          type: "string",
+        },
         source_mode: {
           type: "string",
           "x-nullable": true,
@@ -141422,6 +141440,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         nl_assertions_matched: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        fail_to_pass_matched: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        pass_to_pass_matched: {
           type: "boolean",
           "x-nullable": true,
         },
@@ -176120,6 +176146,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         world_runtime: {
           type: "string",
           "x-nullable": true,
+        },
+        category: {
+          type: "string",
+        },
+        runner_kind: {
+          type: "string",
         },
       },
     },
