@@ -1506,6 +1506,8 @@ def take_over_from_peerdb(pg, ch, objects: dict[str, list[str]]) -> None:
     for table in objects["raw_tables"]:
         if not table.isascii() or not table.isidentifier():
             raise OutboxCDCError("unsafe PeerDB raw table name")
+        # PeerDB _peerdb_raw_* tables are transient replication staging
+        # tables, not customer data, so dropping them is allowed.
         ch.command(f"DROP TABLE IF EXISTS `{table}`")
 
 

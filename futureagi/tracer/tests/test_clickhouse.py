@@ -514,6 +514,52 @@ class TestClickHouseSchema:
         # trace_dict should come before tracer_trace
         assert drop_names.index("trace_dict") < drop_names.index("tracer_trace")
 
+    def test_get_drop_statements_works_under_test_settings(self):
+        """The full teardown is available when the test settings are active."""
+        from django.conf import settings
+
+        from tracer.services.clickhouse.schema import get_drop_statements
+
+        assert settings.TESTING is True
+        assert "DROP TABLE IF EXISTS spans;" in get_drop_statements()
+
+    def test_get_drop_statements_refused_outside_test_settings(self):
+        """Customer data is soft-deleted, so the full teardown fails closed
+        when the test settings are not active."""
+        from django.test import override_settings
+
+        from tracer.services.clickhouse.schema import get_drop_statements
+
+        with override_settings(TESTING=False):
+            with pytest.raises(RuntimeError, match="test-only"):
+                get_drop_statements()
+
+    def test_get_drop_statements_refused_without_testing_flag(self):
+        """Settings that carry no TESTING flag at all also fail closed."""
+        from django.conf import settings
+        from django.test import override_settings
+
+        from tracer.services.clickhouse.schema import get_drop_statements
+
+        with override_settings():
+            del settings.TESTING
+            with pytest.raises(RuntimeError, match="test-only"):
+                get_drop_statements()
+
+    def test_get_drop_statements_refused_when_settings_unavailable(self):
+        """Unconfigured settings fail closed."""
+        from django.core.exceptions import ImproperlyConfigured
+
+        from tracer.services.clickhouse import schema
+
+        class _BrokenSettings:
+            def __getattr__(self, name):
+                raise ImproperlyConfigured("settings are not configured")
+
+        with mock.patch("django.conf.settings", _BrokenSettings()):
+            with pytest.raises(RuntimeError, match="test-only"):
+                schema.get_drop_statements()
+
     def test_schema_ddl_contains_peerdb_columns(self):
         """CDC observation span table must contain PeerDB meta-columns."""
         from tracer.services.clickhouse.schema import CDC_OBSERVATION_SPAN

@@ -2081,6 +2081,8 @@ def get_all_schema_ddl() -> list[tuple[str, str]]:
     return [(name, _to_single_node_engine(ddl)) for name, ddl in statements]
 
 
+# Allowed drop: the legacy CDC chain is replication objects (landing tables,
+# MVs, dictionaries and rollups fed by replication), not customer rows.
 def get_legacy_chain_drop_statements() -> list[tuple[str, str]]:
     """Return DROP statements for the legacy CDC chain.
 
@@ -2166,12 +2168,39 @@ def detect_spans_table_shape(execute_fn) -> str:
     return "absent"
 
 
+def _running_under_test_settings() -> bool:
+    """Whether the active Django settings are the test settings.
+
+    Reuses the ``TESTING`` flag that ``tfc.settings.test`` sets. Unconfigured
+    settings count as "not testing"; any other error propagates, so the
+    caller still refuses.
+    """
+    from django.conf import settings as django_settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return getattr(django_settings, "TESTING", False) is True
+    except ImproperlyConfigured:
+        return False
+
+
 def get_drop_statements() -> list[str]:
     """Return DROP statements in reverse dependency order for clean teardown.
 
     Materialized views are dropped first so that the underlying target
     tables and dictionaries can be removed safely.
+
+    Test-only. These statements drop every table, including tables that
+    hold customer data, and customer data is soft-deleted rather than
+    dropped. The function refuses (raises ``RuntimeError``) unless the
+    active Django settings are the test settings.
     """
+    if not _running_under_test_settings():
+        raise RuntimeError(
+            "get_drop_statements() is test-only: it drops every ClickHouse "
+            "table, including customer data, and is refused outside test "
+            "settings (settings.TESTING is not True)."
+        )
     drops: list[str] = []
     for name, _ in reversed(SCHEMA_DDL_STATEMENTS):
         if name.endswith("_mv"):

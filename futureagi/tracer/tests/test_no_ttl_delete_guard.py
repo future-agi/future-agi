@@ -198,14 +198,6 @@ MUTATION_ALLOWLIST = {
     # Table / database drops and TRUNCATE found once the guard counted those
     # kinds. Present before the guard; each reason says whether the owner has
     # ruled on it or the statement is text only.
-    "futureagi/agentic_eval/core/database/ch_vector.py": (
-        {_DROP_TABLE: 1},
-        "owner ruling 2026-12-03: dead knowledge-base table drop, to be removed "
-        "(customer data is never dropped); the removal lowers this count to 0. "
-        "ClickHouse; drop_table drops a knowledge-base vector table (embedding "
-        "rows). Its only caller in this repository, EmbeddingManager.delete_table, "
-        "has no caller here",
-    ),
     _MIGRATE_LEGACY_CMD: (
         {_TRUNCATE: 2},
         "text only, not executed: ClickHouse; the command prints operator "

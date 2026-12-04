@@ -394,3 +394,14 @@ def test_cluster_probe_uses_guarded_transport_but_writes_remain_native():
     assert "self.execute_read(" not in upsert_source
     assert "self.client.execute(" in bulk_upsert_source
     assert "self.execute_read(" not in bulk_upsert_source
+
+
+def test_vector_store_exposes_no_table_drop():
+    # Customer data is soft-deleted (see soft_delete_vectors); the vector
+    # store must not offer a helper that drops a whole knowledge-base table.
+    # Lazy import: the embedding manager touches the serving container at
+    # import time.
+    from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+
+    assert not hasattr(ClickHouseVectorDB, "drop_table")
+    assert not hasattr(EmbeddingManager, "delete_table")
