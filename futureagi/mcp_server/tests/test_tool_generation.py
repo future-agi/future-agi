@@ -19,7 +19,7 @@ CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
 def test_committed_catalog_generates_expected_tools():
     manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
 
-    assert manifest["tool_count"] == 111
+    assert manifest["tool_count"] == 218
     tool_names = [tool["name"] for tool in manifest["tools"]]
     assert len(tool_names) == len(set(tool_names))
     assert {
@@ -30,15 +30,70 @@ def test_committed_catalog_generates_expected_tools():
         "search_traces",
         "submit_annotation",
         "create_experiment",
-        "get_test_execution_analytics",
+        "get_run_analytics",
         "get_gateway_analytics",
         "list_dashboards",
         "query_dashboard_widget",
         "get_usage_overview",
     }.issubset(tool_names)
-    assert len(manifest["source_contract_sha256"]) == 64
+    assert len(manifest["tool_names_sha256"]) == 64
+    # No field may summarise the whole contract: it would change with every
+    # API pull request and make any two of them conflict.
+    assert "source_contract_sha256" not in manifest
     for tool in manifest["tools"]:
         Draft7Validator.check_schema(tool["inputSchema"])
+
+
+def _catalog_with(tmp_path, *names):
+    path = tmp_path / f"tools-{'-'.join(names)}.json"
+    tools = [
+        {
+            "name": name,
+            "group": "context",
+            "description": "Read the signed-in user",
+            "operation": {"method": "GET", "path": "/accounts/user-info/"},
+        }
+        for name in names
+    ]
+    path.write_text(
+        json.dumps({"expected_tool_count": len(tools), "tools": tools}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_fingerprint_follows_the_tool_set_and_not_the_contract(tmp_path):
+    one = generate_tool_manifest(CONTRACT_PATH, _catalog_with(tmp_path, "alpha"))
+    # A contract change that leaves the tools alone must not move the line
+    # two unrelated pull requests would otherwise both rewrite.
+    contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    contract.setdefault("info", {})["description"] = "edited by another change"
+    edited = tmp_path / "swagger.json"
+    edited.write_text(json.dumps(contract), encoding="utf-8")
+    same_tools = generate_tool_manifest(edited, _catalog_with(tmp_path, "alpha"))
+    assert same_tools["tool_names_sha256"] == one["tool_names_sha256"]
+
+    # Two pull requests that each add a tool both bump the catalog count to
+    # the same number. Their fingerprints differ, so the two edits conflict
+    # instead of merging to a count that is one short.
+    first = generate_tool_manifest(
+        CONTRACT_PATH, _catalog_with(tmp_path, "alpha", "beta")
+    )
+    second = generate_tool_manifest(
+        CONTRACT_PATH, _catalog_with(tmp_path, "alpha", "gamma")
+    )
+    assert first["tool_count"] == second["tool_count"] == 2
+    fingerprints = {
+        one["tool_names_sha256"],
+        first["tool_names_sha256"],
+        second["tool_names_sha256"],
+    }
+    assert len(fingerprints) == 3
+    # The order of the catalog is not part of the fingerprint.
+    reordered = generate_tool_manifest(
+        CONTRACT_PATH, _catalog_with(tmp_path, "beta", "alpha")
+    )
+    assert reordered["tool_names_sha256"] == first["tool_names_sha256"]
 
 
 def test_generator_maps_path_query_and_body_parameters():
@@ -81,16 +136,44 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         "run_prompt",
         "add_dataset_prompt",
         "update_dataset_prompt",
-        "create_scenario",
         "run_dataset_prompts",
         "run_dataset_evals",
         "test_evaluation",
-        "run_simulation",
+        # Read the agent's source in a sandbox, or reach GitHub or the provider.
+        "scan_agent_source",
+        "connect_agent",
+        "change_agent_version",
+        "preflight_environment_build",
+        # A new or retried agent version is checked in a sandbox.
+        "retry_agent_version",
+        "create_environment_agent_version",
+        "retry_environment_agent_version",
+        # The environment's builder calls models.
+        "create_environment_build",
+        "answer_environment_nudge",
+        "rework_scenario_starting_record",
+        # Grading a run's calls calls models.
+        "add_run_evaluation",
+        "rerun_run_evaluations",
+        "run_environment",
+        "validate_environment_scenarios",
+        "recheck_environment_readiness",
+        "validate_environment_drafts",
         "create_experiment",
         "create_optimization_run",
         "create_eval_task",
         "update_eval_task",
         "resume_eval_task",
+        "run_debug_failures",
+        "draft_evidence_import",
+        "launch_epoch",
+        # Runs the coding agent's change on the run's cases, as launch_epoch does.
+        "submit_epoch_attempt",
+        "retry_epoch",
+        "start_issue_epoch",
+        "run_issue_epoch",
+        # Opens a pull request on the agent's GitHub repository.
+        "open_epoch_candidate_pull_request",
     }
     # Pausing stops work; it never reaches a provider.
     assert tools["pause_eval_task"]["annotations"]["openWorldHint"] is False
@@ -385,3 +468,17 @@ def test_dashboard_tools_follow_the_real_dashboard_contract():
     assert {"property_id", "metric_name", "search", "cursor"} <= tools[
         "get_dashboard_filter_values"
     ]["inputSchema"]["properties"].keys()
+
+
+def test_a_list_query_filter_takes_one_value_a_list_or_null():
+    manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
+    tools = {tool["name"]: tool for tool in manifest["tools"]}
+    agents = Draft7Validator(tools["list_agents"]["inputSchema"])
+
+    assert agents.is_valid({"agent_type": "voice"})
+    assert agents.is_valid({"agent_type": ["voice", "text"]})
+    assert agents.is_valid({"agent_type": None})
+    assert agents.is_valid({"source": "livekit", "environments": ["with"]})
+    assert not agents.is_valid({"agent_type": "fax"})
+    assert not agents.is_valid({"agent_type": ["voice", "fax"]})
+    assert not agents.is_valid({"source": "not-a-source"})

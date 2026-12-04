@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, TypedDict, TypeGuard, cast
 
 from django.core.cache import cache
 from django.db import connections, router
@@ -66,11 +66,29 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.hosted_harness import (
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.selectors.runs import user_executions
-from simulate.semantics import SupportedProviders
+from simulate.services.call_provider import call_agent_provider_expression
+from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.harness_scenarios import GROUP_BY as SCENARIO_GROUP_BY
-from simulate.services.run_reliability_v3 import build_reliability
+from simulate.services.harness_scenarios import (
+    NO_CALL_ACTOR,
+    SIMULATED_USER_ONLY,
+    level_label,
+)
+from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY, graded_sub_goals
+from simulate.services.run_call_match import ENUM_FILTERS, TEXT_FILTERS
+from simulate.services.run_reliability_v3 import (
+    NOT_COMPARABLE,
+    build_reliability,
+    comparable_trials,
+    trial_outcomes,
+    trial_pass_from,
+)
 from simulate.services.run_results_v3 import OUTCOME_LABELS, build_evaluation_catalog
 from simulate.services.run_results_v3_expressions import (
     NormalizedEvalNumber,
@@ -80,22 +98,33 @@ from simulate.services.run_results_v3_expressions import (
     project_annotation,
 )
 from simulate.services.run_results_v3_scoring import (
+    CANCELLED_CALL_STATUSES,
     ERRORED_CALL_STATUSES,
     ERRORED_EVAL_STATUSES,
     HARNESS_ERROR,
     HARNESS_FAILED,
     HARNESS_INCONCLUSIVE,
+    HARNESS_NO_SCORE,
     HARNESS_PASSED,
     IN_PROGRESS_CALL_STATUSES,
     NATIVE_FAILED,
     NATIVE_PASSED,
     QUEUED_CALL_STATUSES,
+    SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
     EvalScoringSpec,
     LiveEvals,
+    judged_by_required_evals,
     live_eval_specs,
+    live_eval_specs_by_run_test,
+    required_eval_rule_on,
     resolve_eval_scoring_spec,
     score_tokens,
+)
+from simulate.types import (
+    WORKER_SUBJECT_PREFIX,
+    CallActorDelivery,
+    CallActorFacetValue,
 )
 
 OUTCOMES = tuple(OUTCOME_LABELS)
@@ -110,6 +139,8 @@ GROUP_FIELDS = {
     "status": "result_outcome",
 }
 UNGROUPED = "Ungrouped"
+# The facets a run's call-value rows count.
+ROW_FACETS = {"goal": "result_goal", "status": "result_outcome", **ENUM_FILTERS}
 LIST_AXES = frozenset({"sub_goal"})
 # The ``ordering`` values a run's calls sort by, and the field each one orders on.
 ORDERING_FIELDS = {
@@ -720,9 +751,223 @@ class _NativeHarnessVerdict(Func):
             f"THEN {source_sql} ELSE '{{}}'::jsonb END) AS check_result(key, value) "
             "WHERE jsonb_typeof(check_result.value) = 'object' "
             "AND check_result.value->>'source' = 'harness' "
+            # A worker's own check is shown beside the task's verdict, never part of the call's outcome.
+            f"AND left(COALESCE(check_result.value->>'subject', ''), {len(WORKER_SUBJECT_PREFIX)}) "
+            f"<> '{WORKER_SUBJECT_PREFIX}' "
             f"AND NOT ({ids_sql} ? check_result.key) AND {condition})"
         )
         return sql, [*source_params, *source_params, *ids_params, *verdict_params]
+
+
+def _completed_outcome_whens(
+    failed_eval: Q,
+    passed_eval: Q,
+    errored_eval: Q,
+    failed_required_eval: Q,
+    errored_required_eval: Q,
+    judged: Q,
+) -> list[When]:
+    harness_failed = When(
+        call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
+        then=Value("failed"),
+    )
+    # "No eval passed" must hold when an eval is undecided too: ~passed_eval
+    # is NULL then (NOT NULL), so the no_score branch below would not fire and
+    # the call would fall through to inconclusive. The scan reads it as
+    # ``passed is not True``.
+    eval_passed = Case(
+        When(passed_eval, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+    by_evals = [
+        When(failed_eval, then=Value("failed")),
+        When(
+            Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
+            & Q(Exact(eval_passed, Value(False))),
+            then=Value("no_score"),
+        ),
+        When(errored_eval, then=Value("inconclusive")),
+        When(
+            call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE),
+            then=Value("inconclusive"),
+        ),
+        When(
+            call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+            then=Value("passed"),
+        ),
+        When(passed_eval, then=Value("passed")),
+    ]
+    if not required_eval_rule_on():
+        return [harness_failed, *by_evals]
+    return [
+        harness_failed,
+        When(
+            judged
+            & Q(
+                call_metadata__harness_outcome_status__in=[
+                    *HARNESS_NO_SCORE,
+                    *HARNESS_INCONCLUSIVE,
+                    *HARNESS_PASSED,
+                ]
+            )
+            & failed_required_eval,
+            then=Value("failed"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE)),
+            then=Value("no_score"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE)),
+            then=Value("inconclusive"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
+            & errored_required_eval,
+            then=Value("inconclusive"),
+        ),
+        When(
+            judged & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED)),
+            then=Value("passed"),
+        ),
+        *by_evals,
+    ]
+
+
+def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q]:
+    live_evals.warn_invalid_thresholds()
+    failed_eval = Q(pk__in=[])
+    passed_eval = Q(pk__in=[])
+    errored_eval = Q(pk__in=[])
+    failed_required_eval = Q(pk__in=[])
+    errored_required_eval = Q(pk__in=[])
+    required_ids = live_evals.required_ids()
+    for eval_id, live in live_evals.items():
+        _, passed_q, failed_q = _configured_eval_verdict(
+            eval_id, live.config, live.spec
+        )
+        errored_q = _eval_errored_q(eval_id)
+        failed_eval |= failed_q
+        if eval_id in required_ids:
+            failed_required_eval |= failed_q
+            errored_required_eval |= errored_q
+        passed_eval |= passed_q
+        errored_eval |= errored_q
+
+    configured_ids = list(live_evals)
+    failed_eval |= Q(_NativeHarnessVerdict(configured_ids, "failed"))
+    passed_eval |= Q(_NativeHarnessVerdict(configured_ids, "passed"))
+    errored_eval |= Q(_NativeHarnessVerdict(configured_ids, "error"))
+    return (
+        failed_eval,
+        passed_eval,
+        errored_eval,
+        failed_required_eval,
+        errored_required_eval,
+        Q(pk__isnull=False) if judged_by_required_evals(required_ids) else Q(pk__in=[]),
+    )
+
+
+def _harness_error_conditions() -> tuple[Q, Q]:
+    harness_error = Q(call_metadata__harness_outcome_status__in=HARNESS_ERROR)
+    agent_harness_error = harness_error & Q(
+        call_metadata__hosted_harness_receipt__failure__domain="agent"
+    )
+    return harness_error, agent_harness_error
+
+
+# Shared by the Debug KPI and the failure breakdown. The public outcome itself
+# remains a health/lifecycle bucket, not a grading decision.
+GRADED_FAILURE = Q(
+    result_outcome__in=("failed", "error"), result_environment_error=False
+)
+
+
+def _environment_error():
+    # Metadata is also present on imported/non-hosted calls. Qualify this exact
+    # call against a live registration or trial allocation in its own run.
+    membership = {
+        "call_execution_id": OuterRef("pk"),
+        "job__test_execution_id": OuterRef("test_execution_id"),
+        "job__deleted": False,
+    }
+    hosted = Exists(
+        HostedHarnessScenario.no_workspace_objects.filter(**membership)
+    ) | Exists(HostedHarnessExecution.no_workspace_objects.filter(**membership))
+    harness_error, agent_error = _harness_error_conditions()
+    return Case(
+        When(agent_error, then=Value(False)),
+        When(Q(result_outcome="error") & harness_error & hosted, then=Value(True)),
+        default=Value(False),
+    )
+
+
+# Twin: ``_outcome`` in run_results_v3_scan; change both. Guarded by
+# test_every_stored_entry_shape_scores_like_the_sql_read_model.
+def _call_outcome(
+    failed_eval: Q,
+    passed_eval: Q,
+    errored_eval: Q,
+    failed_required_eval: Q,
+    errored_required_eval: Q,
+    judged: Q,
+) -> Case:
+    harness_error, agent_harness_error = _harness_error_conditions()
+    return Case(
+        When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
+        When(status__in=list(IN_PROGRESS_CALL_STATUSES), then=Value("in_progress")),
+        # A skipped scenario is stored cancelled but nobody stopped it: an error.
+        When(
+            status__in=list(CANCELLED_CALL_STATUSES),
+            call_metadata__harness_outcome_status__in=list(SKIPPED_HARNESS_STATUSES),
+            then=Value("error"),
+        ),
+        When(status__in=list(CANCELLED_CALL_STATUSES), then=Value("cancelled")),
+        # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
+        When(agent_harness_error, then=Value("failed")),
+        When(harness_error, then=Value("error")),
+        When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
+        When(~Q(status="completed"), then=Value("inconclusive")),
+        *_completed_outcome_whens(
+            failed_eval,
+            passed_eval,
+            errored_eval,
+            failed_required_eval,
+            errored_required_eval,
+            judged,
+        ),
+        default=Value("inconclusive"),
+        output_field=CharField(),
+    )
+
+
+def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
+    """Just the call verdicts: no scenario, suite-member or job reads for trial counts."""
+    specs = live_eval_specs_by_run_test(run_ids_by_test)
+    run_ids = [run_id for ids in run_ids_by_test.values() for run_id in ids]
+    calls = _read_large_json_once(
+        CallExecution.objects.filter(test_execution_id__in=run_ids), run_ids
+    )
+    # Configured checks (and the keys excluded from native harness checks) belong
+    # only to their own suite. All suites without configs share the native rules.
+    cases = [
+        When(test_execution_id__in=ids, then=_call_outcome(*_eval_verdicts(evals)))
+        for test_id, ids in run_ids_by_test.items()
+        if (evals := specs[test_id])
+    ]
+    outcome = Case(
+        *cases,
+        default=_call_outcome(*_eval_verdicts(LiveEvals())),
+        output_field=CharField(),
+    )
+    scored: QuerySet = calls.annotate(result_outcome=outcome).alias(
+        result_environment_error=_environment_error()
+    )
+    return scored
 
 
 def run_calls_queryset(
@@ -730,25 +975,43 @@ def run_calls_queryset(
     execution_ids: list[Any] | None = None,
     *,
     live_evals: LiveEvals | None = None,
+    live_evals_by_run_test: dict[Any, LiveEvals] | None = None,
 ) -> QuerySet[CallExecution]:
-    if live_evals is None:
-        live_evals = live_eval_specs(execution.run_test_id)
-    live_evals.warn_invalid_thresholds()
-    failed_eval = Q(pk__in=[])
-    passed_eval = Q(pk__in=[])
-    errored_eval = Q(pk__in=[])
-    for eval_id, live in live_evals.items():
-        _, passed_q, failed_q = _configured_eval_verdict(
-            eval_id, live.config, live.spec
-        )
-        failed_eval |= failed_q
-        passed_eval |= passed_q
-        errored_eval |= _eval_errored_q(eval_id)
-
-    configured_ids = list(live_evals)
-    failed_eval |= Q(_NativeHarnessVerdict(configured_ids, "failed"))
-    passed_eval |= Q(_NativeHarnessVerdict(configured_ids, "passed"))
-    errored_eval |= Q(_NativeHarnessVerdict(configured_ids, "error"))
+    if live_evals_by_run_test is None:
+        if live_evals is None:
+            live_evals = live_eval_specs(execution.run_test_id)
+        (
+            failed_eval,
+            passed_eval,
+            errored_eval,
+            failed_required_eval,
+            errored_required_eval,
+            judged,
+        ) = _eval_verdicts(live_evals)
+    else:
+        # Runs of several run tests: each call is graded by its own run test's evals.
+        failed_eval = Q(pk__in=[])
+        passed_eval = Q(pk__in=[])
+        errored_eval = Q(pk__in=[])
+        failed_required_eval = Q(pk__in=[])
+        errored_required_eval = Q(pk__in=[])
+        judged = Q(pk__in=[])
+        for run_test_id, evals in live_evals_by_run_test.items():
+            own = Q(test_execution__run_test_id=run_test_id)
+            (
+                failed_q,
+                passed_q,
+                errored_q,
+                failed_required_q,
+                errored_required_q,
+                judged_q,
+            ) = _eval_verdicts(evals)
+            failed_eval |= own & failed_q
+            passed_eval |= own & passed_q
+            errored_eval |= own & errored_q
+            failed_required_eval |= own & failed_required_q
+            errored_required_eval |= own & errored_required_q
+            judged |= own & judged_q
 
     # The common hosted-harness fields live in JSONB today. These annotations
     # keep filtering, grouping, ordering and aggregation inside PostgreSQL while
@@ -759,10 +1022,6 @@ def run_calls_queryset(
         if execution_ids is not None
         else Q(test_execution=execution)
     )
-    provider_cases = [
-        When(provider_call_data__has_key=provider, then=Value(provider))
-        for provider in sorted(SupportedProviders)
-    ]
     dataset_goal = Cell.all_objects.filter(
         row_id=OuterRef("row_id"),
         column__name__in=["use_case", "goal"],
@@ -873,6 +1132,35 @@ def run_calls_queryset(
             )
             for axis in LIST_AXES
         },
+        # Twin: the authored values in run_results_v3_scan; change both.
+        result_persona_name=Coalesce(
+            *_member_first(
+                member,
+                _member_level("persona.name"),
+                authored.values(level=_authored_level("persona.name")),
+                TextField(),
+                empty=Value(""),
+            ),
+            Value(UNGROUPED),
+            output_field=CharField(),
+        ),
+        **{
+            field: Coalesce(
+                *_member_first(
+                    member,
+                    _member_level(column),
+                    authored.values(column),
+                    TextField(),
+                    empty=Value(""),
+                ),
+                Value(""),
+                output_field=CharField(),
+            )
+            for field, column in (
+                ("result_scenario_name", "name"),
+                ("result_situation", "instruction"),
+            )
+        },
         result_eval_outcome=Case(
             When(failed_eval, then=Value("failed")),
             When(errored_eval, then=Value("inconclusive")),
@@ -899,34 +1187,18 @@ def run_calls_queryset(
             F("scenario__name"),
             output_field=CharField(),
         ),
-        # Twin: ``_outcome`` in run_results_v3_scan; change both. Guarded by
-        # test_every_stored_entry_shape_scores_like_the_sql_read_model.
-        result_outcome=Case(
-            When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
-            When(status__in=list(IN_PROGRESS_CALL_STATUSES), then=Value("in_progress")),
-            When(
-                call_metadata__harness_outcome_status__in=list(HARNESS_ERROR),
-                then=Value("error"),
-            ),
-            When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
-            When(~Q(status="completed"), then=Value("inconclusive")),
-            When(
-                call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
-                then=Value("failed"),
-            ),
-            When(failed_eval, then=Value("failed")),
-            When(errored_eval, then=Value("inconclusive")),
-            When(
-                call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE),
-                then=Value("inconclusive"),
-            ),
-            When(
-                call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
-                then=Value("passed"),
-            ),
-            When(passed_eval, then=Value("passed")),
-            default=Value("inconclusive"),
-            output_field=CharField(),
+        result_outcome=_call_outcome(
+            failed_eval,
+            passed_eval,
+            errored_eval,
+            failed_required_eval,
+            errored_required_eval,
+            judged,
+        ),
+        result_required_rule=Case(
+            When(judged, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
         ),
         result_latency_ms=Coalesce(
             Cast("avg_agent_latency_ms", FloatField()),
@@ -938,13 +1210,7 @@ def run_calls_queryset(
         ),
         result_tokens=_safe_json_float("conversation_metrics_data", "total_tokens"),
         result_cost_cents=Cast("customer_cost_cents", FloatField()),
-        result_provider=Case(
-            *provider_cases,
-            default=Coalesce(
-                F("test_execution__agent_definition__provider"), Value("Unknown")
-            ),
-            output_field=CharField(),
-        ),
+        result_provider=call_agent_provider_expression(),
         result_scenario_key=Coalesce(
             _json_text("call_metadata", "harness_scenario_key"),
             _json_text("call_metadata", "hosted_harness_receipt", "scenario_key"),
@@ -980,9 +1246,10 @@ def run_calls_queryset(
             output_field=FloatField(),
         ),
     )
-    return project_annotation(queryset, "result_outcome").select_related(
-        "scenario", "test_execution__agent_definition"
-    )
+    projected: QuerySet[CallExecution] = project_annotation(
+        queryset, "result_outcome"
+    ).alias(result_environment_error=_environment_error())
+    return projected.select_related("scenario", "test_execution__agent_definition")
 
 
 def run_call_rows_queryset(queryset: QuerySet) -> QuerySet:
@@ -1005,6 +1272,61 @@ def _sub_goal_q(values: list[str], *, pinned: bool = False) -> Q:
             value, pinned=pinned
         )
     return sub_goal_query
+
+
+def _json_number(value: object) -> TypeGuard[int | float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def call_actor_delivery(took_part: Mapping[str, Any]) -> CallActorDelivery:
+    """How far an actor got in one call, by the same rule `_DELIVERY_SQL` applies in the database, malformed values
+    included: only a number above 0 delivers; with no line, a number above 0 of world actions (`acted`) is taking part
+    in the world; any other `triggered` than false, null, 0 or "" is a drop. A summary from before `drawn` counts as
+    drawn."""
+    delivered = took_part.get("delivered")
+    if _json_number(delivered) and delivered > 0:
+        return "delivered"
+    acted = took_part.get("acted")
+    if _json_number(acted) and acted > 0:
+        return "acted"
+    triggered = took_part.get("triggered", None)
+    if not (
+        triggered is None
+        or triggered is False
+        or triggered == ""
+        or (_json_number(triggered) and triggered == 0)
+    ):
+        return "dropped"
+    if took_part.get("drawn") is False:
+        return "not_drawn"
+    return "not_triggered"
+
+
+def _call_actor_planned(call_actor: str | None = None) -> Q:
+    """Calls an actor (or this one) was planned for, whether or not any of its lines reached the agent."""
+    who = " && @.actor == $who" if call_actor else ""
+    path = Value(f"$.harness_call_actors.summary[*] ? (!(@.drawn == false){who})")
+    return Q(
+        Func(
+            F("call_metadata"),
+            Func(path, template="%(expressions)s::jsonpath", output_field=TextField()),
+            # The id travels as a jsonpath variable, never as path text.
+            Value({"who": call_actor}, output_field=JSONField()),
+            function="jsonb_path_exists",
+            output_field=BooleanField(),
+        )
+    )
+
+
+def _call_actor_q(values: list[str]) -> Q:
+    """Calls each actor was planned for; ``none`` is a call no actor was planned for."""
+    query = Q(pk__in=[])
+    for value in values:
+        if value == NO_CALL_ACTOR:
+            query |= Q(call_metadata__isnull=True) | ~_call_actor_planned()
+        else:
+            query |= _call_actor_planned(value)
+    return query
 
 
 def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
@@ -1051,6 +1373,30 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
                 )
             )
         )
+    # Twin: ``run_call_match.matches``; the row fields are never NULL.
+    for key, field in ENUM_FILTERS.items():
+        if values := filters.get(key):
+            queryset = queryset.filter(**{f"{field}__in": values})
+        if values := filters.get(f"{key}_not"):
+            queryset = queryset.exclude(**{f"{field}__in": values})
+    for key, field in TEXT_FILTERS.items():
+        if values := filters.get(key):
+            contains = Q(pk__in=[])
+            for value in values:
+                contains |= Q(**{f"{field}__icontains": value})
+            queryset = queryset.filter(contains)
+
+    if values := filters.get("actor"):
+        queryset = queryset.filter(_call_actor_q(values))
+    if values := filters.get("actor_not"):
+        # NOT EXISTS, so a call with no actor record still counts as "not".
+        queryset = queryset.filter(
+            ~Exists(
+                CallExecution._base_manager.filter(
+                    _call_actor_q(values), pk=OuterRef("pk")
+                )
+            )
+        )
 
     group_by = query.get("group_by")
     group_key = query.get("group_key")
@@ -1067,7 +1413,12 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
 def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
     expressions: dict[str, Any] = {
         "total": Count("id"),
+        # Keep raw error counts for the public outcome buckets, while retaining
+        # the health-error count needed to build the graded denominator.
         "measured": Count("id", filter=Q(result_outcome__in=EVALUATED_OUTCOMES)),
+        "environment_errors": Count(
+            "id", filter=Q(result_outcome="error", result_environment_error=True)
+        ),
         "tokens_total_value": Sum("result_tokens"),
         "cost_cents_total_value": Sum("result_cost_cents"),
         "csat_average": Avg("result_csat"),
@@ -1095,8 +1446,12 @@ def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
 
 def _summary_from_values(values: dict[str, Any]) -> dict[str, Any]:
     total = values.get("total") or 0
-    measured = values.get("measured") or 0
     outcomes = {outcome: values.get(f"outcome_{outcome}") or 0 for outcome in OUTCOMES}
+    # `error` is a raw public bucket. Only proven hosted health errors are
+    # outside grading; an ordinary transport/evaluation error is a failure.
+    environment_errors = values.get("environment_errors") or 0
+    graded_failed = outcomes["failed"] + max(outcomes["error"] - environment_errors, 0)
+    measured = outcomes["passed"] + graded_failed
 
     def stats(name: str) -> dict[str, Any]:
         return {
@@ -1151,9 +1506,16 @@ def _collation_order(values: list[str]) -> dict[str, int]:
         return {value: index for index, (value,) in enumerate(cursor.fetchall())}
 
 
+class FacetCount(TypedDict):
+    """How many rows hold ``value``."""
+
+    value: Any
+    count: int
+
+
 def _value_facets(
-    rows: list[dict[str, Any]], fields: dict[str, str]
-) -> dict[str, list[dict[str, Any]]]:
+    rows: Sequence[Mapping[str, Any]], fields: dict[str, str]
+) -> dict[str, list[FacetCount]]:
     """Count each field's values, ordered as ``ORDER BY -count, value`` would."""
     counts = {
         name: Counter(row[field] for row in rows) for name, field in fields.items()
@@ -1169,7 +1531,7 @@ def _value_facets(
     order = _collation_order(sorted(tied)) if tied else {}
     return {
         name: [
-            {"value": value, "count": count}
+            FacetCount(value=value, count=count)
             for value, count in sorted(
                 counter.items(),
                 key=lambda item: (-item[1], item[0] is None, order.get(item[0], 0)),
@@ -1206,6 +1568,128 @@ def _sub_goal_facet(calls: QuerySet) -> list[dict[str, Any]]:
     ]
 
 
+def row_facets(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Facets of call-value rows; the scenario enums leave out Ungrouped, as
+    ``field_catalogue`` does."""
+    facets = cast(dict[str, list[dict[str, Any]]], _value_facets(rows, ROW_FACETS))
+    for key in ENUM_FILTERS:
+        facets[key] = [one for one in facets[key] if one["value"] != UNGROUPED]
+    return facets
+
+
+def facet_level_labels(facets: dict[str, Any]) -> dict[str, str]:
+    """The Scenarios tab's names for the attack, task and sub-goal facet values."""
+    return {
+        one["value"]: level_label(one["value"])
+        for key in ("attack", "task", "sub_goal")
+        for one in facets.get(key) or []
+    }
+
+
+# How far an actor got in one call, as `call_actor_delivery` reads it, in SQL over one summary entry `e`.
+_DELIVERY_SQL = """
+CASE
+  WHEN jsonb_typeof(e -> 'delivered') = 'number' AND (e ->> 'delivered')::numeric > 0 THEN 'delivered'
+  WHEN jsonb_typeof(e -> 'acted') = 'number' AND (e ->> 'acted')::numeric > 0 THEN 'acted'
+  WHEN e -> 'triggered' IS NOT NULL
+       AND e -> 'triggered' NOT IN ('false'::jsonb, 'null'::jsonb, '0'::jsonb, '""'::jsonb) THEN 'dropped'
+  WHEN e -> 'drawn' = 'false'::jsonb THEN 'not_drawn'
+  ELSE 'not_triggered'
+END
+"""
+
+
+def _call_actor_facet(calls: QuerySet) -> list[CallActorFacetValue]:
+    """Calls per actor planned for them, by name and by how far it got; none when no run call had one. Counted by
+    the database in one aggregate over the calls' actor summaries on Postgres; read call by call elsewhere."""
+    database = router.db_for_read(calls.model)
+    if connections[database].vendor != "postgresql":
+        return _call_actor_facet_python(calls)
+    calls_sql, calls_params = (
+        calls.order_by().values("id", "call_metadata").query.sql_with_params()
+    )
+    sql = f"""
+        WITH summaries AS (
+            SELECT c.id, c.call_metadata -> 'harness_call_actors' -> 'summary' AS summary
+            FROM ({calls_sql}) c
+        ), planned AS (
+            SELECT s.id, e ->> 'actor' AS actor, e ->> 'name' AS name, {_DELIVERY_SQL} AS delivery
+            FROM summaries s,
+                 jsonb_array_elements(
+                     CASE WHEN jsonb_typeof(s.summary) = 'array' THEN s.summary ELSE '[]'::jsonb END
+                 ) AS e
+            WHERE jsonb_typeof(e) = 'object' AND COALESCE(e ->> 'actor', '') <> ''
+        )
+        SELECT actor, min(name), delivery, count(*) FROM planned
+        WHERE delivery <> 'not_drawn' GROUP BY actor, delivery
+        UNION ALL
+        SELECT NULL, NULL, NULL, count(*) FROM summaries s
+        WHERE s.id NOT IN (SELECT p.id FROM planned p WHERE p.delivery <> 'not_drawn')
+    """  # noqa: S608 - the calls' own query; every value is a parameter
+    with connections[database].cursor() as cursor:
+        cursor.execute(sql, calls_params)
+        found = cursor.fetchall()
+    counts: Counter = Counter()
+    deliveries: defaultdict[str, Counter] = defaultdict(Counter)
+    names = {NO_CALL_ACTOR: SIMULATED_USER_ONLY}
+    for actor, name, delivery, count in found:
+        if actor is None:
+            if count:
+                counts[NO_CALL_ACTOR] += int(count)
+            continue
+        counts[actor] += int(count)
+        deliveries[actor][delivery] += int(count)
+        names.setdefault(actor, str(name or actor))
+    return _actor_facet_values(counts, deliveries, names)
+
+
+def _actor_facet_values(
+    counts: Counter, deliveries: defaultdict[str, Counter], names: dict[str, str]
+) -> list[CallActorFacetValue]:
+    if set(counts) <= {NO_CALL_ACTOR}:
+        return []
+    return [
+        {
+            "value": value,
+            "count": count,
+            "label": names[value],
+            "delivered": deliveries[value]["delivered"],
+            "acted": deliveries[value]["acted"],
+            "dropped": deliveries[value]["dropped"],
+            "not_triggered": deliveries[value]["not_triggered"],
+        }
+        for value, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+
+
+def _call_actor_facet_python(calls: QuerySet) -> list[CallActorFacetValue]:
+    """The actor facet read call by call: the reference the database's aggregate matches."""
+    counts: Counter = Counter()
+    deliveries: defaultdict[str, Counter] = defaultdict(Counter)
+    names = {NO_CALL_ACTOR: SIMULATED_USER_ONLY}
+    summaries = (
+        calls.order_by()
+        .values_list("call_metadata__harness_call_actors__summary", flat=True)
+        .iterator(chunk_size=2000)
+    )
+    for summary in summaries:
+        planned = [
+            one
+            for one in (summary if isinstance(summary, list) else [])
+            if isinstance(one, dict)
+            and one.get("actor")
+            and call_actor_delivery(one) != "not_drawn"
+        ]
+        for one in planned:
+            key = str(one["actor"])
+            counts[key] += 1
+            deliveries[key][call_actor_delivery(one)] += 1
+            names.setdefault(key, str(one.get("name") or key))
+        if not planned:
+            counts[NO_CALL_ACTOR] += 1
+    return _actor_facet_values(counts, deliveries, names)
+
+
 def run_call_facets(
     rows: Callable[[], list[dict[str, Any]]],
     calls: Callable[[], QuerySet],
@@ -1214,8 +1698,9 @@ def run_call_facets(
     """Facets of the call-value rows; ``calls`` are the same calls, unannotated."""
     if facets_cache_key and (cached := cache.get(facets_cache_key)) is not None:
         return cached
-    facets = _value_facets(rows(), {"goal": "result_goal", "status": "result_outcome"})
+    facets = row_facets(rows())
     facets["sub_goal"] = _sub_goal_facet(calls())
+    facets["actor"] = cast(list[dict[str, Any]], _call_actor_facet(calls()))
     if facets_cache_key:
         cache.set(facets_cache_key, facets, timeout=60 * 60)
     return facets
@@ -1265,6 +1750,7 @@ def build_run_comparison(
     *,
     against: TestExecution | None = None,
     with_pairs: bool = False,
+    live_evals: LiveEvals | None = None,
 ) -> dict[str, Any]:
     """Compare scenario verdicts with ``against``, else the immediately preceding
     completed run.
@@ -1286,7 +1772,7 @@ def build_run_comparison(
         labels: dict[str, str] = {}
         trials: dict[str, run_compare.ScenarioTrials] = {}
         fields = ["result_scenario_key", "result_scenario", "result_outcome"]
-        calls = calls.order_by()
+        calls = calls.order_by().exclude(NOT_COMPARABLE)
         if with_pairs:
             calls = calls.annotate(
                 result_receipt_sub_goals=_json_value(
@@ -1295,11 +1781,18 @@ def build_run_comparison(
                 result_harness_status=_json_text(
                     "call_metadata", "harness_outcome_status"
                 ),
+                result_unverified=_json_value("call_metadata", UNVERIFIED_KEY),
+                result_failure_domain=_json_text(
+                    "call_metadata", "hosted_harness_receipt", "failure", "domain"
+                ),
             )
             fields += [
                 "result_eval_outcome",
                 "result_receipt_sub_goals",
                 "result_harness_status",
+                "result_unverified",
+                "result_failure_domain",
+                "result_required_rule",
             ]
         for scenario_key, scenario_label, outcome, *trial in calls.values_list(
             *fields
@@ -1311,12 +1804,25 @@ def build_run_comparison(
             elif outcome == "failed":
                 counts[key][1] += 1
             if trial:
-                eval_outcome, sub_goals, harness_status = trial
+                (
+                    eval_outcome,
+                    sub_goals,
+                    harness_status,
+                    unverified,
+                    failure_domain,
+                    required_rule,
+                ) = trial
                 trials.setdefault(key, run_compare.ScenarioTrials(labels[key])).add(
-                    sub_goals if isinstance(sub_goals, list) else None,
+                    (
+                        graded_sub_goals(sub_goals, unverified or [])
+                        if isinstance(sub_goals, list)
+                        else None
+                    ),
                     harness_status,
                     outcome,
                     eval_outcome,
+                    {"domain": failure_domain} if failure_domain else None,
+                    judged=bool(required_rule),
                 )
         return (
             {
@@ -1349,19 +1855,24 @@ def build_run_comparison(
         if with_pairs:
             current_trials = verdicts(queryset)[2]
             pairs, summary = run_compare.scenario_pairs(current_trials, {})
+            summary["excluded_not_comparable"] = queryset.filter(NOT_COMPARABLE).count()
+            current_versions = run_compare.run_versions([execution.id])[
+                str(execution.id)
+            ]
             comparison.update(
                 pairs=pairs,
                 summary=summary,
-                versions={
-                    "current": run_compare.run_versions([execution.id])[
-                        str(execution.id)
-                    ],
-                    "against": None,
-                },
+                versions={"current": current_versions, "against": None},
+                comparability=run_compare.comparability(current_versions, None),
             )
         return comparison
+    # ``live_evals`` belong to ``execution``'s run test; reuse them only there.
+    previous_live_evals = (
+        live_evals if previous.run_test_id == execution.run_test_id else None
+    )
+    previous_calls = run_calls_queryset(previous, live_evals=previous_live_evals)
     current_verdicts, current_labels, current_trials = verdicts(queryset)
-    previous_verdicts, _, previous_trials = verdicts(run_calls_queryset(previous))
+    previous_verdicts, _, previous_trials = verdicts(previous_calls)
     shared = sorted(current_verdicts.keys() & previous_verdicts.keys())
     comparison = {
         "available": True,
@@ -1381,6 +1892,11 @@ def build_run_comparison(
     if with_pairs:
         comparison.update(
             _run_pairs(execution, previous, current_trials, previous_trials)
+        )
+        # Trials of either run that did not start from the seeded records, left out of every verdict.
+        comparison["summary"]["excluded_not_comparable"] = (
+            queryset.filter(NOT_COMPARABLE).count()
+            + previous_calls.filter(NOT_COMPARABLE).count()
         )
     return comparison
 
@@ -1437,28 +1953,43 @@ def _run_pairs(
         not_run=run_compare.suite_members(older_suite, newer.keys() - older.keys()),
         against_is_newer=against_is_newer,
     )
+    changed = run_compare.changed_tests(
+        current_suite,
+        previous_suite,
+        environments[0],
+        environments[1],
+        current_trials.keys() & previous_trials.keys(),
+    )
+    for pair in pairs:
+        pair["changed_test"] = pair["scenario_key"] in changed
+    # Runs of other splits or versions keep their pairs, but no verdict between them.
+    comparability = run_compare.comparability(current_versions, previous_versions)
+    if not comparability["comparable"]:
+        run_compare.withhold_verdicts(pairs, summary)
     return {
         "pairs": pairs,
         "summary": summary,
         "versions": {"current": current_versions, "against": previous_versions},
+        "comparability": comparability,
     }
 
 
 def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
-    return build_reliability(run_calls_queryset(execution), execution.trials)
+    comparable, excluded = comparable_trials(run_calls_queryset(execution))
+    return build_reliability(comparable, execution.trials, excluded)
 
 
 def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
-    from simulate.services.run_dashboard_v3 import build_run_dashboard
+    from simulate.services.run_dashboard_v3 import (
+        build_run_dashboard,
+        dashboard_call_rows,
+    )
+    from simulate.services.run_outcome import call_outcome_counts, run_outcome
 
-    queryset = run_calls_queryset(execution)
-    configs, _ = build_evaluation_catalog(execution)
-    scoring_configs = {
-        str(config.id): config
-        for config in SimulateEvalConfig.objects.filter(
-            run_test=execution.run_test, deleted=False
-        ).select_related("eval_template")
-    }
+    # One eval-config load serves scoring and every same-run-test queryset.
+    live_evals = live_eval_specs(execution.run_test_id)
+    queryset = run_calls_queryset(execution, live_evals=live_evals)
+    configs, _ = build_evaluation_catalog(execution, live_evals=live_evals)
 
     risk = _breakdown_run_calls(queryset, "scenario")
     # Weakest first; slices with too few evaluated calls to rank go last.
@@ -1470,26 +2001,32 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             -item["total"],
         )
     )
-    turn_rows = (
-        queryset.filter(result_turn_count__isnull=False)
-        .order_by()
-        .values("result_turn_count", "result_outcome")
-        .annotate(count=Count("id"))
-        .order_by("result_turn_count")
+    # One per-call row read feeds the turn distribution below and every
+    # dashboard chart built from rows (breakdowns, CSAT, response time, tools,
+    # tails, short-run series), totals included; the dashboard aggregate holds
+    # the remaining SQL scalars (averages, sums, percentiles).
+    call_rows = dashboard_call_rows(queryset=queryset)
+    turn_counts = Counter(
+        (row["result_turn_count"], row["result_outcome"])
+        for row in call_rows
+        if row["result_turn_count"] is not None
     )
     turn_distribution: dict[int, dict[str, Any]] = {}
-    for row in turn_rows:
-        turn = int(row["result_turn_count"])
+    # ORDER BY the raw float turn count, so a later float overwrites the same int.
+    for (turn_count, outcome), count in sorted(
+        turn_counts.items(), key=lambda item: item[0][0]
+    ):
+        turn = int(turn_count)
         bucket = turn_distribution.setdefault(
             turn, {"turn_count": turn, **dict.fromkeys(OUTCOMES, 0)}
         )
-        bucket[row["result_outcome"]] = row["count"]
+        bucket[outcome] = count
 
     evaluation_expressions = {}
     for config in configs:
         eval_id = config["id"]
-        scoring_config = scoring_configs.get(eval_id)
-        if scoring_config is None:
+        live = live_evals.get(eval_id)
+        if live is None:
             score = _eval_score(eval_id)
             passed_q = _eval_verdict_q(
                 {eval_id}, [True, "true", "pass", "passed", "success", "successful"]
@@ -1500,7 +2037,7 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             )
         else:
             score, passed_q, failed_q = _configured_eval_verdict(
-                eval_id, scoring_config
+                eval_id, live.config, live.spec
             )
         evaluation_expressions[f"passed_{eval_id}"] = Count("id", filter=passed_q)
         evaluation_expressions[f"failed_{eval_id}"] = Count("id", filter=failed_q)
@@ -1523,7 +2060,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         cost_expressions[f"{key}_total"] = Sum(field)
         cost_expressions[f"{key}_measured"] = Count(field)
     evaluation_values = queryset.aggregate(
-        **_aggregate_expressions(), **evaluation_expressions, **cost_expressions
+        **_aggregate_expressions(),
+        **evaluation_expressions,
+        **cost_expressions,
     )
     summary = _summary_from_values(evaluation_values)
     evaluations = []
@@ -1545,13 +2084,20 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                 "missing": summary["total"] - present,
                 "pass_rate": round(passed / measured * 100, 2) if measured else None,
                 "average_score": evaluation_values.get(f"score_{eval_id}"),
+                "required": eval_id in live_evals
+                and is_required(live_evals[eval_id].config),
             }
         )
 
     failure_rows = (
-        queryset.filter(result_outcome__in=["failed", "error"])
+        queryset.filter(GRADED_FAILURE)
         .annotate(
             failure_reason=Case(
+                When(
+                    Q(result_outcome="failed")
+                    & Q(call_metadata__harness_outcome_status__in=list(HARNESS_FAILED)),
+                    then=Value("Task checks failed"),
+                ),
                 When(result_outcome="failed", then=Value("Evaluation failure")),
                 default=Coalesce(
                     NullIf(F("ended_reason"), Value("")),
@@ -1591,26 +2137,37 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         .values("id", "started_at")[:20]
     )
     trend_queryset = run_calls_queryset(
-        execution, [sibling["id"] for sibling in siblings]
+        execution, [sibling["id"] for sibling in siblings], live_evals=live_evals
     )
     trend_rows = (
-        trend_queryset.order_by()
+        trend_queryset.exclude(NOT_COMPARABLE)
+        .order_by()
         .values("test_execution_id")
         .annotate(**_aggregate_expressions(include_percentiles=False))
     )
     trend_summaries = {
         row["test_execution_id"]: _summary_from_values(row) for row in trend_rows
     }
+    trend_excluded = dict(
+        trend_queryset.filter(NOT_COMPARABLE)
+        .order_by()
+        .values("test_execution_id")
+        .annotate(excluded=Count("id"))
+        .values_list("test_execution_id", "excluded")
+    )
     trends = [
         {
             "execution_id": str(sibling["id"]),
             "started_at": sibling["started_at"],
             **trend_summaries.get(sibling["id"], _summary_from_values({})),
+            "excluded_not_comparable": trend_excluded.get(sibling["id"], 0),
         }
         for sibling in reversed(siblings)
     ]
-    reliability = build_reliability(queryset, execution.trials)
-    comparison = build_run_comparison(execution, queryset)
+    comparable, excluded = comparable_trials(queryset)
+    reliability = build_reliability(comparable, execution.trials, excluded)
+    run_trials = trial_pass_from(*trial_outcomes(queryset))
+    comparison = build_run_comparison(execution, queryset, live_evals=live_evals)
     return {
         "execution": {
             "id": str(execution.id),
@@ -1618,7 +2175,19 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             "started_at": execution.started_at,
             "completed_at": execution.completed_at,
         },
-        "summary": {**summary, "evaluators": len(configs)},
+        "summary": {
+            **summary,
+            "evaluators": len(configs),
+            **run_trials,
+            # The run's verdict from its calls, by the rule the runs list reads.
+            "outcome_status": run_outcome(
+                status=execution.status,
+                counts=call_outcome_counts(
+                    summary["outcomes"],
+                    environment_errors=evaluation_values["environment_errors"],
+                ),
+            )["outcome_status"],
+        },
         "scenario_risk": risk,
         "reliability": reliability,
         "turn_distribution": list(turn_distribution.values()),
@@ -1631,7 +2200,13 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             ),
         ),
         "dashboard": build_run_dashboard(
-            queryset, summary, evaluations, risk, comparison
+            queryset,
+            summary,
+            evaluations,
+            risk,
+            comparison,
+            trials=run_trials,
+            call_rows=call_rows,
         ),
         "failure_breakdown": [
             {

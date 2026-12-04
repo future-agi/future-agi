@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import httpx
 import structlog
 from django.conf import settings
-from django.db import InterfaceError, OperationalError, transaction
+from django.db import InterfaceError, OperationalError, connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -260,7 +260,16 @@ def claim(fix_run_id: str) -> Observation | None:
         settled = _settled(fix_run)
         if settled is not None:
             return settled
-        held_back = fix_run.state == AgentFixRun.State.QUEUED and not _has_room(fix_run)
+        held_back = False
+        if fix_run.state == AgentFixRun.State.QUEUED:
+            # Candidate rows are distinct across organizations. Serialize the capacity
+            # read and the queued -> running update until claim's transaction commits.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    ["simulate.agent_fix.admission"],
+                )
+            held_back = not _has_room(fix_run)
         if not held_back:
             if fix_run.state == AgentFixRun.State.QUEUED:
                 fix_run.state = AgentFixRun.State.RUNNING

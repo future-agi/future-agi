@@ -318,6 +318,15 @@ func main() {
 		}
 
 		// Dynamic factory creates guardrails from org config for managed mode.
+		// Org config is not the operator's: checks that call out are built
+		// with the ForOrg constructors, which read nothing from the gateway's
+		// environment and connect only to addresses netguard allows. Private
+		// addresses follow the org provider setting
+		// (AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS); loopback never passes.
+		orgAllowPrivate := cfg.OrgProviders.AllowPrivateURLs
+		// The platform's own evaluation API, which the control plane names in
+		// an organization's Future AGI check (see OrgProvidersConfig).
+		platformEvalOrigins := append([]string{cfg.ControlPlane.URL}, cfg.OrgProviders.PlatformEvalOrigins...)
 		dynamicFactory := func(name string, cfg map[string]interface{}) guardrails.Guardrail {
 			switch name {
 			case "pii-detection":
@@ -344,10 +353,10 @@ func main() {
 				return leakage.New(cfg)
 			}
 			if futureagi.IsFutureAGIConfig(cfg) {
-				return futureagi.New(name, cfg)
+				return futureagi.NewForOrg(name, cfg, orgAllowPrivate, platformEvalOrigins...)
 			}
 			if webhook.IsWebhookConfig(cfg) {
-				return webhook.New(name, cfg)
+				return webhook.NewForOrg(name, cfg, orgAllowPrivate)
 			}
 			if expression.IsExpressionConfig(cfg) {
 				return expression.New(name, cfg)
@@ -359,7 +368,7 @@ func main() {
 				return mcpsec.New(name, cfg)
 			}
 			if external.IsExternalProviderConfig(cfg) {
-				return external.New(name, cfg)
+				return external.NewForOrg(name, cfg, orgAllowPrivate)
 			}
 			return nil
 		}
@@ -404,6 +413,8 @@ func main() {
 			os.Exit(1)
 		}
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
+		// Requests on keys with guardrail key policies get their own entries.
+		cachePlugin.SetTenantStore(tenantStore)
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
@@ -535,6 +546,7 @@ func main() {
 	if cfg.Alerting.Enabled {
 		alertManager := alertpkg.NewManager(cfg.Alerting)
 		alertingPlugin = alertplugin.New(alertManager, true, tenantStore)
+		alertingPlugin.AllowPrivateURLs(cfg.OrgProviders.AllowPrivateURLs)
 		plugins = append(plugins, alertingPlugin)
 		slog.Info("alerting enabled", "rules", alertManager.RuleCount())
 	}
@@ -576,7 +588,12 @@ func main() {
 	engine := pipeline.NewEngine(plugins...)
 
 	// Create and start server (shares the same ModelDB pointer for hot-reload).
-	srv := server.New(cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient)
+	// Install the signal handler before the first MCP child can start. A
+	// signal during discovery cancels the handshake; a signal after it is
+	// remembered until the normal shutdown path owns the connected clients.
+	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stopSignals()
+	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient)
 	costPlugin.SetPriceTables(srv.ServedPriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
@@ -624,15 +641,12 @@ func main() {
 	}
 
 	// Handle shutdown signals.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
-		sig := <-sigCh
-		signal.Stop(sigCh) // a second signal stops the process at once
-		slog.Info("received signal", "signal", sig)
+		<-lifetime.Done()
+		stopSignals() // restore default handling for the next signal
+		slog.Info("received shutdown signal")
 
 		// Stop control plane sync.
 		syncCancelBg()
@@ -663,9 +677,11 @@ func main() {
 		}
 	}()
 
-	if err := srv.Start(); err != nil {
-		slog.Error("server error", "error", err)
-		os.Exit(1)
+	if lifetime.Err() == nil {
+		if err := srv.Start(); err != nil {
+			slog.Error("server error", "error", err)
+			os.Exit(1)
+		}
 	}
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.

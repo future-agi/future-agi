@@ -30,11 +30,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
     mixpanel_slack_notfy,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
@@ -234,6 +234,26 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
         "passbox.pw",
         "spamgourmet.com",
         "strixsecuritytest.com",
+        # Used only for bulk throwaway sign-ups, never by a customer.
+        "acme-corp.io",
+        "euploading.com",
+        "futureagi-probe.com",
+        "securitytest.net",
+        # Inboxes of email-testing services: receive-only test addresses.
+        "ethereal.email",
+        "inbox.mailtrap.io",
+        "mailosaur.net",
+        "testmail.app",
+    }
+)
+
+
+# Real mail providers the upstream list has wrongly marked as throwaway. These
+# win over both lists above, for the domain and its subdomains, so a weekly
+# refresh cannot start rejecting their users.
+NEVER_DISPOSABLE_EMAIL_DOMAINS = frozenset(
+    {
+        "agent.qq.com",  # Tencent Agent Mail
     }
 )
 
@@ -548,6 +568,9 @@ def build_invite_links(emails):
     return {
         user.email.lower(): build_invite_accept_link(user)
         for user in User.objects.annotate(email_lower=Lower("email")).filter(
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            ~User.ever_activated_q(),
             email_lower__in=lowered,
             is_active=False,
         )
@@ -573,6 +596,13 @@ def send_invite_email(email, organization, inviter):
         if existing and existing.is_active:
             template = "existing_user_invite.html"
             extra_context = {}
+        elif existing and existing.is_deactivated:
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            logger.info(
+                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+            )
+            return
         elif existing:
             # Inactive user — send invite with activation token
             template = "invite_user.html"
@@ -735,21 +765,23 @@ def send_hubspot_notification(user):
         logger.info("Contact Created Successfully in HubSpot")
         updated = True
     except requests.exceptions.RequestException as e:
-        logger.error(
-            f"Failed to Create Contact in HubSpot: {str(e)}, Response: {response_text}"
-        )
-
         # Only attempt to update if contact already exists (409 Conflict)
         # Other errors (auth, validation, etc.) should not trigger an update attempt
         should_try_update = response is not None and response.status_code == 409
 
         if not should_try_update:
+            logger.error(
+                f"Failed to Create Contact in HubSpot: {str(e)}, Response: {response_text}"
+            )
             err = f"Create failed: {str(e)}, Response: {response_text}"
             return updated, err
 
         if not hubspot_is_configured("HUBSPOT_UPDATE_URL"):
+            logger.error("hubspot_contact_update_not_configured", status_code=409)
             err = f"Create failed: {str(e)}, and HUBSPOT_UPDATE_URL is not set"
             return updated, err
+
+        logger.info("hubspot_contact_exists", status_code=409, action="update")
 
         update_contact = {
             "properties": {

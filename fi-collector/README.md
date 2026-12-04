@@ -62,12 +62,102 @@ invalidation. For self-hosted/local deployments without the Cloud usage-event
 consumer, set `USAGE_EVENTS_ENABLED=false` so its Redis stream does not grow
 undrained. See `config/collector.yaml` for the remaining settings.
 
-There is no Makefile or OCB install step. Configure real PostgreSQL auth and the
-ClickHouse schema/endpoint before running the production binary. It fails startup
-without PostgreSQL auth. Root application Compose deployments provide the broader
-stack; the older `docker-compose.standalone.yml` is **not a complete authenticated
-standalone deployment** and must not be advertised as a working two-service
-production setup. Do not start it on shared host ports as a benchmark shortcut.
+There is no Makefile or OCB install step. For real deployments, use the
+[root application Compose stack](../docker-compose.yml), which configures the
+collector alongside the rest of the platform. The fixture below is only for a
+local development smoke test; it is not a deployment or benchmark configuration.
+
+## Standalone development smoke test
+
+```bash
+cd fi-collector/
+docker compose -f docker-compose.standalone.yml up --build --wait
+# SDKs → localhost:4317 (gRPC) or http://localhost:4318/v1/traces (HTTP)
+# ClickHouse 25.3 at localhost:8123 (HTTP) / 9000 (native)
+curl --fail http://localhost:9464/healthz
+```
+
+This rig is for
+**local development only**, not a production sidecar. Published ports bind to
+`127.0.0.1`; PostgreSQL has no published host port. The dedicated PostgreSQL
+volume is initialized from `test/standalone/seed.sql`, which supplies only the
+collector's auth/project/subscription tables, not the full platform schema.
+Do not apply that SQL to an existing platform database.
+
+Authentication is **not bypassed**: `FI_PG_WRITE` and `FI_PG_READ` point to the
+seeded database. Send the public local-test pair `X-Api-Key: standalone-api-key`
+and `X-Secret-Key: standalone-secret-key` (lowercase metadata keys for gRPC).
+The seed uses UUID organization/workspace/user IDs; projects are auto-created
+with UUID IDs by the normal resolver. Do not substitute human-readable IDs:
+ClickHouse's `org_id` and `project_id` columns require UUIDs.
+
+Each OTLP `ResourceSpans` must have a nonempty string **resource attribute**
+`project_name` (not merely a span attribute). Alternatively, `X-Project-Name`
+(`FI-Project-Name` alias, lowercase for gRPC) supplies the fallback for resources
+without one. Missing routing is rejected. An unknown name creates an Observe
+project in the authenticated workspace; clients must not invent `fi.project_id`
+or `fi.org_id` attributes.
+
+### Export a span and verify storage
+
+From a local Python environment, send an authenticated span and flush the SDK:
+
+```bash
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-grpc
+python - <<'PY'
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+provider = TracerProvider(resource=Resource.create({
+    "service.name": "standalone-smoke",
+    "project_name": "standalone-smoke",
+}))
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
+    endpoint="localhost:4317",
+    insecure=True,
+    headers=(("x-api-key", "standalone-api-key"),
+             ("x-secret-key", "standalone-secret-key")),
+)))
+with provider.get_tracer("standalone-smoke").start_as_current_span("standalone-smoke"):
+    pass
+provider.force_flush()
+provider.shutdown()
+PY
+```
+
+After the collector's batch flush (up to 5 seconds by default), verify an actual
+**span** row, not just a successful export response or a row in `traces`:
+
+```bash
+curl --fail --get 'http://localhost:8123/' --data-urlencode \
+  "query=SELECT trace_id, org_id, project_id, name FROM spans WHERE name = 'standalone-smoke' ORDER BY start_time DESC LIMIT 1 FORMAT PrettyCompact"
+```
+
+Expect `org_id = 00000000-0000-4000-8000-000000000001` and a nonzero UUID
+`project_id`. If no span appears, inspect the collector logs with
+`docker compose -f docker-compose.standalone.yml logs fi-collector` and the
+dead-letter file `/var/lib/fi-collector/dead_letter.jsonl` in its persistent volume.
+A successful request alone is not proof of a ClickHouse span insert.
+
+The rig omits Redis, so quota enforcement, billing emission and immediate
+key/project cache invalidation are unavailable (auth still uses PostgreSQL and
+TTL-bound caches). It does not provide platform UI, custom model pricing or
+simulation routing. Use the full platform stack for those features; hosted
+collectors must keep their existing auth database, private credentials and TLS
+configuration. Never reuse these public test credentials remotely.
+
+PostgreSQL init scripts run only on an empty `pg-data` volume. Ordinary
+`docker compose -f docker-compose.standalone.yml down` preserves the data.
+To reset this disposable rig after seed/schema changes, the following command
+**deletes all of this compose stack's database and dead-letter volumes**; do not
+run it against data you want to retain:
+
+```bash
+docker compose -f docker-compose.standalone.yml down -v
+docker compose -f docker-compose.standalone.yml up --build --wait
+```
 
 ### Observed attributes
 
@@ -309,6 +399,97 @@ receipt field, not an unbounded-memory configuration. `FI_MAX_PENDING_ROWS` is
 obsolete and rejected at startup. Use the byte-budget settings above. gRPC gzip
 remains disabled because its decompression cannot be covered by the wire leases;
 HTTP gzip is supported and budgeted.
+
+The admin listener (`:9464` by default) also serves `/metrics` in the
+Prometheus text format, always with HTTP 200, even while `/healthz` answers
+503. It has no labels:
+
+| Series | Type | When |
+|---|---|---|
+| `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
+| `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
+| `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
+| `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
+| `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
+| `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
+| `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
+
+While usage events are enabled, the collector also checks those counters every
+60 seconds and, only when the dropped or failed totals grew, logs one warning
+with the message `usage loss` and the fields `dropped_total`, `failed_total`,
+`dropped_delta`, `failed_delta` and `interval_seconds`.
+
+`/healthz` reports the two writer counters under `stats` too, as
+`DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`. While
+either is non-zero, the `/healthz` body also carries `"degraded": true` and
+`degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`;
+without loss both keys are absent. The counters are totals since the process
+started, so the body stays degraded until the collector restarts.
+
+Lost rows never change the `/healthz` status code, which stays 200 unless more
+than half of over 100 span batches failed. A 503 for lost rows would take the
+pod out of service while ClickHouse is down, the time rows are most likely to
+be lost, and the remaining pods would refuse more data, not less. Alert on the
+counters instead, with one rule per counter (the expressions are separate
+rules, not one query):
+
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+```
+
+`increase()` needs two samples of a series. A pod that is already losing rows
+before its first scrape (for example, one that starts during a rollout while
+ClickHouse is down) first appears with a non-zero counter, so `increase()`
+reports nothing for that loss, while its `/healthz` body is degraded; the
+rules above fire only if the counter grows again. Add a rule per counter on
+the raw value as well; it fires for new series too, and, like the degraded
+body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules; use it,
+if at all, on the raw-value rules.
+
+### Replaying the dead-letter file
+
+Span rows ClickHouse did not take are appended to the dead-letter file
+(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row. The collector has no
+replay command; replay with `clickhouse-client`, setting both input settings
+explicitly rather than relying on the server's or the user profile's
+defaults:
+
+```bash
+clickhouse-client --database "$FI_CH_DATABASE" \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+A row that could not be JSON-encoded (a NaN or infinite number, an
+unsupported value) is written with those values as null and an extra
+`_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1`
+makes ClickHouse skip that field instead of refusing the line, and
+`input_format_null_as_default=1` stores each null as the column's default.
+With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an
+error, any column the target table does not have. Before replaying, check that
+the table has every column the dead-letter lines carry, apart from
+`_dead_letter_reason`.
+
+Rows of an insert whose response was HTTP 200 but unconfirmed may already be
+stored. Dead-letter lines carry no marker for that case, so reconcile the
+whole file against the table before replaying it.
 
 ## End-to-end benchmark and current evidence
 

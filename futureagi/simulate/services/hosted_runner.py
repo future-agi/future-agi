@@ -33,6 +33,7 @@ from django.conf import settings
 
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
+from simulate.services.call_provider import record_hosted_voice_target
 
 logger = structlog.get_logger(__name__)
 
@@ -325,7 +326,7 @@ def build_start_runner_job(
 
     if mode in _VOICE_MODES:
         simulator_agent = test_execution.simulator_agent or run_test.simulator_agent
-        return _build_voice_job(
+        job = _build_voice_job(
             mode=mode,
             run_id=run_id,
             run_test=run_test,
@@ -335,6 +336,18 @@ def build_start_runner_job(
             simulator_agent=simulator_agent,
             selected_keys=selected_keys,
         )
+        # Freeze the identity resolved by this job, not a fresh lookup of a
+        # mutable version or credentials at result time. Leave sibling calls
+        # untouched when rebuilding only selected attempts.
+        calls = test_execution.calls.filter(
+            scenario_id__in=ordered_ids,
+            deleted=False,
+            status=CallExecution.CallStatus.PENDING,
+        )
+        if call_execution_ids:
+            calls = calls.filter(id__in=call_execution_ids)
+        record_hosted_voice_target(calls, agent_version, job["metadata"]["provider"])
+        return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
 
@@ -348,7 +361,7 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition),
+        "target": _build_target(agent_definition, run_id=run_id),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -498,13 +511,18 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
     return {"description": value}
 
 
-def _build_target(agent_definition) -> dict[str, Any]:
+def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
     server_url = _provider_server_url(agent_definition)
     if server_url:
+        from tracer.services.simulation_mark import simulation_request_headers
+
         return {
             "adapter": "http",
             "adapter_version": "1",
-            "config": {"url": server_url},
+            "config": {
+                "url": server_url,
+                "headers": simulation_request_headers(run_id=run_id),
+            },
             "secret_refs": {
                 "api_key": _env_secret_ref("ALK_RUNNER_TARGET_API_KEY", "api_key"),
             },

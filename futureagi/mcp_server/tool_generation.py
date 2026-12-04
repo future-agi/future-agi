@@ -15,8 +15,10 @@ from typing import Any
 
 import yaml
 
+from mcp_server.request_headers import ALLOWED_REQUEST_HEADERS
+
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
-SUPPORTED_PARAMETER_LOCATIONS = {"path", "query", "body"}
+SUPPORTED_PARAMETER_LOCATIONS = {"path", "query", "body", "header"}
 PATH_PARAMETER_PATTERN = re.compile(r"{([^}]+)}")
 
 
@@ -34,13 +36,26 @@ def _apply_pagination_policy(
     Only a ceiling is applied. The policy deliberately cannot set a default:
     every one of these endpoints already applies its own default page size when
     the parameter is omitted, so injecting one here would silently resize pages
-    for MCP callers while claiming the REST contract is untouched.
+    for MCP callers while claiming the REST contract is untouched. A page number
+    marked `{last: true}` also takes `last`, which the paginator reads as the
+    last page and Swagger 2.0 cannot spell as a union.
     """
     policy = entry.get("pagination", {})
     if not isinstance(policy, dict):
         raise ToolGenerationError(f"Invalid pagination policy for {entry['name']}")
     for field, bounds in policy.items():
         schema = input_schema["properties"].get(field, {})
+        if (
+            bounds == {"last": True}
+            and field in request_mapping["query"]
+            and schema.get("type") == "integer"
+        ):
+            description = schema.pop("description", None)
+            input_schema["properties"][field] = {
+                "anyOf": [schema, {"type": "string", "enum": ["last"]}],
+                **({"description": description} if description else {}),
+            }
+            continue
         if (
             field not in request_mapping["query"] + request_mapping["body"]
             or schema.get("type") != "integer"
@@ -90,6 +105,15 @@ def _parameter_schema(parameter: dict[str, Any]) -> dict[str, Any]:
             )
             if key in parameter
         }
+    if (
+        parameter.get("in") == "query"
+        and schema.get("type") == "array"
+        and isinstance(schema.get("items"), dict)
+    ):
+        default = schema.pop("default", None)
+        schema = {"anyOf": [copy.deepcopy(schema["items"]), schema, {"type": "null"}]}
+        if default is not None:
+            schema["default"] = default
     if parameter.get("description") and "description" not in schema:
         schema["description"] = parameter["description"]
     return schema
@@ -255,7 +279,7 @@ def _build_input_schema(
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     properties: dict[str, Any] = {}
     required: list[str] = []
-    request_mapping = {"path": [], "query": [], "body": []}
+    request_mapping: dict[str, list[str]] = {"path": [], "query": [], "body": []}
 
     def add_property(name: str, schema: dict[str, Any], is_required: bool) -> None:
         if name in properties:
@@ -270,10 +294,15 @@ def _build_input_schema(
         location = parameter["in"]
         if location != "body":
             name = parameter["name"]
-            add_property(
-                name, _parameter_schema(parameter), parameter.get("required", False)
-            )
-            request_mapping[location].append(name)
+            schema = _parameter_schema(parameter)
+            if location == "header":
+                if name not in ALLOWED_REQUEST_HEADERS:
+                    raise ToolGenerationError(
+                        f"Caller header mapping is forbidden: {name}"
+                    )
+                schema["format"] = "uuid"
+            add_property(name, schema, parameter.get("required", False))
+            request_mapping.setdefault(location, []).append(name)
             continue
 
         body_schema = _dereference_root_schema(_parameter_schema(parameter), contract)
@@ -373,10 +402,54 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             )
 
         parameters = _operation_parameters(path_item, operation, contract)
+        if entry.get("idempotency_header"):
+            # A documented HTTP header uses the catalog's stable SDK argument.
+            parameters = [
+                param
+                for param in parameters
+                if not (
+                    param.get("in") == "header"
+                    and param.get("name") == "Idempotency-Key"
+                )
+            ]
+        # A path parameter can take another name in the tool when the body has a
+        # field of the same name, such as an environment `{id}` beside an actor `id`.
+        for old, new in (entry.get("path_names") or {}).items():
+            if not isinstance(new, str) or not new.isidentifier():
+                raise ToolGenerationError(f"Invalid path name for {name}: {new!r}")
+            index = next(
+                (
+                    i
+                    for i, parameter in enumerate(parameters)
+                    if parameter.get("in") == "path" and parameter.get("name") == old
+                ),
+                None,
+            )
+            if index is None:
+                raise ToolGenerationError(f"Unknown path parameter for {name}: {old}")
+            parameters[index] = {**parameters[index], "name": new}
+            path = path.replace("{" + old + "}", "{" + new + "}")
         input_schema, request_mapping = _build_input_schema(
             parameters, contract, method=method
         )
         _apply_pagination_policy(entry, input_schema, request_mapping)
+        headers: dict[str, str] = {}
+        # A view that requires an Idempotency-Key header gets it as a required argument, so a
+        # client's retry with the same key returns the first answer instead of repeating the work.
+        if entry.get("idempotency_header"):
+            if (
+                entry["idempotency_header"] is not True
+                or "idempotency_key" in input_schema["properties"]
+            ):
+                raise ToolGenerationError(f"Invalid idempotency_header for {name}")
+            input_schema["properties"]["idempotency_key"] = {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "description": "Any unique value; reuse it to repeat this call safely.",
+            }
+            input_schema.setdefault("required", []).append("idempotency_key")
+            headers["idempotency_key"] = "Idempotency-Key"
         annotations = _annotations(method, access)
         if "idempotent" in entry:
             if not isinstance(entry["idempotent"], bool):
@@ -393,28 +466,45 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
                 f"Path parameter mismatch for {name}: expected "
                 f"{sorted(path_fields)}, mapped {sorted(mapped_path_fields)}"
             )
-        generated_tools.append(
-            {
-                "name": name,
-                "description": description,
-                "group": entry["group"],
-                "inputSchema": input_schema,
-                "annotations": annotations,
-                "request": {
-                    "method": method.upper(),
-                    "path": path,
-                    "parameters": request_mapping,
+        tool = {
+            "name": name,
+            "description": description,
+            "group": entry["group"],
+            "inputSchema": input_schema,
+            "annotations": annotations,
+            "request": {
+                "method": method.upper(),
+                "path": path,
+                "parameters": {
+                    **request_mapping,
+                    **({"headers": headers} if headers else {}),
                 },
-                "response": _response_policy(entry, operation, contract),
-                "source": {"operationId": operation.get("operationId")},
-            }
-        )
+            },
+            "response": _response_policy(entry, operation, contract),
+            "source": {"operationId": operation.get("operationId")},
+        }
+        # The EE feature the tool's REST view checks; listing hides the tool
+        # from an organization without it.
+        if "entitlement" in entry:
+            if not isinstance(entry["entitlement"], str) or not entry["entitlement"]:
+                raise ToolGenerationError(f"Invalid entitlement for {name}")
+            tool["entitlement"] = entry["entitlement"]
+        generated_tools.append(tool)
 
-    contract_bytes = contract_path.read_bytes()
+    # A fingerprint of the tool NAMES, not of the whole contract. The manifest
+    # used to carry a hash of all of swagger.json, so any two pull requests
+    # that touched the API conflicted on that one line. This line changes only
+    # when the set of tools changes. Two pull requests that both add or remove
+    # a tool still conflict here, on purpose: each also set the catalog's
+    # expected_tool_count to the same number, and that edit would otherwise
+    # merge cleanly to a wrong count. `scripts/generate-mcp-tools.py --check`
+    # regenerates the manifest and compares it, which is what keeps the
+    # committed file in step with the contract.
+    tool_names = "\n".join(sorted(tool["name"] for tool in generated_tools))
     return {
         "schema_version": 1,
         "source_contract": str(contract_path.name),
-        "source_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+        "tool_names_sha256": hashlib.sha256(tool_names.encode()).hexdigest(),
         "tool_count": len(generated_tools),
         "tools": generated_tools,
     }

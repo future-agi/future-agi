@@ -1242,14 +1242,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             if prompt_folder:
                 try:
-                    prompt_folder = PromptFolder.no_workspace_objects.get(
+                    prompt_folder = PromptFolder.no_workspace_objects.filter(
+                        request_workspace_filter(request),
                         id=prompt_folder,
                         organization=getattr(self.request, "organization", None)
                         or self.request.user.organization,
                         deleted=False,
-                    )
+                    ).first()
                 except Exception as e:
                     return self._gm.bad_request(f"Prompt folder not found: {str(e)}")
+                if prompt_folder is None:
+                    return self._gm.bad_request("Prompt folder not found")
 
             if not prompt_name:
                 # Find the next available number for Untitled-N
@@ -2260,11 +2263,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             kb = None
-            if new_config.get("kb_id", None):
-                try:
-                    kb = KnowledgeBaseFile.objects.get(id=new_config.get("kb_id"))
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
+            kb_id = new_config.get("kb_id", None)
+            if kb_id:
+                kb = KnowledgeBaseFile.no_workspace_objects.filter(
+                    request_workspace_filter(request),
+                    id=kb_id,
+                    organization=template.organization,
+                ).first()
+                if kb is None:
+                    return self._gm.bad_request("Knowledge base not found")
             normalized_config = normalize_eval_runtime_config(
                 eval_template.config,
                 {

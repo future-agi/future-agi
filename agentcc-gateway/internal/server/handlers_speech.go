@@ -33,6 +33,17 @@ const (
 // routes authenticate with, and refusing pages keeps a gateway key from being embedded in one.
 func speechOriginAllowed(r *http.Request) bool { return r.Header.Get("Origin") == "" }
 
+// platformSpeechMetadata is the key metadata entry, set only by the platform, that lets a key
+// limited to its org's providers use the platform's speech credentials. The auth plugin copies a
+// key's metadata entry "auth_platform_speech" here. The control plane reserves the auth_ prefix,
+// so callers cannot set it, and sends "true" only for keys the platform marked.
+const platformSpeechMetadata = "key_auth_platform_speech"
+
+// platformSpeechKey reports whether rc's key carries the platform's speech marker.
+func platformSpeechKey(rc *models.RequestContext) bool {
+	return rc.Metadata[platformSpeechMetadata] == "true"
+}
+
 var speechUpgrader = websocket.Upgrader{
 	ReadBufferSize:  32 << 10,
 	WriteBufferSize: 32 << 10,
@@ -119,7 +130,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	defer cancel()
 	err = h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		// The vendor is reached on the platform's credential, which customer keys must not use.
-		if h.orgProvidersOnly(ctx, rc) {
+		// A key the platform marked for its own speech (the hosted harness's simulated caller)
+		// may; the platform alone sets that metadata, and it is billed and logged as usual.
+		if h.orgProvidersOnly(ctx, rc) && !platformSpeechKey(rc) {
 			return models.ErrForbidden(fmt.Sprintf(
 				"%s is relayed with the platform's credentials, which this API key cannot use", vendor))
 		}
@@ -138,8 +151,15 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			// session.
 			plugin = guardrails.NewPlugin(h.guardrailEngine, nil, nil, h.policyStore, h.tenantStore)
 		}
+		// Key-policy checks bind only where the relay reads text: synthesis input
+		// before the vendor, transcripts after it. The turns protocol has no
+		// transcript parser yet, so it reads neither.
+		readable := guardrails.RealtimeText{
+			guardrails.StagePre:  session.Kind == speech.Synthesis,
+			guardrails.StagePost: session.Kind == speech.Transcription && path != "/stt/turns/websocket",
+		}
 		var policyErr *models.APIError
-		speechPolicy, policyErr = plugin.BindRealtime(rc)
+		speechPolicy, policyErr = plugin.BindRealtime(rc, readable)
 		if policyErr != nil {
 			return policyErr
 		}

@@ -27,7 +27,11 @@ from accounts.models.blocked_email_domain import (
     BlockedEmailDomainSource,
     normalize_email_domain,
 )
-from accounts.utils import EXTRA_DISPOSABLE_EMAIL_DOMAINS
+from accounts.utils import (
+    EXTRA_DISPOSABLE_EMAIL_DOMAINS,
+    NEVER_DISPOSABLE_EMAIL_DOMAINS,
+    _domain_suffixes,
+)
 
 BATCH_SIZE = 1000
 
@@ -38,7 +42,11 @@ def listed_domains():
         for domain in DISPOSABLE_EMAIL_DOMAINS | EXTRA_DISPOSABLE_EMAIL_DOMAINS
     }
     domains.discard("")
-    return domains
+    return {
+        domain
+        for domain in domains
+        if not NEVER_DISPOSABLE_EMAIL_DOMAINS.intersection(_domain_suffixes(domain))
+    }
 
 
 def sync_disposable_domains(*, dry_run=False):

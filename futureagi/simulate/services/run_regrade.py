@@ -7,19 +7,31 @@ caller keeps its own request parsing and words its own answers; this module
 raises a typed exception for every refusal.
 """
 
+from typing import Any
+
 import structlog
 from django.db import transaction
+from django.db.models import Count
 from django.utils import timezone
 
 from simulate.models import (
     CallExecution,
     HostedHarnessJob,
+    RunTest,
     SimulateEvalConfig,
     TestExecution,
 )
 from simulate.services.harness_evals import regrade_mapping
 from simulate.services.harness_run_evals import EVAL_QUEUED_KEY, stamp_eval_queued
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+    estimate_regrade_credits,
+    eval_config_grading_hash,
+    merge_grading_snapshot,
+)
 from simulate.services.test_executor import run_new_evals_on_call_executions_task
+from simulate.utils.verdicts import pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -103,6 +115,103 @@ def regrade_still_finishing(execution_ids, *, harness_run):
         raise RegradeStillFinishing()
 
 
+def regrade_drift_for_execution(
+    execution: TestExecution,
+    *,
+    live_evals: Any | None = None,
+) -> dict[str, Any] | None:
+    """Return re-gradable eval drift or a post-run tool-call flip, or ``None``.
+
+    Compares each live re-gradable eval's grading-field content hash against the
+    run's stored ``grading_snapshot`` in ``execution_metadata`` (never
+    ``updated_at``, which fires on renames), plus whether
+    ``enable_tool_evaluation`` was turned ON since this run was graded.
+
+    Strictly gated on ``regrade_mapping(c) is not None`` so harness-only
+    ``sub_goals.json`` evals never show a dead re-grade CTA.
+    """
+    if execution.status != TestExecution.ExecutionStatus.COMPLETED:
+        return None
+    job = getattr(execution, "hosted_harness_job", None)
+    if job is not None:
+        if job.fix_run_id is not None:
+            return None
+        if job.state not in (
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+            HostedHarnessJob.State.CANCELED,
+        ):
+            return None
+    metadata = execution.execution_metadata
+    snapshot = (
+        metadata.get(GRADING_SNAPSHOT_KEY) if isinstance(metadata, dict) else None
+    )
+    if not isinstance(snapshot, dict):
+        return None
+
+    snap_hashes = snapshot.get("eval_hashes")
+    snap_hashes = snap_hashes if isinstance(snap_hashes, dict) else {}
+    snap_tool = snapshot.get("enable_tool_evaluation")
+
+    if live_evals is not None:
+        configs = [live.config for live in live_evals.values()]
+    else:
+        configs = list(
+            SimulateEvalConfig.objects.filter(
+                run_test_id=execution.run_test_id, deleted=False
+            ).select_related("eval_template")
+        )
+
+    changed_configs: list[SimulateEvalConfig] = []
+    for cfg in configs:
+        if regrade_mapping(cfg) is None:
+            continue
+        stored_hash = snap_hashes.get(str(cfg.id))
+        if stored_hash is None:
+            continue
+        if stored_hash != eval_config_grading_hash(cfg):
+            changed_configs.append(cfg)
+
+    changed_configs.sort(
+        key=lambda cfg: (str(cfg.name or cfg.eval_template.name or ""), str(cfg.id))
+    )
+    tool_evaluation_added = (
+        snap_tool is False and bool(execution.run_test.enable_tool_evaluation) is True
+    )
+    if not changed_configs and not tool_evaluation_added:
+        return None
+
+    counts = CallExecution.objects.filter(
+        test_execution_id=execution.id,
+        status=CallExecution.CallStatus.COMPLETED,
+        deleted=False,
+    ).aggregate(
+        completed_calls=Count("id"),
+        scenario_count=Count("scenario_id", distinct=True),
+    )
+    completed_calls = int(counts.get("completed_calls") or 0)
+    if completed_calls <= 0:
+        return None
+
+    return {
+        "changed_evals": [
+            {
+                "id": str(cfg.id),
+                "name": str(cfg.name or cfg.eval_template.name or "Evaluation"),
+            }
+            for cfg in changed_configs
+        ],
+        "tool_evaluation_added": tool_evaluation_added,
+        "regrade_call_count": completed_calls,
+        "scenario_count": int(counts.get("scenario_count") or 0),
+        "estimated_credits": estimate_regrade_credits(
+            changed_configs,
+            completed_calls,
+            include_tool_evaluation=tool_evaluation_added,
+        ),
+    }
+
+
 def regrade_run_evals(
     run_test,
     execution_ids,
@@ -123,10 +232,20 @@ def regrade_run_evals(
     """
     # The grader loads these ids without a run-test scope, so the scope is
     # enforced here, where both callers share it.
-    eval_configs = SimulateEvalConfig.objects.filter(
-        id__in=eval_config_ids, run_test=run_test
-    ).select_related("eval_template")
-    if eval_configs.count() != len(eval_config_ids):
+    if (
+        not eval_config_ids
+        and enable_tool_evaluation is not True
+        and not run_test.enable_tool_evaluation
+    ):
+        raise RegradeRefused(
+            "Select at least one evaluation or enable tool-call evaluation to grade again."
+        )
+    eval_configs = list(
+        SimulateEvalConfig.objects.filter(
+            id__in=eval_config_ids, run_test=run_test
+        ).select_related("eval_template")
+    )
+    if len(eval_configs) != len(eval_config_ids):
         raise RegradeEvalNotFound()
 
     # On a harness run, a result column the platform can't grade
@@ -203,6 +322,7 @@ def regrade_run_evals(
             raise RegradeAlreadyRunning()
 
         # Update run_test.enable_tool_evaluation if provided
+        previous_enable_tool_evaluation = run_test.enable_tool_evaluation
         if enable_tool_evaluation is not None:
             run_test.enable_tool_evaluation = enable_tool_evaluation
             run_test.save(update_fields=["enable_tool_evaluation"])
@@ -220,6 +340,9 @@ def regrade_run_evals(
         test_execution_count = 0
         updated_test_executions = []
         test_executions_to_update = []
+        no_snapshot = object()
+        previous_grading_snapshots = {}
+        fallback_snapshot = None
 
         # Precompute the eval-config columns once; they are identical
         # for every test_execution so recomputing inside the loop is
@@ -285,6 +408,31 @@ def regrade_run_evals(
                     )
 
             test_execution.execution_metadata["column_order"] = column_order
+            # Keep the run's graded snapshot aligned with what this re-grade
+            # actually queues so the "Test repaired" banner clears once queued
+            # (and restores on dispatch failure below).
+            existing_snapshot = test_execution.execution_metadata.get(
+                GRADING_SNAPSHOT_KEY, no_snapshot
+            )
+            previous_grading_snapshots[str(test_execution.id)] = existing_snapshot
+            if (
+                existing_snapshot is not no_snapshot
+                or eval_configs
+                or run_test.enable_tool_evaluation
+            ):
+                if existing_snapshot is no_snapshot:
+                    if fallback_snapshot is None:
+                        fallback_snapshot = build_grading_snapshot(run_test)
+                    base_snapshot = fallback_snapshot
+                else:
+                    base_snapshot = existing_snapshot
+                test_execution.execution_metadata[GRADING_SNAPSHOT_KEY] = (
+                    merge_grading_snapshot(
+                        base_snapshot,
+                        eval_configs,
+                        enable_tool_evaluation=bool(run_test.enable_tool_evaluation),
+                    )
+                )
             test_execution.picked_up_by_executor = False
             test_executions_to_update.append(test_execution)
             updated_test_executions.append(str(test_execution.id))
@@ -343,9 +491,13 @@ def regrade_run_evals(
                 for eval_config in eval_configs
             }
 
-            # Set placeholder values for each eval config that will be run
+            # Set placeholder values for each eval config that will be run. A harness result is held in its
+            # placeholder, so a regrade that ends without a verdict of its own puts it back.
             for eval_config in eval_configs:
-                call_execution.eval_outputs[str(eval_config.id)] = {"status": "pending"}
+                key = str(eval_config.id)
+                call_execution.eval_outputs[key] = pending_placeholder(
+                    call_execution.eval_outputs.get(key)
+                )
 
             call_executions_list.append(call_execution)
 
@@ -403,6 +555,13 @@ def regrade_run_evals(
             )
             test_execution.picked_up_by_executor = False
             test_execution.execution_metadata = test_execution.execution_metadata or {}
+            prev_snapshot = previous_grading_snapshots.get(
+                str(test_execution.id), no_snapshot
+            )
+            if prev_snapshot is no_snapshot:
+                test_execution.execution_metadata.pop(GRADING_SNAPSHOT_KEY, None)
+            else:
+                test_execution.execution_metadata[GRADING_SNAPSHOT_KEY] = prev_snapshot
             test_execution.execution_metadata["eval_dispatch_failed"] = str(
                 dispatch_error
             )
@@ -411,6 +570,16 @@ def regrade_run_evals(
                 failed_test_executions,
                 ["status", "picked_up_by_executor", "execution_metadata"],
             )
+        if (
+            not eval_config_ids
+            and enable_tool_evaluation is not None
+            and enable_tool_evaluation != previous_enable_tool_evaluation
+        ):
+            RunTest.objects.filter(
+                id=run_test.id,
+                enable_tool_evaluation=enable_tool_evaluation,
+            ).update(enable_tool_evaluation=previous_enable_tool_evaluation)
+            run_test.enable_tool_evaluation = previous_enable_tool_evaluation
         logger.exception(
             "run_new_evals_dispatch_failed",
             run_test_id=str(run_test.id),

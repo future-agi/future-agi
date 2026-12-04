@@ -1220,6 +1220,87 @@ class TestResultIngest:
         call = CallExecution.objects.get(id=call_ids[0])
         assert call.call_metadata["eval_completed"] is True
 
+    def test_a_worker_s_own_check_is_stored_as_that_worker_s(
+        self, auth_client, run_test
+    ):
+        """A worker's check keeps its subject on the stored result and its reason unchanged."""
+        test_execution_id, call_ids = _start_and_batch(auth_client, run_test)
+        with patch(
+            "simulate.services.alk_simulate_ingestion._dispatch_evaluations_once"
+        ):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "call_metadata": {
+                        "harness_evaluations": [
+                            {"name": "ride_booked", "passed": True},
+                            {
+                                "name": "lookup_read_only",
+                                "passed": False,
+                                "reason": "it wrote an order",
+                                "subject": "worker:order_lookup",
+                            },
+                        ]
+                    },
+                },
+                format="json",
+            )
+        assert resp.status_code == 200, resp.content
+        outputs = CallExecution.objects.get(id=call_ids[0]).eval_outputs or {}
+        by_name = {one["name"]: one for one in outputs.values()}
+        assert by_name["lookup_read_only"]["subject"] == "worker:order_lookup"
+        # The reason is stored as the harness gave it; whose check it is lives in `subject` alone.
+        assert by_name["lookup_read_only"]["reason"] == "it wrote an order"
+        assert "subject" not in by_name["ride_booked"]
+
+    def test_a_worker_s_check_named_like_the_task_s_is_its_own_result_and_never_localized(
+        self, auth_client, run_test
+    ):
+        """A worker check sharing a task sub-goal's name and template is stored apart, and no localizer task is made."""
+        test_execution_id, call_ids = _start_and_batch(auth_client, run_test)
+        template = SimpleNamespace(id=uuid.uuid4())
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion._dispatch_evaluations_once"
+            ),
+            patch(
+                "simulate.services.alk_simulate_ingestion._resolve_harness_eval_template",
+                return_value=template,
+            ),
+            patch(
+                "simulate.services.alk_simulate_ingestion._get_or_create_harness_eval_config",
+                return_value=SimpleNamespace(id=uuid.uuid4(), error_localizer=True),
+            ),
+            patch(
+                "model_hub.tasks.user_evaluation.trigger_error_localization_for_simulate"
+            ) as localize,
+        ):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "call_metadata": {
+                        "harness_evaluations": [
+                            {"name": "read_only", "passed": True},
+                            {
+                                "name": "read_only",
+                                "passed": False,
+                                "subject": "worker:order_lookup",
+                            },
+                        ]
+                    },
+                },
+                format="json",
+            )
+        assert resp.status_code == 200, resp.content
+        outputs = CallExecution.objects.get(id=call_ids[0]).eval_outputs or {}
+        assert len([one for one in outputs.values() if one["name"] == "read_only"]) == 2
+        # Only the task's check makes a localizer task.
+        assert localize.call_count == 1
+
     def test_a_harness_receipt_with_the_switch_on_dispatches_instead(
         self, auth_client, run_test
     ):
@@ -1426,6 +1507,55 @@ class TestResultIngest:
         }
         assert localizer_call["eval_explanation"] == "matched the required response"
 
+    def test_not_applicable_and_inconclusive_results_are_stored_as_neither_pass_nor_fail(
+        self, auth_client, run_test
+    ):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        evaluations = [
+            {
+                "name": name,
+                "kind": "checkpoint",
+                "passed": passed,
+                "result": result,
+                "reason": reason,
+            }
+            for name, passed, result, reason in (
+                ("done", True, "pass", "done"),
+                (
+                    "noticed",
+                    None,
+                    "not_applicable",
+                    "Not applicable: the caller never asked to cancel.",
+                ),
+                (
+                    "heard",
+                    None,
+                    "inconclusive",
+                    "Inconclusive: the deciding moment cannot be heard.",
+                ),
+            )
+        ]
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "transcript": _transcript_payload(),
+                "call_metadata": {"harness_evaluations": evaluations},
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        outputs = CallExecution.objects.get(id=call_ids[0]).eval_outputs
+        stored = sorted(
+            (one["name"], one["output"], one.get("result")) for one in outputs.values()
+        )
+        assert stored == [
+            ("done", "Passed", "pass"),
+            ("heard", "Inconclusive", "inconclusive"),
+            ("noticed", "Not applicable", "not_applicable"),
+        ]
+
     def test_ingest_computes_metrics_and_duration(self, auth_client, run_test):
         _, call_ids = _start_and_batch(auth_client, run_test)
         call_id = call_ids[0]
@@ -1630,6 +1760,46 @@ class TestResultIngest:
         resolver_log.error.assert_not_called()
         # Outbound: the tested agent speaks as "assistant", the simulator as "user".
         assert [row["speaker_role"] for row in rows] == ["user", "assistant", "user"]
+
+    def test_an_actor_turn_in_a_result_keeps_who_spoke_it(self, auth_client, run_test):
+        from simulate.models import CallTranscriptActor
+        from simulate.serializers.test_execution import (
+            CallExecutionDetailSerializer,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_id}/result/",
+            {
+                "status": "completed",
+                "transcript": [
+                    *_transcript_payload()[:2],
+                    {
+                        "speaker_role": "actor",
+                        "speaker_name": "Rowan",
+                        "content": "Add a stop.",
+                        "start_time_ms": 11500,
+                        "end_time_ms": 11900,
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+        call = CallExecution.objects.get(id=call_id)
+        assert list(
+            CallTranscriptActor.objects.filter(
+                transcript__call_execution=call
+            ).values_list("speaker_name", flat=True)
+        ) == ["Rowan"]
+        rows = CallExecutionDetailSerializer(
+            context={"detail_mode": True}
+        ).get_transcript(call)
+        assert [(row["speaker_role"], row["speaker_name"]) for row in rows][-1] == (
+            "actor",
+            "Rowan",
+        )
 
     def test_retell_inbound_result_swaps_speaker_roles(self, auth_client, run_test):
         """Same hosted Retell result, inbound direction: the simulator placed the
@@ -1921,6 +2091,86 @@ class TestTextModeIngestion:
         cmd = call.conversation_metrics_data or {}
         assert cmd.get("turn_count") == 1
 
+    def test_text_result_ingest_keeps_the_receipt_times_on_chat_messages(
+        self, auth_client, text_run_test
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.models.chat_message import ChatMessageModel
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": (started + timedelta(seconds=10)).isoformat(),
+                "duration_seconds": 10,
+                "transcript": [
+                    {"speaker_role": "user", "content": "Where is my order?"},
+                    {"speaker_role": "assistant", "content": "It ships today."},
+                    {"speaker_role": "user", "content": "Can I change the address?"},
+                    {"speaker_role": "assistant", "content": "Yes, done."},
+                ],
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.started_at == started
+        assert call.duration_seconds == 10
+        rows = list(
+            ChatMessageModel.objects.filter(call_execution=call).order_by("created_at")
+        )
+        # The transcript carries no per-message offsets, so each message is one
+        # second after the previous one, starting at the receipt's start time.
+        assert [(r.role, r.messages, r.created_at) for r in rows] == [
+            ("user", ["Where is my order?"], started),
+            ("assistant", ["It ships today."], started + timedelta(seconds=1)),
+            ("user", ["Can I change the address?"], started + timedelta(seconds=2)),
+            ("assistant", ["Yes, done."], started + timedelta(seconds=3)),
+        ]
+
+        detail = auth_client.get(f"/simulate/call-executions/{call.id}/")
+        assert detail.status_code == 200, detail.content
+        body = detail.json()
+        body = body.get("result", body)
+        assert body["start_time"].startswith("2026-01-02T03:04:05")
+        assert body["duration_seconds"] == 10
+        assert body["duration"] == 3.0
+
+    def test_text_result_ingest_places_chat_messages_at_their_receipt_offsets(
+        self, auth_client, text_run_test
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.models.chat_message import ChatMessageModel
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": (started + timedelta(seconds=15)).isoformat(),
+                "transcript": _transcript_payload(),
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        rows = ChatMessageModel.objects.filter(call_execution_id=call_ids[0]).order_by(
+            "created_at"
+        )
+        assert [(r.role, r.created_at) for r in rows] == [
+            ("user", started),
+            ("assistant", started + timedelta(seconds=6)),
+            ("user", started + timedelta(seconds=12)),
+        ]
+
     def test_text_result_ingest_folds_tool_calls_into_agent_turn(
         self, auth_client, text_run_test
     ):
@@ -1967,6 +2217,235 @@ class TestTextModeIngestion:
         assert "eligible for refund" in blob
         assert any(item.get("tool_calls") for item in assistant.content)
         assert (call.conversation_metrics_data or {}).get("turn_count") == 1
+
+
+# ---------------------------------------------------------------------------
+# Run routes resolve the run inside the caller's workspace
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pending_text_call(text_run_test):
+    """One unclaimed PENDING chat call on a run in the default workspace."""
+    from simulate.services.alk_simulate_ingestion import (
+        create_alk_sim_test_execution,
+        precreate_alk_sim_call_executions,
+    )
+
+    test_execution = create_alk_sim_test_execution(text_run_test)
+    (call_id,) = precreate_alk_sim_call_executions(test_execution)
+    return CallExecution.objects.get(id=call_id)
+
+
+@pytest.fixture
+def member_elsewhere(organization, workspace):
+    """A viewer in the run's workspace who is a member of a second workspace."""
+    from accounts.models import Workspace
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    user = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="alk-two-workspaces",
+    )
+    elsewhere = Workspace.no_workspace_objects.create(
+        name="elsewhere", organization=organization, created_by=user
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=elsewhere,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+    return user, elsewhere
+
+
+def _call_state(call):
+    call.refresh_from_db()
+    return call.status, call.call_metadata, call.eval_outputs
+
+
+def _assert_run_routes_not_found(client, call):
+    """Every run route answers 404 and leaves the call as it was."""
+    from unittest.mock import MagicMock
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    before = _call_state(call)
+    siblings = CallExecution.objects.filter(test_execution_id=call.test_execution_id)
+    calls_before = siblings.count()
+    call_base = f"{ALK_BASE}/call-executions/{call.id}"
+    storage = MagicMock()
+    with (
+        patch(
+            "simulate.services.alk_simulate_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        patch(
+            "simulate.services.alk_simulate_ingestion.get_object_url",
+            return_value="https://storage.example.com/recording.wav",
+        ),
+    ):
+        responses = {
+            "result": client.patch(
+                f"{call_base}/result/",
+                {"status": "completed", "transcript": _transcript_payload()},
+                format="json",
+            ),
+            "batch": client.post(
+                f"{ALK_BASE}/test-executions/{call.test_execution_id}/batch/",
+                {},
+                format="json",
+            ),
+            "status": client.patch(
+                f"{call_base}/status/", {"status": "ongoing"}, format="json"
+            ),
+            "recording": client.post(
+                f"{call_base}/recording/",
+                {"file": SimpleUploadedFile("call.wav", b"RIFFaudio")},
+                format="multipart",
+            ),
+        }
+
+    for route, response in responses.items():
+        assert response.status_code == 404, (route, response.content)
+    assert _call_state(call) == before
+    assert call.status == CallExecution.CallStatus.PENDING
+    assert siblings.count() == calls_before
+    storage.put_object.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestRunRoutesWorkspaceScope:
+    def test_member_of_another_workspace_gets_404(
+        self, organization, member_elsewhere, pending_text_call
+    ):
+        from accounts.tests.test_rbac_regressions import _jwt_client
+
+        user, elsewhere = member_elsewhere
+        client = _jwt_client(user, organization, elsewhere)
+
+        _assert_run_routes_not_found(client, pending_text_call)
+
+    def test_user_key_for_another_workspace_gets_404(
+        self, organization, member_elsewhere, pending_text_call
+    ):
+        from rest_framework.test import APIClient
+
+        from accounts.models import OrgApiKey
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        user, elsewhere = member_elsewhere
+        key = OrgApiKey.no_workspace_objects.create(
+            name="elsewhere-key",
+            organization=organization,
+            workspace=elsewhere,
+            user=user,
+            type="user",
+        )
+        client = APIClient()
+        client.defaults.update(
+            HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
+        )
+        # A request starts with no workspace in context; the test's default one
+        # would hide a key bound to another workspace from the key lookup.
+        clear_workspace_context()
+
+        _assert_run_routes_not_found(client, pending_text_call)
+
+    def test_member_of_the_run_workspace_still_reaches_the_call(
+        self, organization, workspace, pending_text_call
+    ):
+        from accounts.tests.test_rbac_regressions import _member_client
+
+        client = _member_client(organization, workspace)
+
+        response = client.patch(
+            f"{ALK_BASE}/call-executions/{pending_text_call.id}/status/",
+            {"status": "ongoing"},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["updated"] is True
+        pending_text_call.refresh_from_db()
+        assert pending_text_call.status == CallExecution.CallStatus.ONGOING
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestHostedTextRunChatTimeout:
+    def test_chat_timeout_sweep_leaves_hosted_trials_to_their_runner(
+        self, auth_client, text_run_test, scenario
+    ):
+        """A hosted text Run's pre-created trials are not the native chat
+        timeout's to fail, however long the Run lasts: a waiting or running
+        trial stays open, so one result cannot close the Run early."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_test_execution,
+            mark_alk_sim_call_ongoing,
+            precreate_alk_sim_call_executions,
+        )
+        from simulate.services.scoring_status import TRANSPORT_RUN_STATUSES
+        from simulate.tasks.chat_sim import monitor_chat_timeout_call_executions
+
+        execution = create_alk_sim_test_execution(text_run_test)
+        assert execution.picked_up_by_executor is True
+        execution.execution_metadata = {
+            "harness_executions": [
+                {
+                    "scenario_id": str(scenario.id),
+                    "execution_key": f"trial-{index}",
+                    "scenario_key": "late-refund",
+                    "trial_index": index,
+                }
+                for index in range(3)
+            ]
+        }
+        execution.save(update_fields=["execution_metadata"])
+        call_ids = precreate_alk_sim_call_executions(execution)
+        calls = CallExecution.objects.filter(id__in=call_ids)
+        assert len(call_ids) == 3
+        assert {call.simulation_call_type for call in calls} == {"text"}
+        old = timezone.now() - timedelta(minutes=31)
+        calls.update(created_at=old, updated_at=old)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        assert sorted(call.status for call in calls.all()) == ["pending"] * 3
+
+        # A trial that has started is still the runner's, not the sweep's.
+        assert mark_alk_sim_call_ongoing(CallExecution.objects.get(id=call_ids[1]))
+        monitor_chat_timeout_call_executions._original_func()
+        assert (
+            CallExecution.objects.get(id=call_ids[1]).status
+            == CallExecution.CallStatus.ONGOING
+        )
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {"status": "completed", "transcript": _transcript_payload()},
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        execution.refresh_from_db()
+        assert execution.status in TRANSPORT_RUN_STATUSES
 
 
 @pytest.mark.integration
@@ -2563,6 +3042,62 @@ class TestBuildVoiceRunnerJob:
         else:
             with pytest.raises(HostedRunnerBuildError):
                 self._build(organization, workspace, simulator_agent, agent)
+
+    @pytest.mark.parametrize(
+        "draft", [True, False], ids=["active-not-latest", "credential-provider"]
+    )
+    def test_records_dispatched_voice_target(
+        self, organization, workspace, simulator_agent, draft
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_call_execution_batch,
+            create_alk_sim_test_execution,
+            precreate_alk_sim_call_executions,
+        )
+        from simulate.services.call_provider import (
+            call_agent_provider,
+            call_agent_provider_expression,
+            execution_agent_provider,
+        )
+        from simulate.services.hosted_runner import build_start_runner_job
+
+        provider = "vapi" if draft else "retell"
+        agent = self._voice_agent(
+            organization, workspace, provider=provider, assistant_id="target"
+        )
+        active = agent.create_version("active", "published", status="active")
+        if draft:
+            agent.provider = "retell"
+            agent.save(update_fields=["provider"])
+            agent.create_version("draft", "later", status="draft")
+        else:
+            active.configuration_snapshot.pop("provider", None)
+            active.save(update_fields=["configuration_snapshot"])
+        scenario = self._scenario(organization, workspace, agent, simulator_agent)
+        rt = self._run_test(organization, workspace, agent, simulator_agent, scenario)
+        te = create_alk_sim_test_execution(rt)
+        # Hosted RunTest creation only carries an explicit run pin, unlike SDK creation.
+        te.agent_version = None
+        te.save(update_fields=["agent_version"])
+        ids = precreate_alk_sim_call_executions(te)
+        job = build_start_runner_job(
+            test_execution_id=str(te.id),
+            run_test_id=str(rt.id),
+            scenario_ids=[str(scenario.id)],
+            mode="voice_webrtc",
+        )
+        assert job["metadata"]["provider"] == provider
+        assert create_alk_sim_call_execution_batch(te).call_execution_ids == ids
+        call = te.calls.get()
+        assert call.agent_version_id == active.id
+        assert call_agent_provider(call) == provider
+        assert (
+            te.calls.annotate(result_provider=call_agent_provider_expression())
+            .get()
+            .result_provider
+            == provider
+        )
+        assert execution_agent_provider(te) == provider
 
     def test_pinned_version_snapshot_wins_over_definition_in_full_build(
         self, organization, workspace, simulator_agent
@@ -6003,6 +6538,28 @@ class TestAlkVoiceCsatScoring:
         assert execution.status == SimTestExecution.ExecutionStatus.COMPLETED
         events = [line["event"] for line in logs]
         assert events.count("alk_csat_skipped_no_evidence") == 1
+
+    def test_csat_skips_a_call_that_is_not_completed(self, auth_client, run_test):
+        from simulate.services.scoring_status import REASON_CSAT_NOT_CONNECTED
+        from simulate.tasks import alk_sim
+
+        call = self._completed_voice_call(auth_client, run_test)
+        call.status = CallExecution.CallStatus.FAILED
+        call.save(update_fields=["status"])
+        assert call.recording_url
+
+        with (
+            patch("simulate.tasks.alk_sim.close_old_connections"),
+            patch.object(alk_sim, "_run_agent_csat", return_value=5.0) as scorer,
+        ):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+        scorer.assert_not_called()
+        call.refresh_from_db()
+        assert call.call_metadata["csat_status"] == "skipped"
+        assert call.call_metadata["csat_error"] == REASON_CSAT_NOT_CONNECTED
+        assert "csat_score" not in (call.conversation_metrics_data or {})
+        assert call.overall_score is None
 
     def test_text_call_falls_back_to_call_transcript(self, auth_client, run_test):
         from simulate.tasks import alk_sim

@@ -40,6 +40,26 @@ class TestSyncDisposableDomains:
             "uberip.com": LISTED,
         }
 
+    def test_a_never_disposable_provider_is_not_loaded(self, small_list):
+        small_list(
+            "mailinator.com",
+            "agent.qq.com",
+            "team.agent.qq.com",
+            extra=["acme-corp.io"],
+        )
+
+        assert command.sync_disposable_domains() == (2, 0)
+
+        assert rows() == {"mailinator.com": LISTED, "acme-corp.io": LISTED}
+
+    def test_a_never_disposable_provider_row_is_removed(self, small_list):
+        BlockedEmailDomain.objects.create(domain="agent.qq.com", source=LISTED)
+        small_list("mailinator.com", "agent.qq.com")
+
+        assert command.sync_disposable_domains() == (1, 1)
+
+        assert "agent.qq.com" not in rows()
+
     def test_a_second_run_changes_nothing(self, small_list):
         small_list("mailinator.com", "yopmail.com")
         command.sync_disposable_domains()
