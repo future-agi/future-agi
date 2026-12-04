@@ -15,17 +15,23 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // JSON parsing; keeping it outside the JSON object lets the evaluator extract the reply from the mock's
 // echo.
 //
-// Deliberate failures, one run per check, each perturbing the input side only (never a value the
-// assertion also reads); each must fail on that check and no earlier one:
-// 1. check with the mapping { <inputKey>: 'transcript' } (the call has no transcript): ready is 0, not 1.
-// 2. launch with accepted.answers = checked.body.answers + 1: refused with 409 answers_changed, not 201.
-// 3. leave FALCON_AI_LLM_URL unset (or point it away from the mock) so grading misses the mock: the ask
-//    closes with counts.grading_error 1 and counts.answered 0, not answered 1; similarly, put
-//    "result": "No" in the template instructions: counts.rate.labels is { No: 1 }, not { Yes: 1 }.
-// 4. put "explanation": "other-verdict" in the template instructions without changing verdict: Check 3
-//    still passes (answered 1, Yes), and Check 4 fails because the detail row's reason lacks verdict.
-// 5. update the stored simulate_eval_result row's question_definition (or reason) via SQL after the
-//    detail read and before the Postgres read: Check 5 fails on template_id (or reason).
+// Deliberate failures, one run per perturbation, each perturbing the input side only (except item 6,
+// which mutates the stored Postgres row via SQL after the API detail read so Check 5 fails without
+// failing Checks 1-4 first, never changing a value the assertion also reads); each must fail on its
+// target check and no earlier one:
+// 1. (Check 1) check with the mapping { <inputKey>: 'transcript' } (the call has no transcript):
+//    ready is 0, not 1.
+// 2. (Check 2) launch with accepted.answers = checked.body.answers + 1: refused with
+//    409 answers_changed, not 201.
+// 3. (Check 3) leave FALCON_AI_LLM_URL unset (or point it away from the mock) so grading misses the
+//    mock: the ask closes with counts.grading_error 1 and counts.answered 0, not answered 1.
+// 4. (Check 3) put "result": "No" in the template instructions: counts.rate.labels is { No: 1 },
+//    not { Yes: 1 }.
+// 5. (Check 4) put "explanation": "other-verdict" in the template instructions without changing
+//    verdict: Check 3 still passes (answered 1, Yes), and Check 4 fails because the detail row's
+//    reason lacks verdict.
+// 6. (Check 5) update the stored simulate_eval_result row's question_definition (or reason) via SQL
+//    after the detail read and before the Postgres read: Check 5 fails on template_id (or reason).
 
 // Routes, pinned from simulate/urls.py (the ask routes), served under /simulate/.
 const asks = (run: string) => `/simulate/v3/test-executions/${run}/asks/`;
@@ -167,7 +173,7 @@ test(
     });
     expect(launched.status).toBe(201);
     const askId = launched.body.id;
-    expect(askId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(askId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
 
     // Check 3: wait for pending 0 and the ask no longer running, then assert counts.answered == 1.

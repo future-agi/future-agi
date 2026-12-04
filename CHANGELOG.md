@@ -10,7 +10,7 @@
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **observe:** When a cluster analysis produced no root cause at all, its generic last-resort summary no longer replaces an earlier finished analysis or gets posted to the linked Linear issue. A synthesis the model actually wrote - including one a budget ceiling pushed it to write - still saves and notifies as before.
-- **e2e:** Route the worker's agent evaluator through the mock gateway on Distributed (and directly to `mock-llm` on Standalone) so E2E asks of agent evaluations grade deterministically without reaching external model providers.
+- **e2e:** Route the agent evaluator (Distributed `worker`, Standalone `app`) through the mock gateway on Distributed and directly to `mock-llm` on Standalone so E2E asks of agent evaluations grade deterministically without reaching external model providers.
 
 ### Epoch result labels during a rolling update
 

@@ -8,7 +8,8 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // flow drives the routes that choice will call. Scope, read it before extending: the question is a configured
 // evaluation (an agent eval template of the org, chosen BY NAME) and the run has ONE saved call whose scenario it
 // reads (kind "scenario").
-// This flow does NOT claim a verdict; reaching "answered" with a label and reason through the stack's
+// This flow does NOT claim a verdict (its instructions put the input inside the JSON string, so the
+// mock echo stays unreadable); reaching "answered" with a label and reason through the stack's
 // mock model is covered by SIM-E2E-068 (run-ask-evaluation-answered.spec.ts). The close check here
 // asserts only that the ask is closed, its counts add up, one result row exists for the call with
 // origin "ask", and the run's own rows are unchanged. It does not assert which terminal state, cause or
