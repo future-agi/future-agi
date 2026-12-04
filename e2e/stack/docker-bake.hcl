@@ -26,6 +26,12 @@ variable "VITE_INSIGHTS_HUB" {
   default = ""
 }
 
+# The ordinary E2E legs also set VITE_TOPICS_TAB=on to build the hub with its
+# Topics tab; every other build keeps the Dockerfile's production default (off).
+variable "VITE_TOPICS_TAB" {
+  default = ""
+}
+
 variable "CACHE_REPO" {
   default = "ghcr.io/future-agi/future-agi/e2e-cache"
 }
@@ -81,10 +87,12 @@ target "frontend" {
   args = {
     VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" ? VITE_SKILL_TRACES : null
     VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" ? VITE_INSIGHTS_HUB : null
+    VITE_TOPICS_TAB   = VITE_TOPICS_TAB != "" ? VITE_TOPICS_TAB : null
   }
   tags       = ["futureagi/frontend:${IMAGE_TAG}"]
   # With the Insights hub on, the bundle layer comes from its own cache tag
-  # (e2e-cache.yml); :frontend still serves the dependency layers.
+  # (e2e-cache.yml), warmed with the ordinary legs' flags: VITE_INSIGHTS_HUB
+  # and VITE_TOPICS_TAB both on. :frontend still serves the dependency layers.
   cache-from = concat(
     VITE_INSIGHTS_HUB == "on" ? ["type=registry,ref=${CACHE_REPO}:frontend-insights-hub"] : [],
     ["type=registry,ref=${CACHE_REPO}:frontend"],
