@@ -126,10 +126,16 @@ class AgentVersionWorkflow:
             isinstance(cause, ApplicationError)
             and cause.type in _SANDBOX_NOT_CONFIGURED
         ):
+            workflow.logger.warning(
+                "Agent version %s has no sandbox provider: %s",
+                input.version_id,
+                cause.message,
+            )
             await self._fail(
                 input,
                 "sandbox_provider_not_configured",
-                f"{doing} couldn't finish: {cause.message}",
+                f"{doing} couldn't finish: this server's sandbox provider is not"
+                " set up. Ask your admin to set it up.",
                 retryable=False,
             )
         else:

@@ -654,7 +654,8 @@ class _RefusingRead(FakeActivities):
             SandboxProviderConfigurationError("E2B_API_KEY is not set"),
             (
                 "sandbox_provider_not_configured",
-                "Reading the agent couldn't finish: E2B_API_KEY is not set",
+                "Reading the agent couldn't finish: this server's sandbox provider"
+                " is not set up. Ask your admin to set it up.",
                 False,
             ),
         ),
