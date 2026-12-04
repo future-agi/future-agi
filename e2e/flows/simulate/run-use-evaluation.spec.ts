@@ -298,6 +298,11 @@ test(
       expect(await asksHolding()).toEqual([]);
     });
 
+    await actor.api.post(asks(runId), {
+      ...checkBody,
+      accepted: { requested: 2, credits_estimate: checkResult.credits_estimate, answers: checkResult.answers },
+      launch_key: `e2e-break3-${Date.now()}`,
+    });
     // Step 9.
     const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
     await page.getByRole('button', { name: EVALUATE_2, exact: true }).click({ timeout: UI_READY });
