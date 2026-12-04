@@ -241,24 +241,30 @@ test('a locally edited managed checkout becomes its own reviewed exception; the 
 });
 
 // Stub SDK interpreter that logs when each SDK subprocess starts and ends (each
-// takes 150 ms), and each export with the campaign revision it was given.
-async function timedPython(log, { failProject = null } = {}) {
+// takes 150 ms, or 600 ms for `slowProject`), and each export with the campaign
+// revision it was given. `failProject` exits non-zero at once. `groups` maps a
+// repository id to its review group key (null: ungrouped); unlisted ids share one.
+async function timedPython(log, { failProject = null, slowProject = null, groups = {} } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'j5-batch-timed-'));
   const path = join(dir, 'python');
   await writeFile(path, `#!/usr/bin/env node
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const log = ${JSON.stringify(log)};
+const groups = ${JSON.stringify(groups)};
 if (args[1] === '-m') {
   const at = args.indexOf('--project');
   const project = at === -1 ? args[args.indexOf('--plan') + 1] : args[at + 1];
-  if (project === ${JSON.stringify(failProject)}) { appendFileSync(log, 'fail ' + project + '\\n'); process.exit(1); }
+  if (project === ${JSON.stringify(failProject)}) { appendFileSync(log, 'fail ' + args[3] + ' ' + project + '\\n'); process.exit(1); }
   appendFileSync(log, 'start ' + args[3] + ' ' + project + '\\n');
-  setTimeout(() => { appendFileSync(log, 'end ' + args[3] + ' ' + project + '\\n'); console.log('{}'); }, 150);
+  const wait = project === ${JSON.stringify(slowProject)} ? 600 : 150;
+  setTimeout(() => { appendFileSync(log, 'end ' + args[3] + ' ' + project + '\\n'); console.log('{}'); }, wait);
 } else {
-  appendFileSync(log, 'export ' + args[3] + ' ' + args[6] + '\\n');
-  console.log(JSON.stringify({ plan: { desired_version_id: '${desired}', plan_digest: 'sha256:' + args[3].padStart(64, '0'), local_review_required: false },
-    contents: {}, review_group: { key: 'sha256:same', delta: {} } }));
+  const repo = args[3];
+  appendFileSync(log, 'export ' + repo + ' ' + args[6] + '\\n');
+  const key = Object.hasOwn(groups, repo) ? groups[repo] : 'sha256:same';
+  console.log(JSON.stringify({ plan: { desired_version_id: '${desired}', plan_digest: 'sha256:' + repo.padStart(64, '0'), local_review_required: false },
+    contents: {}, review_group: key ? { key, delta: {} } : null, review_exception: key ? null : 'local_segment_changed' }));
 }
 `);
   await chmod(path, 0o755);
@@ -274,17 +280,20 @@ const mostAtOnce = (lines) => {
   }
   return most;
 };
-// Repository 4 is unavailable in fakes(); skip it so every target is planned.
+const started = (lines, command) => lines.filter((line) => line.startsWith(`start ${command} `)).map((line) => line.slice(`start ${command} `.length)).sort();
+// Plan file names carry a per-call id; compare patches without it.
+const withoutCallId = (patches) => [...patches].map(([id, row]) => [id, { ...row, path: row.path.replace(/-[0-9a-f]{8}\.json$/, '.json') }]);
+const selectedFor = (numbers, outDir) => numbers.map((n) => ({ repository_id: String(1000 + n), repository: `synthetic/repo-${n}`, project: join(outDir, `p${n}`) }));
+// Repository 4 is unavailable in fakes(); skip it where every target must be planned.
 const AVAILABLE = [1, 2, 3, 5, 6, 7, 8, 9];
 
-async function planWith(concurrency, outDir) {
-  const targets = AVAILABLE.map((n) => target(n));
+async function planWith(concurrency, outDir, { numbers = AVAILABLE, targets = numbers.map((n) => target(n)), exclusions = {}, groups = {}, slow = null } = {}) {
   const { hub, executor, recorded } = fakes(targets);
   const log = join(outDir, `log-${concurrency}`);
-  const python = await timedPython(log);
-  const selected = AVAILABLE.map((n) => ({ repository_id: String(1000 + n), repository: `synthetic/repo-${n}`, project: join(outDir, `p${n}`) }));
+  const selected = selectedFor(numbers, outDir);
+  const python = await timedPython(log, { groups, slowProject: slow === null ? null : selected[slow].project });
   const review = await new CampaignBatch({ hub, executor, python, concurrency })
-    .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir });
+    .planAll({ campaignId, selected, exclusions, name: 'n', version: 2, client: 'codex', outDir });
   return { review, recorded, lines: await logLines(log) };
 }
 
@@ -296,7 +305,7 @@ test('planAll prepares targets concurrently but records them in order with chain
   const most = mostAtOnce(concurrent.lines);
   assert.ok(most > 1 && most <= 4, `SDK subprocesses at once: ${most}`);
   for (const key of ['revision', 'groups', 'exceptions', 'decisions']) assert.deepEqual(concurrent.review[key], sequential.review[key], key);
-  assert.deepEqual([...concurrent.review.patches], [...sequential.review.patches]);
+  assert.deepEqual(withoutCallId(concurrent.review.patches), withoutCallId(sequential.review.patches));
   // Plans are recorded in target order, and each export carries the revision the previous record returned.
   const ids = AVAILABLE.map((n) => target(n).binding_id);
   assert.deepEqual(concurrent.recorded, ids.map((id) => `/model-hub/skills/contexts/campaigns/${campaignId}/targets/${id}/plan/`));
@@ -305,22 +314,62 @@ test('planAll prepares targets concurrently but records them in order with chain
   assert.equal(concurrent.review.revision, 1 + AVAILABLE.length);
 });
 
-test('a failing target rejects planAll, records nothing after it and starts no further targets', async () => {
+test('planAll gives the same review of a mixed campaign concurrently as sequentially, even when an early target is slow', async () => {
+  // A pin elsewhere (3), an unavailable repository (4), an operator exclusion (5), an ungrouped plan (6) and two
+  // review groups (1, 2 and 7), with the first target the slowest to prepare.
+  const options = {
+    numbers: [1, 2, 3, 4, 5, 6, 7],
+    targets: [1, 2, 3, 4, 5, 6, 7].map((n) => target(n, n === 3 ? { selector: { version: 1 } } : {})),
+    exclusions: { 1005: 'Locally modified.' },
+    groups: { 1001: 'sha256:a', 1002: 'sha256:a', 1006: null, 1007: 'sha256:b' },
+    slow: 0,
+  };
+  const outDir = await mkdtemp(join(tmpdir(), 'j5-batch-mixed-'));
+  const sequential = await planWith(1, outDir, options);
+  const concurrent = await planWith(4, outDir, options);
+  assert.ok(mostAtOnce(concurrent.lines) > 1);
+  // JSON text checks element order and key order as well as content.
+  for (const key of ['revision', 'exceptions', 'groups', 'decisions']) {
+    assert.equal(JSON.stringify(concurrent.review[key]), JSON.stringify(sequential.review[key]), key);
+  }
+  assert.equal(JSON.stringify(withoutCallId(concurrent.review.patches)), JSON.stringify(withoutCallId(sequential.review.patches)));
+  assert.deepEqual(concurrent.review.exceptions.map((row) => row.kind), ['pinned_selector', 'unavailable', 'operator_exclusion', 'ungrouped']);
+  assert.deepEqual(concurrent.review.groups.map((group) => [group.key, group.members.map((row) => row.repository_id)]),
+    [['sha256:a', ['1001', '1002']], ['sha256:b', ['1007']]]);
+});
+
+test('a failing first target rejects planAll, records nothing and starts only the target already running', async () => {
   const outDir = await mkdtemp(join(tmpdir(), 'j5-batch-fail-'));
   const targets = AVAILABLE.map((n) => target(n));
   const { hub, executor, recorded } = fakes(targets);
   const log = join(outDir, 'log');
-  const selected = AVAILABLE.map((n) => ({ repository_id: String(1000 + n), repository: `synthetic/repo-${n}`, project: join(outDir, `p${n}`) }));
+  const selected = selectedFor(AVAILABLE, outDir);
   const python = await timedPython(log, { failProject: selected[0].project });
   await assert.rejects(new CampaignBatch({ hub, executor, python, concurrency: 2 })
     .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir }), /sdk_unexpected_exit/);
-  // Let any subprocess that was already running finish before reading the log.
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  // The second target was already running; let its subprocesses finish before reading the log.
+  await new Promise((resolve) => setTimeout(resolve, 600));
   const lines = await logLines(log);
   assert.deepEqual(recorded, []);
   assert.equal(lines.filter((line) => line.startsWith('export ')).length, 0);
-  const started = lines.filter((line) => line.startsWith('start plan ')).length;
-  assert.ok(started <= 2, `targets started after the failure: ${started}`);
+  assert.deepEqual(started(lines, 'plan'), [selected[1].project]);
+});
+
+test('a later target failing while an earlier one is still running stops planAll from starting any other target', async () => {
+  const outDir = await mkdtemp(join(tmpdir(), 'j5-batch-fail-later-'));
+  const targets = AVAILABLE.map((n) => target(n));
+  const { hub, executor, recorded } = fakes(targets);
+  const log = join(outDir, 'log');
+  const selected = selectedFor(AVAILABLE, outDir);
+  // Target 0 is slow; target 1 fails at once while target 0 is still preparing.
+  const python = await timedPython(log, { failProject: selected[1].project, slowProject: selected[0].project });
+  await assert.rejects(new CampaignBatch({ hub, executor, python, concurrency: 2 })
+    .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir }), /sdk_unexpected_exit/);
+  const lines = await logLines(log);
+  // The earlier target is recorded as in the sequential run; no target after the failed one ever starts.
+  assert.deepEqual(recorded, [`/model-hub/skills/contexts/campaigns/${campaignId}/targets/${targets[0].binding_id}/plan/`]);
+  assert.deepEqual(lines.filter((line) => line.startsWith('export ')), ['export 1001 1']);
+  assert.deepEqual(started(lines, 'plan'), [selected[0].project]);
 });
 
 test('applyAll applies distinct checkouts concurrently in order, and shared checkouts one at a time', async () => {
@@ -337,6 +386,17 @@ test('applyAll applies distinct checkouts concurrently in order, and shared chec
     .applyAll({ plans: plans([join(outDir, 'x'), join(outDir, 'y'), join(outDir, 'x')]) });
   assert.deepEqual(shared.map((row) => row.repository_id), ['1000', '1001', '1002']);
   assert.equal(mostAtOnce(await logLines(sharedLog)), 1);
+});
+
+test('applyAll starts no further checkout after one fails, even while an earlier one is still applying', async () => {
+  const outDir = await mkdtemp(join(tmpdir(), 'j5-batch-apply-fail-'));
+  const plans = ['a', 'b', 'c', 'd', 'e'].map((name, i) => ({ repository_id: String(1000 + i), path: join(outDir, `plan-${name}.json`), project: join(outDir, name) }));
+  const log = join(outDir, 'log');
+  // a is slow, b fails at once, c started with them; d and e must never start.
+  const python = await timedPython(log, { failProject: plans[1].path, slowProject: plans[0].path });
+  await assert.rejects(new CampaignBatch({ hub: async () => null, executor: {}, python, concurrency: 3 }).applyAll({ plans }), /sdk_unexpected_exit/);
+  const lines = await logLines(log);
+  assert.deepEqual(started(lines, 'apply'), [plans[0].path, plans[2].path].sort());
 });
 
 test('the batch refuses an invalid concurrency', () => {

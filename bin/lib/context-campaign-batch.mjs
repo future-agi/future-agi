@@ -14,8 +14,10 @@ const INSTRUCTIONS = ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', 'nested/AGENT
 const DEFAULT_CONCURRENCY = 4;
 
 /**
- * Start at most `limit` tasks at once, in the order they were queued. After
- * stop(), queued tasks reject without starting; tasks already running finish.
+ * Start at most `limit` tasks at once, in the order they were queued. The first
+ * task to fail, or stop(), stops the pool before that task's slot is reused:
+ * queued tasks then reject without starting, and tasks already running finish.
+ * Tasks start in queue order, so every task before a failed one has started.
  */
 function limiter(limit) {
   let active = 0; let stopped = null; const queue = [];
@@ -24,7 +26,8 @@ function limiter(limit) {
       const { task, resolve, reject } = queue.shift();
       if (stopped) { reject(stopped); continue; }
       active += 1;
-      Promise.resolve().then(task).then(resolve, reject).finally(() => { active -= 1; next(); });
+      Promise.resolve().then(task).then(resolve, (error) => { stopped ??= error; reject(error); })
+        .finally(() => { active -= 1; next(); });
     }
   };
   return {
@@ -148,9 +151,11 @@ export class CampaignBatch {
     // to `concurrency` targets prepare at once. Exporting and recording stay in
     // target order: each recorded plan returns the campaign revision the next
     // target's export and record must carry. A replan's output name uses the
-    // revision the campaign had when this call started. Targets that share a
-    // checkout prepare one at a time.
+    // revision the campaign had when this call started, and every output name
+    // carries a per-call id so a retry never meets files an earlier call left.
+    // Targets that share a checkout prepare one at a time.
     const startRevision = revision;
+    const callId = randomUUID().slice(0, 8);
     const projects = wanted.map((target) => byId.get(target.repository.repository_id)?.project);
     const limit = new Set(projects).size === projects.length ? this.concurrency : 1;
     const prepare = async (target) => {
@@ -185,7 +190,7 @@ export class CampaignBatch {
         if (error.status !== 404) throw error;
         return exclude('unavailable', 'Repository unavailable to the configured Git authorization; retained as an explicit exception.', { git_status: 404 });
       }
-      const path = join(outDir, `${mode}-${campaignId}-${repositoryId}${only === null ? '' : `-replan-${startRevision}`}.json`);
+      const path = join(outDir, `${mode}-${campaignId}-${repositoryId}${only === null ? '' : `-replan-${startRevision}`}-${callId}.json`);
       let planned;
       if (mode === 'restore') {
         requireValue(restoreLocks[repositoryId], 'restore_lock_required');
