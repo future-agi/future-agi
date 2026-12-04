@@ -41,8 +41,15 @@ const PLATFORMS = {
     livekit: true,
     ...rosterEntry("livekit"),
     idLabel: "LiveKit agent name",
+    promptHelper:
+      "LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios only; it never changes the live agent.",
   },
-  phone: { provider: "others", phoneOnly: true },
+  phone: {
+    provider: "others",
+    phoneOnly: true,
+    promptHelper:
+      "We can't read the prompt of an agent behind a phone number, so paste it here. It seeds scenarios only; it never changes the live agent.",
+  },
 };
 
 const DEFAULT_CONCURRENCY = 5;
@@ -161,11 +168,11 @@ export default function PlatformConnectFlow({
       `Add the ${spec.keyLabel || "API key"}`,
     spec.livekit && !form.livekitUrl.trim() && "Add the LiveKit URL",
     spec.livekit && !form.apiSecret.trim() && "Add the LiveKit API secret",
-    spec.livekit && !form.systemPrompt.trim() && "Add the system prompt",
     !phoneOk &&
       (form.contactNumber.trim() && !savable
         ? `Use ${SAVED_DIGITS.min}–${SAVED_DIGITS.max} digits with the country code`
         : "Add a valid contact number"),
+    spec.promptHelper && !form.systemPrompt.trim() && "Add the system prompt",
     projectMissing && "Pick a tracing project",
   ].filter(Boolean);
 
@@ -181,7 +188,7 @@ export default function PlatformConnectFlow({
         inbound,
         target_speaks_first: form.agentSpeaksFirst,
         contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
-        system_prompt: spec.livekit ? form.systemPrompt.trim() : "",
+        system_prompt: spec.promptHelper ? form.systemPrompt.trim() : "",
         ...(isHostedPlatform
           ? { observability_enabled: form.observabilityEnabled }
           : {}),
@@ -221,7 +228,7 @@ export default function PlatformConnectFlow({
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
       enqueueSnackbar(
         data?.exists
-          ? "This agent is already connected"
+          ? data.message || "This agent is already connected"
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
@@ -327,7 +334,7 @@ export default function PlatformConnectFlow({
             inputProps={{ "aria-label": "LiveKit API secret" }}
           />
         )}
-        {spec.livekit && (
+        {spec.promptHelper && (
           <Field
             label="System prompt"
             required
@@ -335,7 +342,7 @@ export default function PlatformConnectFlow({
             value={form.systemPrompt}
             onChange={set("systemPrompt")}
             multiline
-            helper="LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios only; it never changes the live agent."
+            helper={spec.promptHelper}
             inputProps={{ "aria-label": "System prompt" }}
           />
         )}
