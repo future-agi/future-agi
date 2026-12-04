@@ -1685,9 +1685,16 @@ describe("RunTraceTable", () => {
       isLoading: false,
       error: new Error("boom"),
     });
-    renderTable();
+    const onLoadErrorChange = vi.fn();
+    const { unmount } = renderTable({ onLoadErrorChange });
     expect(screen.getByText(/Couldn't load calls/i)).toBeInTheDocument();
     expect(screen.queryByText(/No calls match that filter/)).toBeNull();
+    // The run header reads this table's response, so it hears the failure too.
+    expect(onLoadErrorChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: "boom" }),
+    );
+    unmount();
+    expect(onLoadErrorChange).toHaveBeenLastCalledWith(null);
   });
 
   it("adds no column menu without eval actions", () => {

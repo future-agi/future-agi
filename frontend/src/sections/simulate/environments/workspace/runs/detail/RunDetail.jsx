@@ -124,6 +124,9 @@ export default function RunDetail({
   // Whether the table has a call to tick for a re-run; a run made before calls
   // carried their scenario has none, so it keeps the whole-run Run again.
   const [hasTickableCalls, setHasTickableCalls] = useState(null);
+  // The calls table's failed load. On "Test runs" the table feeds the header,
+  // so the header's own read is off and can't fail.
+  const [callsError, setCallsError] = useState(null);
   const [allEvalsOpen, setAllEvalsOpen] = useState(false);
   // Bumped on each open so the drawer's list starts unticked.
   const [allEvalsKey, setAllEvalsKey] = useState(0);
@@ -154,8 +157,9 @@ export default function RunDetail({
   });
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
-  // zero counts that then swap for the real run.
-  const runPending = !identity && !runError;
+  // zero counts that then swap for the real run. A failed load, from either
+  // read, ends the wait.
+  const runPending = !identity && !runError && !callsError;
   const callNav = useCallListNavigation({
     executionId,
     openCall,
@@ -772,6 +776,7 @@ export default function RunDetail({
               }
               onRerunInRun={fixRun ? null : rerunInRun.mutate}
               onTickableChange={setHasTickableCalls}
+              onLoadErrorChange={setCallsError}
               runTrials={identity?.trials || 1}
               rerunDisabledReason={
                 !access.canRun

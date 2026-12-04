@@ -1,4 +1,4 @@
-import { Box, Skeleton, Stack } from "@mui/material";
+import { Box, Skeleton, Stack, type SkeletonProps } from "@mui/material";
 
 import { GROUP_ROW_PX, HEAD_ROW_PX } from "./traceTable.constants";
 
@@ -7,7 +7,9 @@ const ROW_WIDTHS = ["62%", "48%", "70%", "54%", "66%", "44%", "58%"];
 // The narrow metric columns to the right of the first one.
 const METRIC_COLUMNS = 4;
 
-const Bar = (props) => <Skeleton variant="rounded" height={10} {...props} />;
+const Bar = (props: SkeletonProps) => (
+  <Skeleton variant="rounded" height={10} {...props} />
+);
 
 // The calls table before the run's first response: the table's shape, with no
 // counts, columns or rows invented ahead of the data.

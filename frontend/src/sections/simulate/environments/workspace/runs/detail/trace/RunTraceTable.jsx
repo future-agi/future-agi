@@ -83,6 +83,7 @@ export default function RunTraceTable({
   runTrials = 1,
   rerunDisabledReason = null,
   onTickableChange,
+  onLoadErrorChange,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -239,6 +240,12 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
+  // The header reads the run from this table's response on this tab, so a
+  // failed calls request is its failed load too.
+  useEffect(() => {
+    onLoadErrorChange?.(error ?? null);
+  }, [error, onLoadErrorChange]);
+  useEffect(() => () => onLoadErrorChange?.(null), [onLoadErrorChange]);
   const [runTickable, setRunTickable] = useState(null);
   useEffect(() => {
     if (tickable === null) return;
@@ -847,4 +854,6 @@ RunTraceTable.propTypes = {
   rerunDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
+  // Told the calls request's error, or null once it loads or the table unmounts.
+  onLoadErrorChange: PropTypes.func,
 };
