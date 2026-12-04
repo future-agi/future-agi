@@ -1255,7 +1255,8 @@ def build_preflight(
             False,
             "check what we found about this agent first",
         )
-    if observe_project(definition) is None:
+    phone = runtime is not None and runtime.source_kind == SourceKind.PHONE
+    if not phone and observe_project(definition) is None:
         check(
             "tracing_project",
             False,

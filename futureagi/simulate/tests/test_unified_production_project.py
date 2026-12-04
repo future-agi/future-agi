@@ -921,6 +921,37 @@ def test_build_preflight_blocks_legacy_unlinked_agent_and_accepts_empty_linked_p
     assert all(c["name"] != "tracing_project" for c in linked["checks"])
 
 
+def test_build_preflight_never_asks_a_phone_agent_for_a_tracing_project(
+    auth_client, organization, workspace, settings
+):
+    from simulate.models import HarnessAgentVersionRuntime
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+
+    agent = AgentDefinition.objects.create(
+        agent_name="Phone Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        found_checked_at=timezone.now(),
+    )
+    version = _connect(agent)
+    with patch(
+        "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+    ):
+        _preflight(version)
+    HarnessAgentVersionRuntime.objects.filter(agent_version=version).update(
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PHONE
+    )
+
+    preflight = agent_versions.build_preflight(agent, version)
+
+    assert agent.production_project_id is None
+    assert all(c["name"] != "tracing_project" for c in preflight["checks"])
+
+
 # ---------------------------------------------------------------------------
 # 8. RunPython hosted backfill migration
 # ---------------------------------------------------------------------------
