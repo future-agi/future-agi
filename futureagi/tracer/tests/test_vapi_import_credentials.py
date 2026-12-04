@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 from django.utils import timezone
 
+from accounts.models import Workspace
 from accounts.models.organization import Organization
 from simulate.models import (
     AgentDefinition,
@@ -12,6 +13,7 @@ from simulate.models import (
     ProviderCredentials,
 )
 from simulate.services import voice_binding
+from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.observability_provider import ObservabilityProvider
 from tracer.services import observability_providers as providers
 from tracer.utils import observability_provider as poll
@@ -337,6 +339,7 @@ def test_bound_pair_serves_every_page_call_log_and_recording(
     assert resolve.call_args.kwargs["expected_provider"] == "vapi"
     assert resolve.call_args.kwargs["selection"] == active.pk
     assert resolve.call_args.kwargs["organization_id"] == provider.organization_id
+    assert resolve.call_args.kwargs["workspace"] == provider.workspace
     assert get.call_count == 2
     for request in get.call_args_list:
         assert request.kwargs["headers"]["Authorization"] == "Bearer active-key"
@@ -388,7 +391,20 @@ def test_a_stamped_key_is_never_read_as_a_key_saved_before_bindings(
         row = bind(owner, key="owner-key", assistant="owner-assistant")
         ProviderCredentials.objects.filter(pk=row.pk).update(agent_definition=agent)
         version(agent, "owner-assistant")
+    # Re-entry off (the default). The binding refuses for re-entry, a reason a
+    # key saved before bindings is read for; only the marker keeps it out.
+    resolved = voice_binding.resolve_voice_binding(
+        organization_id=provider.organization_id,
+        workspace=provider.workspace,
+        definition_id=agent.pk,
+        expected_provider="vapi",
+        purpose="import",
+    )
+    assert resolved == voice_binding.Refused(voice_binding.Reason.AMBIGUOUS)
+    legacy = Mock()
+    monkeypatch.setattr(providers, "resolve_vapi_configuration_for_version", legacy)
     assert_refused_before_listing(provider, monkeypatch, "credentials_need_reentry")
+    legacy.assert_not_called()
 
 
 @pytest.mark.parametrize("enforced", [False, True])
@@ -443,3 +459,171 @@ def test_an_agent_outside_the_connections_organization_is_not_imported(
     other = Organization.objects.create(name="Another organization")
     AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(organization=other)
     assert_refused_before_listing(provider, monkeypatch, "credential_owner_mismatch")
+
+
+def refusal_id(binding):
+    if isinstance(binding, voice_binding.Refused):
+        return binding.reason.value
+    return "keyless"
+
+
+@pytest.mark.parametrize(
+    "stamped,enforced", [(False, False), (False, True), (True, False)]
+)
+@pytest.mark.parametrize(
+    "binding",
+    [*map(voice_binding.Refused, voice_binding.Reason), voice_binding.Keyless()],
+    ids=refusal_id,
+)
+def test_only_a_reentry_or_missing_key_refusal_reads_a_key_saved_before_bindings(
+    connection, monkeypatch, settings, binding, stamped, enforced
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    provider = connection()
+    agent = provider.agent_definition
+    selected = version(agent, "selected-assistant")
+    if stamped:
+        bind(selected, key="bound-key", assistant="selected-assistant")
+    credential(agent_definition=agent, key="legacy-key")
+    pair = object()
+    legacy = Mock(return_value=pair)
+    monkeypatch.setattr(providers, "resolve_vapi_configuration_for_version", legacy)
+    monkeypatch.setattr(
+        voice_binding, "resolve_voice_binding", Mock(return_value=binding)
+    )
+    # Written out here, not taken from the code under test.
+    allowed = {voice_binding.Reason.AMBIGUOUS, voice_binding.Reason.KEY}
+    service = providers.ObservabilityService
+    if (
+        isinstance(binding, voice_binding.Refused)
+        and binding.reason in allowed
+        and not stamped
+        and not enforced
+    ):
+        assert service.resolve_vapi_configuration(provider) is pair
+        legacy.assert_called_once()
+        assert legacy.call_args.args[1].pk == selected.pk
+    else:
+        with pytest.raises(
+            providers.VapiConfigurationError,
+            match=f"refused: {refusal_id(binding)}$",
+        ):
+            service.resolve_vapi_configuration(provider)
+        legacy.assert_not_called()
+
+
+@pytest.fixture
+def second_workspace(observe_project, user):
+    return Workspace.objects.create(
+        name="Second workspace",
+        organization=observe_project.organization,
+        is_active=True,
+        created_by=user,
+    )
+
+
+@pytest.fixture
+def foreign_workspace(user):
+    return Workspace.objects.create(
+        name="Foreign workspace",
+        organization=Organization.objects.create(name="Another organization"),
+        is_active=True,
+        created_by=user,
+    )
+
+
+def place(provider, connection_workspace, agent_workspace):
+    """The connection and its agent in the given workspaces, the agent in its
+    workspace's organization. Read as a worker reads them: with no request
+    workspace in scope."""
+    clear_workspace_context()
+    ObservabilityProvider.all_objects.filter(pk=provider.pk).update(
+        workspace=connection_workspace
+    )
+    agents = AgentDefinition.no_workspace_objects.filter(
+        observability_provider_id=provider.pk
+    )
+    agents.update(organization=agent_workspace.organization, workspace=agent_workspace)
+    return ObservabilityProvider.all_objects.get(pk=provider.pk)
+
+
+def add_source(agent, kind):
+    """A current version, in the agent's scope, and the key for it."""
+    selected = version(agent, "selected-assistant")
+    if kind == "bound":
+        bind(selected, key="bound-key", assistant="selected-assistant")
+    elif kind == "version-row":
+        # Saved on the version before bindings: no marker.
+        credential(
+            agent_version=selected, key="row-key", assistant="selected-assistant"
+        )
+    elif kind == "legacy-row":
+        credential(agent_definition=agent, key="legacy-key")
+    # "definition-key": only the agent's own key.
+
+
+@pytest.mark.parametrize(
+    "kind,enforced,key,assistant",
+    [
+        ("bound", False, "bound-key", "selected-assistant"),
+        ("bound", True, "bound-key", "selected-assistant"),
+        ("legacy-row", False, "legacy-key", "definition-assistant"),
+        ("definition-key", False, "definition-key", "definition-assistant"),
+    ],
+)
+def test_a_connection_saved_without_a_workspace_imports_its_agents_workspace(
+    connection, second_workspace, monkeypatch, settings, kind, enforced, key, assistant
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    # Older connections were saved without a workspace whatever their agent's was.
+    provider = place(connection(), None, second_workspace)
+    add_source(provider.agent_definition, kind)
+    resolve = Mock(wraps=voice_binding.resolve_voice_binding)
+    monkeypatch.setattr(voice_binding, "resolve_voice_binding", resolve)
+    get = Mock(return_value=Mock(json=lambda: []))
+    monkeypatch.setattr(providers.requests, "get", get)
+    providers.ObservabilityService.get_call_logs(provider)
+    resolve.assert_called_once()
+    assert resolve.call_args.kwargs["organization_id"] == provider.organization_id
+    assert resolve.call_args.kwargs["workspace"] == second_workspace
+    get.assert_called_once()
+    assert get.call_args.kwargs["headers"]["Authorization"] == f"Bearer {key}"
+    assert get.call_args.kwargs["params"]["assistantId"] == assistant
+
+
+@pytest.mark.parametrize("enforced", [False, True])
+@pytest.mark.parametrize("kind", ["bound", "definition-key", "version-row"])
+@pytest.mark.parametrize("named", [True, False], ids=["named", "no-workspace"])
+def test_an_agent_in_another_organization_is_never_imported(
+    connection, foreign_workspace, monkeypatch, settings, named, kind, enforced
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    provider = connection()
+    # The agent and its version sit wholly in the other organization, so only
+    # the comparison with the connection's organization can refuse them.
+    provider = place(provider, provider.workspace if named else None, foreign_workspace)
+    add_source(provider.agent_definition, kind)
+    legacy = Mock()
+    monkeypatch.setattr(providers, "resolve_vapi_configuration_for_version", legacy)
+    assert_refused_before_listing(provider, monkeypatch, "credential_owner_mismatch")
+    legacy.assert_not_called()
+
+
+@pytest.mark.parametrize("enforced", [False, True])
+@pytest.mark.parametrize("kind", ["bound", "definition-key"])
+@pytest.mark.parametrize("moved", ["agent", "connection"])
+def test_an_agent_outside_the_connections_workspace_is_not_imported(
+    connection, second_workspace, monkeypatch, settings, moved, kind, enforced
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+    provider = connection()
+    first = provider.workspace
+    if moved == "agent":
+        provider = place(provider, first, second_workspace)
+    else:
+        provider = place(provider, second_workspace, first)
+    add_source(provider.agent_definition, kind)
+    legacy = Mock()
+    monkeypatch.setattr(providers, "resolve_vapi_configuration_for_version", legacy)
+    assert_refused_before_listing(provider, monkeypatch, "credential_owner_mismatch")
+    legacy.assert_not_called()

@@ -281,9 +281,12 @@ class ObservabilityService:
         """The one pair a Vapi import run lists, fetches call logs and rehosts with.
 
         Resolved for the connection's organization and workspace and the linked
-        agent's current version, as a Vapi destination. Until re-entry is
-        enforced, a key saved before bindings is read as before; any other
-        refusal, and a keyless agent, stops the run before anything is listed.
+        agent's current version, as a Vapi destination. A connection saved
+        without a workspace reads its agent in the agent's own workspace, as Sync
+        does; the agent must still be in the connection's organization. Until
+        re-entry is enforced, a key saved before bindings is read as before; any
+        other refusal, and a keyless agent, stops the run before anything is
+        listed.
         """
         from simulate.services.voice_binding import (
             CURRENT,
@@ -303,9 +306,14 @@ class ObservabilityService:
             raise VapiConfigurationError("Vapi import needs a non-deleted agent")
         # Selected once, so a refusal and a pre-binding read concern one version.
         version = agent.active_version or agent.latest_version
+        # Older connections were saved without a workspace whatever their agent's
+        # was; such a connection names no workspace to hold the agent to.
+        workspace = provider.workspace
+        if workspace is None:
+            workspace = agent.workspace
         binding = resolve_voice_binding(
             organization_id=provider.organization_id,
-            workspace=scope_workspace(provider.workspace, provider.organization_id),
+            workspace=scope_workspace(workspace, provider.organization_id),
             definition_id=agent.pk,
             expected_provider=ProviderChoices.VAPI.value,
             purpose="import",
