@@ -1369,6 +1369,65 @@ class TestBlankInstructionsWithMessages:
         assert fresh_row.config["messages"] == []
         assert fresh_row.config["required_keys"] == ["new_var"]
 
+    def test_update_clearing_stored_messages_drops_old_message_var_from_required_keys(
+        self, auth_client, organization, workspace, user
+    ):
+        original_config = {
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomPromptEvaluator",
+            "template_format": "mustache",
+            "rule_prompt": "",
+            "messages": [{"role": "user", "content": "Check {{x}}"}],
+            "required_keys": ["x"],
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="clear-stored-messages-vars",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config=dict(original_config),
+            eval_tags=["llm"],
+            criteria="",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(original_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {
+                "instructions": "Grade {{y}}",
+                "messages": [],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.config["messages"] == []
+        assert "x" not in fresh_row.config["required_keys"]
+        assert fresh_row.config["required_keys"] == ["y"]
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert v2.config_snapshot["messages"] == []
+        assert "x" not in v2.config_snapshot["required_keys"]
+        assert v2.config_snapshot["required_keys"] == ["y"]
+        assert differing_graded_fields(fresh_row, v2) == []
+
     def test_update_code_eval_allows_blank_instructions(self, auth_client):
         template_id = _create_template(auth_client, _published_payload("code"))
 
@@ -2591,3 +2650,60 @@ class TestUpdateSavesVersionPins:
         assert fresh_row.description == "Updated OSS decision description"
         assert fresh_row.config == stored_config
         assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_pin_update_without_messages_key_keeps_stored_messages_and_required_keys(
+        self, auth_client, organization, workspace, user
+    ):
+        stored_messages = [{"role": "user", "content": "Check {{x}}"}]
+        original_config = {
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomPromptEvaluator",
+            "template_format": "mustache",
+            "rule_prompt": "",
+            "messages": stored_messages,
+            "required_keys": ["x"],
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="pin-omit-messages-keeps-vars",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config=dict(original_config),
+            eval_tags=["llm"],
+            criteria="",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(original_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Grade {{y}}"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.config["messages"] == stored_messages
+        assert "x" in fresh_row.config["required_keys"]
+        assert set(fresh_row.config["required_keys"]) == {"x", "y"}
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert v2.config_snapshot["messages"] == stored_messages
+        assert "x" in v2.config_snapshot["required_keys"]
+        assert set(v2.config_snapshot["required_keys"]) == {"x", "y"}
+        assert differing_graded_fields(fresh_row, v2) == []
