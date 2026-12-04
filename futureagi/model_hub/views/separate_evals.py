@@ -3474,6 +3474,25 @@ def _maybe_save_update_version(
     )
 
 
+def _metadata_update_needs_row_lock(template: EvalTemplate) -> bool:
+    """Return True when a metadata-only update may still mutate config or model.
+
+    A code eval carrying a decision model or mapping is repaired in-place by
+    ``drop_jev_model_from_code_eval``, and a decision-model template runs
+    ``validate_jev_template_save`` which writes ``config['jev_mapping']``.
+    """
+    from evaluations.decision_models import is_decision_model
+
+    cfg = template.config if isinstance(template.config, dict) else {}
+    if cfg.get("eval_type_id") == "CustomCodeEval" and (
+        is_decision_model(template.model)
+        or is_decision_model(cfg.get("model"))
+        or "jev_mapping" in cfg
+    ):
+        return True
+    return is_decision_model(template.model) or is_decision_model(cfg.get("model"))
+
+
 class EvalTemplateUpdateView(APIView):
     """
     PUT /model-hub/eval-templates/<id>/update/
@@ -3568,6 +3587,19 @@ class EvalTemplateUpdateView(APIView):
                             "Eval template not found or cannot be edited (system templates are read-only)."
                         )
 
+                    if _metadata_update_needs_row_lock(template):
+                        try:
+                            template = EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        except EvalTemplate.DoesNotExist:
+                            return self._gm.not_found(
+                                "Eval template not found or cannot be edited (system templates are read-only)."
+                            )
+
                 # Snapshot for update_fields diffing at save() below.
                 # deepcopy so in-place JSONField mutations (template.config[...] = ...)
                 # register as changes; a shallow reference would alias the same dict.
@@ -3605,7 +3637,7 @@ class EvalTemplateUpdateView(APIView):
                 if req.instructions is not None:
                     # For code evals, `criteria` stores the Python/JS code — don't
                     # overwrite it with LLM prompt instructions.
-                    if template.config.get("eval_type_id") != "CustomCodeEval":
+                    if (template.config or {}).get("eval_type_id") != "CustomCodeEval":
                         template.criteria = req.instructions
                     # Update backward-compat config fields.
                     # Use the same regex as CREATE (any {{...}}) and strip
@@ -3660,7 +3692,14 @@ class EvalTemplateUpdateView(APIView):
 
                     if template.config is None:
                         template.config = {}
-                    template.config["required_keys"] = list(set(_filtered))
+                    extracted_keys = set(_filtered)
+                    stored_keys = template.config.get("required_keys")
+                    keep_stored_keys = (stored_keys is None and not extracted_keys) or (
+                        isinstance(stored_keys, list)
+                        and set(stored_keys) == extracted_keys
+                    )
+                    if not keep_stored_keys:
+                        template.config["required_keys"] = sorted(extracted_keys)
                     template.config["rule_prompt"] = req.instructions
                     if _auto_flags:
                         di = template.config.get("data_injection") or {}
@@ -3826,10 +3865,10 @@ class EvalTemplateUpdateView(APIView):
                         req.error_localizer_enabled
                     )
 
-                # Store template_format in config
-                if template.config is None:
-                    template.config = {}
-                template.config["template_format"] = template_format
+                if req.template_format is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["template_format"] = req.template_format
 
                 from model_hub.utils.jev_templates import (
                     drop_jev_model_from_code_eval,
@@ -3837,20 +3876,25 @@ class EvalTemplateUpdateView(APIView):
                 )
 
                 if "jev_mapping" in request.validated_data:
+                    if template.config is None:
+                        template.config = {}
                     template.config["jev_mapping"] = req.jev_mapping
                 # A code eval runs no model: a Jev model kept from an LLM draft
                 # would route it to Jev, which can't run code, and the picker that
                 # could change it is hidden on the Code tab.
                 drop_jev_model_from_code_eval(template)
                 if req.input_data_types is not None:
+                    if template.config is None:
+                        template.config = {}
                     template.config["input_data_types"] = req.input_data_types
+                jev_config = template.config if template.config is not None else {}
                 jev_error = validate_jev_template_save(
-                    template.config,
-                    model=template.model or template.config.get("model"),
+                    jev_config,
+                    model=template.model or jev_config.get("model"),
                     previous_model=_original_field_values.get("model")
                     or (_original_field_values.get("config") or {}).get("model"),
                     mapping_provided="jev_mapping" in request.validated_data
-                    and "jev_mapping" in template.config,
+                    and "jev_mapping" in jev_config,
                     choice_scores=template.choice_scores,
                     multi_choice=template.multi_choice,
                 )

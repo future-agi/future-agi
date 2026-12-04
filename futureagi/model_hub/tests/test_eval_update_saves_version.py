@@ -828,6 +828,263 @@ class TestLegacyUpdateSavesVersion:
         assert differing_graded_fields(fresh_row, v2) == []
 
 
+class TestNoEditLeavesRowUnchanged:
+    """Failing-first tests proving updates with no edit leave graded row fields untouched."""
+
+    def test_description_only_update_on_row_without_template_format_leaves_config_unchanged(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="no-template-format-desc-only",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={"output": "Pass/Fail"},
+            criteria="Check {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"description": "Updated description only"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.description == "Updated description only"
+        assert "template_format" not in (fresh_row.config or {})
+        assert fresh_row.config == {"output": "Pass/Fail"}
+        assert differing_graded_fields(fresh_row, v1) == []
+        assert counts_as_differing(differing_graded_fields(fresh_row, v1)) is False
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_same_instructions_preserves_stored_required_keys_in_both_orders(
+        self, auth_client, organization, workspace, user
+    ):
+        for idx, stored_order in enumerate((["alpha", "beta"], ["beta", "alpha"])):
+            original_config = {
+                "output": "Pass/Fail",
+                "template_format": "mustache",
+                "rule_prompt": "Compare {{alpha}} with {{beta}}",
+                "required_keys": list(stored_order),
+            }
+            template = EvalTemplate.no_workspace_objects.create(
+                name=f"req-keys-order-{idx}",
+                organization=organization,
+                workspace=workspace,
+                owner=OwnerChoices.USER.value,
+                config=dict(original_config),
+                eval_tags=["llm"],
+                criteria="Compare {{alpha}} with {{beta}}",
+                model="turing_large",
+                visible_ui=True,
+            )
+            v1 = EvalTemplateVersion.objects.create_version(
+                eval_template=template,
+                config_snapshot=dict(original_config),
+                criteria=template.criteria,
+                model=template.model,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+                make_default=True,
+            )
+
+            response = auth_client.put(
+                _update_url(template.id),
+                {"instructions": "Compare {{alpha}} with {{beta}}"},
+                format="json",
+            )
+            assert response.status_code == 200, response.data
+
+            fresh_row = EvalTemplate.all_objects.get(id=template.id)
+            assert fresh_row.config["required_keys"] == stored_order
+            assert fresh_row.config == original_config
+            assert differing_graded_fields(fresh_row, v1) == []
+            assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_same_instructions_with_no_vars_and_absent_required_keys_leaves_config_unchanged(
+        self, auth_client, organization, workspace, user
+    ):
+        original_config = {
+            "output": "Pass/Fail",
+            "template_format": "mustache",
+            "rule_prompt": "Plain rubric without variables",
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="req-keys-absent-empty",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config=dict(original_config),
+            eval_tags=["llm"],
+            criteria="Plain rubric without variables",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(original_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Plain rubric without variables"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert "required_keys" not in fresh_row.config
+        assert fresh_row.config == original_config
+        assert differing_graded_fields(fresh_row, v1) == []
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    @pytest.mark.parametrize(
+        "case_name,initial_model,extra_config",
+        [
+            ("jev-model", "decision/openrouter/typesafe/jev-1.14", {}),
+            ("jev-mapping", "", {"jev_mapping": {"revision": "jev-map-v1"}}),
+        ],
+    )
+    def test_metadata_update_on_code_eval_with_jev_state_locks_before_repair(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        case_name,
+        initial_model,
+        extra_config,
+    ):
+        initial_config = {
+            "eval_type_id": "CustomCodeEval",
+            "code": "def evaluate(x): return 1",
+            "output": "Pass/Fail",
+            **extra_config,
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"code-jev-lock-{case_name}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="code",
+            config=dict(initial_config),
+            eval_tags=["code"],
+            criteria="def evaluate(x): return 1",
+            model=initial_model,
+            visible_ui=True,
+        )
+
+        real_select_for_update = EvalTemplate.no_workspace_objects.select_for_update
+        injected = {"done": False}
+
+        def _commit_before_lock(*args, **kwargs):
+            if not injected["done"]:
+                injected["done"] = True
+                EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+                    config={
+                        **initial_config,
+                        "code": "def evaluate(x): return 2",
+                    }
+                )
+            return real_select_for_update(*args, **kwargs)
+
+        with CaptureQueriesContext(connection) as ctx:
+            with patch.object(
+                EvalTemplate.no_workspace_objects,
+                "select_for_update",
+                side_effect=_commit_before_lock,
+            ):
+                response = auth_client.put(
+                    _update_url(template.id),
+                    {"description": "Metadata rename on code eval"},
+                    format="json",
+                )
+
+        assert response.status_code == 200, response.data
+        assert injected["done"] is True
+        assert any(
+            "model_hub_evaltemplate" in q["sql"].lower()
+            and "for update" in q["sql"].lower()
+            for q in ctx.captured_queries
+        )
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.description == "Metadata rename on code eval"
+        assert fresh_row.model in (None, "")
+        assert "jev_mapping" not in (fresh_row.config or {})
+        assert fresh_row.config["code"] == "def evaluate(x): return 2"
+
+    def test_noop_update_stating_existing_values_on_legacy_row_saves_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        original_config = {
+            "output": "Pass/Fail",
+            "rule_prompt": "Check {{alpha}} and {{beta}}",
+            "required_keys": ["beta", "alpha"],
+            "pass_threshold": 0.5,
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="noop-legacy-existing-values",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config=dict(original_config),
+            eval_tags=["llm"],
+            criteria="Check {{alpha}} and {{beta}}",
+            model="turing_large",
+            pass_threshold=0.5,
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(original_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {
+                "instructions": "Check {{alpha}} and {{beta}}",
+                "model": "turing_large",
+                "pass_threshold": 0.5,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+        assert fresh_row.config == original_config
+        assert "template_format" not in fresh_row.config
+        assert "model" not in fresh_row.config
+        assert differing_graded_fields(fresh_row, v1) == []
+
+
 class TestSaveAlignsRow:
     """Failing-first tests for Save applying the new version onto the row."""
 
@@ -1556,3 +1813,176 @@ class TestUpdateSavesVersionPins:
         )
         assert response.status_code == 200, response.data
         assert [v.id for v in _live_versions(composite.id)] == [v1.id]
+
+    def test_pin_drop_jev_model_from_code_eval_noop_on_healthy_rows(
+        self, organization, workspace
+    ):
+        from model_hub.utils.jev_templates import drop_jev_model_from_code_eval
+
+        healthy_llm = EvalTemplate.no_workspace_objects.create(
+            name="pin-jev-drop-healthy-llm",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        assert drop_jev_model_from_code_eval(healthy_llm) is False
+        assert healthy_llm.model == "turing_large"
+        assert healthy_llm.config == {
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+        }
+
+        jev_llm = EvalTemplate.no_workspace_objects.create(
+            name="pin-jev-drop-jev-llm",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+                "model": "decision/openrouter/typesafe/jev-1.14",
+                "jev_mapping": {"revision": "jev-map-v1"},
+            },
+            criteria="Check {{response}}",
+            model="decision/openrouter/typesafe/jev-1.14",
+            visible_ui=True,
+        )
+        assert drop_jev_model_from_code_eval(jev_llm) is False
+        assert jev_llm.model == "decision/openrouter/typesafe/jev-1.14"
+        assert jev_llm.config["model"] == "decision/openrouter/typesafe/jev-1.14"
+        assert jev_llm.config["jev_mapping"] == {"revision": "jev-map-v1"}
+
+        healthy_code = EvalTemplate.no_workspace_objects.create(
+            name="pin-jev-drop-healthy-code",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="code",
+            config={"eval_type_id": "CustomCodeEval", "code": "return 1"},
+            criteria="return 1",
+            model="",
+            visible_ui=True,
+        )
+        assert drop_jev_model_from_code_eval(healthy_code) is False
+        assert healthy_code.model == ""
+        assert healthy_code.config == {
+            "eval_type_id": "CustomCodeEval",
+            "code": "return 1",
+        }
+
+        dirty_code = EvalTemplate.no_workspace_objects.create(
+            name="pin-jev-drop-dirty-code",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="code",
+            config={
+                "eval_type_id": "CustomCodeEval",
+                "code": "return 1",
+                "model": "decision/openrouter/typesafe/jev-1.14",
+                "jev_mapping": {"revision": "jev-map-v1"},
+            },
+            criteria="return 1",
+            model="decision/openrouter/typesafe/jev-1.14",
+            visible_ui=True,
+        )
+        assert drop_jev_model_from_code_eval(dirty_code) is True
+        assert dirty_code.model is None
+        assert "model" not in dirty_code.config
+        assert "jev_mapping" not in dirty_code.config
+
+    def test_pin_required_keys_updates_when_set_differs_or_stored_non_list(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="pin-req-keys-updates",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={
+                "output": "Pass/Fail",
+                "template_format": "mustache",
+                "rule_prompt": "Check {{alpha}}",
+                "required_keys": "alpha",
+            },
+            eval_tags=["llm"],
+            criteria="Check {{alpha}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        # Stored non-list is normalized to a list.
+        resp1 = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Check {{alpha}}"},
+            format="json",
+        )
+        assert resp1.status_code == 200, resp1.data
+        fresh = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh.config["required_keys"] == ["alpha"]
+
+        # Adding a variable updates the set and saves a new version.
+        resp2 = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Check {{alpha}} and {{gamma}}"},
+            format="json",
+        )
+        assert resp2.status_code == 200, resp2.data
+        fresh = EvalTemplate.all_objects.get(id=template.id)
+        assert set(fresh.config["required_keys"]) == {"alpha", "gamma"}
+        assert len(_live_versions(template.id)) == 3
+
+    def test_pin_explicit_template_format_still_writes_to_config(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="pin-explicit-template-format",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={"output": "Pass/Fail"},
+            criteria="Check {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"template_format": "jinja"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh.config["template_format"] == "jinja"
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        assert versions[1].is_default is True
+        assert differing_graded_fields(fresh, versions[1]) == []
