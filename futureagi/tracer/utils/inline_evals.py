@@ -16,6 +16,77 @@ from tracer.models.custom_eval_config import (
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 
 
+def span_in_scope(span, organization_id, workspace=None) -> bool:
+    """Whether ``span`` (loaded with its project) is in a live project of
+    ``organization_id`` and, when given, of ``workspace``.
+
+    A default workspace also holds the organization's projects in no
+    workspace and those of any other default workspace in the organization,
+    as in the request workspace scope.
+    """
+    project = span.project
+    if organization_id is None or project is None or project.deleted:
+        return False
+    if project.organization_id != organization_id:
+        return False
+    if workspace is None or project.workspace_id == workspace.id:
+        return True
+    if not getattr(workspace, "is_default", False):
+        return False
+    project_workspace = project.workspace
+    return project_workspace is None or (
+        project_workspace.is_default
+        and project_workspace.organization_id == organization_id
+    )
+
+
+def _template_usable_in_project(eval_template, project) -> bool:
+    """A system template, one of no organization, or one of the project's
+    own organization."""
+    from model_hub.models.choices import OwnerChoices
+
+    if eval_template.owner == OwnerChoices.SYSTEM.value:
+        return True
+    return eval_template.organization_id in (None, project.organization_id)
+
+
+def _fail_inline_evals_on_other_org_spans():
+    """Mark FAILED the pending inline evals whose span is in another
+    organization.
+
+    Span ids are primary keys, so such a span can never become one of the
+    inline eval's own organization. Nothing is written for these evals.
+    """
+    span_exists = ObservationSpan.objects.filter(id=OuterRef("span_id"), deleted=False)
+    span_in_own_org = ObservationSpan.objects.filter(
+        id=OuterRef("span_id"),
+        deleted=False,
+        project__organization_id=OuterRef("organization_id"),
+    )
+    with transaction.atomic():
+        candidate_ids = (
+            InlineEval.objects.filter(status=InLineEvalStatus.PENDING)
+            .filter(Exists(span_exists))
+            .filter(~Exists(span_in_own_org))
+            .values_list("id", flat=True)
+        )
+        failed_ids = list(
+            InlineEval.objects.select_for_update(skip_locked=True)
+            .filter(id__in=candidate_ids, status=InLineEvalStatus.PENDING)
+            .values_list("id", flat=True)
+        )
+        if failed_ids:
+            InlineEval.objects.filter(id__in=failed_ids).update(
+                status=InLineEvalStatus.FAILED
+            )
+
+    if failed_ids:
+        logger.warning(
+            "inline_eval_span_outside_organization",
+            inline_eval_ids=[str(eval_id) for eval_id in failed_ids],
+        )
+
+
 @temporal_activity(
     max_retries=0,
     time_limit=3600 * 3,
@@ -26,6 +97,8 @@ def process_in_line_evals():
     Process all pending inline evaluations that have a corresponding ObservationSpan.
     For evaluations with error_localizer_enabled=True, wait until the error_localizer task is completed.
     """
+    _fail_inline_evals_on_other_org_spans()
+
     evals_to_process = []
     with transaction.atomic():
         processible_eval_ids = (
@@ -34,9 +107,12 @@ def process_in_line_evals():
             )
             .filter(evaluation__isnull=False)
             .filter(
+                # Only a span in the inline eval's own organization.
                 Exists(
                     ObservationSpan.objects.filter(
-                        id=OuterRef("span_id"), deleted=False
+                        id=OuterRef("span_id"),
+                        deleted=False,
+                        project__organization_id=OuterRef("organization_id"),
                     )
                 )
             )
@@ -59,7 +135,7 @@ def process_in_line_evals():
         # Now lock and fetch the objects
         evals_to_process = list(
             InlineEval.objects.prefetch_related(
-                "evaluation", "evaluation__error_localizer"
+                "evaluation", "evaluation__error_localizer", "workspace"
             )
             .select_for_update(skip_locked=True)
             .filter(id__in=processible_eval_ids, status=InLineEvalStatus.PENDING)
@@ -76,12 +152,13 @@ def process_in_line_evals():
         )
 
     span_ids = [eval.span_id for eval in evals_to_process]
+    organization_ids = {eval.organization_id for eval in evals_to_process}
     # Primary, like the Exists() that selected these evals: a span ingested a
     # moment ago may not be on the replica yet.
     spans = (
         ObservationSpan.objects.using("default")
-        .filter(id__in=span_ids)
-        .select_related("project", "trace")
+        .filter(id__in=span_ids, project__organization_id__in=organization_ids)
+        .select_related("project", "project__workspace", "trace")
     )
     spans_map = {str(span.id): span for span in spans}
 
@@ -95,6 +172,18 @@ def process_in_line_evals():
         if not span:
             logger.warning(
                 f"Span for inline eval {inline_eval.id} disappeared during processing."
+            )
+            inline_eval.status = InLineEvalStatus.FAILED
+            inline_evals_to_update.append(inline_eval)
+            continue
+
+        # The span must be in the inline eval's organization and, when it has
+        # one, its workspace; otherwise nothing is written.
+        if not span_in_scope(span, inline_eval.organization_id, inline_eval.workspace):
+            logger.warning(
+                "inline_eval_span_out_of_scope",
+                inline_eval_id=str(inline_eval.id),
+                organization_id=str(inline_eval.organization_id),
             )
             inline_eval.status = InLineEvalStatus.FAILED
             inline_evals_to_update.append(inline_eval)
@@ -125,10 +214,16 @@ def _get_logger_kwargs(inline_eval: InlineEval, span: ObservationSpan):
     """
     Get the logger kwargs for the inline eval.
     """
+    eval_template = inline_eval.evaluation.eval_template
+    # A config made here is run again later by eval tasks and re-runs in the
+    # span's project, so it may only use a template that project can use.
+    if not _template_usable_in_project(eval_template, span.project):
+        raise ValueError("Eval template is not available in the span's project")
+
     custom_eval_config, _ = CustomEvalConfig.objects.get_or_create(
         name=inline_eval.custom_eval_name,
         project=span.project,
-        defaults={"eval_template": inline_eval.evaluation.eval_template},
+        defaults={"eval_template": eval_template},
     )
 
     failure = inline_eval.evaluation.status == StatusChoices.FAILED
@@ -180,6 +275,25 @@ def trigger_inline_eval(evaluation: Evaluation):
     if not span_id or not custom_eval_name:
         logger.warning(
             f"Skipping inline eval creation for evaluation {evaluation.id}: missing span_id or custom_eval_name"
+        )
+        return
+
+    # A span ingested after the eval is not here yet: the inline eval waits
+    # for it, and processing checks its organization then. A span already
+    # here must be in the evaluation's organization and workspace.
+    span = (
+        ObservationSpan.no_workspace_objects.using("default")
+        .filter(id=span_id)
+        .select_related("project", "project__workspace")
+        .first()
+    )
+    if span is not None and not span_in_scope(
+        span, evaluation.organization_id, evaluation.workspace
+    ):
+        logger.warning(
+            "inline_eval_span_out_of_scope",
+            evaluation_id=str(evaluation.id),
+            organization_id=str(evaluation.organization_id),
         )
         return
 

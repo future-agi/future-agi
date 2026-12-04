@@ -1,0 +1,420 @@
+"""Inline SDK evals write results only onto spans the caller owns.
+
+The SDK new-eval request accepts any span id, since a span is usually
+ingested after its eval, and answers a missing span and one of another
+organization alike. The inline eval handoff and the scheduled worker that
+writes the eval result and its config onto the span check the span. Only the
+evaluator run, analytics and workflow dispatch are replaced; the ORM rows are
+real.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from django.utils import timezone
+from rest_framework import status
+
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.ai_model import AIModel
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evaluation import Evaluation, StatusChoices
+from tfc.middleware.workspace_context import clear_workspace_context
+from tracer.models.custom_eval_config import (
+    CustomEvalConfig,
+    InlineEval,
+    InLineEvalStatus,
+)
+from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.project import Project
+from tracer.models.trace import Trace
+from tracer.utils.inline_evals import process_in_line_evals, trigger_inline_eval
+
+pytestmark = pytest.mark.django_db
+
+NEW_EVAL_URL = "/sdk/api/v1/new-eval/"
+EVAL_NAME = "sdk-groundedness"
+TEMPLATE_CONFIG = {
+    "eval_type_id": "InlineScopeEval",
+    "required_keys": ["input", "output"],
+    "optional_keys": [],
+    "output": "Pass/Fail",
+}
+EVAL_RESULT = {
+    "data": {"input": "What is the capital?", "output": "Paris"},
+    "failure": False,
+    "reason": "grounded",
+    "runtime": 0.1,
+    "model": None,
+    "metrics": [],
+    "metadata": {},
+    "output": "Pass/Fail",
+    "value": "Passed",
+}
+
+
+@pytest.fixture(autouse=True)
+def disable_external_mirrors(monkeypatch):
+    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
+
+
+@dataclass
+class ScopedSpan:
+    organization: Organization
+    workspace: Workspace
+    project: Project
+    span: ObservationSpan
+
+
+def _span(project, trace, prefix):
+    return ObservationSpan.no_workspace_objects.create(
+        id=f"{prefix}_{uuid.uuid4().hex[:16]}",
+        project=project,
+        trace=trace,
+        name="sdk span",
+        observation_type="llm",
+        start_time=timezone.now() - timedelta(seconds=2),
+    )
+
+
+def _scoped_span(organization, workspace, prefix):
+    suffix = uuid.uuid4().hex[:8]
+    project = Project.no_workspace_objects.create(
+        name=f"{prefix} project {suffix}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+    )
+    trace = Trace.no_workspace_objects.create(
+        project=project, name=f"{prefix} trace {suffix}"
+    )
+    return ScopedSpan(organization, workspace, project, _span(project, trace, prefix))
+
+
+@pytest.fixture
+def other_org(user):
+    """A second organization with a project and span of its own."""
+    organization = Organization.objects.create(
+        name=f"Second Org {uuid.uuid4().hex[:8]}"
+    )
+    workspace = Workspace.no_workspace_objects.create(
+        name="Second Workspace",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    return _scoped_span(organization, workspace, "second")
+
+
+@pytest.fixture
+def sibling_workspace(user, organization):
+    """Another, non-default workspace of the caller's own organization."""
+    workspace = Workspace.no_workspace_objects.create(
+        name=f"Sibling Workspace {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    return _scoped_span(organization, workspace, "sibling")
+
+
+@pytest.fixture
+def own_span(project, trace):
+    return _span(project, trace, "own")
+
+
+@pytest.fixture
+def sdk_template(user):
+    """A global system template, as the SDK endpoint resolves by name."""
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"Inline Scope Template {uuid.uuid4().hex[:8]}",
+        description="inline eval span checks",
+        owner=OwnerChoices.SYSTEM.value,
+        config=TEMPLATE_CONFIG,
+    )
+    # The request-context signal fills organization and workspace on create.
+    EvalTemplate.all_objects.filter(pk=template.pk).update(
+        organization=None, workspace=None
+    )
+    template.refresh_from_db()
+    return template
+
+
+def _user_template(organization, workspace):
+    return EvalTemplate.no_workspace_objects.create(
+        name=f"inline-scope-{uuid.uuid4().hex[:8]}",
+        description="organization template",
+        owner=OwnerChoices.USER.value,
+        organization=organization,
+        workspace=workspace,
+        config=TEMPLATE_CONFIG,
+    )
+
+
+def _post_trace_eval(client, template, span_id, *, is_async=False):
+    return client.post(
+        NEW_EVAL_URL,
+        {
+            "eval_name": template.name,
+            "inputs": {"input": "What is the capital?", "output": "Paris"},
+            "span_id": span_id,
+            "custom_eval_name": EVAL_NAME,
+            "trace_eval": True,
+            "is_async": is_async,
+        },
+        format="json",
+    )
+
+
+def _evaluation(user, organization, workspace, template, span_id):
+    return Evaluation.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        eval_template=template,
+        status=StatusChoices.COMPLETED,
+        value="Passed",
+        reason="grounded",
+        output_bool=True,
+        trace_data={"span_id": span_id, "custom_eval_name": EVAL_NAME},
+    )
+
+
+def _pending_inline_eval(evaluation, span_id):
+    return InlineEval.no_workspace_objects.create(
+        organization=evaluation.organization,
+        workspace=evaluation.workspace,
+        span_id=span_id,
+        custom_eval_name=EVAL_NAME,
+        evaluation=evaluation,
+    )
+
+
+def _run_worker():
+    # The scheduled worker runs without a request's workspace context.
+    clear_workspace_context()
+    process_in_line_evals._original_func()
+
+
+def _assert_nothing_written_to(project, span_id):
+    assert not EvalLogger.all_objects.filter(observation_span_id=span_id).exists()
+    assert not CustomEvalConfig.all_objects.filter(project=project).exists()
+
+
+def _assert_nothing_written(inline_eval, project, span_id):
+    inline_eval = InlineEval.no_workspace_objects.get(pk=inline_eval.pk)
+    assert inline_eval.status == InLineEvalStatus.FAILED
+    _assert_nothing_written_to(project, span_id)
+
+
+def _without_eval_ids(body):
+    """The response with each evaluation's own id taken out."""
+    for entry in body["result"]:
+        for evaluation in entry["evaluations"]:
+            eval_id = evaluation.pop("eval_id")
+            assert eval_id
+    return body
+
+
+# -- the SDK new-eval request ---------------------------------------------------
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestNewEvalSpanCheck:
+    def test_other_org_span_is_answered_like_a_missing_span(
+        self, auth_client, sdk_template, other_org
+    ):
+        missing_id = f"missing_{uuid.uuid4().hex[:16]}"
+        with (
+            patch("sdk.utils.evaluations._run_eval", return_value=EVAL_RESULT),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            other = _post_trace_eval(auth_client, sdk_template, other_org.span.id)
+            missing = _post_trace_eval(auth_client, sdk_template, missing_id)
+
+        assert other.status_code == status.HTTP_200_OK, other.json()
+        assert missing.status_code == other.status_code
+        # Each answer carries only its own evaluation's id; nothing else, such
+        # as an inline eval id, differs between the two.
+        assert _without_eval_ids(other.json()) == _without_eval_ids(missing.json())
+
+        assert not InlineEval.no_workspace_objects.filter(
+            span_id=other_org.span.id
+        ).exists()
+        pending = InlineEval.no_workspace_objects.get(span_id=missing_id)
+        assert pending.status == InLineEvalStatus.PENDING
+
+        _run_worker()
+
+        _assert_nothing_written_to(other_org.project, other_org.span.id)
+
+    def test_other_org_span_gets_no_inline_eval_from_the_async_run(
+        self, auth_client, sdk_template, other_org
+    ):
+        from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+        with (
+            patch("tfc.temporal.evaluations.start_evaluation_workflow"),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = _post_trace_eval(
+                auth_client, sdk_template, other_org.span.id, is_async=True
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        [entry] = response.json()["result"]
+        [queued] = entry["evaluations"]
+
+        with (
+            patch("tfc.temporal.evaluations.activities.close_old_connections"),
+            patch("sdk.utils.evaluations._run_eval", return_value=EVAL_RESULT),
+        ):
+            outcome = _run_single_evaluation_sync(queued["eval_id"])
+
+        assert outcome["status"] == StatusChoices.COMPLETED
+        assert not InlineEval.no_workspace_objects.filter(
+            span_id=other_org.span.id
+        ).exists()
+
+        _run_worker()
+
+        _assert_nothing_written_to(other_org.project, other_org.span.id)
+
+    def test_span_in_another_workspace_of_the_org_gets_no_inline_eval(
+        self, auth_client, sdk_template, sibling_workspace
+    ):
+        with (
+            patch("sdk.utils.evaluations._run_eval", return_value=EVAL_RESULT),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = _post_trace_eval(
+                auth_client, sdk_template, sibling_workspace.span.id
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert not InlineEval.no_workspace_objects.filter(
+            span_id=sibling_workspace.span.id
+        ).exists()
+
+        _run_worker()
+
+        _assert_nothing_written_to(sibling_workspace.project, sibling_workspace.span.id)
+
+    def test_own_span_gets_the_eval_result_end_to_end(
+        self, auth_client, sdk_template, project, trace, own_span
+    ):
+        with (
+            patch("sdk.utils.evaluations._run_eval", return_value=EVAL_RESULT),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = _post_trace_eval(auth_client, sdk_template, own_span.id)
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        inline_eval = InlineEval.no_workspace_objects.get(span_id=own_span.id)
+        assert inline_eval.organization_id == project.organization_id
+
+        _run_worker()
+
+        inline_eval.refresh_from_db()
+        assert inline_eval.status == InLineEvalStatus.COMPLETED
+        result = EvalLogger.objects.get(observation_span_id=own_span.id)
+        config = CustomEvalConfig.objects.get(pk=result.custom_eval_config_id)
+        assert (config.name, config.project_id) == (EVAL_NAME, project.id)
+        assert config.eval_template_id == sdk_template.id
+        assert result.trace_id == trace.id
+
+
+# -- the inline eval handoff ----------------------------------------------------
+
+
+def test_handoff_skips_a_span_of_another_org(
+    user, organization, workspace, sdk_template, other_org
+):
+    evaluation = _evaluation(
+        user, organization, workspace, sdk_template, other_org.span.id
+    )
+
+    trigger_inline_eval(evaluation)
+
+    assert not InlineEval.no_workspace_objects.filter(evaluation=evaluation).exists()
+
+
+def test_handoff_waits_for_a_span_not_ingested_yet(
+    user, organization, workspace, sdk_template
+):
+    span_id = f"later_{uuid.uuid4().hex[:16]}"
+    evaluation = _evaluation(user, organization, workspace, sdk_template, span_id)
+
+    trigger_inline_eval(evaluation)
+
+    inline_eval = InlineEval.no_workspace_objects.get(evaluation=evaluation)
+    assert inline_eval.span_id == span_id
+    assert inline_eval.status == InLineEvalStatus.PENDING
+
+
+# -- the scheduled worker -------------------------------------------------------
+
+
+def test_pending_inline_eval_on_other_org_span_fails_and_writes_nothing(
+    user, organization, workspace, sdk_template, other_org
+):
+    evaluation = _evaluation(
+        user, organization, workspace, sdk_template, other_org.span.id
+    )
+    inline_eval = _pending_inline_eval(evaluation, other_org.span.id)
+
+    _run_worker()
+
+    _assert_nothing_written(inline_eval, other_org.project, other_org.span.id)
+
+
+def test_pending_inline_eval_on_other_workspace_span_fails_and_writes_nothing(
+    user, organization, workspace, sdk_template, sibling_workspace
+):
+    span_id = sibling_workspace.span.id
+    evaluation = _evaluation(user, organization, workspace, sdk_template, span_id)
+    inline_eval = _pending_inline_eval(evaluation, span_id)
+
+    _run_worker()
+
+    _assert_nothing_written(inline_eval, sibling_workspace.project, span_id)
+
+
+def test_template_of_another_org_is_not_attached_to_the_project(
+    user, organization, workspace, project, own_span, other_org
+):
+    """A config made by the worker is run again later by eval tasks and
+    re-runs in the span's project, so its template must be one that project
+    can use."""
+    other_template = _user_template(other_org.organization, other_org.workspace)
+    evaluation = _evaluation(user, organization, workspace, other_template, own_span.id)
+    inline_eval = _pending_inline_eval(evaluation, own_span.id)
+
+    _run_worker()
+
+    _assert_nothing_written(inline_eval, project, own_span.id)
+
+
+def test_template_of_the_own_org_is_attached_to_the_project(
+    user, organization, workspace, project, own_span
+):
+    own_template = _user_template(organization, workspace)
+    evaluation = _evaluation(user, organization, workspace, own_template, own_span.id)
+    inline_eval = _pending_inline_eval(evaluation, own_span.id)
+
+    _run_worker()
+
+    inline_eval.refresh_from_db()
+    assert inline_eval.status == InLineEvalStatus.COMPLETED
+    config = CustomEvalConfig.objects.get(project=project, name=EVAL_NAME)
+    assert config.eval_template_id == own_template.id
+    assert EvalLogger.objects.filter(observation_span_id=own_span.id).count() == 1
