@@ -1125,9 +1125,12 @@ class AgentEvaluator:
                 few_shot_text = "\n\n".join(few_shot_texts) + "\n\n"
                 # The producer's own count; reading the blocks is the
                 # fallback for a list that lost it on the way.
-                few_shot_count = getattr(few_shots, "example_count", None)
-                if few_shot_count is None:
-                    few_shot_count = count_feedback_examples(few_shot_texts)
+                counted = getattr(few_shots, "example_count", None)
+                few_shot_count = (
+                    counted
+                    if isinstance(counted, int)
+                    else count_feedback_examples(few_shot_texts)
+                )
 
         logger.info(
             "agent_eval_prompt_rendered",

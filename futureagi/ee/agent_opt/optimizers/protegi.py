@@ -268,7 +268,11 @@ class ProTeGi(BaseOptimizer):
         # A row refused unsent has no score to rank: it is not an error
         # example. With nothing measured there is none to learn from.
         scored = sorted(
-            ((res, ex) for res, ex in zip(results, subset) if res.measured),
+            (
+                (res, ex)
+                for res, ex in zip(results, subset, strict=False)
+                if res.measured
+            ),
             key=lambda x: x[0].score,
         )
         if not scored:

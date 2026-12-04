@@ -4,9 +4,6 @@ import re
 from typing import Any, Dict, List, Optional, Set, Callable
 
 import structlog
-
-logger = structlog.get_logger(__name__)
-
 from pydantic import BaseModel, Field, ValidationError
 
 from ..base.base_generator import BaseGenerator
@@ -21,6 +18,8 @@ from ..types import (
 )
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import PromptWizardStepper
+
+logger = structlog.get_logger(__name__)
 
 # Type for the per-trial callback
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]

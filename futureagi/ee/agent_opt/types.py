@@ -23,7 +23,7 @@ class EvaluationResult(BaseModel):
         default_factory=dict, description="Any other metadata from the evaluator."
     )
     measured: bool = Field(
-        True,
+        default=True,
         description=(
             "False when nothing was graded for this input: every eval was "
             "refused before anything was sent. The score is then only a "
