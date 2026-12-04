@@ -55,6 +55,7 @@ _LIVE_MODULES = (
     "model_hub/tests/test_feedback_vector_lifecycle.py",
     "tracer/tests/test_analysis_source_arrivals.py",
     "tracer/tests/test_bounded_filter_key_ch25.py",
+    "tracer/tests/test_cdc_synced_at_default.py",
     "tracer/tests/test_ch25_typed_json_roundtrip.py",
     "tracer/tests/test_eval_status_reads_ch25.py",
     "tracer/tests/test_hourly_aggregate_state_exactness_ch25.py",
