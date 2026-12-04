@@ -28,7 +28,10 @@ from simulate.pydantic_schemas.agent_fix import (
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    SplitHistory,
+    carried_held_back_keys,
     default_max_minutes,
+    environment_split_history,
     eval_review,
     fewest_failing_cases,
     held_back_keys,
@@ -49,7 +52,10 @@ from simulate.selectors.agent_fix import (
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
-from simulate.services.harness_agent_versions import discard_agent_version
+from simulate.services.harness_agent_versions import (
+    discard_agent_version,
+    make_default,
+)
 from simulate.services.harness_usage import (
     require_agent_fix_usage,
     require_harness_authoring,
@@ -73,9 +79,15 @@ logger = structlog.get_logger(__name__)
 
 
 def locked_test_keys(source_run: HostedHarnessJob) -> frozenset[str]:
-    """The run's scenarios in its locked version's test split, or off one, those an
-    earlier lock tested."""
-    return run_test_keys(source_run, run_locked_version(source_run))
+    """The run's scenarios that may never be must-pass: its locked version's test split,
+    or off a locked version, cases an earlier lock tested or earlier Epochs on this
+    environment held back."""
+    locked_version = run_locked_version(source_run)
+    if locked_version is not None:
+        return locked_version.test_keys
+    return run_test_keys(source_run, None) | carried_held_back_keys(
+        source_run.environment_id
+    )
 
 
 def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
@@ -94,6 +106,21 @@ def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
     )
 
 
+def all_held_back(cases: int) -> HostedHarnessError:
+    """The refusal of an unlocked fix whose every failing case was held back by an earlier
+    Epoch on this environment: it would have nothing unseen to learn from."""
+    subject = (
+        "The only failing case was" if cases == 1 else f"All {cases} failing cases were"
+    )
+    return HostedHarnessError(
+        "fix_targets_held_back",
+        f"{subject} held back by an earlier Epoch on this environment, so this Epoch"
+        " has nothing to learn from.",
+        status_code=422,
+        details={"cases": cases},
+    )
+
+
 def launch_fix_run(
     source_run: HostedHarnessJob,
     *,
@@ -108,6 +135,7 @@ def launch_fix_run(
     reply_latency_margin_pct: int | None = None,
     cost_margin_pct: int | None = None,
     cost_limit_usd: float | None = None,
+    diagnosis_override: str | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -162,6 +190,18 @@ def launch_fix_run(
             " them.",
             status_code=422,
         )
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
+    if locked_version is None and set(protected_scenario_keys) & history.carried:
+        raise HostedHarnessError(
+            "fix_protected_in_held_back",
+            "Cases held back by an earlier Epoch on this environment can't be"
+            " must-pass: the Epoch would learn from them.",
+            status_code=422,
+        )
     by_scenario = {key: ran[key].failing_sub_goals for key in target_scenario_keys}
     failing = list(
         dict.fromkeys(name for names in by_scenario.values() for name in names)
@@ -173,11 +213,23 @@ def launch_fix_run(
             status_code=422,
         )
     failing_cases = sum(1 for names in by_scenario.values() if names)
-    held_back = held_back_keys(source_run, by_scenario, locked_version)
+    held_back = held_back_keys(
+        source_run,
+        by_scenario,
+        locked_version,
+        history=history,
+        earlier_tested=tested if locked_version is None else None,
+    )
     # Refused when every failing case is a test case, not by the count held back: off a
     # lock, split_held_back's sample is no test split.
     if all(key in tested for key, names in by_scenario.items() if names):
         raise all_in_test_split(failing_cases)
+    if locked_version is None and all(
+        key in tested or key in history.carried
+        for key, names in by_scenario.items()
+        if names
+    ):
+        raise all_held_back(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
     variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
     if failing_cases < fewest_failing_cases():
@@ -243,6 +295,7 @@ def launch_fix_run(
         # Only when the sandbox's measuring did export spans: an agent that names no
         # tracing may still have had none of its calls measured.
         measured_automatically=bool(usage) and measured_automatically(source_run),
+        diagnosis_override=(diagnosis_override or "").strip() or None,
     )
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
@@ -295,12 +348,16 @@ def require_variation_room(largest: int, failing_cases: int) -> None:
         )
 
 
+def _is_verify_change(fix_run: AgentFixRun) -> bool:
+    return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
+
+
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     """Start a failed fix again: a new fix with its request, linked to it, so the check runs
     it finished are reused instead of paid for twice. Retry on a retry that never started
     starts the fix it retried. A fix that wrote variations keeps them, on the same suite
     version."""
-    if not is_retryable(failed):
+    if _is_verify_change(failed) or not is_retryable(failed):
         raise _retry_refused(failed)
     original = failed.retried_from or failed
     source_run = original.source_run
@@ -353,7 +410,9 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
 def _retry_refused(fix_run: AgentFixRun) -> HostedHarnessError:
     """Why Retry does not start this fix again, as is_retryable decided it."""
     after = " Run a new epoch from the run's Debug failures."
-    if is_outside_attempt(fix_run):
+    if _is_verify_change(fix_run):
+        message = "A verified change is not retried. Verify a new change."
+    elif is_outside_attempt(fix_run):
         message = "Your coding agent's attempt is not retried. Submit a new attempt."
     elif fix_run.state != AgentFixRun.State.FAILED:
         message = "Only a failed epoch can be retried."
@@ -503,6 +562,9 @@ def _cancel_open_check_runs(fix_run: AgentFixRun) -> None:
 
 
 def _set_aside_rejected(fix_run: AgentFixRun) -> None:
+    # A verify-change run tests an existing user-created agent version; never discard it.
+    if _is_verify_change(fix_run):
+        return
     kept = (AgentFixCandidate.Outcome.FINALIST, AgentFixCandidate.Outcome.WINNER)
     for candidate in fix_run.candidates.exclude(outcome__in=kept).select_related(
         "agent_version"
@@ -669,7 +731,9 @@ def refuse_outside_the_epoch(
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(
             match, fix_run__organization_id=organization_id
-        ).select_related("fix_run")
+        )
+        .exclude(fix_run__request__verify_change__number__isnull=False)
+        .select_related("fix_run")
     )
     # The same tree an Epoch proved, whichever candidate made the version.
     if not candidates or any(
@@ -782,7 +846,15 @@ def make_candidate_default(
     # so say the base moved before agent_kind refuses the agent as not editable.
     if fix_run.environment.agent_version_id is None:
         raise base_moved(base, None)
-    outcome = agent_kind(fix_run.environment).make_default(candidate, user=user)
+    if _is_verify_change(fix_run):
+        outcome = make_default(
+            candidate.agent_version,
+            fix_run.environment,
+            user=user,
+            expected_default_id=fix_run.base_agent_version_id,
+        )
+    else:
+        outcome = agent_kind(fix_run.environment).make_default(candidate, user=user)
     if outcome == "environment_busy":
         raise HostedHarnessError(
             "fix_environment_busy",
