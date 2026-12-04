@@ -330,7 +330,9 @@ def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
     without overlaps (the likelier reading of a span wins), analysed in one
     batch. ``None`` when nothing could look: the engines are missing or the
     analysis failed. Unlike the scrubbers, this does not fail open, so a caller
-    can tell "nothing found" from "not looked at"."""
+    can tell "nothing found" from "not looked at". A name or place the model
+    reads into a reference ID or token (an order number, a ticket id, a run
+    slug) is not reported; see ``_is_reference_id``."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -351,9 +353,16 @@ def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
             "pii_find_failed", values=len(texts), chars=sum(len(t) for t in texts)
         )
         return None
+    # Reference IDs are dropped before overlaps are settled, so a dropped name
+    # never hides a value it overlapped, such as an API key.
     return [
         _without_overlaps(
-            text, ((r.entity_type, r.start, r.end, r.score) for r in found)
+            text,
+            (
+                (r.entity_type, r.start, r.end, r.score)
+                for r in found
+                if not _is_reference_id(text, r.entity_type, r.start, r.end)
+            ),
         )
         for text, found in zip(texts, results, strict=True)
     ]
@@ -373,6 +382,63 @@ def find_pii_basic(texts: Sequence[str]) -> list[list[PiiFinding]]:
                 hits.append((entity, match.start(), match.end(), float(rank)))
         found.append(_without_overlaps(text or "", hits))
     return found
+
+
+# The entities a language model finds, which it can read into a reference ID.
+_NAME_ENTITIES = frozenset({"PERSON", "LOCATION"})
+# A token around such a finding: ASCII letters, digits and the characters
+# reference IDs join their parts with. Anything else ends it (spaces, quotes,
+# dots, apostrophes, accented or non-Latin letters, superscripts, ...), so a
+# name in JSON or a query string is a token of its own and "O'Brien" is two.
+_ID_TOKEN = re.compile(r"[\w#-]+", re.ASCII)
+_ID_JOINERS = "_-#"
+_ID_PARTS = re.compile(r"[^_#-]+")
+# A lowercase slug of three or more parts, such as "nightly-refund-check".
+_SLUG = re.compile(r"[a-z]+(?:-[a-z]+){2,}")
+
+
+def _is_reference_id(text: str, entity: str, start: int, end: int) -> bool:
+    """Whether a PERSON or LOCATION finding at ``text[start:end]`` sits in
+    reference IDs or tokens rather than a name: every token it overlaps, taken
+    whole, reads as one (``e2e-sim55-refund-x7k2q``, ``ORDER-8841-AB``,
+    ``INV_2024_77``). A finding that also overlaps a plain word is kept whole:
+    a dropped name is a leak, while part of an ID redacted only garbles it.
+    Linear in the length of the tokens around the finding."""
+    if entity not in _NAME_ENTITIES:
+        return False
+    left, right = start, end
+    while left > 0 and _ID_TOKEN.match(text[left - 1]):
+        left -= 1
+    while right < len(text) and _ID_TOKEN.match(text[right]):
+        right += 1
+    verdicts = []
+    for match in _ID_TOKEN.finditer(text, left, right):
+        raw = match.group()
+        token = raw.strip(_ID_JOINERS)
+        token_start = match.start() + len(raw) - len(raw.lstrip(_ID_JOINERS))
+        token_end = token_start + len(token)
+        if not token or token_end <= start or token_start >= end:
+            continue
+        partial = token_start < start or token_end > end
+        verdicts.append(_is_reference_token(token, entity, partial))
+    return bool(verdicts) and all(verdicts)
+
+
+def _is_reference_token(token: str, entity: str, partial: bool) -> bool:
+    """Whether one token, its edge joiners stripped, reads as part of a
+    reference ID; *partial* when the finding covers only part of it. A
+    person's name has no digit, and a name the model reads into part of a
+    lowercase slug of three or more parts (``refund-check`` in
+    ``nightly-refund-check``) is a run name; a slug read whole
+    (``mary-jane-watson`` in a profile URL) stays a name. A place can carry a
+    number (``221B``, ``Sector-62``, ``Unit#12B``) or be a lowercase three-part
+    name (``stratford-upon-avon``), so a place counts only when the model reads
+    it into part of a token of three or more parts with a digit
+    (``paris`` in ``e2e-paris-x7k2``)."""
+    has_digit = any("0" <= ch <= "9" for ch in token)
+    if entity == "PERSON":
+        return has_digit or (partial and _SLUG.fullmatch(token) is not None)
+    return has_digit and partial and len(_ID_PARTS.findall(token)) >= 3
 
 
 # Characters scanned on each side of a cut, so a value the cut would split is seen
