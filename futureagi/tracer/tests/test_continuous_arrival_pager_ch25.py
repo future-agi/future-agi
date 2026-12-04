@@ -22,6 +22,7 @@ import pytest
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.selectors.eval_tasks import continuous_candidates as pager
+from tracer.services.derived_metrics import changes
 
 PAGE = pager._RELATION_PAGE_SIZE
 ARRIVAL = "toUnixTimestamp64Micro(_peerdb_synced_at)"
@@ -188,6 +189,86 @@ def test_a_remap_page_that_does_not_advance_fails_closed():
 def test_version_arrival_stays_integer_nanoseconds():
     assert pager._arrival_order_sql("_version") == "_version"
     assert pager._arrival_order_sql("_peerdb_synced_at") == ARRIVAL
+
+
+@pytest.mark.unit
+def test_end_user_window_is_bound_in_integer_microseconds():
+    observed = {}
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            observed.update(query=query, params=dict(params))
+            return _Result([])
+
+    floor = datetime(2026, 12, 4, 1, 0, 0, 250_000, tzinfo=UTC)
+    pager._read_changed_end_user_ids(
+        Analytics(),
+        project_id=str(uuid.uuid4()),
+        floor=floor,
+        ceiling=floor + timedelta(seconds=1),
+        budget=_budget(),
+    )
+
+    assert "FROM end_users" in observed["query"]
+    version = "toUnixTimestamp64Micro(version)"
+    assert f"{version} >= %(arrival_floor_us)s" in observed["query"]
+    assert f"{version} < %(arrival_ceiling_us)s" in observed["query"]
+    assert observed["params"]["arrival_floor_us"] == 1_796_346_000_250_000
+    assert observed["params"]["arrival_ceiling_us"] == 1_796_346_001_250_000
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("table", "order_sql", "floor", "ceiling"),
+    [
+        (
+            "tracer_eval_logger",
+            ARRIVAL,
+            1_796_346_000_250_000,
+            1_796_346_600_750_000,
+        ),
+        (
+            "tracer_eval_logger_v2",
+            "_version",
+            1_796_346_000_250_000_000,
+            1_796_346_600_750_000_000,
+        ),
+    ],
+)
+def test_derived_metric_eval_window_is_bound_in_integers(
+    settings, table, order_sql, floor, ceiling
+):
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    calls = []
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            calls.append((query, dict(params)))
+            return _Result([])
+
+    analytics = Analytics()
+    # The window floor is the watermark less the five-minute overlap.
+    watermark = datetime(2026, 12, 4, 1, 5, 0, 250_000, tzinfo=UTC)
+    refs, aliases = changes._relation_refs(
+        analytics,
+        analytics,
+        {"project_id": str(uuid.uuid4()), "committed_attempts": ()},
+        eval_watermark_ns=changes.ns(watermark),
+        remap_cursor_ns=0,
+        ceiling=datetime(2026, 12, 4, 1, 10, 0, 750_000, tzinfo=UTC),
+        eval_config_ids=(str(uuid.uuid4()),),
+        budget=changes.MetricReadBudget(),
+    )
+
+    assert (refs, aliases) == ([], ())
+    (query, params), *_ = [c for c in calls if "metric_floor" in c[1]]
+    assert f"FROM {table}\n" in query
+    assert f"{order_sql} >= %(metric_floor)s" in query
+    assert f"{order_sql} < %(metric_ceiling)s" in query
+    assert type(params["metric_floor"]) is int
+    assert type(params["metric_ceiling"]) is int
+    assert params["metric_floor"] == floor
+    assert params["metric_ceiling"] == ceiling
 
 
 class _LiveAnalytics:
