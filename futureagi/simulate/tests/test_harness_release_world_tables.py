@@ -12,7 +12,7 @@ import pytest
 
 from simulate.services import harness_releases
 from simulate.services.harness_releases import _world_tables
-from simulate.services.harness_versioning import review_items
+from simulate.services.harness_versioning import review_items, world_sqlite
 
 
 def test_world_tables_reads_a_table_whose_name_has_a_double_quote(tmp_path):
@@ -65,9 +65,163 @@ def test_world_tables_leaves_no_journal_files_beside_a_wal_world(tmp_path, monke
 
 
 def test_sqlite_supports_the_pragmas_world_files_need():
-    assert sqlite3.sqlite_version_info >= (3, 37, 0), (
-        f"SQLite {sqlite3.sqlite_version} is older than 3.37: "
-        "PRAGMA table_list is unavailable"
+    assert sqlite3.sqlite_version_info >= (3, 33, 0), (
+        f"SQLite {sqlite3.sqlite_version} is older than 3.33: "
+        "sqlite_schema and PRAGMA trusted_schema are unavailable"
+    )
+
+
+def test_open_world_runs_no_function_a_view_or_trigger_calls(tmp_path):
+    calls = []
+
+    def side_effect():
+        calls.append(1)
+        return 1
+
+    path = tmp_path / "world.sqlite"
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.create_function("side_effect", 0, side_effect)
+    connection.execute("CREATE TABLE items (v TEXT)")
+    connection.execute("CREATE TABLE seen (v TEXT)")
+    connection.execute("CREATE VIEW calls AS SELECT side_effect() AS x")
+    connection.execute(
+        "CREATE TRIGGER on_insert AFTER INSERT ON items "
+        "BEGIN INSERT INTO seen VALUES (side_effect()); END"
+    )
+    connection.close()
+    assert calls == []
+
+    # A connection that trusts the file's schema runs the function the view calls.
+    control = sqlite3.connect(path)
+    control.execute("PRAGMA trusted_schema=ON")
+    control.create_function("side_effect", 0, side_effect)
+    assert control.execute("SELECT x FROM calls").fetchall() == [(1,)]
+    control.close()
+    assert calls == [1]
+    calls.clear()
+
+    with world_sqlite.open_world(str(path)) as reader:
+        reader.create_function("side_effect", 0, side_effect)
+        with pytest.raises(sqlite3.DatabaseError):
+            reader.execute("SELECT x FROM calls").fetchall()
+        with pytest.raises(sqlite3.DatabaseError):
+            reader.execute("INSERT INTO items VALUES ('x')")
+    assert calls == []
+
+
+def test_open_world_leaves_the_file_as_it_was(tmp_path):
+    folder = tmp_path / "world"
+    folder.mkdir()
+    # Characters that end or escape a URI path unless the path is quoted.
+    path = folder / "w o?r#l%d.sqlite"
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE items (v TEXT)")
+    connection.execute("INSERT INTO items VALUES ('x')")
+    connection.close()
+    before = (path.read_bytes(), path.stat().st_mtime_ns, sorted(folder.iterdir()))
+    assert before[0][18:20] == b"\x02\x02"  # the header still marks WAL
+
+    with world_sqlite.open_world(str(path)) as reader:
+        assert reader.execute("PRAGMA trusted_schema").fetchone() == (0,)
+        assert reader.execute("PRAGMA query_only").fetchone() == (1,)
+        assert reader.execute("SELECT v FROM items").fetchall() == [("x",)]
+        with pytest.raises(sqlite3.DatabaseError):
+            reader.execute("INSERT INTO items VALUES ('y')")
+        # No -wal or -shm file beside it, even while it is open.
+        assert sorted(folder.iterdir()) == before[2]
+
+    after = (path.read_bytes(), path.stat().st_mtime_ns, sorted(folder.iterdir()))
+    assert after == before
+
+
+# Names a careless read takes for SQL, for a pragma, or for the end of a quoted name.
+_ODD_TABLES = {
+    "pragma_table_info": "pragma_table_info",
+    "select": '"select"',
+    'a"b': '"a""b"',
+    "my table ☕": '"my table ☕"',
+}
+
+
+def _odd_world(path):
+    connection = sqlite3.connect(path, isolation_level=None)
+    for name, sql_name in _ODD_TABLES.items():
+        connection.execute(
+            f"CREATE TABLE {sql_name} (id INTEGER PRIMARY KEY, label TEXT)"
+        )
+        connection.execute(f"INSERT INTO {sql_name} VALUES (1, ?)", (name,))
+    connection.close()
+    return path.read_bytes()
+
+
+def test_every_reader_reads_tables_named_like_sql(tmp_path, monkeypatch):
+    world = _odd_world(tmp_path / "world.sqlite")
+
+    shown = [
+        (table["name"], table["rows"], table["types"], table["sample"])
+        for table in _world_tables(world)
+    ]
+    assert shown == [
+        (name, 1, {"id": "INTEGER", "label": "TEXT"}, [[1, name]])
+        for name in sorted(_ODD_TABLES)
+    ]
+    columns = harness_releases.template_source_columns(
+        _template_release(world, monkeypatch)
+    )
+    assert columns == {
+        name: [("id", "INTEGER", 1), ("label", "TEXT", 0)] for name in _ODD_TABLES
+    }
+    assert review_items._world_tables("world/world.sqlite", world) == {
+        name: {"1": _row_digest({"id": 1, "label": name})} for name in _ODD_TABLES
+    }
+
+
+def test_every_reader_ignores_a_view_planted_as_sqlite_master(tmp_path, monkeypatch):
+    path = tmp_path / "world.sqlite"
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.execute("CREATE TABLE items (sku TEXT PRIMARY KEY, qty INTEGER)")
+    connection.execute("INSERT INTO items VALUES ('A-1', 3)")
+    connection.execute("CREATE TABLE planted (v TEXT)")
+    # A view that lists only "planted"; CREATE VIEW refuses the name, so it is
+    # written into the schema table directly.
+    connection.execute("PRAGMA writable_schema=ON")
+    connection.execute(
+        "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES "
+        "('view', 'sqlite_master', 'sqlite_master', 0, "
+        "'CREATE VIEW sqlite_master AS SELECT ''table'' AS type, "
+        "''planted'' AS name, ''planted'' AS tbl_name, 0 AS rootpage, "
+        "'''' AS sql')"
+    )
+    connection.close()
+    world = path.read_bytes()
+
+    # SQLite refuses the file as malformed or reads its own schema table; the
+    # planted view never decides which tables are read.
+    try:
+        names = [table["name"] for table in _world_tables(world)]
+    except sqlite3.DatabaseError:
+        names = None
+    assert names in (None, ["items", "planted"])
+    try:
+        columns = harness_releases.template_source_columns(
+            _template_release(world, monkeypatch)
+        )
+    except sqlite3.DatabaseError:
+        columns = None
+    assert columns in (
+        None,
+        {
+            "items": [("sku", "TEXT", 1), ("qty", "INTEGER", 0)],
+            "planted": [("v", "TEXT", 0)],
+        },
+    )
+    assert review_items._world_tables("world/world.sqlite", world) in (
+        None,
+        {
+            "items": {"A-1": _row_digest({"sku": "A-1", "qty": 3})},
+            "planted": {},
+        },
     )
 
 

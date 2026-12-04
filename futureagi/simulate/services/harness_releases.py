@@ -18,7 +18,6 @@ import io
 import json
 import re
 import shlex
-import sqlite3
 import tarfile
 import tempfile
 import uuid
@@ -49,6 +48,12 @@ from simulate.models import (
     HostedAgentSpec,
     HostedHarnessJob,
     HostedHarnessScenario,
+)
+from simulate.services.harness_versioning.world_sqlite import (
+    open_world,
+    quoted,
+    table_columns,
+    table_names,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1972,62 +1977,34 @@ def template_source_columns(
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(body)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
-        try:
-            connection.execute("PRAGMA trusted_schema=OFF")
-            # PRAGMA statements, unlike the pragma_*() functions, cannot be
-            # shadowed by a table or view of that name in the file.
+        with open_world(file.name) as connection:
             return {
                 table: [
                     (name, column_type, int(bool(notnull or pk)))
-                    for _, name, column_type, notnull, _, pk in connection.execute(
-                        f"PRAGMA table_info({_quoted_table(table)})"
+                    for _, name, column_type, notnull, _, pk in table_columns(
+                        connection, table
                     )
                 ]
-                for schema, table, kind, *_ in connection.execute("PRAGMA table_list")
-                if schema == "main"
-                and kind == "table"
-                and not _is_sqlite_internal(table)
-                and table not in _INTERNAL_TABLES
+                for table in table_names(connection, virtual=False)
+                if table not in _INTERNAL_TABLES
             }
-        finally:
-            connection.close()
-
-
-def _quoted_table(name: str) -> str:
-    """A table name from a world file as a quoted SQLite identifier."""
-    return '"' + name.replace('"', '""') + '"'
-
-
-def _is_sqlite_internal(name: str) -> bool:
-    """SQLite's own tables, as ``name LIKE 'sqlite_%'`` selects them."""
-    return len(name) > 6 and name[:6].lower() == "sqlite"
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        # Read as written: no journal files beside it, no schema-run functions.
-        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
-        try:
-            connection.execute("PRAGMA trusted_schema=OFF")
+        with open_world(file.name) as connection:
             tables = []
-            for (name,) in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ):
+            for name in table_names(connection):
                 if name in _INTERNAL_TABLES:
                     continue
-                table = _quoted_table(name)
+                table = quoted(name)
                 cursor = connection.execute(
                     f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
                 )
-                # A PRAGMA, unlike the pragma_table_info() function, cannot be
-                # shadowed by a table or view of that name in the world file.
                 types = {
-                    row[1]: row[2] or "TEXT"
-                    for row in connection.execute(f"PRAGMA table_info({table})")
+                    row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
                 }
                 tables.append(
                     {
@@ -2041,8 +2018,6 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                     }
                 )
             return tables
-        finally:
-            connection.close()
 
 
 def _world_outputs(

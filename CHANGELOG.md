@@ -10,6 +10,7 @@
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **observe:** When a cluster analysis produced no root cause at all, its generic last-resort summary no longer replaces an earlier finished analysis or gets posted to the linked Linear issue. A synthesis the model actually wrote - including one a budget ceiling pushed it to write - still saves and notifies as before.
+- **simulate:** A released environment's world tables, template columns and review row counts now read SQLite files whose table names contain quotes, spaces, SQL keywords or names like `pragma_table_info`. The file is opened read-only, leaves no journal files, and does not run functions called by its views or triggers.
 
 ### Epoch result labels during a rolling update
 
