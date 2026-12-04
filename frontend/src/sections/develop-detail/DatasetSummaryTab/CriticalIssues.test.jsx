@@ -109,6 +109,22 @@ describe("A simulation run's critical issues", () => {
     expect(mockPost).not.toHaveBeenCalled();
   }, 15000);
 
+  it("a failed summary with nothing stored says it failed, and is not read again", async () => {
+    answerWith({ response: null, status: "failed" });
+    renderPane();
+
+    expect(
+      await screen.findByText(FAILED_MESSAGE, { exact: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Digging for critical issues/),
+    ).not.toBeInTheDocument();
+
+    await waitOnePoll();
+    expect(summaryReads()).toBe(1);
+    expect(mockPost).not.toHaveBeenCalled();
+  }, 15000);
+
   it("a failed remake keeps showing the stored issues, says it failed, and is not read again", async () => {
     answerWith({
       response: STORED,

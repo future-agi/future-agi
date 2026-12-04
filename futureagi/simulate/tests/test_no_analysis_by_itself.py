@@ -1709,12 +1709,17 @@ def _fix_my_agent_latest_start():
     return _latest_start("execute_optimiser_run", _OPTIMISER_RUN_GIVE_UP)
 
 
-def _press_fix_my_agent(auth_client, run, *, lost_answer=False):
+def _press_fix_my_agent(auth_client, run, *, lost_answer=False, started=False):
     """Press Fix My Agent's refresh through its view. Returns the answer and
-    the optimiser run it created."""
+    the optimiser run it created. With ``started`` the worker takes the job
+    (the run goes running) before the hand-off's answer is lost."""
     before = set(AgentOptimiserRun.objects.values_list("id", flat=True))
 
-    def _hand_off(*args, **kwargs):
+    def _hand_off(run_id, *args, **kwargs):
+        if started:
+            AgentOptimiserRun.objects.filter(id=run_id).update(
+                status=AgentOptimiserRun.OptimiserStatus.RUNNING
+            )
         if lost_answer:
             raise TimeoutError("the answer was lost after the start was accepted")
 
@@ -1778,6 +1783,24 @@ def test_a_fix_my_agent_job_whose_hand_off_answered_503_pays_nothing(
     second.refresh_from_db()
     assert first.status == AgentOptimiserRun.OptimiserStatus.FAILED
     assert second.status == AgentOptimiserRun.OptimiserStatus.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_fix_my_agent_hand_off_that_errors_after_the_job_started_pays_once(
+    auth_client, finished_run, finished_call, debuggable
+):
+    """The worker took the job and the run went running, then the hand-off's
+    answer was lost. The run is not marked failed under the running job, so a
+    second press finds the analysis on its way and starts nothing."""
+    _, first = _press_fix_my_agent(
+        auth_client, finished_run, lost_answer=True, started=True
+    )
+    answer, second = _press_fix_my_agent(auth_client, finished_run)
+
+    first.refresh_from_db()
+    assert first.status == AgentOptimiserRun.OptimiserStatus.RUNNING
+    assert second is None
+    assert answer.json()["result"]["message"] == "An analysis is already on its way"
 
 
 @pytest.mark.django_db
