@@ -300,6 +300,44 @@ class TestIntegrationConnectionCreateAPI:
         )
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
 
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_create_refuses_project_from_another_organization(
+        self, mock_get_svc, auth_client
+    ):
+        """A project_id owned by another organization must be refused."""
+        from accounts.models.organization import Organization
+        from model_hub.models.ai_model import AIModel
+        from tracer.models.project import Project
+
+        mock_svc = MagicMock()
+        mock_svc.validate_credentials.return_value = {
+            "valid": True,
+            "projects": [],
+            "total_traces": 0,
+        }
+        mock_get_svc.return_value = mock_svc
+        other_org = Organization.objects.create(name="Other Integration Org")
+        other_project = Project.no_workspace_objects.create(
+            name="Other Org Project",
+            organization=other_org,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(self._payload(project_id=str(other_project.id))),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+        body = resp.json()
+        message = (body.get("result") or body.get("detail") or "").lower()
+        assert "project not found" in message
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            project=other_project
+        ).exists()
+
 
 # ---------------------------------------------------------------------------
 # Connection Update
@@ -740,6 +778,17 @@ class TestSyncLogListAPI:
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
         assert resp.json()["details"]["connection_id"] == ["Must be a valid UUID."]
 
+    def test_list_without_request_organization_does_not_use_profile_org(
+        self, api_client, user, sync_log
+    ):
+        """No request organization means no logs, not the user's profile org."""
+        api_client.force_authenticate(user=user)
+
+        resp = api_client.get(self.URL)
+
+        assert resp.status_code == http_status.HTTP_200_OK
+        assert _result(resp)["metadata"]["total_count"] == 0
+
     def test_excludes_other_workspace_logs(
         self,
         auth_client,
@@ -805,6 +854,15 @@ class TestSyncLogDetailAPI:
 
     def test_read_missing_sync_log_returns_404(self, auth_client):
         resp = auth_client.get(self.detail_url(uuid.uuid4()))
+
+        assert resp.status_code == http_status.HTTP_404_NOT_FOUND
+
+    def test_read_without_request_organization_returns_404(
+        self, api_client, user, sync_log
+    ):
+        api_client.force_authenticate(user=user)
+
+        resp = api_client.get(self.detail_url(sync_log.id))
 
         assert resp.status_code == http_status.HTTP_404_NOT_FOUND
 

@@ -8,6 +8,7 @@
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
+- **integrations:** Sync logs and the Slack install and channel endpoints now use only the organization the request is signed in to, and no longer fall back to the user's profile organization when none is set. Sync logs then return nothing, and the Slack endpoints refuse the request.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **simulate:** For a score eval set to reverse its output, the Runs tab, trend graph, eval summary and SDK analytics and runs averages and percentiles now use the reversed score, so they match the run results page instead of showing the raw score. The older execution detail page still lists each call's raw score below these averages.
 - **simulate:** Version History Compare now shows a file as binary, with no line counts or hunks, when part of it past the first 64 KiB is not valid UTF-8, as the file viewer does. It no longer reports such a file as fully deleted or fully added, and no longer caches that diff.
