@@ -57,7 +57,7 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import planned_scenario_count, user_executions
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
     CallExecutionStatusUpdateSerializer,
@@ -2204,15 +2204,7 @@ class RunTestKPIsView(APIView):
             scenario_count = len(harness_keys) or None
             if scenario_count is None:
                 # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
-                from simulate.models import HostedHarnessJob
-
-                scenario_count = (
-                    HostedHarnessJob.no_workspace_objects.filter(
-                        test_execution_id=test_execution_id
-                    )
-                    .values_list("scenario_count", flat=True)
-                    .first()
-                )
+                scenario_count = planned_scenario_count(test_execution_id)
 
             # Prepare response
             kpi_data = {
