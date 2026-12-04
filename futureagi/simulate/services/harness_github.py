@@ -213,13 +213,27 @@ def _note_remaining(
         )
 
 
+def _says_rate_limited(response: requests.Response) -> bool:
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    message = body.get("message") if isinstance(body, dict) else None
+    return isinstance(message, str) and "rate limit" in message.lower()
+
+
 def _note_rate_limit(
     response: requests.Response, credential: ReadCredential, purpose: str
 ) -> float | None:
     headers = response.headers
     retry_after = headers.get("Retry-After")
     exhausted = headers.get("X-RateLimit-Remaining") == "0"
-    if retry_after is None and not exhausted and response.status_code != 429:
+    if (
+        retry_after is None
+        and not exhausted
+        and response.status_code != 429
+        and not _says_rate_limited(response)
+    ):
         return None
     try:
         if retry_after is not None:
