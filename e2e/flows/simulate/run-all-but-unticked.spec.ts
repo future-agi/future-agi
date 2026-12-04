@@ -48,11 +48,11 @@ interface RunCreated {
 }
 
 test(
-  'SIM-E2E-055: an author picks every scenario in the table but one and runs the rest from the run plan',
+  'SIM-E2E-060: an author picks every scenario in the table but one and runs the rest from the run plan',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-055',
+      id: 'SIM-E2E-060',
       area: 'simulate',
       userGoal:
         'An author selects every scenario in the scenarios table, unticks one, and runs all the others from the run plan',
