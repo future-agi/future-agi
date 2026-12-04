@@ -365,6 +365,25 @@ class SecretKeyAPIViewSet(ViewSet):
                 # The key's workspace outranks any header, so its calls always
                 # see the environment's workspace.
                 workspace = environment.workspace
+            elif key_type == "rl_trainer" and environment_id:
+                # Bound to one environment: refused on every other one's RL routes.
+                from simulate.models import HostedHarnessJob
+                from simulate.services.harness_provider import (
+                    request_organization,
+                    scope_jobs,
+                )
+
+                environment = scope_jobs(
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        id=environment_id,
+                        organization=request_organization(request),
+                        environment__isnull=True,
+                    ),
+                    request,
+                ).first()
+                if environment is None:
+                    return self._gm.not_found("Environment not found")
+                workspace = environment.workspace
 
             # A coding agent or RL trainer key acts as its minter but names no user, so
             # builds that predate it refuse it instead of acting as that person.

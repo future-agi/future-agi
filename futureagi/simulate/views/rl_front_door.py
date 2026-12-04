@@ -10,6 +10,7 @@ stay out of the generated API contract; path B's runs routes are this API's own 
 from __future__ import annotations
 
 import json
+from urllib.parse import urlencode
 
 from django.http import HttpResponse, JsonResponse
 from rest_framework.negotiation import BaseContentNegotiation
@@ -47,7 +48,7 @@ def _named(request, env_name: str | None) -> str | None:
 def _session_environment(request, session: RlSession, env_name: str | None) -> None:
     """A path or X-Deployment naming another environment than the session's is a 404."""
     named = _named(request, env_name)
-    if named and named != rl_sessions.served_name(session.locked_version):
+    if named and named != rl_sessions.Playable.of_session(session).public_name:
         raise HostedHarnessError(
             "environment_not_found", f"No environment named {named!r}.", status_code=404
         )
@@ -58,7 +59,7 @@ def _playable(request, env_name: str | None) -> rl_sessions.Playable:
     if _sid(request):
         session = rl_sessions.live_session(request, _sid(request))
         _session_environment(request, session, env_name)
-        return rl_sessions.Playable.of(session.locked_version)
+        return rl_sessions.Playable.of_session(session)
     return rl_sessions.resolve_playable(request, _named(request, env_name))
 
 
@@ -80,7 +81,10 @@ class _TrainerView(APIView):
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
-            return Response(exc.as_dict(), status=exc.status_code)
+            response = Response(exc.as_dict(), status=exc.status_code)
+            if exc.status_code == 429:
+                response["Retry-After"] = str(rl_sessions.CAPACITY_RETRY_SECONDS)
+            return response
         response = _usage_limit_response(exc)
         if response is not None:
             return response
@@ -110,7 +114,7 @@ class TasksView(_OrsView):
         playable = _playable(request, env_name)
         rl_sessions.require_train_split(_body(request).get("split"))
         return JsonResponse(
-            {"tasks": playable.train_tasks(), "env_name": playable.name}
+            {"tasks": playable.train_tasks(), "env_name": playable.public_name}
         )
 
 
@@ -125,6 +129,20 @@ class CreateSessionView(_OrsView):
         )
         response["Cache-Control"] = "no-cache"
         return response
+
+
+class CheckKeyView(_TrainerView):
+    """Whether this key can train, and on what: no session, no sandbox, no credits. The RL
+    access drawer's "Try one task" and a trainer's first call both use it."""
+
+    swagger_schema = None
+
+    def get(self, request):
+        return JsonResponse(
+            rl_sessions.check_key(
+                request, _named(request, request.query_params.get("env_name"))
+            )
+        )
 
 
 class PingView(_OrsView):
@@ -146,15 +164,15 @@ class PingView(_OrsView):
 class CreateView(_OrsView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
-        vetted = rl_sessions.check_create(
-            _body(request), rl_sessions.Playable.of(session.locked_version)
-        )
+        playable = rl_sessions.Playable.of_session(session)
+        vetted = rl_sessions.check_create(_body(request), playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "create", json.dumps(vetted).encode()
         )
         if 200 <= status < 300:
+            rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
         return HttpResponse(content, status=status, content_type=content_type)
 
@@ -193,13 +211,16 @@ class EpisodeRelayView(_OrsView):
             )
         if session.state != RlSession.State.READY:
             return rl_sessions.starting_response()
-        name = rl_sessions.served_name(session.locked_version)
+        name = rl_sessions.Playable.of_session(session).name
+        # Only the tools listing takes a query, and only its format; nothing else reaches the sandbox.
+        fmt = request.GET.get("format") if route in ("tools", "task_tools") else None
         return rl_sessions.relay(
             session,
             request.method,
             f"{name}/{route}",
             request_body(request) if request.method == "POST" else b"",
             accept=request.headers.get("Accept", "*/*"),
+            query=urlencode({"format": fmt}) if fmt else "",
         )
 
     def get(self, request, route, env_name=None):
@@ -245,3 +266,115 @@ class RunEpisodesView(_TrainerView):
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
         return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
+
+
+# --- the record of each session -------------------------------------------------------------
+
+
+class SessionView(_TrainerView):
+    """One session's record: task, split, release, reward version, status, reward, moves.
+    Readable after the session ended and its sandbox is gone."""
+
+    swagger_schema = None
+
+    def get(self, request, session_id):
+        return JsonResponse(
+            rl_sessions.session_view(rl_sessions.session_of(request, session_id))
+        )
+
+
+class SessionsView(_TrainerView):
+    """The caller's sessions, newest first; ``?env_name=`` limits them to one environment."""
+
+    swagger_schema = None
+
+    def get(self, request):
+        return JsonResponse(
+            {
+                "sessions": rl_sessions.sessions_of(
+                    request, request.query_params.get("env_name")
+                )
+            }
+        )
+
+
+# --- the RL access screen (a signed-in user, not a trainer key) --------------------------------
+
+
+class RlAccessView(APIView):
+    """What the RL access tab shows for one environment: whether it can be trained on, its
+    lock, train and test task counts, the address and name a trainer uses, and its sessions."""
+
+    swagger_schema = None
+
+    def get(self, request, environment_id):
+        # "Train my model" episodes on this environment sit in the same attempts list.
+        body = rl_sessions.rl_access(
+            request, environment_id, extra_attempts=rl_runs.attempt_rows
+        )
+        if body is None:
+            return Response({"error": "environment_not_found"}, status=404)
+        return Response(body)
+
+
+class ReadyRlAccessView(APIView):
+    """The RL access tab of a ready environment in the catalogue: trainable straight away,
+    without a copy or a lock of the organization's own. Its release's own split, the name a
+    trainer uses, and this organization's sessions on it."""
+
+    swagger_schema = None
+
+    def handle_exception(self, exc):
+        if isinstance(exc, HostedHarnessError):
+            return Response(exc.as_dict(), status=exc.status_code)
+        return super().handle_exception(exc)
+
+    def get(self, request, suite_release_id):
+        from simulate.services.harness_provider import request_organization, scope_jobs
+
+        suite = next(
+            (
+                suite
+                for suite in rl_sessions.ready_suites()
+                if suite.id == suite_release_id
+            ),
+            None,
+        )
+        if suite is None:
+            return Response({"error": "environment_not_found"}, status=404)
+        playable = rl_sessions.Playable.of_release(suite)
+        splits = list(playable.roster.values())
+        sessions = scope_jobs(
+            RlSession.no_workspace_objects.filter(
+                organization=request_organization(request),
+                suite_release=suite,
+                locked_version__isnull=True,
+            ),
+            request,
+        ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+        rows = []
+        for session in sessions.order_by("-created_at")[:50]:
+            row = rl_sessions.session_view(session)
+            row.pop("moves")
+            rows.append(
+                {"kind": "whole_agent", "run_id": None, "episode_id": None, **row}
+            )
+        return Response(
+            {
+                "suite_release_id": str(suite.id),
+                "ready": True,
+                "release": {
+                    "environment": {
+                        "name": suite.environment.name,
+                        "digest": suite.environment.digest,
+                    },
+                    "suite": {"name": suite.name, "digest": suite.digest},
+                },
+                "train_tasks": splits.count("train"),
+                "test_tasks": splits.count("test"),
+                "env_name": playable.public_name,
+                "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+                "reward_version": rl_sessions.REWARD_VERSION,
+                "sessions": rows,
+            }
+        )

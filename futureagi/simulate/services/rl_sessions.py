@@ -30,7 +30,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -38,6 +38,7 @@ from typing import Any
 import requests
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Least
 from django.http import HttpResponse, StreamingHttpResponse
@@ -54,9 +55,16 @@ from simulate.models.harness_versioning import HashKind, TaskSplit
 from simulate.services import hosted_sandbox, rl_built
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
-from simulate.services.harness_usage import require_harness_call_usage
+from simulate.services.harness_usage import (
+    check_harness_action,
+    require_harness_call_usage,
+    usage_limit_error,
+)
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    PLATFORM_FAILURE_DOMAINS,
+    HostedHarnessError,
+)
 from simulate.services.hosted_sandbox import (
     SandboxCommandRequest,
     SandboxLaunchSpec,
@@ -70,6 +78,7 @@ from simulate.services.sandbox_relay import (
     sandbox_preview,
     target_url,
 )
+from tfc.ee_gating import is_oss
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +124,25 @@ def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
     return HostedHarnessError(code, message, status_code=status_code)
 
 
+# A full organization's refusal tells the trainer when to ask again; the SDK waits it out.
+CAPACITY_RETRY_SECONDS = 30
+# The reward a lock pins. Every session records it at open, so a cancelled one still says
+# which reward it would have been scored by.
+REWARD_VERSION = "futureagi.reward.v1"
+# A move's output kept on the session record is cut to this, and a session keeps at most this
+# many moves: enough to read the conversation back, bounded however long a trainer plays.
+_MOVE_TEXT_CHARS = 2000
+_MAX_MOVES = 500
+
+
+def _bound_environment_id(request):
+    """The one environment an RL trainer key is limited to, or None for an unbound key."""
+    key = getattr(request, "org_api_key", None)
+    if key is not None and key.type == "rl_trainer":
+        return key.simulation_environment_id
+    return None
+
+
 # --- what a trainer may play -------------------------------------------------------------
 
 
@@ -154,10 +182,32 @@ def served_name(lock: HarnessLockedVersion) -> str:
     return _name(lock, served_releases(lock)[0])
 
 
+def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
+    """A ready (system) suite release's own train and test split, the same for every
+    organization: the lock's split rule, run once over its scenarios with the release's
+    digest as the seed, so it never changes while the release does not."""
+    from simulate.services.harness_versioning.locked_versions import Task, plan_splits
+
+    tasks = [
+        Task(
+            str(entry["key"]),
+            str(entry["key"]),
+            str(entry.get("use_case") or "").strip().casefold(),
+        )
+        for entry in (suite.manifest or {}).get("scenarios") or []
+        if isinstance(entry, dict) and entry.get("key")
+    ]
+    if not tasks:
+        return {}
+    plan = plan_splits(tasks, {}, suite.digest)
+    return {task.key: plan.splits[task.scenario_id] for task in tasks}
+
+
 @dataclass(frozen=True)
 class Playable:
-    lock: HarnessLockedVersion
-    # Scenario key to split: the lock's roster as it locked it.
+    # None for a ready environment trained on straight from the catalogue.
+    lock: HarnessLockedVersion | None
+    # Scenario key to split: the lock's roster as it locked it, or the release's own.
     roster: Mapping[str, str]
     environment_release: Any
     suite_release: Any
@@ -174,11 +224,29 @@ class Playable:
             unserved=rl_built.unserved(lock) if rl_built.is_built(lock) else {},
         )
 
+    @classmethod
+    def of_release(cls, suite: HarnessSuiteRelease) -> Playable:
+        return cls(None, release_roster(suite), suite.environment, suite)
+
+    @classmethod
+    def of_session(cls, session: RlSession) -> Playable:
+        """What a session plays: its lock's, or the ready releases it opened on."""
+        if session.locked_version_id is not None:
+            return cls.of(session.locked_version)
+        if session.suite_release_id is None or session.environment_release_id is None:
+            # The catalogue release this session opened on was removed since.
+            raise _refuse(
+                "release_removed",
+                "The environment this session trained on is no longer offered; open a new session.",
+                410,
+            )
+        return cls.of_release(session.suite_release)
+
     @property
     def built(self) -> bool:
         """Whether a sandbox serves it from the authoring archive of an environment built
         from the user's agent, rather than from sealed releases."""
-        return rl_built.is_built(self.lock)
+        return self.lock is not None and rl_built.is_built(self.lock)
 
     @property
     def servable(self) -> bool:
@@ -186,7 +254,41 @@ class Playable:
 
     @property
     def name(self) -> str:
+        """The environment's name inside the sandbox, which is what the relay addresses."""
         return _name(self.lock, self.environment_release)
+
+    @property
+    def public_name(self) -> str:
+        """The name a trainer uses: an organization's own environment by its name, a ready one by
+        ``<environment>@<release>``, so the two never share a name."""
+        if self.lock is not None:
+            return self.name
+        return ready_name(self.suite_release)
+
+    @property
+    def release_record(self) -> dict[str, dict[str, str]]:
+        """What it serves, by name and digest: its sealed releases, or for a built lock, which
+        has none, the environment's own name and its locked versions' tree digests."""
+        if self.built:
+            return {
+                "environment": {
+                    "name": self.name,
+                    "digest": self.lock.environment_version.hash,
+                },
+                "suite": {"name": self.name, "digest": self.lock.suite_version.hash},
+            }
+        return {
+            part: {"name": release.name, "digest": release.digest}
+            for part, release in (
+                ("environment", self.environment_release),
+                ("suite", self.suite_release),
+            )
+        }
+
+    @property
+    def label(self) -> str | None:
+        """The lock's label; a ready environment has no lock of the organization's own."""
+        return self.lock.label if self.lock is not None else None
 
     def train_tasks(self) -> list[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
@@ -198,8 +300,9 @@ class Playable:
 
 
 def active_locks(request):
-    """Active locks of environments the caller may see, latest first."""
-    return HarnessLockedVersion.no_workspace_objects.filter(
+    """Active locks of environments the caller may see, latest first. A key bound to one
+    environment sees only that environment's."""
+    locks = HarnessLockedVersion.no_workspace_objects.filter(
         unlocked_at__isnull=True,
         environment__in=scope_jobs(
             HostedHarnessJob.no_workspace_objects.filter(
@@ -207,7 +310,11 @@ def active_locks(request):
             ),
             request,
         ),
-    ).order_by("-locked_at")
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        locks = locks.filter(environment_id=bound)
+    return locks.order_by("-locked_at")
 
 
 def _published_locks(request):
@@ -250,19 +357,69 @@ def _listed(lock: HarnessLockedVersion) -> bool:
     return why is None or why.retryable
 
 
-def list_environments(request) -> list[str]:
-    """The ORS names of every environment the caller may train on. A built name two
-    environments share is listed once and refused when used (``environment_ambiguous``)."""
-    return sorted(
-        {
-            *_named_releases(request)
-            .filter(
-                digest__in=_published_locks(request).values("environment_version__hash")
-            )
-            .values_list("name", flat=True),
-            *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
-        }
+def ready_suites():
+    """The ready (system) suite releases any allowed organization may train on straight from
+    the catalogue, newest first: an environment release that stands alone (the sandbox stages
+    one), with a split of at least the lock's minimum test tasks and one train task."""
+    from simulate.services.harness_versioning.locked_versions import MIN_TEST_TASKS
+
+    suites = (
+        HarnessSuiteRelease.no_workspace_objects.filter(
+            organization__isnull=True,
+            deleted=False,
+            environment__organization__isnull=True,
+            environment__deleted=False,
+            environment__parent__isnull=True,
+        )
+        .select_related("environment")
+        .order_by("-created_at")
     )
+    for suite in suites:
+        splits = list(release_roster(suite).values())
+        if splits.count(TaskSplit.TEST) >= MIN_TEST_TASKS and TaskSplit.TRAIN in splits:
+            yield suite
+
+
+READY_NAME_SEPARATOR = "@"
+
+
+def ready_name(suite: HarnessSuiteRelease) -> str:
+    """A ready release's own trainer-facing name: its environment and its release, e.g.
+    ``retail@retail_base``. An organization's environment names never carry the separator."""
+    return f"{suite.environment.name}{READY_NAME_SEPARATOR}{suite.name}"
+
+
+def _ready_suite(request, env_name: str):
+    """The ready suite release named ``env_name`` (``<environment>@<release>``), or None. A key
+    limited to one of the organization's environments reaches no ready one."""
+    if (
+        _bound_environment_id(request) is not None
+        or READY_NAME_SEPARATOR not in env_name
+    ):
+        return None
+    return next(
+        (suite for suite in ready_suites() if ready_name(suite) == env_name), None
+    )
+
+
+def list_environments(request) -> list[str]:
+    """The ORS names of every environment the caller may train on: its own locked ones, those
+    built from its agents and the ready ones from the catalogue. A built name two environments
+    share is listed once and refused when used (``environment_ambiguous``)."""
+    own = {
+        *_named_releases(request)
+        .filter(
+            digest__in=_published_locks(request).values("environment_version__hash")
+        )
+        .values_list("name", flat=True),
+        *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
+    }
+    ready = (
+        set()
+        if _bound_environment_id(request) is not None
+        else {ready_name(suite) for suite in ready_suites()}
+    )
+    return sorted(own | ready)
 
 
 def environment_ambiguous(env_name: str) -> HostedHarnessError:
@@ -293,22 +450,76 @@ def _built_playable(request, env_name: str) -> Playable | None:
 
 
 def resolve_playable(request, env_name: str | None) -> Playable:
-    playable = None
-    if env_name:
-        lock = (
-            _published_locks(request)
-            .filter(
-                environment_version__hash__in=_named_releases(request)
-                .filter(name=env_name)
-                .values("digest")
+    """The environment a trainer names. A plain name is only ever the organization's own locked
+    environment; a ready one from the catalogue is reached only by its own name
+    (``<environment>@<release>``). A name never falls back from one to the other, so an
+    organization's environment that was unlocked is refused instead of quietly training on a
+    catalogue release that happens to share its name."""
+    if env_name and READY_NAME_SEPARATOR in env_name:
+        suite = _ready_suite(request, env_name)
+        if suite is None:
+            raise _refuse(
+                "environment_not_found",
+                f"No ready environment named {env_name!r} is offered for training.",
+                404,
             )
-            .first()
+        return Playable.of_release(suite)
+    try:
+        return _own_playable(request, env_name)
+    except HostedHarnessError as exc:
+        if (
+            exc.code == "environment_not_found"
+            and env_name
+            and _was_unlocked(request, env_name)
+        ):
+            raise _refuse(
+                "environment_unlocked",
+                f"The environment {env_name!r} was unlocked; lock it again to train on it.",
+                410,
+            ) from exc
+        raise
+
+
+def _was_unlocked(request, env_name: str) -> bool:
+    """Whether one of the caller's environments by this name had a published lock that is now
+    unlocked, and none is active."""
+    unlocked = HarnessLockedVersion.no_workspace_objects.filter(
+        unlocked_at__isnull=False,
+        environment_version__hash__in=_named_releases(request)
+        .filter(name=env_name)
+        .values("digest"),
+        environment__in=scope_jobs(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=request_organization(request), environment__isnull=True
+            ),
+            request,
+        ),
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        unlocked = unlocked.filter(environment_id=bound)
+    return unlocked.exists()
+
+
+def _own_playable(request, env_name: str | None) -> Playable:
+    lock = (
+        _published_locks(request)
+        .filter(
+            environment_version__hash__in=_named_releases(request)
+            .filter(name=env_name)
+            .values("digest")
         )
-        playable = (
-            Playable.of(lock)
-            if lock is not None
-            else _built_playable(request, env_name)
-        )
+        .first()
+        if env_name
+        else None
+    )
+    playable = (
+        Playable.of(lock)
+        if lock is not None
+        else _built_playable(request, env_name)
+        if env_name
+        else None
+    )
     if playable is None or not playable.servable:
         raise _refuse(
             "environment_not_found",
@@ -343,10 +554,13 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
     either form. Fails closed: a handle not in the train roster never reaches the sandbox.
     Returns the body to relay: the protocol's fields only, as vetted here."""
     named = body.get("env_name")
-    if named not in (None, "") and named != playable.name:
+    if named not in (None, "") and named != playable.public_name:
         raise _refuse(
             "environment_mismatch", "env_name is not this session's environment.", 400
         )
+    if named not in (None, ""):
+        # The sandbox knows the environment by its own name, not the trainer-facing one.
+        body = {**body, "env_name": playable.name}
     task_spec = body.get("task_spec")
     if task_spec is not None:
         require_train_task(playable.roster, task_spec)
@@ -393,17 +607,35 @@ def require_admissions_open() -> None:
 
 
 def open_session(request, playable: Playable) -> RlSession:
-    """A session holds no sandbox until its first episode."""
+    """A session holds no sandbox until its first episode. An organization out of credits is
+    refused here, before anything is made for it."""
     require_admissions_open()
+    require_chat_environment(playable.lock)
+    require_rl_usage(playable.lock, request_organization(request).id)
     now = timezone.now()
+    key = getattr(request, "org_api_key", None)
+    if playable.lock is not None:
+        organization = playable.lock.environment.organization
+        workspace = playable.lock.environment.workspace
+    else:
+        # A ready environment belongs to no organization: the session is the caller's.
+        organization = request_organization(request)
+        workspace = getattr(key, "workspace", None)
     return RlSession.no_workspace_objects.create(
-        organization=playable.lock.environment.organization,
-        workspace=playable.lock.environment.workspace,
+        organization=organization,
+        workspace=workspace,
         locked_version=playable.lock,
-        api_key=getattr(request, "org_api_key", None),
+        environment_release=playable.environment_release,
+        suite_release=playable.suite_release,
+        api_key=key,
         sandbox_token=secrets.token_urlsafe(32),
         last_seen_at=now,
         expires_at=now + timedelta(seconds=IDLE_SECONDS),
+        release={
+            **playable.release_record,
+            "lock": playable.label,
+            "reward_version": REWARD_VERSION,
+        },
     )
 
 
@@ -421,15 +653,41 @@ def session_of(request, session_id: str | None) -> RlSession:
                 "locked_version__environment",
                 "locked_version__environment_version",
                 "locked_version__suite_version",
+                "environment_release",
+                "suite_release__environment",
             ).filter(id=key, organization=request_organization(request)),
             request,
         ).first()
         if key
         else None
     )
-    if session is None:
+    bound = _bound_environment_id(request)
+    if session is None or (
+        bound is not None
+        and (
+            session.locked_version is None
+            or session.locked_version.environment_id != bound
+        )
+    ):
         raise _refuse("session_not_found", f"unknown session {session_id}", 404)
     return session
+
+
+def _lock_is_active(session: RlSession) -> bool:
+    # A ready environment's session has no lock to lose: its releases never change.
+    if session.locked_version_id is None:
+        return True
+    return HarnessLockedVersion.no_workspace_objects.filter(
+        id=session.locked_version_id, unlocked_at__isnull=True
+    ).exists()
+
+
+def cancel_sessions(sessions, reason: str) -> int:
+    """End live sessions as cancelled (not scored), keeping their record; the sweep deletes
+    their sandboxes. Returns how many ended."""
+    return sessions.filter(state__in=_LIVE).update(
+        state=RlSession.State.CLOSED, ended_at=timezone.now(), cancel_reason=reason
+    )
 
 
 def live_session(request, session_id: str | None) -> RlSession:
@@ -458,8 +716,18 @@ def live_session(request, session_id: str | None) -> RlSession:
             ),
         )
     )
-    if refreshed:
+    if refreshed and _lock_is_active(session):
         return session
+    if refreshed:
+        # Unlocked since it opened: the episode can no longer be compared, so it ends here.
+        cancel_sessions(
+            RlSession.no_workspace_objects.filter(id=session.id), "unlocked"
+        )
+        raise _refuse(
+            "session_cancelled",
+            "the environment was unlocked; this session was cancelled and is not scored",
+            410,
+        )
     if session.state in _LIVE:
         _end_lapsed(now, id=session.id)
         session.refresh_from_db(fields=["state", "failure"])
@@ -501,7 +769,7 @@ def ensure_booting(session: RlSession) -> bool:
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
         _require_sandbox_capacity(session)
-        require_harness_call_usage(session.locked_version.environment)
+        require_rl_usage(session.locked_version, session.organization_id)
     claimed = RlSession.no_workspace_objects.filter(
         id=session.id, state=RlSession.State.OPEN
     ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
@@ -531,12 +799,18 @@ def _require_sandbox_capacity(session: RlSession) -> None:
         state__in=(RlSession.State.STARTING, RlSession.State.READY),
         expires_at__gt=timezone.now(),
     ).count()
-    if held >= MAX_LIVE_SANDBOXES_PER_ORGANIZATION:
-        raise _refuse(
+    # Per organization; a deployment may set it (RL_MAX_LIVE_SANDBOXES), e.g. by plan.
+    limit = int(
+        getattr(settings, "RL_MAX_LIVE_SANDBOXES", MAX_LIVE_SANDBOXES_PER_ORGANIZATION)
+    )
+    if held >= limit:
+        # Refused, not queued: the trainer asks again after Retry-After (the view sets it).
+        raise HostedHarnessError(
             "rl_session_limit",
-            f"At most {MAX_LIVE_SANDBOXES_PER_ORGANIZATION} sessions may run an episode "
-            "at once; close one first.",
-            429,
+            f"Your organization's {limit} episode {'place is' if limit == 1 else 'places are'} "
+            f"all in use; retry in {CAPACITY_RETRY_SECONDS} seconds or close one.",
+            status_code=429,
+            retryable=True,
         )
 
 
@@ -604,8 +878,21 @@ def _end_lapsed(now, **scope) -> tuple[int, int]:
 
 
 def sweep_sessions() -> dict[str, int]:
-    """End lapsed sessions and delete every ended session's sandbox still standing."""
+    """End lapsed sessions, cancel those whose key was revoked or whose environment was
+    unlocked, and delete every ended session's sandbox still standing."""
     timed_out, expired = _end_lapsed(timezone.now())
+    revoked = cancel_sessions(
+        RlSession.no_workspace_objects.filter(
+            Q(api_key__enabled=False) | Q(api_key__deleted=True)
+        ),
+        "key_revoked",
+    )
+    unlocked = cancel_sessions(
+        RlSession.no_workspace_objects.filter(
+            locked_version__unlocked_at__isnull=False
+        ),
+        "unlocked",
+    )
     pending = list(
         RlSession.no_workspace_objects.filter(
             state__in=_TERMINAL, sandbox_deleted_at__isnull=True
@@ -614,10 +901,15 @@ def sweep_sessions() -> dict[str, int]:
         .order_by("ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
-    deleted = sum(_delete_sandbox(session_id) for session_id in pending)
+    deleted = 0
+    for session_id in pending:
+        if _delete_sandbox(session_id):
+            deleted += 1
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
+        "cancelled_key_revoked": revoked,
+        "cancelled_unlocked": unlocked,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
     }
@@ -626,11 +918,12 @@ def sweep_sessions() -> dict[str, int]:
 # --- booting a sandbox for a session -----------------------------------------------------
 
 
-def _release_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
-    """The lock's two sealed releases, each with the directory it lands in under BUNDLE_ROOT."""
+def _release_archives(playable: Playable) -> list[tuple[str, bytes]]:
+    """The two sealed releases a session plays, each with the directory it lands in under
+    BUNDLE_ROOT."""
     from simulate.services.harness_releases import _download
 
-    environment, suite = served_releases(lock)
+    environment, suite = playable.environment_release, playable.suite_release
     if environment.parent_id is not None or suite.environment_id != environment.id:
         # The sandbox loads one environment release and a suite proved against it.
         raise _refuse(
@@ -654,7 +947,7 @@ def _staged_archives(playable: Playable) -> list[tuple[str, str, bytes]]:
         ]
     if not playable.servable:
         raise rl_built.not_built()
-    return [(part, part, body) for part, body in _release_archives(playable.lock)]
+    return [(part, part, body) for part, body in _release_archives(playable)]
 
 
 def _wait_until_up(preview) -> None:
@@ -732,29 +1025,34 @@ def _boot(session_id) -> None:
         "locked_version__environment",
         "locked_version__environment_version",
         "locked_version__suite_version",
+        "environment_release",
+        "suite_release__environment",
     ).get(id=session_id)
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
-    lock = session.locked_version
-    playable = Playable.of(lock)
+    playable = Playable.of_session(session)
     name = playable.name
     staged = _staged_archives(playable)
     # Resolved before a sandbox exists, so a secret that cannot be read starts none.
-    secrets = rl_built.serve_secrets(lock) if playable.built else {}
+    secrets = rl_built.serve_secrets(playable.lock) if playable.built else {}
     token = session.bearer()
     provider = hosted_sandbox.get_sandbox_provider()
     simulator_env = _platform_simulator_material()
+    # A ready environment has no job of the organization's: no customer egress of its own.
     allowed_domains = _resolved_egress_domains(
-        lock.environment.payload, {}, simulator_env
+        playable.lock.environment.payload if playable.lock is not None else {},
+        {},
+        simulator_env,
     )
     _validate_resolved_egress_domains(
         allowed_domains, max_domains=provider.max_egress_domains
     )
     sandbox = provider.create(
         SandboxLaunchSpec(
-            cpu_units=2,
-            memory_mb=4096,
-            disk_gb=10,
+            # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
+            cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+            memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+            disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
             ttl_seconds=MAX_SESSION_SECONDS,
             os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
             labels={"futureagi.rl_session": str(session.id)},
@@ -871,7 +1169,7 @@ def _boot(session_id) -> None:
         )
     if built:
         unserved = served.json().get("unserved") or {}
-        rl_built.remember_unserved(lock, unserved)
+        rl_built.remember_unserved(playable.lock, unserved)
         if unserved:
             logger.info(
                 "rl built scenarios not served session=%s %s", session.id, unserved
@@ -906,6 +1204,7 @@ def _upstream(
     *,
     stream: bool,
     accept: str = "*/*",
+    query: str = "",
 ) -> requests.Response:
     """One call to the session's sandbox. Only the protocol's own headers go upstream: the
     trainer's API key and cookies never leave Platform."""
@@ -915,7 +1214,7 @@ def _upstream(
         preview = _preview(session.provider_ref)
         upstream = requests.request(
             method,
-            target_url(preview.url, path, ""),
+            target_url(preview.url, path, query),
             headers={
                 "Accept": accept,
                 "Accept-Encoding": "identity",
@@ -1015,12 +1314,13 @@ def _too_large() -> HostedHarnessError:
 
 
 async def _chunks(
-    upstream: requests.Response, *, event_stream: bool
+    upstream: requests.Response, *, event_stream: bool, on_done=None
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(next, thread_sensitive=False)
     chunks = upstream.iter_content(chunk_size=None)
     sent = 0
+    seen: list[bytes] = []
     try:
         while (chunk := await read(chunks, None)) is not None:
             sent += len(chunk)
@@ -1031,25 +1331,51 @@ async def _chunks(
                     yield b"\n\nevent: error\ndata: response_too_large\n\n"
                     return
                 raise _too_large()
+            if on_done is not None:
+                seen.append(chunk)
             yield chunk
+        if on_done is not None:
+            try:
+                # Thread-sensitive, as ORM work must be: the same connection as the request.
+                await sync_to_async(on_done, thread_sensitive=True)(b"".join(seen))
+            except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
+                logger.exception("rl episode record failed")
     finally:
         upstream.close()
 
 
 def relay(
-    session: RlSession, method: str, path: str, body: bytes, *, accept: str = "*/*"
+    session: RlSession,
+    method: str,
+    path: str,
+    body: bytes,
+    *,
+    accept: str = "*/*",
+    query: str = "",
 ) -> StreamingHttpResponse:
     """Forward a protocol call to the session's sandbox and stream its answer back as it
-    comes, so a long tool call's SSE reaches the trainer chunk by chunk."""
-    upstream = _upstream(session, method, path, body, stream=True, accept=accept)
+    comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
+    answer is also kept on the session's record once it has been sent. ``query`` is the
+    already-vetted query string, if any (the tools listing's ``format``)."""
+    upstream = _upstream(
+        session, method, path, body, stream=True, accept=accept, query=query
+    )
     if int(upstream.headers.get("Content-Length") or 0) > MAX_RESPONSE_BYTES:
         upstream.close()
         raise _too_large()
     event_stream = upstream.headers.get("Content-Type", "").startswith(
         "text/event-stream"
     )
+    on_done = None
+    if path.endswith("/call") and method == "POST" and upstream.status_code == 200:
+        session_id = session.id
+
+        def on_done(answer: bytes) -> None:
+            record_call(session_id, body, answer)
+
     response = StreamingHttpResponse(
-        _chunks(upstream, event_stream=event_stream), status=upstream.status_code
+        _chunks(upstream, event_stream=event_stream, on_done=on_done),
+        status=upstream.status_code,
     )
     for name, value in upstream.headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
@@ -1068,3 +1394,365 @@ def relay_buffered(session: RlSession, method: str, path: str, body: bytes):
         upstream.content,
         upstream.headers.get("Content-Type", "application/json"),
     )
+
+
+# --- the episode's record ----------------------------------------------------------------
+
+
+def _cut(value: Any) -> Any:
+    """A JSON value kept short enough to store per move."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    return text if len(text) <= _MOVE_TEXT_CHARS else text[:_MOVE_TEXT_CHARS] + "…"
+
+
+def _answer_of(stream: bytes) -> dict[str, Any] | None:
+    """The `RunToolOutput` an SSE answer carries, reassembled as a stock ORS client does:
+    the data of every `chunk` and the final `end`, joined."""
+    parts: list[str] = []
+    name = ""
+    for line in stream.decode("utf-8", "replace").split("\n"):
+        if line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:") and name in ("chunk", "end"):
+            parts.append(line[5:].removeprefix(" "))
+    try:
+        answer = json.loads("".join(parts)) if parts else None
+    except ValueError:
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def record_start(
+    session: RlSession, vetted: Mapping[str, Any], playable: Playable
+) -> None:
+    """The train task an episode plays, kept when the sandbox accepted the episode."""
+    task = str(vetted.get("task_spec") or "")
+    if not task:
+        tasks = playable.train_tasks()
+        index = vetted.get("index") or 0
+        task = (
+            tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
+        )
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        task=task, split="train"
+    )
+
+
+def record_call(session_id, request_body: bytes, stream: bytes) -> None:
+    """Keep one move on the session's record, and the reward once the episode finishes."""
+    answer = _answer_of(stream)
+    if answer is None:
+        return
+    try:
+        sent = json.loads(request_body or b"{}")
+    except ValueError:
+        sent = {}
+    output = answer.get("output") or {}
+    move = {
+        "tool": sent.get("name"),
+        "arguments": _cut(sent.get("input") or {}),
+        "ok": bool(answer.get("ok")),
+        "error": answer.get("error"),
+        "reason": answer.get("reason"),
+        "output": _cut(
+            "\n".join(str(b.get("text") or "") for b in output.get("blocks") or [])
+        )
+        if answer.get("ok")
+        else None,
+        "at": timezone.now().isoformat(),
+    }
+    with transaction.atomic():
+        session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
+        moves = list(session.moves or [])
+        if len(moves) < _MAX_MOVES:
+            moves.append(move)
+        fields = {"moves": moves}
+        if answer.get("ok") and output.get("finished") and session.finished_at is None:
+            metadata = output.get("metadata") or {}
+            grading = metadata.get("futureagi_grading") or {}
+            fields.update(
+                finished_at=timezone.now(),
+                reward=output.get("reward") if grading.get("graded") else None,
+                grading=grading,
+            )
+            _emit_episode_usage(session, metadata.get("futureagi_usage"))
+        RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
+
+
+def _out_of_credits(reason: str) -> HostedHarnessError:
+    return HostedHarnessError(
+        "out_of_credits",
+        f"Out of credits: {reason} Raise your credit limit to train again.",
+        status_code=402,
+    )
+
+
+def require_rl_usage(
+    lock: HarnessLockedVersion | None, organization_id: str | uuid.UUID
+) -> None:
+    """Refuse an RL session or run the plan does not allow, with the simulation's own check:
+    ``require_harness_call_usage`` on the environment's job, which picks the chat or voice rail.
+    A ready environment has no job, so its chat rail is checked with ``check_harness_action``.
+
+    The existing refusal is translated for the trainer as 402 ``out_of_credits``, not retryable."""
+    try:
+        if lock is not None:
+            require_harness_call_usage(lock.environment)
+            return
+        decision = check_harness_action(str(organization_id), "text_call")
+    except Exception as exc:
+        refused = usage_limit_error(exc)
+        if refused is None:
+            raise
+        raise _out_of_credits(refused.message) from exc
+    if decision.get("allowed"):
+        return
+    raise _out_of_credits(
+        decision.get("reason") or "the organization's usage limit is reached"
+    )
+
+
+def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
+    """RL episodes are chat: a voice environment is refused, as train-my-model refuses it, so a
+    session is only ever checked and charged on the chat rail. The modality is read the way the
+    credit check reads it (``require_harness_call_usage``), so the two never disagree."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    if lock is not None and _resolve_scenario_modality(lock.environment, {}) == "voice":
+        raise _refuse(
+            "environment_not_chat",
+            "RL sessions run chat environments only; this environment is a voice"
+            " environment.",
+            422,
+        )
+
+
+def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
+    """The sandbox's record, checked by the same serializer the hosted path checks a simulation
+    call's record with, and only ever a chat call. An older sandbox sends no ``id``, so the
+    session's own deterministic id stands in. Anything else is logged and charges nothing."""
+    from simulate.serializers.harness_usage import HarnessUsageRecordSerializer
+
+    if not isinstance(record, Mapping):
+        return None
+    data = {"id": str(_usage_event_id(session)), **record}
+    serializer = HarnessUsageRecordSerializer(data=data)
+    if not serializer.is_valid() or serializer.validated_data["action"] != "text_call":
+        logger.warning(
+            "rl_usage_record_rejected",
+            extra={
+                "session_id": str(session.id),
+                "errors": serializer.errors if serializer.errors else "not a chat call",
+            },
+        )
+        return None
+    return dict(serializer.validated_data)
+
+
+def _usage_event_id(session: RlSession) -> uuid.UUID:
+    # The charge is keyed on the session, not on the sandbox record's own id (which only satisfies
+    # the serializer), so a repeated terminal answer with any record id is still one charge.
+    return uuid.uuid5(uuid.UUID(str(session.id)), "rl-episode")
+
+
+def _emit_episode_usage(session: RlSession, record: Any) -> None:
+    """Put the sandbox's usage record for a finished episode on the billing rail, as
+    ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
+    outcome, one event per session, nothing for a platform failure, an empty amount or a record
+    the simulation's own serializer refuses."""
+    valid = _valid_usage_record(session, record)
+    if valid is None or not valid["amount"]:
+        return
+    if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+        return
+    values = {
+        "session": session,
+        "record": valid,
+    }
+    transaction.on_commit(lambda: _emit_usage_event(**values))
+
+
+def _emit_usage_event(*, session: RlSession, record: dict) -> None:
+    if is_oss():
+        return
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    emit(
+        UsageEvent(
+            event_id=str(_usage_event_id(session)),
+            org_id=str(session.organization_id),
+            event_type=record["action"],
+            amount=record["amount"],
+            timestamp=timezone.now(),
+            properties={
+                "source": "rl_session",
+                "source_id": str(session.id),
+                "scenario_key": session.task,
+                "workspace_id": str(session.workspace_id or ""),
+                "funding": record.get("funding", "platform"),
+                "outcome": record.get("outcome", "completed"),
+                "failure_domain": record.get("failure_domain"),
+            },
+        )
+    )
+
+
+def check_key(request, env_name: str | None) -> dict[str, Any]:
+    """What the calling key can train on, without opening a session: the environments it
+    reaches, and for ``env_name`` how many train tasks it would get and the release and lock
+    they come from. The key was already checked (authenticated, RL turned on for its
+    organization); an environment it can't reach is the usual 404."""
+    body: dict[str, Any] = {
+        "ok": True,
+        "bound_environment_id": (
+            str(_bound_environment_id(request))
+            if _bound_environment_id(request)
+            else None
+        ),
+        "environments": list_environments(request),
+        "environment": None,
+    }
+    if not env_name:
+        return body
+    playable = resolve_playable(request, env_name)
+    body["environment"] = {
+        "env_name": playable.public_name,
+        "train_tasks": len(playable.train_tasks()),
+        "lock": playable.label,
+        "ready": playable.lock is None,
+        "release": playable.release_record,
+        "reward_version": REWARD_VERSION,
+    }
+    return body
+
+
+def session_view(session: RlSession) -> dict[str, Any]:
+    """What the trainer and the user read back about one session. The grading block is the
+    one the trainer already received; no hidden check or test answer is ever stored."""
+    grading = session.grading or {}
+    return {
+        "session_id": str(session.id),
+        "task": session.task or None,
+        "split": session.split or "train",
+        "release": session.release,
+        "reward_version": grading.get("reward_definition")
+        or (session.release or {}).get("reward_version"),
+        "status": session.outcome,
+        "ended": grading.get("ended"),
+        "reward": session.reward
+        if session.outcome in ("complete", "step_limit")
+        else None,
+        "scored": session.outcome in ("complete", "step_limit"),
+        "grading": grading or None,
+        "cancel_reason": session.cancel_reason or None,
+        "moves": session.moves or [],
+        "opened_at": session.created_at.isoformat() if session.created_at else None,
+        "finished_at": session.finished_at.isoformat() if session.finished_at else None,
+        "ended_at": session.ended_at.isoformat() if session.ended_at else None,
+    }
+
+
+def rl_access(
+    request,
+    environment_id,
+    *,
+    extra_attempts: Callable[[HostedHarnessJob], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any] | None:
+    """What the RL access tab shows for one of the caller's environments, or None if it
+    cannot see it: the active lock with its train and test task counts, the address and names
+    a trainer uses, and its attempts, newest first. ``extra_attempts`` adds rows of another
+    kind ("train my model" episodes) for the same environment."""
+    from simulate.services.harness_environment import environment_name
+
+    organization = request_organization(request)
+    environment = scope_jobs(
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=environment_id, organization=organization, environment__isnull=True
+        ),
+        request,
+    ).first()
+    if environment is None:
+        return None
+    lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment=environment, unlocked_at__isnull=True
+        )
+        .select_related("environment_version", "suite_version")
+        .order_by("-locked_at")
+        .first()
+    )
+    body: dict[str, Any] = {
+        "environment_id": str(environment.id),
+        "locked": lock is not None,
+        "lock": None,
+        "sessions": [],
+    }
+    if lock is None:
+        return body
+    playable = Playable.of(lock)
+    splits = list(playable.roster.values())
+    served = playable.servable
+    body["lock"] = {
+        "label": lock.label,
+        "train_tasks": splits.count("train"),
+        "test_tasks": splits.count("test"),
+        # A sealed release, or a bundle built from the user's agent, is what "train my whole
+        # agent" serves; without either only "train my model" can run this environment.
+        "served_to_trainers": served,
+        "env_name": playable.public_name if served else None,
+        # "Train my model" names the environment itself, released or not.
+        "model_env_name": environment_name(environment),
+        "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+        "reward_version": REWARD_VERSION,
+    }
+    # A session that ended without ever starting an episode (opened to list tasks, say) is no
+    # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.
+    sessions = (
+        RlSession.no_workspace_objects.filter(locked_version__environment=environment)
+        .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+        .order_by("-created_at")[:50]
+    )
+    rows = []
+    for session in sessions:
+        row = session_view(session)
+        row.pop("moves")
+        rows.append({"kind": "whole_agent", "run_id": None, "episode_id": None, **row})
+    if extra_attempts is not None:
+        rows.extend(extra_attempts(environment))
+        rows.sort(key=lambda row: row.get("opened_at") or "", reverse=True)
+    body["sessions"] = rows[:50]
+    return body
+
+
+def sessions_of(
+    request, env_name: str | None, *, limit: int = 100
+) -> list[dict[str, Any]]:
+    """The caller's sessions on one environment (or on every environment it may see),
+    newest first, without their moves."""
+    sessions = scope_jobs(
+        RlSession.no_workspace_objects.filter(
+            organization=request_organization(request)
+        ),
+        request,
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        sessions = sessions.filter(locked_version__environment_id=bound)
+    if env_name and READY_NAME_SEPARATOR in env_name:
+        environment, _, suite = env_name.partition(READY_NAME_SEPARATOR)
+        sessions = sessions.filter(
+            locked_version__isnull=True,
+            release__environment__name=environment,
+            release__suite__name=suite,
+        )
+    elif env_name:
+        sessions = sessions.filter(
+            locked_version__isnull=False, release__environment__name=env_name
+        )
+    rows = []
+    for session in sessions.order_by("-created_at")[:limit]:
+        row = session_view(session)
+        row.pop("moves")
+        rows.append(row)
+    return rows

@@ -6982,7 +6982,7 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return briefing_evals(
             job.organization,
             job.workspace,
-            "" if seeded else _authored_modality(job),
+            "" if seeded else authored_modality(job),
         )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
         structlog_logger.exception(
@@ -7008,15 +7008,19 @@ def contract_modality(job: Any) -> str:
     return next(_contract_modalities(job), "")
 
 
-def _authored_modality(job: Any) -> str:
+def authored_modality(job: Any) -> str:
     """Voice or text where a contract has been authored, empty where none exists yet.
 
+    Builds write "chat" for a chat agent; it is the same modality as "text" and reads as text.
     Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
     contract that really says text, or a voice run is filtered down to the wrong catalogue.
     """
-    return next(
-        (one for one in _contract_modalities(job) if one in {"text", "voice"}), ""
-    )
+    for authored in _contract_modalities(job):
+        if authored in {"chat", "text"}:
+            return "text"
+        if authored == "voice":
+            return authored
+    return ""
 
 
 def _secret_safe(value: Any, *, key: str = "") -> Any:

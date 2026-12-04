@@ -669,6 +669,7 @@ import type {
   HarnessCapabilitySelectionApi,
   HarnessCapabilitySelectionReportApi,
   HarnessCertifiedPairingPageApi,
+  HarnessChooseSplitApi,
   HarnessCompareRunsApi,
   HarnessConversationAdjustmentApi,
   HarnessConversationAdjustmentResponseApi,
@@ -775,6 +776,7 @@ import type {
   HarnessSourceScenarioGenerationApi,
   HarnessSourceSummaryApi,
   HarnessSourceUploadResponseApi,
+  HarnessSplitBoardApi,
   HarnessStartingRecordReworkApi,
   HarnessStartingRecordReworkWriteApi,
   HarnessStartingRecordsApi,
@@ -86990,6 +86992,120 @@ export const simulateApiHarnessEnvironmentsVersionsLockPreview = async (
     },
   );
 };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponse200 = {
+  data: HarnessSplitBoardApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponseSuccess =
+  simulateApiHarnessEnvironmentsVersionsLockSplitResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponseError =
+  simulateApiHarnessEnvironmentsVersionsLockSplitResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitResponse =
+  | simulateApiHarnessEnvironmentsVersionsLockSplitResponseSuccess
+  | simulateApiHarnessEnvironmentsVersionsLockSplitResponseError;
+
+export const getSimulateApiHarnessEnvironmentsVersionsLockSplitUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/versions/lock-split/`;
+};
+
+/**
+ * The default pair's tasks and the split each has or would get at lock: fixed
+by an earlier lock, picked by a user, or the lock's own pick.
+ */
+export const simulateApiHarnessEnvironmentsVersionsLockSplit = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsVersionsLockSplitResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsVersionsLockSplitResponse>(
+    getSimulateApiHarnessEnvironmentsVersionsLockSplitUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse200 =
+  {
+    data: HarnessSplitBoardApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse409 =
+  {
+    data: HarnessLockRefusalApi;
+    status: 409;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403 | 409>;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseSuccess =
+  simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseError =
+  (
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse403
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse409
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse =
+
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseSuccess
+    | simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponseError;
+
+export const getSimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseUrl =
+  (id: string) => {
+    return `/simulate/api/harness-environments/${id}/versions/lock-split/choose/`;
+  };
+
+/**
+ * Move one task to train or test before the pair is locked (split null gives it
+back to the lock's pick). A task an earlier lock fixed never moves.
+ */
+export const simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChoose =
+  async (
+    id: string,
+    harnessChooseSplitApi: HarnessChooseSplitApi,
+    options?: RequestInit,
+  ): Promise<simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse> => {
+    return apiMutator<simulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse>(
+      getSimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseUrl(id),
+      {
+        ...options,
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...options?.headers },
+        body: JSON.stringify(harnessChooseSplitApi),
+      },
+    );
+  };
 
 export type simulateApiHarnessEnvironmentsVersionsLockVersionResponse200 = {
   data: HarnessVersionsApi;

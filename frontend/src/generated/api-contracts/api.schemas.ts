@@ -35009,6 +35009,64 @@ export interface HarnessLockPreviewApi {
   test_target: number | null;
 }
 
+export type HarnessSplitBoardTaskApiSplit =
+  (typeof HarnessSplitBoardTaskApiSplit)[keyof typeof HarnessSplitBoardTaskApiSplit];
+
+export const HarnessSplitBoardTaskApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+/**
+ * fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.
+ */
+export type HarnessSplitBoardTaskApiSource =
+  (typeof HarnessSplitBoardTaskApiSource)[keyof typeof HarnessSplitBoardTaskApiSource];
+
+export const HarnessSplitBoardTaskApiSource = {
+  fixed: "fixed",
+  chosen: "chosen",
+  planned: "planned",
+} as const;
+
+export interface HarnessSplitBoardTaskApi {
+  scenario_id: string;
+  /** @minLength 1 */
+  key: string;
+  name: string;
+  category: string;
+  split: HarnessSplitBoardTaskApiSplit;
+  /** fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable. */
+  source: HarnessSplitBoardTaskApiSource;
+}
+
+export interface HarnessSplitBoardApi {
+  /**
+   * The lock label once this pair is locked.
+   * @minLength 1
+   */
+  locked_version: string;
+  tasks: HarnessSplitBoardTaskApi[];
+  preview: HarnessLockPreviewApi;
+}
+
+/**
+ * null gives the task back to the lock's own pick.
+ */
+export type HarnessChooseSplitApiSplit =
+  (typeof HarnessChooseSplitApiSplit)[keyof typeof HarnessChooseSplitApiSplit];
+
+export const HarnessChooseSplitApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+export interface HarnessChooseSplitApi {
+  scenario_id: string;
+  /** null gives the task back to the lock's own pick. */
+  split: HarnessChooseSplitApiSplit;
+}
+
 export interface HarnessLockVersionApi {
   /** The default environment version the caller saw. */
   environment_version_id: string;
@@ -36613,6 +36671,13 @@ export interface HarnessCallApi {
   target_metrics?: HarnessTargetMetricsApi;
   /** @minimum 0 */
   duplicate_commits?: number;
+  /** @minimum 0 */
+  policy_calls?: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  reward_definition?: string;
 }
 
 export type HarnessFailureApiDomain =

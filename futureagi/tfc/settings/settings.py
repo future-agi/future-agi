@@ -1306,6 +1306,8 @@ def _rl_admissions_open() -> bool:
 
 
 RL_ADMISSIONS_OPEN = _rl_admissions_open()
+# Sandboxes one organization's trainers may hold at once.
+RL_MAX_LIVE_SANDBOXES = int(os.getenv("RL_MAX_LIVE_SANDBOXES", "20"))
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(

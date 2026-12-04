@@ -95,10 +95,19 @@ class FakeSandbox:
         self.sessions = {}
         self.seen_headers = []
         self.paths = []
+        self.seen_queries = []
+        # The tool calls this sandbox's world received.
+        self.calls = []
+        # The usage record the terminal answer carries as `futureagi_usage`, when set: the
+        # sandbox makes it with the chat simulation's own `_record_text_usage`.
+        self.usage = None
+        # Whether the terminal answer says the episode was graded.
+        self.graded = True
 
     def handle(self, method, url, headers, body):
         self.seen_headers.append(dict(headers))
-        path = url.removeprefix(self.URL + "/")
+        path, _, query = url.removeprefix(self.URL + "/").partition("?")
+        self.seen_queries.append(query)
         self.paths.append(path)
         # ALK's sandbox serves /health without the token; every other route needs it.
         if path == "health":
@@ -153,15 +162,27 @@ class FakeSandbox:
             return _Response(200, [{"type": "text", "text": "Hi, my order is late."}])
         if path == f"{env}/call":
             name = json.loads(body)["name"]
+            self.calls.append(json.loads(body))
             finished = name == "end_conversation"
+            metadata = (
+                {"futureagi_grading": {"graded": self.graded}} if finished else {}
+            )
+            if finished and self.usage is not None:
+                metadata["futureagi_usage"] = {
+                    "action": "text_call",
+                    "scenario_key": "ep-1",
+                    "amount": self.usage,
+                    "funding": "platform",
+                    "outcome": "completed",
+                    "failure_domain": None,
+                    "occurred_at": "2026-12-03T10:00:00+00:00",
+                }
             result = {
                 "ok": True,
                 "output": {
                     "blocks": [{"type": "text", "text": "done"}],
-                    "metadata": {"futureagi_grading": {"graded": True}}
-                    if finished
-                    else None,
-                    "reward": 1.0 if finished else None,
+                    "metadata": metadata or None,
+                    "reward": 1.0 if finished and self.graded else None,
                     "finished": finished,
                 },
             }
@@ -182,6 +203,8 @@ class FakeProvider:
     def __init__(self):
         self.sandboxes = {}
         self.server = None
+        # Every sandbox started, each with its own world and token; `server` is the latest.
+        self.servers = []
         self.deleted = []
         self.fail_delete = False
         self.unserved = {}
@@ -205,6 +228,7 @@ class FakeProvider:
                 provider.unserved,
                 provider.serve_refusal,
             )
+            provider.servers.append(provider.server)
 
         sandbox.fs = SimpleNamespace(
             upload_file=lambda body, path: self.uploads.__setitem__(path, body)
@@ -253,7 +277,13 @@ def provider(monkeypatch):
 
     def call(method, url, headers=None, data=b"", json=None, **_kwargs):
         body = data if json is None else __import__("json").dumps(json)
-        return fake.server.handle(method, url, headers or {}, body or b"")
+        # A call reaches the sandbox its bearer belongs to, as each real sandbox has its own address.
+        bearer = (headers or {}).get("Authorization", "")
+        server = next(
+            (one for one in fake.servers if bearer == f"Bearer {one.token}"),
+            fake.server,
+        )
+        return server.handle(method, url, headers or {}, body or b"")
 
     monkeypatch.setattr(
         rl_sessions.requests,
@@ -419,21 +449,21 @@ def _open(client, env=ENV):
     return events["task_id"]
 
 
-def _call(client, method, path, sid, body=None):
+def _call(client, method, path, sid, body=None, env=ENV):
     send = getattr(client, method)
     return send(
         f"{BASE}{path}",
         body if body is not None else {},
         format="json",
         HTTP_X_SESSION_ID=sid,
-        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_DEPLOYMENT=env,
     )
 
 
-def _create(client, sid, body):
+def _create(client, sid, body, env=ENV):
     """`/create` as the stock client sends it, riding out 503 starting."""
     for _ in range(3):
-        response = _call(client, "post", "/create", sid, body)
+        response = _call(client, "post", "/create", sid, body, env=env)
         if not (
             response.status_code == 503
             and response.get("X-Backend-State") == "starting"
@@ -530,6 +560,25 @@ class TestStockClientFlow:
         assert session.state == RlSession.State.CLOSED
         assert session.sandbox_deleted_at is not None
         assert provider.deleted == ["sbx-0"]
+
+    def test_only_the_tools_format_reaches_the_sandbox(self, trainer, lock, provider):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        provider.server.seen_queries.clear()
+        listing = trainer.get(
+            f"{BASE}/task_tools",
+            {"format": "openai", "api_key": "leak"},
+            HTTP_X_SESSION_ID=sid,
+            HTTP_X_DEPLOYMENT=ENV,
+        )
+        assert listing.status_code == 200
+        trainer.get(
+            f"{BASE}/prompt",
+            {"format": "openai"},
+            HTTP_X_SESSION_ID=sid,
+            HTTP_X_DEPLOYMENT=ENV,
+        )
+        assert provider.server.seen_queries == ["format=openai", ""]
 
     def test_env_prefixed_routes_work_too(self, trainer, lock, provider):
         sid = _open(trainer)
@@ -644,14 +693,14 @@ class TestRefusals:
         assert response.status_code == 404
         assert response.json()["error"] == "environment_not_found"
 
-    def test_an_unlocked_environment_is_404(self, trainer, lock):
+    def test_an_unlocked_environment_is_410_and_says_so(self, trainer, lock):
         HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
             unlocked_at=timezone.now()
         )
         assert trainer.get(f"{BASE}/list_environments").json() == []
         response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
-        assert response.status_code == 404
-        assert response.json()["error"] == "environment_not_found"
+        assert response.status_code == 410
+        assert response.json()["error"] == "environment_unlocked"
 
     def test_a_lock_of_an_authored_environment_is_404(self, trainer, lock):
         """Its versions index no release, so there is nothing a trainer's sandbox can serve."""
@@ -778,6 +827,8 @@ class TestSweep:
         assert counts == {
             "boot_timeouts": 0,
             "expired": 1,
+            "cancelled_key_revoked": 0,
+            "cancelled_unlocked": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
         }
@@ -822,6 +873,8 @@ class TestBootLimits:
     def test_a_plan_without_calls_left_starts_no_sandbox(
         self, trainer, lock, provider, monkeypatch
     ):
+        # Credits run out between opening the session and its first episode.
+        sid = _open(trainer)
         monkeypatch.setattr(
             harness_usage,
             "check_harness_action",
@@ -832,7 +885,6 @@ class TestBootLimits:
                 "dimension": action,
             },
         )
-        sid = _open(trainer)
         response = _call(
             trainer, "post", "/create", sid, {"split": "train", "index": 0}
         )
@@ -840,10 +892,65 @@ class TestBootLimits:
         assert provider.server is None
         assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.OPEN
 
-    def test_an_organization_holds_a_bounded_number_of_sandboxes(
-        self, trainer, lock, provider, monkeypatch
+    def test_two_sessions_changing_one_record_each_reach_only_their_own_world(
+        self, trainer, lock, provider
     ):
-        monkeypatch.setattr(rl_sessions, "MAX_LIVE_SANDBOXES_PER_ORGANIZATION", 1)
+        """Each session boots its own sandbox (its own world, seeded fresh by the release), and a
+        session's calls reach only that sandbox, so two sessions writing the same record ID never
+        see each other's write."""
+        first, second = _open(trainer), _open(trainer)
+        assert (
+            _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        )
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+        _content(
+            _call(
+                trainer,
+                "post",
+                "/call",
+                first,
+                {"name": "lookup_order", "input": {"order_id": "O1"}},
+            )
+        )
+        _content(
+            _call(
+                trainer,
+                "post",
+                "/call",
+                second,
+                {"name": "lookup_order", "input": {"order_id": "O1"}},
+            )
+        )
+        _content(
+            _call(
+                trainer,
+                "post",
+                "/call",
+                first,
+                {"name": "lookup_order", "input": {"order_id": "O1", "write": 1}},
+            )
+        )
+
+        assert len(provider.sandboxes) == 2 and len(provider.servers) == 2
+        one, two = provider.servers
+        assert one.token != two.token
+        assert [call["input"] for call in one.calls] == [
+            {"order_id": "O1"},
+            {"order_id": "O1", "write": 1},
+        ]
+        assert [call["input"] for call in two.calls] == [{"order_id": "O1"}]
+        records = {
+            str(row.id): row.provider_ref
+            for row in RlSession.no_workspace_objects.filter(id__in=[first, second])
+        }
+        assert records[first] != records[second]
+
+    def test_an_organization_holds_a_bounded_number_of_sandboxes(
+        self, trainer, lock, provider, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 1
         first = _open(trainer)
         assert (
             _create(trainer, first, {"split": "train", "index": 0}).status_code == 200

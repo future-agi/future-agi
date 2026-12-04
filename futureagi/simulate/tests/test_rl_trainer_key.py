@@ -168,7 +168,11 @@ class TestMinting:
         assert (key.user_id, key.minted_by_id) == (None, user.id)
         assert key.workspace_id == workspace.id
 
-    def test_an_environment_is_not_accepted(self, auth_client):
+    def test_it_may_be_bound_only_to_an_environment_its_minter_can_see(
+        self, auth_client
+    ):
+        # Binding is optional (simulate/tests/test_rl_session_records.py tests a bound key);
+        # an environment the minter cannot see is not found, never bound.
         response = auth_client.post(
             MINT_URL,
             {
@@ -178,7 +182,7 @@ class TestMinting:
             },
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_its_minter_lists_and_disables_it(self, auth_client, trainer_key, user):
         listed = auth_client.get("/accounts/key/get_secret_keys/")

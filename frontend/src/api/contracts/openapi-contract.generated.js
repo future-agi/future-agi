@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1390,
+  endpointCount: 1392,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -41351,6 +41351,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessLockPreview",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/versions/lock-split/": {
+      get: {
+        operationId: "simulate_api_harness-environments_versions_lock_split",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSplitBoard",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/versions/lock-split/choose/": {
+      post: {
+        operationId:
+          "simulate_api_harness-environments_versions_lock-split_lock_split_choose",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessChooseSplit",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSplitBoard",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          409: {
+            $ref: "#/definitions/HarnessLockRefusal",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -82721,6 +82764,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessChooseSplit: {
+      required: ["scenario_id", "split"],
+      type: "object",
+      properties: {
+        scenario_id: {
+          title: "Scenario id",
+          type: "string",
+          format: "uuid",
+        },
+        split: {
+          title: "Split",
+          description: "null gives the task back to the lock's own pick.",
+          type: "string",
+          enum: ["train", "test"],
+          "x-nullable": true,
+        },
+      },
+      additionalProperties: false,
+    },
     HarnessCompareRuns: {
       required: [
         "baseline_execution_id",
@@ -86813,6 +86875,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         total_bytes: {
           title: "Total bytes",
           type: "integer",
+        },
+      },
+    },
+    HarnessSplitBoard: {
+      required: ["locked_version", "tasks", "preview"],
+      type: "object",
+      properties: {
+        locked_version: {
+          title: "Locked version",
+          description: "The lock label once this pair is locked.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        tasks: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSplitBoardTask",
+          },
+        },
+        preview: {
+          $ref: "#/definitions/HarnessLockPreview",
         },
       },
     },
@@ -135072,6 +135156,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
+        policy_calls: {
+          title: "Policy calls",
+          type: "integer",
+          minimum: 0,
+        },
+        reward_definition: {
+          title: "Reward definition",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
       },
       "x-nullable": true,
     },
@@ -136488,6 +136583,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/HarnessSourceScenarioCitation",
           },
+        },
+      },
+    },
+    HarnessSplitBoardTask: {
+      required: ["scenario_id", "key", "name", "category", "split", "source"],
+      type: "object",
+      properties: {
+        scenario_id: {
+          title: "Scenario id",
+          type: "string",
+          format: "uuid",
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        category: {
+          title: "Category",
+          type: "string",
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          enum: ["train", "test"],
+        },
+        source: {
+          title: "Source",
+          description:
+            "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.",
+          type: "string",
+          enum: ["fixed", "chosen", "planned"],
         },
       },
     },

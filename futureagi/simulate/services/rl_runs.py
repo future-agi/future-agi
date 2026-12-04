@@ -25,17 +25,27 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+import structlog
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 
 from agentcc.services.url_safety import ensure_public_http_url
-from simulate.models import CallTranscript, HostedHarnessJob, HostedHarnessSecret
+from simulate.models import (
+    CallTranscript,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+)
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
+from simulate.services.hosted_harness_gateway import contract_modality
+
+logger = structlog.get_logger(__name__)
 
 # The alias the trainer's key has in ``secrets.json``; ALK reads it by its purpose.
 POLICY_SECRET_ALIAS = "FI_POLICY_API_KEY"
@@ -91,8 +101,6 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
 
 def _require_eligible(environment: HostedHarnessJob) -> None:
     """Refuse an agent whose model the relay cannot stand in front of."""
-    from simulate.services.hosted_harness_gateway import contract_modality
-
     payload = environment.payload or {}
     connector = str((payload.get("agent") or {}).get("connector") or "").lower()
     source = str((payload.get("source") or {}).get("kind") or "").lower()
@@ -146,6 +154,11 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
     return named[0]
 
 
+def _key_id(request) -> str | None:
+    key = getattr(request, "org_api_key", None)
+    return str(key.id) if key is not None else None
+
+
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
@@ -171,6 +184,8 @@ def start_run(
         rl_sessions.require_train_task(roster, task)
     environment = lock.environment
     _require_eligible(environment)
+    # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
+    rl_sessions.require_rl_usage(lock, environment.organization_id)
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
@@ -188,7 +203,9 @@ def start_run(
                 suite_version_id=lock.suite_version_id,
             ),
             extra_metadata={
-                "policy_endpoint": {"base_url": base_url, "secret": secret.name}
+                "policy_endpoint": {"base_url": base_url, "secret": secret.name},
+                # The key that started it: disabling or deleting it stops the run.
+                "rl_api_key_id": _key_id(request),
             },
         )
     except Exception:
@@ -259,13 +276,12 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
 def forget_ended_policy_keys() -> int:
     """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
     never launches again. Returns how many were deleted."""
-    from simulate.services.hosted_harness import _TERMINAL_STATES
 
     stored = HostedHarnessSecret.no_workspace_objects.filter(
         name__startswith=_POLICY_SECRET_PREFIX
     )
     ended = HostedHarnessJob.no_workspace_objects.filter(
-        state__in=_TERMINAL_STATES,
+        state__in=TERMINAL_JOB_STATES,
         payload__metadata__policy_endpoint__secret__in=list(
             stored.values_list("name", flat=True)
         ),
@@ -382,12 +398,27 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
         },
-        transcript=[
-            {"role": line.speaker_role, "content": line.content}
-            for line in execution.call_execution.transcripts.all()
-        ],
+        transcript=_transcript(execution.call_execution),
     )
     return episode
+
+
+def _transcript(call) -> list[dict[str, Any]]:
+    """The episode's conversation. A hosted chat run stores it as chat messages, one row per
+    exchange with each turn in ``content``; a spoken one as transcript lines."""
+    lines = [
+        {"role": line.speaker_role, "content": line.content}
+        for line in call.transcripts.all()
+    ]
+    if lines:
+        return lines
+    return [
+        {"role": item.get("role") or row.role, "content": item.get("content") or ""}
+        for row in call.chat_messages.all()
+        for item in (row.content or [])
+        if isinstance(item, dict)
+        and item.get("kind") not in ("tool_calls", "tool_call_result")
+    ]
 
 
 def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
@@ -401,11 +432,170 @@ def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
                 queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
                     "call_execution_id", "speaker_role", "content"
                 ),
-            )
+            ),
+            Prefetch(
+                "call_execution__chat_messages",
+                queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
+                    "call_execution_id", "role", "content", "created_at"
+                ),
+            ),
         )
         .order_by("source_scenario__scenario_key", "trial_index")
     )
     return [_episode(run, execution) for execution in executions]
+
+
+# --- the attempts list and stopping runs -----------------------------------------------------
+
+
+def _path_b_runs():
+    return HostedHarnessJob.no_workspace_objects.filter(
+        split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint"
+    )
+
+
+def stop_runs() -> dict[str, int]:
+    """Stop live "train my model" runs whose key was disabled or deleted, or whose environment
+    was unlocked: their episodes end cancelled, not scored. The sweep calls this with the
+    sessions' own sweep. Returns how many runs each reason stopped."""
+    from accounts.models.user import OrgApiKey
+    from simulate.services.hosted_harness import (
+        RL_KEY_REVOKED_CANCEL_REASON,
+        RL_UNLOCKED_CANCEL_REASON,
+        request_cancellation,
+    )
+    from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+    live = _path_b_runs().exclude(state__in=TERMINAL_JOB_STATES)
+    unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
+    unlocked_ids = {run.id for run in unlocked}
+    key_ids = {
+        str(value)
+        for value in live.exclude(id__in=unlocked_ids).values_list(
+            "payload__metadata__rl_api_key_id", flat=True
+        )
+        if value
+    }
+    revoked_keys = {
+        str(key_id)
+        for key_id in OrgApiKey.all_objects.filter(id__in=key_ids)
+        .filter(Q(enabled=False) | Q(deleted=True))
+        .values_list("id", flat=True)
+    }
+    revoked = list(
+        live.exclude(id__in=unlocked_ids).filter(
+            payload__metadata__rl_api_key_id__in=list(revoked_keys)
+        )
+    )
+    stopped = {"rl_unlocked": 0, "rl_key_revoked": 0}
+    for runs, reason in (
+        (unlocked, RL_UNLOCKED_CANCEL_REASON),
+        (revoked, RL_KEY_REVOKED_CANCEL_REASON),
+    ):
+        for run in runs:
+            run = request_cancellation(run, reason)
+            stopped[reason] += 1
+            if run.state in TERMINAL_JOB_STATES:
+                continue
+            try:
+                cancel_hosted_harness_gateway_workflow(str(run.id))
+            except Exception:
+                # The run is already marked cleaning up; the gateway's own reconciler
+                # finishes the cancel when the workflow can't be reached now.
+                logger.exception("rl_run_cancel_signal_failed", run_id=str(run.id))
+    return stopped
+
+
+def _attempt_status(
+    run: HostedHarnessJob, execution
+) -> tuple[str, float | None, str | None]:
+    """An episode's status as the attempts list shows it, its reward, and why it stopped."""
+
+    receipt = getattr(execution, "receipt", None)
+    value = None
+    if receipt is not None:
+        call = (receipt.body or {}).get("call") or {}
+        value, _ = reward(
+            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        )
+    if value is not None:
+        return "complete", value, None
+    # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
+    # not grading, is why they have none.
+    if (
+        run.cancel_requested_at is not None
+        or run.state == HostedHarnessJob.State.CANCELED
+    ):
+        return "cancelled", None, (run.cancel_reason or run.state)
+    if receipt is not None:
+        return "grading_error", None, None
+    if run.state in TERMINAL_JOB_STATES:
+        return "cancelled", None, (run.cancel_reason or run.state)
+    return "running", None, None
+
+
+def attempt_rows(
+    environment: HostedHarnessJob, *, limit: int = 50
+) -> list[dict[str, Any]]:
+    """The "train my model" episodes on one environment, as rows of the RL access attempts
+    list: the same columns as a session's, plus the run they belong to. No transcript."""
+    runs = (
+        _path_b_runs()
+        .filter(locked_version__environment=environment)
+        .select_related("locked_version", "locked_version__environment_version")
+        .prefetch_related(
+            # Every run's episodes in one query, not one per run.
+            Prefetch(
+                "scenario_executions",
+                queryset=HostedHarnessExecution.no_workspace_objects.select_related(
+                    "source_scenario", "receipt"
+                ).order_by("source_scenario__scenario_key", "trial_index"),
+            )
+        )
+        .order_by("-created_at")[:limit]
+    )
+    rows: list[dict[str, Any]] = []
+    for run in runs:
+        lock = run.locked_version
+        release = {
+            "environment": {
+                "name": environment_name(environment),
+                "digest": lock.environment_version.hash,
+            },
+            "lock": lock.label,
+            "reward_version": REWARD_DEFINITION,
+        }
+        for execution in run.scenario_executions.all():
+            status, value, reason = _attempt_status(run, execution)
+            receipt = getattr(execution, "receipt", None)
+            rows.append(
+                {
+                    "kind": "train_my_model",
+                    "session_id": None,
+                    "run_id": str(run.id),
+                    "episode_id": str(execution.call_execution_id),
+                    "task": execution.source_scenario.scenario_key,
+                    "split": run.split,
+                    "release": release,
+                    "reward_version": REWARD_DEFINITION,
+                    "status": status,
+                    "ended": None,
+                    "reward": value,
+                    "scored": status == "complete",
+                    "grading": None,
+                    "cancel_reason": reason,
+                    "opened_at": run.created_at.isoformat() if run.created_at else None,
+                    "finished_at": (
+                        receipt.created_at.isoformat()
+                        if receipt is not None and getattr(receipt, "created_at", None)
+                        else None
+                    ),
+                    "ended_at": run.terminal_at.isoformat()
+                    if run.terminal_at
+                    else None,
+                }
+            )
+    return rows
 
 
 __all__ = [

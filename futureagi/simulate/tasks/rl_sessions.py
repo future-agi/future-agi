@@ -22,13 +22,20 @@ def boot_rl_session(session_id: str) -> None:
 # No retry: the next pass picks up whatever this one could not finish.
 @temporal_activity(time_limit=300, max_retries=0, queue="default")
 def sweep_rl_sessions() -> dict[str, int]:
-    """Expire idle trainer sessions, delete the sandboxes of ended ones, and forget the
-    trainer keys of path-B runs that have ended."""
-    from simulate.services.rl_runs import forget_ended_policy_keys
+    """Expire idle trainer sessions, delete the sandboxes of ended ones, stop path-B runs
+    whose key was disabled or whose environment was unlocked, and forget the trainer keys
+    of path-B runs that have ended."""
+    from simulate.services.rl_runs import forget_ended_policy_keys, stop_runs
     from simulate.services.rl_sessions import sweep_sessions
 
     close_old_connections()
     try:
-        return {**sweep_sessions(), "policy_keys_deleted": forget_ended_policy_keys()}
+        stopped = stop_runs()
+        return {
+            **sweep_sessions(),
+            "runs_stopped_key_revoked": stopped["rl_key_revoked"],
+            "runs_stopped_unlocked": stopped["rl_unlocked"],
+            "policy_keys_deleted": forget_ended_policy_keys(),
+        }
     finally:
         close_old_connections()

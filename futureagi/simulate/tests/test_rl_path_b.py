@@ -177,6 +177,20 @@ def test_two_copies_of_one_prebuilt_environment_are_told_apart_by_their_names(
     assert runs == [RELEASED, "my other support bot"]
 
 
+def test_a_chat_agent_whose_contract_says_chat_can_start_a_run(
+    trainer, chat_agent, started
+):
+    # Builds record a chat agent's contract modality as "chat"; "text" is the older spelling.
+    environment = chat_agent.environment
+    environment.stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
+    environment.save(update_fields=["stage_outputs", "updated_at"])
+
+    response = _start(trainer)
+
+    assert response.status_code == 201, response.content
+    assert len(started) == 1
+
+
 def test_another_organization_cannot_start_a_run_by_this_environments_name(
     chat_agent, started
 ):
@@ -508,6 +522,49 @@ def test_each_episode_maps_its_verdict_to_a_reward_and_null_is_never_zero(
     ]
 
 
+def test_a_chat_episode_returns_its_conversation_as_harness_ingestion_stores_it(
+    trainer, finished
+):
+    """A hosted chat run keeps its turns as chat messages, not transcript lines."""
+    from simulate.models.chat_message import ChatMessageModel
+
+    run, executions = finished
+    call = executions[1].call_execution
+    ChatMessageModel.objects.create(
+        call_execution=call,
+        role="user",
+        messages=["Refund my order."],
+        content=[{"role": "user", "content": "Refund my order."}],
+        session_id=f"alk-chat-{call.id}",
+        organization=run.organization,
+        workspace=run.workspace,
+    )
+    ChatMessageModel.objects.create(
+        call_execution=call,
+        role="assistant",
+        messages=["", "Done: refunded."],
+        content=[
+            {
+                "role": "assistant",
+                "content": "",
+                "kind": "tool_calls",
+                "tool_calls": [{"name": "refund"}],
+            },
+            {"role": "assistant", "content": "Done: refunded."},
+        ],
+        session_id=f"alk-chat-{call.id}",
+        organization=run.organization,
+        workspace=run.workspace,
+    )
+
+    episodes = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"]
+
+    assert episodes[1]["transcript"] == [
+        {"role": "user", "content": "Refund my order."},
+        {"role": "assistant", "content": "Done: refunded."},
+    ]
+
+
 def test_each_grading_names_its_reward_definition_and_provenance(
     trainer,
     finished,
@@ -676,8 +733,9 @@ def test_reading_episodes_costs_the_same_queries_however_many_there_are(
         "locked_version__environment_version",
         "locked_version__suite_version",
     ).get(id=run.id)
-    # The run's executions with their receipts and calls, then every transcript at once.
-    with django_assert_max_num_queries(2):
+    # The run's executions with their receipts and calls, then every transcript line and every
+    # chat message at once.
+    with django_assert_max_num_queries(3):
         episodes = rl_runs.episodes(run)
     assert len(episodes) == 6
 
@@ -870,3 +928,25 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
     assert not allowed & closed
     assert "gateway.example.test" in allowed  # the simulator's model stays reachable
     assert "platform.example.com" in allowed
+
+
+def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeypatch):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        harness_usage,
+        "check_harness_action",
+        lambda organization_id, action: {"allowed": False, "reason": "used up"},
+    )
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    assert response.status_code == 402
+    assert (response.json()["error"], response.json()["retryable"]) == (
+        "out_of_credits",
+        False,
+    )
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        payload__metadata__has_key="policy_endpoint"
+    ).exists()

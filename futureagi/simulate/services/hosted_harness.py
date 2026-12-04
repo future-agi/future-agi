@@ -2994,6 +2994,8 @@ _TERMINAL_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+# The states a job never leaves, for other modules to read.
+TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
 DELETE_CANCEL_REASON = "environment_deleted"
@@ -3001,6 +3003,10 @@ DELETE_CANCEL_REASON = "environment_deleted"
 # move replaced the one it was checking for, or it ran past its deadline.
 SUPERSEDED_MOVE_CANCEL_REASON = "superseded_move"
 CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
+# How an RL "train my model" run stops when its API key is disabled or deleted, or its
+# environment is unlocked: its episodes are cancelled and not scored.
+RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
+RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
 
 
 def delete_environment(job: HostedHarnessJob) -> None:
@@ -3119,6 +3125,8 @@ def validate_cancellation_reason(reason: str) -> None:
         "fix_ended",
         SUPERSEDED_MOVE_CANCEL_REASON,
         CHECK_TIMED_OUT_CANCEL_REASON,
+        RL_KEY_REVOKED_CANCEL_REASON,
+        RL_UNLOCKED_CANCEL_REASON,
     }:
         raise HostedHarnessError(
             "invalid_cancellation_reason",
