@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   Collapse,
+  IconButton,
   Stack,
   Tooltip,
   Typography,
@@ -18,6 +19,7 @@ import useStereoChannels from "src/hooks/use-stereo-channels";
 import {
   FINAL_LIVE_TRIAL_STATES,
   LIVE_TRIAL_VERDICT,
+  isTerminalLiveRunStatus,
 } from "src/api/simulate-environments/liveRun.constants";
 import { registerStage } from "../stageFor";
 import {
@@ -30,6 +32,7 @@ import {
   CALL_MARKER_KIND,
   CALL_PLAYER_COPY,
   CALL_TIMELINE_LAYOUT,
+  LISTEN_LIVE_MODE,
   LISTEN_LIVE_STATUS,
   LIVE_TOOL_CALL_STATUS,
   LIVE_TURN_ROLE,
@@ -48,6 +51,7 @@ import {
   findActiveTurnAtTime,
   formatCallTime,
 } from "./callTimeline";
+import { createLivekitListenClient } from "./livekitListenClient";
 
 const VAPI_PCM_SAMPLE_RATE = 16000;
 const NEAR_BOTTOM_THRESHOLD_PX = 48;
@@ -530,11 +534,15 @@ export default function CallPlayer({
   const [activeMarkerId, setActiveMarkerId] = useState(null);
   const [focusedTurnId, setFocusedTurnId] = useState(null);
   const [listenStatus, setListenStatus] = useState(LISTEN_LIVE_STATUS.IDLE);
+  const [listenMuted, setListenMuted] = useState(false);
 
   const multitrackRef = useRef(null);
   const wavesurferCleanupRef = useRef(null);
   const listenSocketRef = useRef(null);
+  const livekitClientRef = useRef(null);
   const audioContextRef = useRef(null);
+  const audioGainRef = useRef(null);
+  const listenMutedRef = useRef(false);
   const nextPcmTimeRef = useRef(0);
   const transcriptEndRef = useRef(null);
   const isNearBottomRef = useRef(true);
@@ -542,6 +550,11 @@ export default function CallPlayer({
   const focusSeekAnchorRef = useRef(null);
 
   const stopLiveListen = useCallback(() => {
+    if (livekitClientRef.current) {
+      const client = livekitClientRef.current;
+      livekitClientRef.current = null;
+      client.stop();
+    }
     if (listenSocketRef.current) {
       const socket = listenSocketRef.current;
       listenSocketRef.current = null;
@@ -558,6 +571,7 @@ export default function CallPlayer({
     if (audioContextRef.current) {
       const audioContext = audioContextRef.current;
       audioContextRef.current = null;
+      audioGainRef.current = null;
       nextPcmTimeRef.current = 0;
       try {
         audioContext.close();
@@ -565,6 +579,8 @@ export default function CallPlayer({
         // Ignore AudioContext close errors.
       }
     }
+    listenMutedRef.current = false;
+    setListenMuted(false);
     setListenStatus(LISTEN_LIVE_STATUS.IDLE);
   }, []);
 
@@ -594,29 +610,74 @@ export default function CallPlayer({
     [],
   );
 
+  const isRunTerminal = isTerminalLiveRunStatus(run?.status);
   const hasExplicitNonVapiAgent = Boolean(
     run?.agent &&
       run.agent.connector !== LIVE_AGENT_CONNECTOR.VAPI &&
       run.agent.provider !== LIVE_AGENT_CONNECTOR.VAPI,
   );
+  const listenConfig = evidence?.listen ?? null;
+  const rawListenMode =
+    typeof listenConfig?.mode === "string" &&
+    listenConfig.mode.trim().length > 0
+      ? listenConfig.mode.trim().toLowerCase()
+      : null;
   const rawListenUrl =
-    typeof evidence?.listen?.url === "string" &&
-    evidence.listen.url.trim().length > 0
-      ? evidence.listen.url.trim()
+    typeof listenConfig?.url === "string" && listenConfig.url.trim().length > 0
+      ? listenConfig.url.trim()
+      : null;
+  const rawLivekitUrl =
+    typeof listenConfig?.livekit_url === "string" &&
+    listenConfig.livekit_url.trim().length > 0
+      ? listenConfig.livekit_url.trim()
+      : null;
+  const rawLivekitToken =
+    typeof listenConfig?.livekit_token === "string" &&
+    listenConfig.livekit_token.trim().length > 0
+      ? listenConfig.livekit_token.trim()
+      : null;
+
+  const isLivekitListenReady = Boolean(
+    rawListenMode === LISTEN_LIVE_MODE.LIVEKIT &&
+      rawLivekitUrl &&
+      rawLivekitToken,
+  );
+  const isVapiWsListenReady = Boolean(
+    !hasExplicitNonVapiAgent &&
+      (rawListenMode === null || rawListenMode === LISTEN_LIVE_MODE.VAPI_WS) &&
+      rawListenUrl,
+  );
+  const activeListenMode = isLivekitListenReady
+    ? LISTEN_LIVE_MODE.LIVEKIT
+    : isVapiWsListenReady
+      ? LISTEN_LIVE_MODE.VAPI_WS
       : null;
 
   const canListenLive = Boolean(
     isCallLive &&
-      !hasExplicitNonVapiAgent &&
-      evidence?.listen?.available &&
-      rawListenUrl,
+      !isRunTerminal &&
+      listenConfig?.available &&
+      activeListenMode !== null,
   );
 
   useEffect(() => {
-    if (!canListenLive && listenSocketRef.current) {
+    if (
+      !canListenLive &&
+      (listenSocketRef.current || livekitClientRef.current)
+    ) {
       stopLiveListen();
     }
   }, [canListenLive, stopLiveListen]);
+
+  const toggleListenMute = useCallback(() => {
+    const nextMuted = !listenMutedRef.current;
+    listenMutedRef.current = nextMuted;
+    setListenMuted(nextMuted);
+    livekitClientRef.current?.setMuted(nextMuted);
+    if (audioGainRef.current?.gain) {
+      audioGainRef.current.gain.value = nextMuted ? 0 : 1;
+    }
+  }, []);
 
   const toggleListenLive = useCallback(() => {
     if (
@@ -626,7 +687,34 @@ export default function CallPlayer({
       stopLiveListen();
       return;
     }
-    if (!canListenLive || !rawListenUrl) return;
+    if (!canListenLive || !activeListenMode) return;
+
+    if (activeListenMode === LISTEN_LIVE_MODE.LIVEKIT) {
+      if (!rawLivekitUrl || !rawLivekitToken) return;
+      setListenStatus(LISTEN_LIVE_STATUS.CONNECTING);
+      const client = createLivekitListenClient({
+        initialMuted: listenMutedRef.current,
+        onConnected: () => {
+          if (livekitClientRef.current !== client) return;
+          setListenStatus(LISTEN_LIVE_STATUS.LISTENING);
+        },
+        onDisconnected: () => {
+          if (livekitClientRef.current !== client) return;
+          stopLiveListen();
+          setListenStatus(LISTEN_LIVE_STATUS.ERROR);
+        },
+        onError: () => {
+          if (livekitClientRef.current !== client) return;
+          stopLiveListen();
+          setListenStatus(LISTEN_LIVE_STATUS.ERROR);
+        },
+      });
+      livekitClientRef.current = client;
+      client.connect(rawLivekitUrl, rawLivekitToken);
+      return;
+    }
+
+    if (!rawListenUrl) return;
 
     const WebSocketImpl =
       typeof window !== "undefined" ? window.WebSocket : undefined;
@@ -657,9 +745,18 @@ export default function CallPlayer({
           sampleRate: VAPI_PCM_SAMPLE_RATE,
         });
         audioContextRef.current = audioContext;
+        if (typeof audioContext.createGain === "function") {
+          const gainNode = audioContext.createGain();
+          gainNode.gain.value = listenMutedRef.current ? 0 : 1;
+          gainNode.connect(audioContext.destination);
+          audioGainRef.current = gainNode;
+        } else {
+          audioGainRef.current = null;
+        }
         nextPcmTimeRef.current = audioContext.currentTime;
       } catch {
         audioContextRef.current = null;
+        audioGainRef.current = null;
       }
     }
 
@@ -683,7 +780,7 @@ export default function CallPlayer({
         audioBuffer.copyToChannel(samples, 0);
         const sourceNode = audioContext.createBufferSource();
         sourceNode.buffer = audioBuffer;
-        sourceNode.connect(audioContext.destination);
+        sourceNode.connect(audioGainRef.current || audioContext.destination);
         const startAt = Math.max(
           audioContext.currentTime,
           nextPcmTimeRef.current,
@@ -705,7 +802,15 @@ export default function CallPlayer({
       if (listenSocketRef.current !== socket) return;
       stopLiveListen();
     };
-  }, [canListenLive, listenStatus, rawListenUrl, stopLiveListen]);
+  }, [
+    activeListenMode,
+    canListenLive,
+    listenStatus,
+    rawListenUrl,
+    rawLivekitToken,
+    rawLivekitUrl,
+    stopLiveListen,
+  ]);
 
   const handleBodyScroll = useCallback((event) => {
     const container = event.currentTarget;
@@ -1140,32 +1245,69 @@ export default function CallPlayer({
           sx={{ px: 2.5, pt: 1.5 }}
         >
           {isCallLive && (
-            <Tooltip arrow title={listenTooltipTitle}>
-              <Box component="span" sx={{ display: "inline-flex" }}>
-                <Button
-                  data-testid="call-listen-live-button"
-                  size="small"
-                  variant={canListenLive ? "contained" : "outlined"}
-                  color={canListenLive ? "primary" : "inherit"}
-                  disabled={!canListenLive}
-                  onClick={toggleListenLive}
-                  startIcon={
-                    <Iconify
-                      icon={
-                        isListeningActive
-                          ? "solar:stop-bold"
-                          : canListenLive
-                            ? "solar:headphones-round-sound-bold"
-                            : "solar:headphones-round-sound-linear"
-                      }
-                      width={15}
-                    />
+            <Stack direction="row" alignItems="center" spacing={0.5}>
+              <Tooltip arrow title={listenTooltipTitle}>
+                <Box component="span" sx={{ display: "inline-flex" }}>
+                  <Button
+                    data-testid="call-listen-live-button"
+                    size="small"
+                    variant={canListenLive ? "contained" : "outlined"}
+                    color={canListenLive ? "primary" : "inherit"}
+                    disabled={!canListenLive}
+                    onClick={toggleListenLive}
+                    startIcon={
+                      <Iconify
+                        icon={
+                          isListeningActive
+                            ? "solar:stop-bold"
+                            : canListenLive
+                              ? "solar:headphones-round-sound-bold"
+                              : "solar:headphones-round-sound-linear"
+                        }
+                        width={15}
+                      />
+                    }
+                  >
+                    {listenButtonLabel}
+                  </Button>
+                </Box>
+              </Tooltip>
+              {listenStatus === LISTEN_LIVE_STATUS.LISTENING && (
+                <Tooltip
+                  arrow
+                  title={
+                    listenMuted
+                      ? CALL_PLAYER_COPY.unmuteListenLabel
+                      : CALL_PLAYER_COPY.muteListenLabel
                   }
                 >
-                  {listenButtonLabel}
-                </Button>
-              </Box>
-            </Tooltip>
+                  <IconButton
+                    data-testid="call-listen-mute-button"
+                    size="small"
+                    aria-label={
+                      listenMuted
+                        ? CALL_PLAYER_COPY.unmuteListenLabel
+                        : CALL_PLAYER_COPY.muteListenLabel
+                    }
+                    aria-pressed={listenMuted}
+                    onClick={toggleListenMute}
+                    sx={{
+                      border: "1px solid",
+                      borderColor: "divider",
+                    }}
+                  >
+                    <Iconify
+                      icon={
+                        listenMuted
+                          ? "solar:volume-cross-linear"
+                          : "solar:volume-loud-linear"
+                      }
+                      width={16}
+                    />
+                  </IconButton>
+                </Tooltip>
+              )}
+            </Stack>
           )}
 
           <Typography
