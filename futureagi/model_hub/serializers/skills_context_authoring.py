@@ -5,14 +5,18 @@ from rest_framework import serializers as s
 from model_hub.serializers import skills_hub as leaf
 from model_hub.serializers import skills_hub_v12 as ctx
 from model_hub.serializers.skills_hub_v11 import Integer
+from model_hub.services.skills_hub import limits
 
 
 class Create(ctx.ContextSerializer):
     name = s.RegexField(r"^[a-z0-9][a-z0-9-]{0,63}$")
     description = s.CharField(min_length=1, max_length=1024, trim_whitespace=False)
-    tags = s.ListField(child=s.CharField(max_length=50), max_length=20)
+    tags = s.ListField(child=s.CharField(max_length=50), max_length=limits.MAX_TAGS)
     files = s.ListField(
-        child=leaf.FileInput(), allow_null=True, min_length=1, max_length=200
+        child=leaf.FileInput(),
+        allow_null=True,
+        min_length=1,
+        max_length=limits.MAX_FILES,
     )
 
 

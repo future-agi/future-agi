@@ -7,6 +7,9 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+from typing import Any
+from uuid import UUID
+
 import structlog
 from django.db import transaction
 
@@ -24,11 +27,138 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import convert_otel_span_to_observation_span
+from tracer.utils.pii_scrubber import scrub_pii_in_span_batch, scrub_pii_in_value
+from tracer.utils.pii_settings import get_pii_settings_for_projects
 
 logger = structlog.get_logger(__name__)
 
+# Attributes this path stores under the key they were sent with, while batch
+# ingestion's adapters first move their values elsewhere or drop them. Input and
+# output move into content keys, which the batch scrubber reads, so they are
+# scrubbed here too. Metadata is scrubbed here as well, although batch ingestion
+# stores it unscrubbed under ``metadata``.
+#
+# The keys conversion reads into the input and output columns (``fi.llm.*``,
+# ``raw.*``) are content keys of the batch scrubber's own rule, so it scrubs them.
+_ADAPTER_CONTENT_KEY_PREFIXES = (
+    "traceloop.entity.input",
+    "traceloop.entity.output",
+    "traceloop.association.properties",
+    "langfuse.observation.input",
+    "langfuse.observation.output",
+    "langfuse.observation.metadata",
+    "langfuse.trace.input",
+    "langfuse.trace.output",
+    "langfuse.trace.metadata",
+)
 
-def create_single_otel_span(data, organization_id, user_id, workspace_id=None):
+
+def _project_name(span: dict) -> str | None:
+    """The name the project is resolved by; the lookup compares it as text."""
+    name = span.get("project_name")
+    return None if name is None or name == "" else str(name)
+
+
+def _flat_view(span: dict) -> dict:
+    """The span in the shape the batch scrubber reads.
+
+    This payload nests resource attributes under ``resource``; the scrubber reads
+    them from ``resource_attributes``.
+    """
+    resource = span.get("resource")
+    if not isinstance(resource, dict):
+        resource = {}
+    return {
+        "project_name": _project_name(span),
+        "attributes": span.get("attributes"),
+        "resource_attributes": resource.get("attributes"),
+    }
+
+
+def _unscannable(view: dict, pii_settings: dict[str, bool]) -> bool:
+    """Resource attributes the scrubber would pass through raw, of a project that
+    redacts. Conversion stores them as sent."""
+    value = view["resource_attributes"]
+    enabled = pii_settings.get(view["project_name"], False)
+    return enabled and bool(value) and not isinstance(value, dict)
+
+
+def _scrub_adapter_content(view: dict) -> None:
+    """Scrub the attributes named by ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
+    attributes = view["attributes"]
+    if not isinstance(attributes, dict):
+        return
+    scrubbed = {}
+    for key, value in attributes.items():
+        redact = isinstance(key, str) and key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
+        scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
+    view["attributes"] = scrubbed
+
+
+def _write_back(span: dict, view: dict) -> None:
+    """Keep the scrubbed copies: the scrubber replaces dicts and never edits them."""
+    if view["attributes"] is not span.get("attributes"):
+        span["attributes"] = view["attributes"]
+    resource = span.get("resource")
+    scrubbed = view["resource_attributes"]
+    if isinstance(resource, dict) and scrubbed is not resource.get("attributes"):
+        resource["attributes"] = scrubbed
+
+
+def scrub_pii_in_otel_spans(
+    spans: object,
+    organization_id: UUID | str,
+    workspace_id: UUID | str | None = None,
+) -> None:
+    """Redact PII in place in the spans whose project enables PII redaction.
+
+    Applies the batch ingestion scrubber, whose content-key rule covers the keys
+    conversion reads into the input and output columns, and also scrubs the
+    adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``).
+    Raises ``PIIScrubError`` when a span of such a project cannot be scrubbed, and
+    ``ValueError`` when its resource attributes are not an object; the caller must
+    then store none of them. Other malformed payloads are left for conversion to
+    reject.
+    """
+    if not isinstance(spans, list):
+        return
+    span_dicts = [span for span in spans if isinstance(span, dict)]
+    # A project is identified as conversion resolves it: by name, project type and
+    # the request's workspace.
+    projects: set[tuple[str, str | None]] = set()
+    for span in span_dicts:
+        name = _project_name(span)
+        if name:
+            # Conversion stores a span with a non-text type under "experiment",
+            # as the lookup does for None; a list or dict could not be hashed.
+            kind = span.get("project_type")
+            projects.add((name, kind if isinstance(kind, str) else None))
+    if not projects:
+        return
+    pii_settings = get_pii_settings_for_projects(
+        projects, str(organization_id), workspace_id
+    )
+    views = [_flat_view(span) for span in span_dicts]
+    if any(_unscannable(view, pii_settings) for view in views):
+        raise ValueError("resource.attributes must be an object")
+    scrub_pii_in_span_batch(views, pii_settings)
+    for view in views:
+        if pii_settings.get(view["project_name"], False):
+            _scrub_adapter_content(view)
+    for span, view in zip(span_dicts, views, strict=True):
+        _write_back(span, view)
+
+
+def create_single_otel_span(
+    data: Any,
+    organization_id: UUID | str,
+    user_id: UUID | str | None,
+    workspace_id: UUID | str | None = None,
+    *,
+    pii_scrubbed: bool = False,
+):
+    if not pii_scrubbed:
+        scrub_pii_in_otel_spans([data], organization_id, workspace_id)
     parsed_data = convert_otel_span_to_observation_span(
         data, organization_id, user_id, workspace_id
     )
@@ -110,7 +240,7 @@ def create_single_otel_span(data, organization_id, user_id, workspace_id=None):
         prompt_template_label = prompt_details.get("prompt_template_label", None)
 
         if prompt_template_name and prompt_template_label:
-            filters = {
+            filters: dict[str, Any] = {
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,

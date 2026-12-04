@@ -639,7 +639,7 @@ tools:
     access: read
   - name: run_environment
     group: simulation
-    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.
+    description: Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/run/"}
     access: write
     open_world: true
@@ -718,7 +718,7 @@ tools:
     access: read
   - name: get_environment_readiness_for_scenarios
     group: simulation
-    description: Return the same run readiness report as get_environment_readiness for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.
+    description: Return the same run readiness report as get_environment_readiness for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys), or for every scenario but exclude_scenario_ids. Writes nothing.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/capabilities/"}
     access: read
   - name: list_environment_readiness_cases
