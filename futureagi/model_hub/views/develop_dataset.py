@@ -9701,10 +9701,14 @@ class GetProviderStatusView(APIView):
                 or request.user.organization
             )
 
-            # Create a dictionary for quick lookup of actual keys
+            # Create a dictionary for quick lookup of actual keys. A workspace's
+            # own key wins over the organization-level key (no workspace), as it
+            # does when a run resolves the provider key.
             existing_keys_dict = {
                 key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
-                for key in existing_keys
+                for key in sorted(
+                    existing_keys, key=lambda row: row.workspace_id is not None
+                )
             }
 
             # Format response with provider status
