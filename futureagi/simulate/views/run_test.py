@@ -152,9 +152,9 @@ from simulate.services.call_provider import (
 from simulate.services.call_rerun import (
     call_snapshot,
     clear_call_for_rerun,
+    cleared_on_eval_rerun,
     closed_attempt_metadata,
     eval_snapshot,
-    cleared_on_eval_rerun,
     kept_on_eval_rerun,
     reread_under_lock,
     restore_eval_only_rerun_state,
