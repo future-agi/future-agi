@@ -1195,6 +1195,7 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HostedHarnessAttempt,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
@@ -1295,7 +1296,28 @@ def _finished_run(org, ws, agent, version, env_job, run_test, suffix, tag):
                 "harness_scenario_key": skey,
                 "harness_trial_index": 0,
                 "harness_outcome_status": "passed" if passed else "failed",
+                "hosted_harness_receipt": {
+                    "scenario_key": skey,
+                    "status": "passed" if passed else "failed",
+                    "sub_goals": [
+                        {"name": "goal_met", "held": passed, "reason": "goal_met"}
+                    ],
+                },
             },
+        )
+        env_reg = HostedHarnessScenario.no_workspace_objects.create(
+            job=env_job,
+            scenario_key=skey,
+            scenario=scenario,
+            number=idx + 1,
+            name=f"{label} {suffix}",
+        )
+        HostedHarnessExecution.no_workspace_objects.create(
+            job=run_job,
+            source_scenario=env_reg,
+            execution_key=f"{skey}-t0",
+            trial_index=0,
+            call_execution=call,
         )
         reg = HostedHarnessScenario.no_workspace_objects.create(
             job=run_job,
@@ -1432,6 +1454,15 @@ def main():
         state=AgentFixRun.State.READY,
         stage="done",
         step="done",
+        plan={
+            "target": 3,
+            "held_back": 2,
+            "must_pass": 1,
+            "protected": 1,
+            "max_candidates": 4,
+            "repeats": 2,
+            "baseline_spread_pts": 5,
+        },
         request=req_a,
         spent_usd=Decimal("4.2000"),
         started_at=now - timedelta(minutes=50),
