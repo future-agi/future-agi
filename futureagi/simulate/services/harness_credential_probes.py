@@ -532,9 +532,7 @@ def _rejected_statuses(
     return spec.rejected_statuses
 
 
-def _key_refused(
-    spec: ProviderProbe, response: Any, *, fallback: bool = False
-) -> bool:
+def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) -> bool:
     return response.status_code in _rejected_statuses(spec, fallback=fallback) or (
         response.status_code >= 400
         and bool(spec.rejected_reasons)
