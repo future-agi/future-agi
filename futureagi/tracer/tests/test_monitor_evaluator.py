@@ -158,7 +158,7 @@ def test_percentage_change_fires_on_deviation(user_alert_monitor) -> None:
     user_alert_monitor.threshold_type = "percentage_change"
     user_alert_monitor.critical_threshold_value = 50
     user_alert_monitor.save()
-    # current 20 vs mean 10, stddev 2 -> critical threshold 10 + 2*1.5 = 13
+    # current 20 vs previous-period mean 10 -> critical threshold 10 * 1.5 = 15
     with _patch_ch(
         [
             _ch_result([{"value": 20.0}]),
@@ -180,6 +180,74 @@ def test_percentage_change_skips_without_history(user_alert_monitor) -> None:
     ):
         _process_monitor(user_alert_monitor, timezone.now())
     assert UserAlertMonitorLog.objects.count() == 0
+
+
+# (operator, percent, previous-period mean, stddev, current value, expected).
+# The threshold is the mean moved by percent of |mean|; the stddev must not
+# matter. A zero mean (a clean baseline) gives a threshold of zero, so any move
+# in the monitored direction breaches it, as before this change.
+PERCENTAGE_CHANGE_CASES = [
+    pytest.param("greater_than", 50, 100.0, 0.0, 101.0, "healthy", id="steady-101"),
+    pytest.param("greater_than", 50, 100.0, 0.0, 149.0, "healthy", id="steady-149"),
+    pytest.param("greater_than", 50, 100.0, 0.5, 101.0, "healthy", id="spread-101"),
+    pytest.param("greater_than", 50, 100.0, 50.0, 160.0, "critical", id="rise-160"),
+    pytest.param("greater_than", 0, 100.0, 10.0, 105.0, "critical", id="zero-percent"),
+    pytest.param("less_than", 50, 100.0, 10.0, 60.0, "healthy", id="fall-60"),
+    pytest.param("less_than", 50, 100.0, 10.0, 40.0, "critical", id="fall-40"),
+    pytest.param(
+        "greater_than", 50, 0.0, 0.0, 5.0, "critical", id="zero-baseline-rise"
+    ),
+    pytest.param(
+        "greater_than", 50, 0.0, 0.0, 0.0, "healthy", id="zero-baseline-flat"
+    ),
+    pytest.param(
+        "less_than", 50, 0.0, 0.0, -1.0, "critical", id="zero-baseline-fall"
+    ),
+    pytest.param(
+        "greater_than", 50, -100.0, 10.0, -60.0, "healthy", id="negative-rise-quiet"
+    ),
+    pytest.param(
+        "greater_than", 50, -100.0, 10.0, -40.0, "critical", id="negative-rise-fires"
+    ),
+    pytest.param(
+        "less_than", 50, -100.0, 10.0, -120.0, "healthy", id="negative-fall-quiet"
+    ),
+    pytest.param(
+        "less_than", 50, -100.0, 10.0, -160.0, "critical", id="negative-fall-fires"
+    ),
+]
+
+
+def _set_percentage_change(monitor, operator: str, percent: float) -> None:
+    monitor.threshold_type = "percentage_change"
+    monitor.threshold_operator = operator
+    monitor.critical_threshold_value = percent
+    monitor.warning_threshold_value = None
+    monitor.save()
+
+
+@pytest.mark.parametrize(
+    "operator,percent,mean,stddev,value,expected", PERCENTAGE_CHANGE_CASES
+)
+def test_percentage_change_threshold_is_percent_of_previous_period(
+    user_alert_monitor,
+    operator: str,
+    percent: float,
+    mean: float,
+    stddev: float,
+    value: float,
+    expected: str,
+) -> None:
+    _set_percentage_change(user_alert_monitor, operator, percent)
+    with _patch_ch(
+        [
+            _ch_result([{"value": value}]),
+            _ch_result([{"mean": mean, "stddev": stddev}]),
+        ]
+    ):
+        _process_monitor(user_alert_monitor, timezone.now())
+    fired = list(UserAlertMonitorLog.objects.values_list("type", flat=True))
+    assert fired == (["critical"] if expected == "critical" else [])
 
 
 def test_daily_tokens_uses_trailing_day_window(user_alert_monitor) -> None:
@@ -387,8 +455,38 @@ def test_percentage_graph_alert_bars_use_evaluator_band(user_alert_monitor) -> N
 
     # A second CH query (the evaluator's historical stats) was issued.
     assert instance.execute_ch_query.call_count == 2
-    # 1000 > 100 + 10*(1+0/100) = 110 -> critical, using the evaluator band.
+    # 1000 > 100 * (1 + 0/100) = 100 -> critical, using the evaluator's mean.
     assert out["alert_bar_data"][-1]["status"] == "critical"
+
+
+@pytest.mark.parametrize(
+    "operator,percent,mean,stddev,value,expected", PERCENTAGE_CHANGE_CASES
+)
+def test_percentage_graph_alert_bar_matches_evaluator_threshold(
+    user_alert_monitor,
+    operator: str,
+    percent: float,
+    mean: float,
+    stddev: float,
+    value: float,
+    expected: str,
+) -> None:
+    # Same table as the evaluator test: the bar colour for a bucket is what
+    # the evaluator would fire for that value.
+    from tracer.utils import monitor_graphs as graphs_mod
+
+    user_alert_monitor.metric_type = "span_response_time"
+    _set_percentage_change(user_alert_monitor, operator, percent)
+
+    instance = mock.MagicMock()
+    instance.execute_ch_query.side_effect = [
+        _ch_result([{"timestamp": timezone.now(), "value": value}]),
+        _ch_result([{"mean": mean, "stddev": stddev}]),
+    ]
+    with mock.patch.object(graphs_mod, "AnalyticsQueryService", return_value=instance):
+        out = graphs_mod.get_percentage_change_metric_graph_data(user_alert_monitor)
+
+    assert [bar["status"] for bar in out["alert_bar_data"]] == [expected]
 
 
 # --- Static threshold operators & tiers ---------------------------------------

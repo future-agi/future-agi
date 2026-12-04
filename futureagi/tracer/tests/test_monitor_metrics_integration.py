@@ -530,8 +530,46 @@ def test_graph_percentage_change_marks_current_bucket_critical(ch, observe_proje
         warning_threshold_value=None,
     )
     out = get_percentage_change_metric_graph_data(monitor)
-    # The alert bars use the evaluator's band; the spike bucket must be critical.
-    assert any(bar["status"] == "critical" for bar in out["alert_bar_data"])
+    # The alert bars use the evaluator's threshold: previous-period mean 2 and
+    # 0% gives 2, so the current 10-error bucket (the last bar) is critical.
+    assert out["alert_bar_data"][-1]["status"] == "critical"
+
+
+@pytest.mark.django_db
+def test_end_to_end_percentage_change_fires_from_a_clean_baseline(
+    ch, observe_project
+):
+    """Spans but no errors in the previous period (mean 0), errors now: the
+    monitor fires and the chart's current bar is critical."""
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+    from tracer.utils.monitor_graphs import get_percentage_change_metric_graph_data
+
+    pid = str(observe_project.id)
+    h1, h2 = NOW - timedelta(hours=4), NOW - timedelta(hours=3)
+    _seed_spans(
+        ch,
+        [_span(pid, start_time=h1, created_at=h1)]
+        + [_span(pid, start_time=h2, created_at=h2) for _ in range(3)]
+        + [_span(pid, status="ERROR") for _ in range(5)],
+    )
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E pct change clean baseline",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="percentage_change",
+        critical_threshold_value=50,
+        alert_frequency=60,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    assert UserAlertMonitorLog.objects.get(alert=monitor).type == "critical"
+
+    out = get_percentage_change_metric_graph_data(monitor)
+    assert out["alert_bar_data"][-1]["status"] == "critical"
 
 
 @pytest.mark.django_db
