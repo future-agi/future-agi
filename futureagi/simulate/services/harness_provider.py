@@ -2484,20 +2484,26 @@ class HostedHarnessProvider:
             and names_agent_version(payload["agent"], payload.get("metadata"))
         ):
             from simulate.services.harness_agent_versions import (
+                VERSION_UNOWNED,
                 named_version_refusal,
             )
 
+            reason = named_version_refusal(
+                organization.id,
+                getattr(workspace, "id", None),
+                payload.get("metadata") or {},
+            )
             refusal = HostedHarnessError(
                 "version_not_buildable",
-                "This agent version can't be built from here",
+                "This agent version can't be built from here: its agent is not"
+                " connected on the Agents page. Connect the agent to make a version"
+                " that can be built"
+                if reason == VERSION_UNOWNED
+                else "This agent version can't be built from here: it was made before"
+                " agent versions were checked. Add or sync a version of the agent"
+                " to build from it",
                 status_code=409,
-                details={
-                    "reason": named_version_refusal(
-                        organization.id,
-                        getattr(workspace, "id", None),
-                        payload.get("metadata") or {},
-                    )
-                },
+                details={"reason": reason},
             )
             return Response(refusal.as_dict(), status=refusal.status_code)
         available_names: list[str] = []

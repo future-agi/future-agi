@@ -5,10 +5,13 @@ from uuid import UUID
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import F, Q
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
+from accounts.models.workspace import Workspace
 from simulate.models import CodeArchive
+from simulate.services.voice_binding import workspace_scope_q
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -24,12 +27,25 @@ def stored_commit_archive(
     repository: str,
     commit_sha: str,
 ) -> bytes | None:
-    archive = CodeArchive.no_workspace_objects.filter(
-        organization_id=organization_id,
-        workspace=workspace_id,
-        repository=repository.lower(),
-        commit_sha=commit_sha.lower(),
-    ).first()
+    workspace = (
+        Workspace.no_workspace_objects.filter(pk=workspace_id).first()
+        if workspace_id is not None
+        else None
+    )
+    archive = (
+        CodeArchive.no_workspace_objects.filter(
+            organization_id=organization_id,
+            repository=repository.lower(),
+            commit_sha=commit_sha.lower(),
+        )
+        .filter(
+            workspace_scope_q(workspace, organization_id)
+            if workspace is not None
+            else Q(workspace=workspace_id)
+        )
+        .order_by(F("workspace_id").asc(nulls_last=True))
+        .first()
+    )
     if archive is None:
         return None
     response = None

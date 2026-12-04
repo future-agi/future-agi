@@ -13,6 +13,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
+import { isLiveKitProvider } from "src/sections/agents/constants";
 import { isProviderSource, sourceLabel } from "../connectedAgentLabels";
 import AddVersionDialog from "./AddVersionDialog";
 import SyncAgentDialog from "./SyncAgentDialog";
@@ -28,7 +29,8 @@ const SOURCE_ICONS = {
 };
 
 function SourceBadge({ source }) {
-  const logo = PLATFORM_LOGOS[source];
+  const logoId = isLiveKitProvider(source) ? "livekit" : source;
+  const logo = PLATFORM_LOGOS[logoId];
   const label = sourceLabel(source);
   return (
     <Pill>
@@ -38,7 +40,7 @@ function SourceBadge({ source }) {
         sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
       >
         {logo ? (
-          <PlatformLogo id={source} name={label} />
+          <PlatformLogo id={logoId} name={label} />
         ) : (
           SOURCE_ICONS[source] && (
             <Iconify icon={SOURCE_ICONS[source]} width={14} />

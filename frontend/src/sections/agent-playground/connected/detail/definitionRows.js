@@ -1,4 +1,5 @@
 import { frameworkLabel } from "../../connect/frameworkLabels";
+import { isLiveKitProvider } from "src/sections/agents/constants";
 import { humanize, sourceLabel } from "../connectedAgentLabels";
 
 // Rows for the Definition cards. Each row is { label, value } or
@@ -99,7 +100,7 @@ export const sourceRows = (facts, { isCode }) => {
       },
     );
   }
-  if (facts.provider === "livekit") {
+  if (isLiveKitProvider(facts.provider)) {
     rows.push(
       { label: "LiveKit URL", value: facts.livekitUrl, mono: true },
       { label: "LiveKit agent", value: facts.livekitAgent, mono: true },

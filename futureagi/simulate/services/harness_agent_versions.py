@@ -21,7 +21,7 @@ from enum import Enum
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -2954,7 +2954,9 @@ def discard_agent_version(version: AgentVersion, *, by_environment: Any = None) 
                 details={"piece": "agent"},
             )
         if HostedHarnessJob.no_workspace_objects.filter(
-            environment__isnull=True, agent_version_id=version.id
+            Q(agent_version_id=version.id)
+            | Q(agent_version__isnull=True, run_test__agent_version_id=version.id),
+            environment__isnull=True,
         ).exists():
             raise HostedHarnessError(
                 "agent_version_in_use",
@@ -3833,8 +3835,8 @@ def provider_agent(
     lock: bool = True,
 ) -> AgentDefinition | None:
     """The agent of this assistant or LiveKit agent in the workspace, connected on the
-    Agents page or made by an environment, oldest first; with ``lock``, under a lock
-    no other making of it passes until this transaction commits."""
+    Agents page or made by an environment, connected first, then oldest; with ``lock``,
+    under a lock no other making of it passes until this transaction commits."""
     from django.db.models import Q
 
     provider, target, agent_type, contact_number, url = key
@@ -3854,6 +3856,10 @@ def provider_agent(
         if provider == "livekit"
         else Q(assistant_id=target)
     )
+    connected = HarnessAgentVersionRuntime._base_manager.filter(
+        agent_definition_id=OuterRef("pk"),
+        agent_payload__definition_owner=CONNECTED_OWNER,
+    )
     return (
         AgentDefinition.no_workspace_objects.filter(
             number,
@@ -3865,7 +3871,8 @@ def provider_agent(
             deleted=False,
             id__in=owned,
         )
-        .order_by("created_at")
+        .alias(_connected=Exists(connected))
+        .order_by("-_connected", "created_at")
         .first()
     )
 

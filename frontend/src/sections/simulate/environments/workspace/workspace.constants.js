@@ -1013,6 +1013,7 @@ export const BUILD_STOPPED_COPY = {
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",
+    agent: "Couldn't read the agent.",
     checksOther: "The release checks didn't finish.",
     ours: "An issue occurred while building. Nothing you set up was lost.",
     canceled: "You stopped the build before it finished.",

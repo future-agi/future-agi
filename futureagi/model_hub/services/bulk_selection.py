@@ -1688,7 +1688,7 @@ def resolve_filtered_call_execution_ids(
 
     ``project_id`` is reinterpreted here as the agent_definition_id to keep
     the serializer contract uniform across source types. The resolver
-    scopes by organization + workspace through the agent_definition FK.
+    scopes by organization and by the call's workspace, as the per-item add does.
 
     Supports ``apply_created_at_filters`` in ``filters``; other filter
     shapes are currently ignored — Phase 8 is scoped to the simple case.
@@ -1707,7 +1707,11 @@ def resolve_filtered_call_execution_ids(
         test_execution__run_test__deleted=False,
     )
     if workspace is not None:
-        qs = qs.filter(test_execution__agent_definition__workspace=workspace)
+        from model_hub.utils.annotation_queue_helpers import (
+            _filter_call_executions_to_workspace,
+        )
+
+        qs = _filter_call_executions_to_workspace(qs, workspace)
 
     if filters:
         qs, remaining = apply_created_at_filters(qs, filters)

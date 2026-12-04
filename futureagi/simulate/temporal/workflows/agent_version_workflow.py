@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, CancelledError
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 from simulate.temporal.constants import QUEUE_RUNNER, READING_ACTIVITY_TIMEOUT_SECONDS
 from simulate.temporal.types.agent_version import (
@@ -19,16 +19,17 @@ _QUICK_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=5),
     maximum_interval=timedelta(minutes=1),
 )
+_SANDBOX_NOT_CONFIGURED = (
+    "SandboxProviderConfigurationError",
+    "SandboxProviderUnavailableError",
+)
 # A clone or a sandbox provider's outage can outlast a minute; a reading the
 # service refused for good returns a failed step instead of raising.
 _STEP_RETRY = RetryPolicy(
     maximum_attempts=3,
     initial_interval=timedelta(seconds=30),
     maximum_interval=timedelta(minutes=5),
-    non_retryable_error_types=[
-        "SandboxProviderConfigurationError",
-        "SandboxProviderUnavailableError",
-    ],
+    non_retryable_error_types=list(_SANDBOX_NOT_CONFIGURED),
 )
 _READ_TIMEOUT = timedelta(seconds=READING_ACTIVITY_TIMEOUT_SECONDS)
 
@@ -113,12 +114,31 @@ class AgentVersionWorkflow:
         workflow.logger.warning(
             "Agent version %s could not finish %s: %s", input.version_id, name, exc
         )
-        await self._fail(
-            input,
-            "agent_reading_unavailable",
-            f"{doing} couldn't finish. Try again.",
-            retryable=True,
-        )
+        cause = exc.cause
+        if (
+            isinstance(cause, ApplicationError)
+            and cause.type == "HostedHarnessError"
+            and len(cause.details) == 3
+        ):
+            code, message, retryable = cause.details
+            await self._fail(input, str(code), str(message), retryable=bool(retryable))
+        elif (
+            isinstance(cause, ApplicationError)
+            and cause.type in _SANDBOX_NOT_CONFIGURED
+        ):
+            await self._fail(
+                input,
+                "sandbox_provider_not_configured",
+                f"{doing} couldn't finish: {cause.message}",
+                retryable=False,
+            )
+        else:
+            await self._fail(
+                input,
+                "agent_reading_unavailable",
+                f"{doing} couldn't finish. Try again.",
+                retryable=True,
+            )
         return AgentVersionOutput(version_id=input.version_id, status="failed")
 
     async def _activity(self, name: str, input, **options):

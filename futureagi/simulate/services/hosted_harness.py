@@ -2084,7 +2084,8 @@ def _member_registrations(
                 raise
             raise HostedHarnessError(
                 "scenario_unavailable",
-                "some selected scenarios can't be run yet; try again in a moment",
+                "some selected scenarios can't be run: the environment's scenario"
+                " dataset is missing its persona, situation or outcome column",
                 status_code=409,
             ) from exc
         rows = load()
@@ -3799,8 +3800,18 @@ def _environment_definition_for(
 
     connector = str((job.payload.get("agent") or {}).get("connector") or "")
     Types = AgentDefinition.AgentTypeChoices
-    if connector not in PROVIDER_TARGET_CONNECTORS:
-        wanted = Types.VOICE if modality == "voice" else Types.TEXT
+    runs = modality
+    if connector in PROVIDER_TARGET_CONNECTORS:
+        runs = "text" if _connector_agent_type(connector) == Types.TEXT else "voice"
+        if modality != runs:
+            logger.info(
+                "harness_modality_overridden",
+                job_id=str(job.id),
+                from_modality=modality,
+                to_modality=runs,
+            )
+    if connector not in PROVIDER_TARGET_CONNECTORS or not definition.provider:
+        wanted = Types.VOICE if runs == "voice" else Types.TEXT
         if definition.agent_type != wanted:
             AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
                 agent_type=wanted, updated_at=timezone.now()
@@ -3812,15 +3823,6 @@ def _environment_definition_for(
                 from_type=definition.agent_type,
                 to_type=wanted,
             )
-        return str(definition.id), modality
-    runs = "text" if _connector_agent_type(connector) == Types.TEXT else "voice"
-    if modality != runs:
-        logger.info(
-            "harness_modality_overridden",
-            job_id=str(job.id),
-            from_modality=modality,
-            to_modality=runs,
-        )
     return str(definition.id), runs
 
 

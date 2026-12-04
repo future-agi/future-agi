@@ -1151,12 +1151,16 @@ class CurrentDefinitionSource:
         if agent_id:
             simulations = SimulateEvalConfig.no_workspace_objects.filter(
                 template_tenant,
+                Q(run_test__agent_definition__workspace_id=workspace)
+                | Q(
+                    run_test__agent_definition__workspace__isnull=True,
+                    run_test__workspace__is_default=True,
+                ),
                 run_test__organization_id=org,
                 run_test__workspace_id=workspace,
                 run_test__deleted=False,
                 run_test__agent_definition_id=agent_id,
                 run_test__agent_definition__organization_id=org,
-                run_test__agent_definition__workspace_id=workspace,
                 run_test__agent_definition__deleted=False,
                 eval_template__deleted=False,
             )

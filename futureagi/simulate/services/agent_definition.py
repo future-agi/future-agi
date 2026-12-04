@@ -299,7 +299,9 @@ def resolve_stored_api_key(
 
     agents = AgentDefinition.objects.filter(organization=organization, deleted=False)
     if workspace is not None:
-        agents = agents.filter(workspace=workspace)
+        from simulate.services.voice_binding import workspace_scope_q
+
+        agents = agents.filter(workspace_scope_q(workspace, organization.id))
 
     if agent_id:
         try:

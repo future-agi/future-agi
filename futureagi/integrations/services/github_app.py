@@ -58,6 +58,17 @@ class GitHubAppError(SourceHostError):
     pass
 
 
+class GitHubRateLimited(GitHubAppError):
+    def __init__(self, reset_at: float) -> None:
+        super().__init__(
+            "github_rate_limited",
+            "GitHub's request limit is reached",
+            status_code=429,
+            retryable=True,
+        )
+        self.reset_at = reset_at
+
+
 @dataclass(frozen=True)
 class InstallResult:
     outcome: InstallOutcome
@@ -665,6 +676,10 @@ def branch_head(
         )
     if response.status_code in (404, 422):
         return None
+    if response.status_code in (403, 429):
+        reset_at = _rate_limit_reset(response)
+        if reset_at is not None:
+            raise GitHubRateLimited(reset_at)
     if response.status_code != 200:
         raise GitHubAppError(
             "github_head_unreadable",
@@ -672,6 +687,24 @@ def branch_head(
             retryable=response.status_code >= 500,
         )
     return response.text.strip() or None
+
+
+def _rate_limit_reset(response: requests.Response) -> float | None:
+    headers = response.headers
+    retry_after = headers.get("Retry-After")
+    limited = headers.get("X-RateLimit-Remaining") == "0" or retry_after is not None
+    if not limited and response.status_code != 429:
+        return None
+    try:
+        reset_at = (
+            time.time() + float(retry_after)
+            if retry_after is not None
+            else float(headers.get("X-RateLimit-Reset") or 0)
+        )
+    except ValueError:
+        reset_at = 0
+    now = time.time()
+    return reset_at if reset_at > now else now + 60
 
 
 class GitHubSourceHost:

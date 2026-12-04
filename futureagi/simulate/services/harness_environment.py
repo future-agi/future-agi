@@ -33,6 +33,7 @@ from django.db.models import (
     TextField,
     Value,
     When,
+    prefetch_related_objects,
 )
 from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
@@ -444,7 +445,11 @@ def environment_row(
         "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
         "tools_count": _tools_count(contract),
         "runs_count": runs_count,
-        "agent_version": version_ref(job.agent_version),
+        "agent_version": version_ref(
+            job.run_test.agent_version
+            if job.agent_version_id is None and job.run_test is not None
+            else job.agent_version
+        ),
         "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
         "last_updated": _isoformat(job.content_updated_at or job.created_at),
@@ -461,6 +466,14 @@ def environment_rows(
     ).select_related("agent_version", "run_test")
     last_runs = run_summaries(list(executions))
     agents = _agents_by_run_test(jobs)
+    build_agents = _agents_by_version(jobs)
+    prefetch_related_objects(
+        [job for job in jobs if job.agent_version_id is None and job.run_test_id],
+        Prefetch(
+            "run_test__agent_version",
+            queryset=AgentVersion._base_manager.defer("configuration_snapshot"),
+        ),
+    )
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
@@ -503,7 +516,11 @@ def environment_rows(
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
             ),
-            "agent": agents.get(job.run_test_id),
+            "agent": (
+                agents.get(job.run_test_id)
+                if job.run_test_id
+                else build_agents.get(job.agent_version_id)
+            ),
             "last_run": last_runs.get(job.last_execution_id),
             "epoch_pickable": job.epoch_pickable,
         }
@@ -541,6 +558,23 @@ def _agents_by_run_test(
                 "name": agent.agent_name or None,
             }
     return agents
+
+
+def _agents_by_version(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[Any, dict[str, Any]]:
+    rows = AgentVersion._base_manager.filter(
+        id__in=[
+            job.agent_version_id
+            for job in jobs
+            if job.run_test_id is None and job.agent_version_id
+        ],
+        agent_definition__deleted=False,
+    ).values_list("id", "agent_definition_id", "agent_definition__agent_name")
+    return {
+        version_id: {"id": str(definition_id), "name": name or None}
+        for version_id, definition_id, name in rows
+    }
 
 
 def version_ref(
@@ -1908,6 +1942,7 @@ def _world_tables(
 def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
     """The agent under test, as the platform recorded it for this environment's run."""
     from simulate.models import RunTest
+    from simulate.services.hosted_harness import _unpinned_agent_version
 
     run_test = (
         RunTest.objects.filter(id=job.run_test_id, deleted=False)
@@ -1921,8 +1956,12 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         definition = job.agent_version.agent_definition
     if definition is None:
         return None
-    # The environment's own pin; an unpinned environment runs the agent's active version.
-    version = job.agent_version or definition.active_version
+    # The environment's own pin, else the version its runs use.
+    version = (
+        job.agent_version
+        or (_unpinned_agent_version(job) if run_test is not None else None)
+        or definition.active_version
+    )
     if version is not None and version.agent_definition_id != definition.id:
         version = definition.active_version
     return {

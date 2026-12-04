@@ -125,7 +125,7 @@ export default function AgentTracingProjectNote({
             onError: (err) => {
               setObsOverride(null);
               setErrorText(
-                errorMessage(err) || "Couldn't turn observability on.",
+                errorMessage(err, "Couldn't turn observability on."),
               );
             },
           },
@@ -262,9 +262,7 @@ export default function AgentTracingProjectNote({
           onLinked?.(next);
         },
         onError: (err) => {
-          setErrorText(
-            errorMessage(err) || "Couldn't create a tracing project.",
-          );
+          setErrorText(errorMessage(err, "Couldn't create a tracing project."));
         },
       },
     );
@@ -294,7 +292,7 @@ export default function AgentTracingProjectNote({
             return;
           }
           setErrorText(
-            errorMessage(err) || "Couldn't link that tracing project.",
+            errorMessage(err, "Couldn't link that tracing project."),
           );
         },
       },

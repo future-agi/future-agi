@@ -74,7 +74,7 @@ def _environment_jobs(
 def _environments(
     workspace: Any,
 ) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
-    return _environment_jobs(workspace).filter(_owner=OuterRef("pk"))
+    return _environment_jobs(workspace).filter(owned_by(OuterRef("pk")))
 
 
 def annotate_agent_rows(
@@ -185,6 +185,7 @@ def environment_refs(
     jobs = (
         _environment_jobs(workspace)
         .filter(_owner__in=[agent.id for agent in agents])
+        .defer("stage_outputs", "failure", "capability_snapshot")
         .annotate(
             position=Window(
                 RowNumber(),
@@ -270,17 +271,19 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     }
     counts = (
         HostedHarnessJob.no_workspace_objects.filter(
-            agent_version_id__in=ids,
-            run_test__deleted=False,
+            Q(agent_version_id__in=ids)
+            | Q(agent_version__isnull=True, run_test__agent_version_id__in=ids),
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
             environment__isnull=True,
             deleted=False,
         )
-        .values("agent_version_id")
+        .annotate(_version=Coalesce("agent_version_id", "run_test__agent_version_id"))
+        .values("_version")
         .annotate(total=Count("id"))
     )
     return {
         "runtimes": runtimes,
-        "environments_count": {row["agent_version_id"]: row["total"] for row in counts},
+        "environments_count": {row["_version"]: row["total"] for row in counts},
     }
 
 

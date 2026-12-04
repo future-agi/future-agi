@@ -51,7 +51,7 @@ export default function AgentMoreMenu({ agent }) {
         navigate(CONNECTED_AGENTS_PATH);
       },
       onError: (error) =>
-        enqueueSnackbar(errorMessage(error) || "Couldn't delete this agent", {
+        enqueueSnackbar(errorMessage(error, "Couldn't delete this agent"), {
           variant: "error",
         }),
     });

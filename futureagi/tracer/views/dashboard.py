@@ -5978,7 +5978,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return an exact finite value page for a simulation property."""
         try:
             if metric_type == "eval_metric":
-                from simulate.models import SimulateEvalConfig
+                from simulate.models import AgentDefinition, SimulateEvalConfig
+                from simulate.services.voice_binding import workspace_scope_q
 
                 property_kind = query_params.get("_property_kind")
 
@@ -5989,7 +5990,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         run_test__deleted=False,
                         run_test__agent_definition_id__isnull=False,
                         run_test__agent_definition__organization_id=request.workspace.organization_id,
-                        run_test__agent_definition__workspace=request.workspace,
+                        run_test__agent_definition_id__in=AgentDefinition.no_workspace_objects.filter(
+                            workspace_scope_q(
+                                request.workspace, request.workspace.organization_id
+                            )
+                        ).values("id"),
                         run_test__agent_definition__deleted=False,
                         eval_template__deleted=False,
                         deleted=False,
@@ -6143,15 +6148,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     def simulation_agents(self, request):
         """Return simulation agents with their observability project links."""
         from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding import workspace_scope_q
 
         # Without a workspace the filter below would match rows with no
         # workspace in any organization, so return an empty list instead.
         if getattr(request, "workspace", None) is None:
             return self._gm.success_response({"agents": []})
 
-        agents = AgentDefinition.objects.filter(
+        agents = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(request.workspace, request.workspace.organization_id),
             organization=request.organization,
-            workspace=request.workspace,
             deleted=False,
         ).select_related(
             "observability_provider",

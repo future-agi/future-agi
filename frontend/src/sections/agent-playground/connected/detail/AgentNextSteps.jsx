@@ -110,7 +110,7 @@ export function ConnectTracesDrawer({
             setConflict(parsed);
             return;
           }
-          enqueueSnackbar(errorMessage(e) || "Couldn't link that project", {
+          enqueueSnackbar(errorMessage(e, "Couldn't link that project"), {
             variant: "error",
           });
         },
@@ -489,7 +489,7 @@ export default function AgentNextSteps({ agent }) {
   }
 
   const fail = (fallback) => (e) =>
-    enqueueSnackbar(errorMessage(e) || fallback, { variant: "error" });
+    enqueueSnackbar(errorMessage(e, fallback), { variant: "error" });
 
   const confirm = () => {
     const done = () => setConfirming(null);

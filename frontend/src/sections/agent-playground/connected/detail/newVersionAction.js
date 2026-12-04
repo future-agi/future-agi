@@ -1,3 +1,5 @@
+import { isLiveKitProvider } from "src/sections/agents/constants";
+
 // How a new version arrives for this agent: a code agent syncs its branch (or
 // takes a new upload), a provider agent syncs the provider, a phone or LiveKit
 // agent can't be re-read so its prompt and settings are edited by hand, a
@@ -27,7 +29,7 @@ export const newVersionAction = (agent) => {
       hint: `Sync from ${agent.source === "vapi" ? "Vapi" : "Retell"} and save any changes as a new version`,
     };
   }
-  if (agent.source === "phone" || agent.source === "livekit") {
+  if (agent.source === "phone" || isLiveKitProvider(agent.source)) {
     return {
       label: "Add version",
       icon: "solar:add-circle-linear",
