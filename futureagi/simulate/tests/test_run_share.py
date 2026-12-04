@@ -5,8 +5,9 @@ from __future__ import annotations
 import ast
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
@@ -29,6 +30,7 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunStopRecord,
     RunTest,
     Scenarios,
     SimulationRunShareLink,
@@ -38,12 +40,14 @@ from simulate.serializers.live_view import (
     RunShareResponseSerializer,
     SharedRunReportResponseSerializer,
 )
+from simulate.services.harness_cancel import confirm_cancel
 from simulate.services.hosted_harness import (
     create_hosted_job,
     create_selected_harness_run,
     provision_scenarios,
     record_cleanup,
     register_attempt,
+    request_cancellation,
 )
 from simulate.tests.test_harness_provider import _v1_payload
 from tfc.constants.roles import OrganizationRoles
@@ -448,17 +452,22 @@ def test_t17_share_payload_never_exposes_listen_url_or_secrets(
     run = _create_hosted_run(
         user=user,
         workspace=workspace,
-        scenario_keys=("sensitive-call", "unscorable-call"),
-        job_state=HostedHarnessJob.State.COMPLETED,
-        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+        scenario_keys=("sensitive-call", "unscorable-call", "job-failure-call"),
+        job_state=HostedHarnessJob.State.FAILED,
+        exec_status=TestExecution.ExecutionStatus.FAILED,
     )
-    # Plant secrets and listen URLs in internal DB columns and events.
+    # Plant secrets and listen URLs in internal DB columns, job.failure.code, and events.
     payload_with_secrets = dict(run.payload)
     payload_with_secrets["secrets"] = {"vapi_api_key": "sk-job-payload-secret"}
     run.payload = payload_with_secrets
-    run.save(update_fields=["payload"])
+    run.failure = {
+        "domain": "infrastructure",
+        "code": "sk-job-code-canary-222",
+        "message": "wss://vapi.secret/job-failure-msg",
+    }
+    run.save(update_fields=["payload", "failure"])
 
-    call, unscorable_call = list(
+    call, unscorable_call, job_failure_call = list(
         CallExecution.no_workspace_objects.filter(
             test_execution_id=run.test_execution_id
         ).order_by("created_at", "id")
@@ -507,10 +516,15 @@ def test_t17_share_payload_never_exposes_listen_url_or_secrets(
         turns=5,
         failure={
             "domain": "grading",
-            "code": "judge_timeout",
+            "code": "wss://vapi.secret/code-canary-111",
             "message": "judge timeout with Bearer tok_secret_xyz",
         },
     )
+
+    job_failure_call.status = CallExecution.CallStatus.FAILED
+    job_failure_call.started_at = timezone.now() - timedelta(seconds=10)
+    job_failure_call.completed_at = timezone.now()
+    job_failure_call.save(update_fields=["status", "started_at", "completed_at"])
 
     attempt = run.attempts.order_by("attempt_number").first()
     HostedHarnessEvent.no_workspace_objects.create(
@@ -555,9 +569,9 @@ def test_t17_share_payload_never_exposes_listen_url_or_secrets(
     }
     assert set(report.keys()).isdisjoint(forbidden_keys)
 
-    # Gate G1 #2: connectivity/provider_rate_limited maps to interrupted (verdict=None);
-    # completed-but-unscorable grading failure maps to done/unmeasured (not_scored).
-    assert report["counts"]["interrupted"] == 1
+    # Gate G1 #2: connectivity/provider_rate_limited and infra job failure map to interrupted
+    # (verdict=None); completed-but-unscorable grading failure maps to done/unmeasured (not_scored).
+    assert report["counts"]["interrupted"] == 2
     assert report["counts"]["not_scored"] == 1
     assert report["counts"]["done"] == 1
     assert report["counts"]["failed"] == 0
@@ -576,9 +590,18 @@ def test_t17_share_payload_never_exposes_listen_url_or_secrets(
         == LiveTrialVerdict.UNMEASURED.value
     )
     assert trials_by_id[str(unscorable_call.id)]["ended_reason"] == {
-        "code": "judge_timeout",
+        "code": "unknown_failure",
         "domain": "grading",
         "text": "Trial finished but could not be graded.",
+    }
+    assert (
+        trials_by_id[str(job_failure_call.id)]["state"]
+        == LiveTrialState.INTERRUPTED.value
+    )
+    assert trials_by_id[str(job_failure_call.id)]["ended_reason"] == {
+        "code": "unknown_failure",
+        "domain": "infrastructure",
+        "text": "Interrupted by an infrastructure failure.",
     }
 
     serialized = json.dumps(report)
@@ -587,6 +610,8 @@ def test_t17_share_payload_never_exposes_listen_url_or_secrets(
         "listenUrl",
         "listen_live",
         "vapi.secret",
+        "code-canary-111",
+        "sk-job-code-canary-222",
         "sk-job-payload-secret",
         "sk-live-secret-key",
         "super-secret-token",
@@ -1024,7 +1049,7 @@ def test_run_share_modules_have_no_ee_imports():
         "models/run_share_link.py",
         "selectors/run_share.py",
         "services/run_share.py",
-        "migrations/0142_simulation_run_share_link.py",
+        "migrations/0143_simulation_run_share_link.py",
     )
     for rel_path in modules:
         tree = ast.parse((simulate_dir / rel_path).read_text())
@@ -1116,3 +1141,202 @@ def test_shared_report_query_count_is_bounded_without_n_plus_one(
     assert report["counts"]["total"] == 10
     assert report["counts"]["passed"] == 10
     assert len(report["trials"]) == 10
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_shared_report_preserves_stop_history_across_stop_resume_and_complete(
+    auth_client, api_client, user, workspace
+):
+    t0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("resume-a", "resume-b"),
+        job_state=HostedHarnessJob.State.RUNNING,
+        exec_status=TestExecution.ExecutionStatus.RUNNING,
+        connector="hosted_agent",
+    )
+    first_call, second_call = list(
+        CallExecution.no_workspace_objects.filter(
+            test_execution_id=run.test_execution_id
+        ).order_by("created_at", "id")
+    )
+    first_call.status = CallExecution.CallStatus.COMPLETED
+    first_call.save(update_fields=["status"])
+    _attach_receipt(run, first_call, receipt_status="passed", turns=4)
+
+    # First stop at T0, confirmed at T0 + 1m -> persists RunStopRecord #1.
+    with patch("django.utils.timezone.now", return_value=t0):
+        request_cancellation(run, "user_canceled")
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.CANCELED,
+        current_stage="canceled",
+        terminal_at=t0 + timedelta(seconds=30),
+    )
+    TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.CANCELLED,
+        completed_at=t0 + timedelta(seconds=30),
+    )
+    run.refresh_from_db()
+    with patch("django.utils.timezone.now", return_value=t0 + timedelta(minutes=1)):
+        confirm_cancel(run)
+
+    # Resume unfinished call via rerun-calls (clears HostedHarnessJob.cancel_* fields).
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+    ):
+        resume_resp = auth_client.post(
+            f"/simulate/test-executions/{run.test_execution_id}/rerun-calls/",
+            {"rerun_type": "call_and_eval", "unfinished_only": True},
+            format="json",
+        )
+    assert resume_resp.status_code == status.HTTP_202_ACCEPTED, resume_resp.content
+    run.refresh_from_db()
+    assert run.cancel_requested_at is None
+
+    # Complete the resumed call and settle the run as COMPLETED.
+    second_call.refresh_from_db()
+    second_call.status = CallExecution.CallStatus.COMPLETED
+    second_call.save(update_fields=["status"])
+    _attach_receipt(run, second_call, receipt_status="passed", turns=5)
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        terminal_at=t0 + timedelta(minutes=3),
+    )
+    TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        completed_at=t0 + timedelta(minutes=3),
+    )
+
+    share_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert share_resp.status_code == status.HTTP_201_CREATED, share_resp.content
+    report = api_client.get(
+        f"/simulate/v3/shared-runs/{share_resp.json()['token']}/"
+    ).json()
+
+    assert SharedRunReportResponseSerializer(data=report).is_valid(), report
+    assert report["status"] == LiveRunStatus.COMPLETED.value
+    assert len(report["stops"]) == 1
+    assert report["stops"][0]["status"] == RunStopRecord.Status.CONFIRMED
+    assert (
+        report["stops"][0]["confirmed_by"]
+        == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+    )
+    assert report["stops"][0]["requested_at"] == t0.isoformat()
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_shared_report_preserves_multiple_stops_newest_first_across_resume(
+    auth_client, api_client, user, workspace
+):
+    t0 = datetime(2026, 12, 4, 11, 0, 0, tzinfo=UTC)
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("multi-stop-a", "multi-stop-b"),
+        job_state=HostedHarnessJob.State.RUNNING,
+        exec_status=TestExecution.ExecutionStatus.RUNNING,
+        connector="hosted_agent",
+    )
+    first_call, second_call = list(
+        CallExecution.no_workspace_objects.filter(
+            test_execution_id=run.test_execution_id
+        ).order_by("created_at", "id")
+    )
+    first_call.status = CallExecution.CallStatus.COMPLETED
+    first_call.save(update_fields=["status"])
+    _attach_receipt(run, first_call, receipt_status="passed", turns=3)
+
+    # First stop at T0, confirmed at T0 + 1m.
+    with patch("django.utils.timezone.now", return_value=t0):
+        request_cancellation(run, "user_canceled")
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.CANCELED,
+        current_stage="canceled",
+        terminal_at=t0 + timedelta(seconds=30),
+    )
+    TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.CANCELLED,
+        completed_at=t0 + timedelta(seconds=30),
+    )
+    run.refresh_from_db()
+    with patch("django.utils.timezone.now", return_value=t0 + timedelta(minutes=1)):
+        confirm_cancel(run)
+
+    # Resume unfinished call in place.
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+    ):
+        resume_resp = auth_client.post(
+            f"/simulate/test-executions/{run.test_execution_id}/rerun-calls/",
+            {"rerun_type": "call_and_eval", "unfinished_only": True},
+            format="json",
+        )
+    assert resume_resp.status_code == status.HTTP_202_ACCEPTED, resume_resp.content
+
+    # Second stop at T0 + 5m, confirmed at T0 + 6m.
+    t_second = t0 + timedelta(minutes=5)
+    run.refresh_from_db()
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.RUNNING,
+        current_stage="running",
+    )
+    run.refresh_from_db()
+    with patch("django.utils.timezone.now", return_value=t_second):
+        request_cancellation(run, "ttl_exceeded")
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.CANCELED,
+        current_stage="canceled",
+        terminal_at=t_second + timedelta(seconds=30),
+    )
+    TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.CANCELLED,
+        completed_at=t_second + timedelta(seconds=30),
+    )
+    second_call.refresh_from_db()
+    second_call.status = CallExecution.CallStatus.CANCELLED
+    second_call.save(update_fields=["status"])
+    run.refresh_from_db()
+    with patch(
+        "django.utils.timezone.now", return_value=t_second + timedelta(minutes=1)
+    ):
+        confirm_cancel(run)
+
+    share_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert share_resp.status_code == status.HTTP_201_CREATED, share_resp.content
+    report = api_client.get(
+        f"/simulate/v3/shared-runs/{share_resp.json()['token']}/"
+    ).json()
+
+    assert SharedRunReportResponseSerializer(data=report).is_valid(), report
+    assert report["status"] == LiveRunStatus.STOPPED.value
+    assert len(report["stops"]) == 2
+    assert report["stops"][0]["requested_at"] == t_second.isoformat()
+    assert report["stops"][1]["requested_at"] == t0.isoformat()
+    assert report["stops"][0]["status"] == RunStopRecord.Status.CONFIRMED
+    assert report["stops"][1]["status"] == RunStopRecord.Status.CONFIRMED

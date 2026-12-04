@@ -36,10 +36,11 @@ from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.services.harness_cancel import (
     RunStop,
     cancel_status,
+    stop_history,
     stop_kind,
-    stop_summary,
 )
 from simulate.services.harness_environment import environment_name
+from simulate.services.harness_provider import request_workspace
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
@@ -50,7 +51,6 @@ from simulate.services.run_results_v3 import (
     call_scenario_sources,
     row_level_columns,
 )
-from simulate.views.scoping import run_test_workspace_filter
 from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
@@ -94,9 +94,16 @@ _ENDED_REASON_TEXT_BY_CODE: dict[str, str] = {
     "target_agent_stalled": "The agent stopped responding during the trial.",
     "result_not_received": "The trial ended before its result was recorded.",
     "terminal_delivery_incomplete": "The trial result was not delivered before shutdown.",
+    "actor_missing": "Trial could not be graded because a required actor was missing.",
+    "worker_limits_not_enforced": "Trial could not be graded because worker limits were not enforced.",
+    "agent_failed": "The agent failed during the trial.",
+    "no_score": "Trial finished without a score.",
+    "inconclusive": "Trial finished with an inconclusive result.",
     "not_started": "Didn't start before the run ended.",
     "trial_interrupted": "Interrupted before the trial finished.",
+    "unknown_failure": "Interrupted before the trial finished.",
 }
+_ALLOWED_PUBLIC_FAILURE_CODES = frozenset(_ENDED_REASON_TEXT_BY_CODE)
 
 _ENDED_REASON_TEXT_BY_DOMAIN: dict[str, str] = {
     "agent": "The agent failed during the trial.",
@@ -181,6 +188,20 @@ def hosted_job_for_execution(execution: TestExecution) -> HostedHarnessJob | Non
         return None
 
 
+def _relation_workspace_filter(relation_prefix: str, workspace: Any) -> Q:
+    if workspace is None:
+        return Q(**{f"{relation_prefix}__workspace__isnull": True})
+    workspace_query = Q(**{f"{relation_prefix}__workspace": workspace})
+    if getattr(workspace, "is_default", False):
+        workspace_query |= Q(
+            **{
+                f"{relation_prefix}__workspace__is_default": True,
+                f"{relation_prefix}__workspace__organization_id": workspace.organization_id,
+            }
+        ) | Q(**{f"{relation_prefix}__workspace__isnull": True})
+    return workspace_query
+
+
 def scoped_test_execution_for_share(
     request: Any, test_execution_id: Any
 ) -> TestExecution | None:
@@ -190,6 +211,11 @@ def scoped_test_execution_for_share(
     )
     if organization is None:
         return None
+    workspace = request_workspace(request)
+    run_test_scope = _relation_workspace_filter("run_test", workspace)
+    job_scope = Q(hosted_harness_job__isnull=True) | _relation_workspace_filter(
+        "hosted_harness_job", workspace
+    )
     return cast(
         TestExecution | None,
         TestExecution.no_workspace_objects.select_related(
@@ -203,7 +229,8 @@ def scoped_test_execution_for_share(
             "hosted_harness_job__agent_version",
         )
         .filter(
-            run_test_workspace_filter(request, "run_test"),
+            run_test_scope,
+            job_scope,
             id=test_execution_id,
             run_test__organization=organization,
             run_test__deleted=False,
@@ -436,22 +463,28 @@ def _safe_ended_reason(
     domain: str,
     not_started: bool = False,
 ) -> SharedTrialEndedReason:
-    normalized_code = str(code or "error").strip().lower()[:128] or "error"
     normalized_domain = str(domain or "").strip().lower()
     if normalized_domain not in _HARNESS_FAILURE_DOMAIN_SET:
         normalized_domain = "infrastructure"
 
-    if normalized_code == "user_canceled" and not_started:
-        text = "Didn't start — run was stopped."
+    candidate_code = str(code or "").strip().lower()
+    if candidate_code in _ALLOWED_PUBLIC_FAILURE_CODES:
+        public_code = candidate_code
+        if public_code == "user_canceled" and not_started:
+            text = "Didn't start — run was stopped."
+        else:
+            text = _ENDED_REASON_TEXT_BY_CODE[public_code]
     else:
-        text = _ENDED_REASON_TEXT_BY_CODE.get(
-            normalized_code,
-            _ENDED_REASON_TEXT_BY_DOMAIN.get(
+        public_code = "not_started" if not_started else "unknown_failure"
+        text = (
+            _ENDED_REASON_TEXT_BY_CODE["not_started"]
+            if not_started
+            else _ENDED_REASON_TEXT_BY_DOMAIN.get(
                 normalized_domain, "Interrupted before the trial finished."
-            ),
+            )
         )
     return SharedTrialEndedReason(
-        code=normalized_code,
+        code=public_code,
         domain=normalized_domain,
         text=text[:500],
     )
@@ -827,8 +860,7 @@ def _build_shared_report_in_context(
         sortable_trials.append((sort_key, row))
 
     sortable_trials.sort(key=lambda item: item[0])
-    stop = stop_summary(job) if job is not None else None
-    stops: list[RunStop] = [stop] if stop is not None else []
+    stops: list[RunStop] = stop_history(job) if job is not None else []
 
     return SharedRunReportData(
         test_execution_id=str(execution.id),
