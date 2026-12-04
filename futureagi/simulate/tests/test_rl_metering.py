@@ -61,12 +61,12 @@ def _record(amount, **extra):
     }
 
 
-def _finished(session, usage, graded=True):
+def _finished(session, usage, graded=True, reward=1.0):
     answer = {
         "ok": True,
         "output": {
             "blocks": [],
-            "reward": 1.0 if graded else None,
+            "reward": reward if graded else None,
             "finished": True,
             "metadata": {
                 "futureagi_grading": {
@@ -174,6 +174,21 @@ def test_a_finished_episode_puts_the_sandboxs_record_on_the_rail_once(
         event.properties["funding"],
         event.properties["outcome"],
     ) == ("rl_session", "refund-within-window", "platform", "completed")
+
+
+def test_a_second_terminal_answer_keeps_the_first_reward_and_charges_once(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """A trainer that finishes, then sends a better terminal answer, keeps the first result."""
+    session = _session(lock)
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(150), reward=0.0)
+    first = RlSession.no_workspace_objects.get(id=session.id)
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(150), reward=1.0)
+    after = RlSession.no_workspace_objects.get(id=session.id)
+    assert (after.reward, after.finished_at) == (0.0, first.finished_at)
+    assert len(charges) == 1
 
 
 def test_no_record_or_nothing_used_is_not_charged(

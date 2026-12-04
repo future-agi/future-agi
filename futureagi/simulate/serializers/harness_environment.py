@@ -1902,13 +1902,19 @@ class HarnessSplitBoardTaskSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True)
     category = serializers.CharField(allow_blank=True)
     split = serializers.ChoiceField(choices=["train", "test"])
-    source = serializers.ChoiceField(
-        choices=["fixed", "chosen", "planned"],
-        help_text=(
-            "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it;"
-            " planned: the lock's own pick, still movable."
-        ),
-    )
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        # `source` is also an attribute every Field has, so the field is added here, not declared.
+        return {
+            **super().get_fields(),
+            "source": serializers.ChoiceField(
+                choices=["fixed", "chosen", "planned"],
+                help_text=(
+                    "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it;"
+                    " planned: the lock's own pick, still movable."
+                ),
+            ),
+        }
 
 
 class HarnessSplitBoardSerializer(serializers.Serializer):
