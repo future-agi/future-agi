@@ -293,13 +293,13 @@ export default function AgentDefinitionTab() {
   const traceMode = traced ? "link" : tracingUnknown ? "both" : "setup";
   const facts = factsOf(agent ?? {}, version ?? {}, details?.agent);
   const source = agent?.source ?? version?.config?.provider;
+  const isPhone = source === "phone";
   const readFrom = source ? sourceLabel(source) : null;
-  const provenance =
-    source === "phone"
-      ? "Read-only · entered by you"
-      : readFrom
-        ? `Read-only · read from ${readFrom}`
-        : "Read-only";
+  const provenance = isPhone
+    ? "Read-only · entered by you"
+    : readFrom
+      ? `Read-only · read from ${readFrom}`
+      : "Read-only";
   // Facts wait for the selected version, so another version's never show
   // under its label.
   const factsNote =
@@ -540,7 +540,7 @@ export default function AgentDefinitionTab() {
           )}
         </>
       )}
-      {agent && (
+      {agent && !isPhone && (
         <AgentEnvValues
           key={agentId}
           agentId={agentId}
@@ -555,6 +555,7 @@ export default function AgentDefinitionTab() {
       {!agent || (isCode && stored.isLoading) ? (
         <ObservabilityToggleSkeleton />
       ) : (
+        !isPhone &&
         (!isCode || traced || agent.observabilityEnabled) && (
           <ObservabilityToggle agent={agent} isCode={isCode} />
         )
