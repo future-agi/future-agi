@@ -35,8 +35,13 @@ from simulate.models import (
 from simulate.models import (
     TestExecution as SimulationTestExecution,
 )
+from simulate.selectors.live_run import (
+    build_live_run_snapshot,
+    scoped_live_execution,
+)
 from simulate.serializers.live_view import (
     LiveRunCountsSerializer,
+    LiveRunSnapshotSerializer,
     SimulationRunGroupCreateResponseSerializer,
     SimulationRunGroupDetailResponseSerializer,
 )
@@ -2219,3 +2224,131 @@ def test_lease_expiry_mid_create_transaction_rolls_back_child_atomically(
         swept = sweep_orphaned_queued_runs(now=timezone.now() + timedelta(minutes=5))
     assert swept["dispatched"] == 0
     assert sweeper_dispatch.call_count == 0
+
+
+def test_live_snapshot_populates_group_ref_for_group_members_and_none_for_standalone(
+    auth_client, organization, workspace
+):
+    from simulate.services.hosted_harness import create_selected_harness_run
+
+    env_a = _make_environment(
+        organization, workspace, key="live-grp-env-a", name="Support staging"
+    )
+    env_b = _make_environment(
+        organization, workspace, key="live-grp-env-b", name="Support prod"
+    )
+    standalone_env = _make_environment(
+        organization, workspace, key="live-grp-env-solo", name="Standalone env"
+    )
+
+    with patch("simulate.services.run_groups.start_hosted_harness_gateway_workflow"):
+        create_resp = auth_client.post(
+            RUN_GROUPS_URL,
+            {"environment_ids": [str(env_a.id), str(env_b.id)], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-live-snapshot-group",
+        )
+    assert create_resp.status_code == status.HTTP_202_ACCEPTED
+    created = create_resp.json()
+    group_id = created["group_id"]
+    member_one_execution_id = created["runs"][0]["test_execution_id"]
+    member_two_execution_id = created["runs"][1]["test_execution_id"]
+
+    standalone_job, _ = create_selected_harness_run(
+        standalone_env,
+        scenario_keys=["scenario-a"],
+        trials=1,
+        idempotency_key="idem-live-snapshot-standalone",
+    )
+    standalone_execution_id = str(standalone_job.test_execution_id)
+
+    for execution_id, expected_position in (
+        (member_one_execution_id, 1),
+        (member_two_execution_id, 2),
+    ):
+        resp = auth_client.get(f"/simulate/v3/test-executions/{execution_id}/live/")
+        assert resp.status_code == status.HTTP_200_OK
+        payload = resp.json()
+        serializer = LiveRunSnapshotSerializer(data=payload)
+        assert serializer.is_valid(), serializer.errors
+        assert payload["run"]["group"] == {
+            "id": group_id,
+            "member_count": 2,
+            "position": expected_position,
+        }
+
+    solo_resp = auth_client.get(
+        f"/simulate/v3/test-executions/{standalone_execution_id}/live/"
+    )
+    assert solo_resp.status_code == status.HTTP_200_OK
+    solo_payload = solo_resp.json()
+    solo_serializer = LiveRunSnapshotSerializer(data=solo_payload)
+    assert solo_serializer.is_valid(), solo_serializer.errors
+    assert solo_payload["run"]["group"] is None
+
+    # Verify O(1) query parity: group member snapshot runs zero extra queries vs standalone.
+    scoped_member = scoped_live_execution(
+        test_execution_id=member_one_execution_id,
+        organization=organization,
+        workspace=workspace,
+    )
+    scoped_solo = scoped_live_execution(
+        test_execution_id=standalone_execution_id,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert scoped_member is not None and scoped_solo is not None
+    with CaptureQueriesContext(connection) as member_queries:
+        member_snapshot = build_live_run_snapshot(scoped_member)
+    with CaptureQueriesContext(connection) as solo_queries:
+        solo_snapshot = build_live_run_snapshot(scoped_solo)
+    assert member_snapshot["run"]["group"] == {
+        "id": group_id,
+        "member_count": 2,
+        "position": 1,
+    }
+    assert solo_snapshot["run"]["group"] is None
+    assert len(member_queries) == len(solo_queries)
+
+
+def test_live_snapshot_returns_none_for_soft_deleted_or_cross_org_run_group(
+    auth_client, organization, workspace
+):
+    env_a = _make_environment(
+        organization, workspace, key="live-grp-del-env", name="Support deleted"
+    )
+    with patch("simulate.services.run_groups.start_hosted_harness_gateway_workflow"):
+        create_resp = auth_client.post(
+            RUN_GROUPS_URL,
+            {"environment_ids": [str(env_a.id)], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-live-snapshot-deleted-group",
+        )
+    assert create_resp.status_code == status.HTTP_202_ACCEPTED
+    group_id = create_resp.json()["group_id"]
+    execution_id = create_resp.json()["runs"][0]["test_execution_id"]
+
+    # Soft-deleted group must not surface in live snapshot.
+    SimulationRunGroup.no_workspace_objects.filter(id=group_id).update(deleted=True)
+    scoped_deleted = scoped_live_execution(
+        test_execution_id=execution_id,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert scoped_deleted is not None
+    assert build_live_run_snapshot(scoped_deleted)["run"]["group"] is None
+
+    # Cross-org group mismatch must also return None.
+    other_org = Organization.objects.create(
+        name="Other Group Org", display_name="Other Group Org"
+    )
+    SimulationRunGroup.no_workspace_objects.filter(id=group_id).update(
+        deleted=False, organization=other_org
+    )
+    scoped_cross_org = scoped_live_execution(
+        test_execution_id=execution_id,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert scoped_cross_org is not None
+    assert build_live_run_snapshot(scoped_cross_org)["run"]["group"] is None

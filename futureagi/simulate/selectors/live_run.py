@@ -48,6 +48,7 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
     SimulateEvalConfig,
+    SimulationRunGroup,
     TestExecution,
 )
 from simulate.selectors.live_epoch import LiveRunEpoch, resolve_live_epoch
@@ -462,6 +463,7 @@ _LIVE_EXECUTION_SELECT_RELATED: tuple[str, ...] = (
     "hosted_harness_job__environment__environment_version",
     "hosted_harness_job__fix_run",
     "hosted_harness_job__fix_run__issue_job__evidence_import__source_issue",
+    "hosted_harness_job__run_group",
 )
 
 
@@ -2103,7 +2105,33 @@ def _resolve_epoch(job: HostedHarnessJob | None) -> LiveRunEpoch | None:
 
 
 def _resolve_group(job: HostedHarnessJob | None) -> LiveRunGroupRef | None:
-    return None
+    if job is None or job.run_group_id is None:
+        return None
+    if "run_group" in job._state.fields_cache:
+        group: SimulationRunGroup | None = job._state.fields_cache["run_group"]
+    else:
+        group = SimulationRunGroup.no_workspace_objects.filter(
+            id=job.run_group_id
+        ).first()
+    if group is None or group.deleted or group.organization_id != job.organization_id:
+        return None
+    member_count = group.member_count
+    position = job.run_group_position
+    if (
+        isinstance(member_count, bool)
+        or not isinstance(member_count, int)
+        or member_count < 1
+        or isinstance(position, bool)
+        or not isinstance(position, int)
+        or position < 1
+        or position > member_count
+    ):
+        return None
+    return {
+        "id": str(group.id),
+        "member_count": member_count,
+        "position": position,
+    }
 
 
 def _resolve_listen_live(
