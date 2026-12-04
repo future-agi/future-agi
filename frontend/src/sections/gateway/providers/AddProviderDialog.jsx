@@ -297,8 +297,8 @@ const STORED_KEY_UNVERIFIED =
   "key, or add model IDs manually below, to save changes.";
 
 const REENTER_KEY_FOR_DESTINATION =
-  "The provider address or API format changed, so the saved key is not " +
-  "reused. Re-enter the API key to save this change.";
+  "The provider address, API path prefix or API format changed, so the " +
+  "saved key is not reused. Re-enter the API key to save this change.";
 
 const REENTER_AWS_KEYS_FOR_DESTINATION =
   "The provider address changed (new region or API format), so the saved " +
@@ -327,6 +327,15 @@ const comparableBaseUrl = (value) => {
     authority.slice(at + 1).toLowerCase() +
     rest
   );
+};
+
+// An API path prefix as the backend compares it for a move: none stated is the
+// default segment; otherwise blanks and trailing slashes are dropped and a
+// leading slash added. Empty stays empty: no version segment at all.
+const comparablePathPrefix = (value) => {
+  if (value === undefined || value === null) return DEFAULT_API_PATH_PREFIX;
+  const trimmed = String(value).trim().replace(/\/+$/, "");
+  return trimmed && !trimmed.startsWith("/") ? `/${trimmed}` : trimmed;
 };
 
 // Summary labels, in form order so the summary reads like the dialog.
@@ -512,11 +521,12 @@ const AddProviderDialog = ({
       setApiFormat(storedFormat);
       // The format the key was saved for, not the repaired one shown: saving
       // a decision preset's chat format as System One moves the key too.
+      const storedPrefix = getApiPathPrefix(c);
       savedDestination.current = {
         baseUrl: c.base_url ?? c.baseUrl ?? "",
         apiFormat: normalizeApiFormat(c.api_format ?? c.apiFormat ?? "openai"),
+        apiPathPrefix: storedPrefix,
       };
-      const storedPrefix = getApiPathPrefix(c);
       setApiPathPrefix(storedPrefix);
       setModels(normalizeModels(c.models));
       setModelInput("");
@@ -571,13 +581,18 @@ const AddProviderDialog = ({
   const savedVertex = savedFor
     ? vertexSettingsFromUrl(savedFor.baseUrl)
     : null;
+  // Save sends a prefix only for the openai format; with none, the default
+  // segment applies, so leaving the format can move the key too.
+  const sentPathPrefix = apiFormat === "openai" ? apiPathPrefix : undefined;
   const movesStoredKey =
     savedFor !== null &&
-    (isVertexAuth
-      ? gcpProject.trim() !== savedVertex.project ||
-        gcpLocation.trim() !== savedVertex.location
-      : comparableBaseUrl(baseUrl) !== comparableBaseUrl(savedFor.baseUrl) ||
-        apiFormat !== savedFor.apiFormat);
+    (comparablePathPrefix(sentPathPrefix) !==
+      comparablePathPrefix(savedFor.apiPathPrefix) ||
+      (isVertexAuth
+        ? gcpProject.trim() !== savedVertex.project ||
+          gcpLocation.trim() !== savedVertex.location
+        : comparableBaseUrl(baseUrl) !== comparableBaseUrl(savedFor.baseUrl) ||
+          apiFormat !== savedFor.apiFormat));
 
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
@@ -678,6 +693,13 @@ const AddProviderDialog = ({
     // mistaken for a change.
     if (byNameFetchPrefix.current === null) return;
     if (byNameFetchPrefix.current === apiPathPrefix) return;
+    // The stored key is only listed at the prefix it was saved with; a new
+    // prefix is listed once a key is typed (the effect above).
+    if (
+      comparablePathPrefix(apiPathPrefix) !==
+      comparablePathPrefix(savedDestination.current?.apiPathPrefix)
+    )
+      return;
 
     const timer = setTimeout(() => {
       doFetchModels({

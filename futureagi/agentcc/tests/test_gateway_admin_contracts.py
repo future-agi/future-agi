@@ -15,12 +15,17 @@ from agentcc.contracts.gateway_admin import (
     OrgConfig as GatewayOrgConfig,
 )
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.serializers.provider_credential import (
+    changes_destination,
+    holds_saved_credentials,
+)
 from agentcc.services.config_push import (
     _assemble_providers,
     _build_payload,
     push_all_org_configs,
 )
 from agentcc.views.gateway import _prepare_vertex_provider_config
+from integrations.services.credentials import CredentialManager
 
 ORG_CONFIG_FIXTURE = (
     Path(__file__).resolve().parent / "fixtures/gateway_org_config.full.json"
@@ -264,6 +269,103 @@ def test_assemble_providers_maps_legacy_aws_credentials_to_gateway_contract(
     assert providers["bedrock"]["api_path_prefix"] == ""
     assert "access_key" not in providers["bedrock"]
     assert "ignored" not in providers["bedrock"]
+
+
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_falls_back_to_an_extra_config_secret(
+    mock_manager,
+    mock_decrypt,
+):
+    # A row saved before secrets were refused in extra_config keeps working:
+    # a field the encrypted credentials lack is taken from there, under the
+    # first spelling the contract reads.
+    mock_decrypt.return_value = {}
+    mock_manager.filter.return_value = [
+        SimpleNamespace(
+            provider_name="custom",
+            encrypted_credentials=b"encrypted",
+            extra_config={
+                "apiKey": "synthetic-camel-key",
+                "api_key": "synthetic-snake-key",
+                "awsAccessKeyID": "synthetic-access-key",
+                "api_path_prefix": "/openai/v1",
+                "weight": 2,
+            },
+            base_url="https://api.provider.example",
+            api_format="openai",
+            models_list=["custom-model"],
+            default_timeout_seconds=30,
+            max_concurrent=10,
+            conn_pool_size=20,
+        )
+    ]
+
+    pushed = _assemble_providers("org-123")["custom"]
+
+    assert pushed["api_key"] == "synthetic-snake-key"
+    assert pushed["aws_access_key_id"] == "synthetic-access-key"
+    assert pushed["api_path_prefix"] == "/openai/v1"
+    assert pushed["weight"] == 2
+    assert "apiKey" not in pushed and "awsAccessKeyID" not in pushed
+
+
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_prefers_the_encrypted_credentials(
+    mock_manager,
+    mock_decrypt,
+):
+    mock_decrypt.return_value = {
+        "api_key": "synthetic-encrypted-key",
+        "aws_secret_access_key": "synthetic-encrypted-secret",
+    }
+    mock_manager.filter.return_value = [
+        SimpleNamespace(
+            provider_name="custom",
+            encrypted_credentials=b"encrypted",
+            extra_config={
+                "apiKey": "synthetic-legacy-key",
+                "api_key": "synthetic-legacy-snake-key",
+                "awsSecretAccessKey": "synthetic-legacy-secret",
+                "awsAccessKeyId": "synthetic-legacy-access-key",
+            },
+            base_url="https://api.provider.example",
+            api_format="openai",
+            models_list=["custom-model"],
+            default_timeout_seconds=30,
+            max_concurrent=10,
+            conn_pool_size=20,
+        )
+    ]
+
+    pushed = _assemble_providers("org-123")["custom"]
+
+    assert pushed["api_key"] == "synthetic-encrypted-key"
+    assert pushed["aws_secret_access_key"] == "synthetic-encrypted-secret"
+    # Only the field the encrypted credentials lack falls back.
+    assert pushed["aws_access_key_id"] == "synthetic-legacy-access-key"
+    assert "synthetic-legacy-key" not in json.dumps(pushed)
+    assert "synthetic-legacy-secret" not in json.dumps(pushed)
+
+
+def test_a_row_with_an_extra_config_secret_still_needs_a_key_to_move():
+    # The fallback is safe only because such a row counts as holding a key,
+    # so a move without a new one is refused (route tests:
+    # test_provider_credential_api.py TestSecretsOutsideTheEncryptedCredentials).
+    row = SimpleNamespace(
+        base_url="https://api.provider.example",
+        api_format="openai",
+        extra_config={"apiKey": "synthetic-legacy-key"},
+        encrypted_credentials=CredentialManager.encrypt({}),
+    )
+
+    assert holds_saved_credentials(row)
+    assert changes_destination(row, {"base_url": "https://elsewhere.example"})
 
 
 @patch("integrations.services.credentials.CredentialManager.decrypt")

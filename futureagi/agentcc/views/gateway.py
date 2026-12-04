@@ -68,12 +68,18 @@ from agentcc.serializers.provider_credential import (
     allows_keyless_system_one,
     changes_destination,
     holds_saved_credentials,
+    masked_value_error,
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     push_all_org_configs_activity,
     push_org_config,
     validate_org_config,
+)
+from agentcc.services.credential_manager import (
+    CREDENTIAL_FIELD_SPELLINGS,
+    SECRET_CREDENTIAL_FIELDS,
+    secret_keys_in,
 )
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
@@ -97,18 +103,20 @@ _GATEWAY_SYNC_WARNING = (
     "Config saved but gateway sync failed. Changes will apply on next gateway restart."
 )
 
-# The update-provider credential fields that are a key or other secret; a
-# region alone is not one, so it cannot carry a move to a new destination.
-_SECRET_CREDENTIAL_FIELDS = (
-    "api_key",
-    "api_secret",
-    "access_key",
-    "secret_key",
-    "aws_access_key_id",
-    "aws_secret_access_key",
-    "aws_session_token",
-    "service_account_json",
-)
+
+def _fold_credential_spellings(provider_config):
+    """``provider_config`` with each credential under its own field name.
+
+    A key sent as apiKey, awsSecretAccessKey or another spelling the gateway
+    contract reads would otherwise land in plain-text extra_config. The field
+    name wins when both are sent, as it does in the contract.
+    """
+    config = dict(provider_config)
+    for spelling, field in CREDENTIAL_FIELD_SPELLINGS.items():
+        if spelling != field and spelling in config:
+            value = config.pop(spelling)
+            config.setdefault(field, value)
+    return config
 
 
 def _prepare_vertex_provider_config(provider_config):
@@ -757,6 +765,7 @@ class AgentccGatewayViewSet(ViewSet):
             provider_config = request.validated_data.get("config")
             if not provider_name or not provider_config:
                 return self._gm.bad_request("name and config are required")
+            provider_config = _fold_credential_spellings(provider_config)
             lookup = {
                 "organization": org,
                 "provider_name": provider_name,
@@ -854,6 +863,15 @@ class AgentccGatewayViewSet(ViewSet):
                 "display_name": provider_config.get("display_name", "")
                 or provider_name,
             }
+            # A masked value from a read is not a key, in any field.
+            if reason := masked_value_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # What is left is stored, and read back, in plain text.
+            if secret_keys := secret_keys_in(defaults["extra_config"]):
+                return self._gm.bad_request(
+                    "config cannot hold a key or other secret outside the "
+                    f"credential fields ({', '.join(secret_keys)})."
+                )
             with transaction.atomic():
                 try:
                     cred = providers.select_for_update().get()
@@ -862,20 +880,31 @@ class AgentccGatewayViewSet(ViewSet):
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
+                # The URL check above passed against the URL saved then.
+                locked_base_url = cred.base_url if cred else None
+                if locked_base_url != saved_base_url:
+                    try:
+                        ensure_provider_base_url_allowed(
+                            defaults["base_url"], saved_base_url=locked_base_url
+                        )
+                    except ValueError as e:
+                        return self._gm.bad_request(str(e))
 
                 # A saved key only goes where it was saved for. Moving the
-                # provider to another base URL or API format takes the
-                # credentials sent with the move, and nothing saved carries
-                # over: an explicit empty key clears it (keyless rules below).
+                # provider to another base URL, API path prefix or API format
+                # takes the credentials sent with the move, and nothing saved
+                # carries over: an explicit empty key clears it (keyless rules
+                # below). The config replaces extra_config whole, prefix too.
                 moves = cred is not None and changes_destination(
                     cred,
                     {
                         "base_url": defaults["base_url"],
                         "api_format": defaults["api_format"],
+                        "extra_config": defaults["extra_config"],
                     },
                 )
                 sends_secret = any(
-                    field in new_cred_values for field in _SECRET_CREDENTIAL_FIELDS
+                    field in new_cred_values for field in SECRET_CREDENTIAL_FIELDS
                 )
                 if moves and not sends_secret and holds_saved_credentials(cred):
                     return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)

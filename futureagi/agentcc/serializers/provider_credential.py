@@ -7,7 +7,18 @@ from rest_framework import serializers
 
 from integrations.services.credentials import CredentialManager
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.services.credential_manager import mask_key
+from agentcc.services.credential_manager import (
+    SECRET_CREDENTIAL_FIELDS,
+    is_secret_name,
+    mask_secret_keys,
+    secret_keys_in,
+)
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+
+# What a read shows in place of each saved credential value, and of a
+# secret-named extra_config value: the org-config placeholder, which carries
+# no part of the secret.
+MASKED_PLACEHOLDER = ENCRYPTED_SENTINEL
 
 
 class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
@@ -45,18 +56,32 @@ class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
         ]
 
     def get_credentials(self, obj):
-        """Decrypt and mask credentials for display."""
+        """The saved credentials, each secret shown as the placeholder.
+
+        No part of a secret is shown, however short. A region, project or
+        other setting reads back as stored, since the dialog prefills it. An
+        empty value stays empty, so a read tells a cleared field from a saved
+        one.
+        """
         try:
             data = CredentialManager.decrypt(bytes(obj.encrypted_credentials))
         except Exception:
             return {}
         masked = {}
         for key, value in data.items():
-            if isinstance(value, str) and len(value) > 4:
-                masked[key] = mask_key(value)
-            else:
-                masked[key] = value
+            secret = key in SECRET_CREDENTIAL_FIELDS or is_secret_name(key)
+            empty = value is None or (isinstance(value, str) and not value.strip())
+            masked[key] = MASKED_PLACEHOLDER if secret and not empty else value
         return masked
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # A row saved before secrets were refused there can hold one in
+        # extra_config; it is never shown.
+        data["extra_config"] = mask_secret_keys(
+            data.get("extra_config"), MASKED_PLACEHOLDER
+        )
+        return data
 
 
 class ProviderBaseURLField(serializers.URLField):
@@ -129,7 +154,14 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     conn_pool_size = serializers.IntegerField(min_value=0, required=False, default=100)
     extra_config = serializers.DictField(required=False, default=dict)
 
+    def validate_extra_config(self, value):
+        if reason := extra_config_secret_error(value):
+            raise serializers.ValidationError(reason)
+        return value
+
     def validate(self, attrs):
+        if masked_value_error(attrs["credentials"]):
+            raise serializers.ValidationError({"credentials": MASKED_VALUE_ERROR})
         if allows_keyless_system_one(
             attrs["provider_name"], attrs["api_format"], attrs["base_url"]
         ):
@@ -153,8 +185,12 @@ def _saved_credentials(instance):
 def holds_saved_credentials(instance):
     """Whether the row has a saved key (or other secret) to carry over.
 
-    A row whose credentials cannot be read counts as holding one.
+    A row whose credentials cannot be read counts as holding one, and so does
+    one that holds a secret-named value in extra_config (saved before those
+    were refused there).
     """
+    if secret_keys_in(instance.extra_config):
+        return True
     data = _saved_credentials(instance)
     if data is None:
         return True
@@ -162,9 +198,32 @@ def holds_saved_credentials(instance):
 
 
 REENTER_KEY_FOR_DESTINATION = (
-    "Re-enter the API key to change the base URL or API format. "
-    "Send it in the same request."
+    "Re-enter the API key to change the base URL, API path prefix or API "
+    "format. Send it in the same request."
 )
+
+
+def extra_config_secret_error(extra_config):
+    """Why ``extra_config`` cannot be saved, or ``None``.
+
+    It is stored and shown in plain text, so it may not hold a key.
+    """
+    keys = secret_keys_in(extra_config)
+    if not keys:
+        return None
+    return (
+        f"extra_config cannot hold a key or other secret ({', '.join(keys)}). "
+        "Send it in the provider's credentials, which are stored encrypted."
+    )
+
+
+def uses_provider_secrets(provider_name, api_format):
+    """Whether the provider signs in with its own secret fields.
+
+    Bedrock takes AWS keys and Vertex a service-account JSON, so either may be
+    saved without an ``api_key``.
+    """
+    return provider_name in ("bedrock", "vertex") or api_format == "bedrock"
 
 
 def normalized_base_url(url):
@@ -198,15 +257,60 @@ def _normalized_api_format(api_format):
     return "systemone" if api_format == "typesafe" else api_format or ""
 
 
-def changes_destination(instance, data):
-    """Whether saving ``data`` moves ``instance`` to another URL or API format.
+# The version segment the gateway puts between base_url and each path for a
+# provider that states none (config.DefaultAPIPathPrefix). The gateway config
+# read shows it for such a row, and the UI sends it back on save.
+DEFAULT_API_PATH_PREFIX = "/v1"
 
-    Only the keys ``data`` carries are compared, so a partial update that
-    leaves ``base_url`` or ``api_format`` out does not move the provider.
+# The spellings the gateway contract reads the prefix under, in its order: the
+# first one present wins (ProviderConfig.api_path_prefix's AliasChoices).
+_API_PATH_PREFIX_KEYS = ("api_path_prefix", "apiPathPrefix")
+
+
+def stated_api_path_prefix(extra_config):
+    """The API path prefix ``extra_config`` gives the gateway, or ``None``."""
+    if not isinstance(extra_config, Mapping):
+        return None
+    for key in _API_PATH_PREFIX_KEYS:
+        if key in extra_config:
+            return extra_config[key]
+    return None
+
+
+def normalized_api_path_prefix(prefix):
+    """``prefix`` as the gateway applies it (EffectiveAPIPathPrefix).
+
+    ``None`` is the default segment. Otherwise surrounding whitespace and
+    trailing slashes are dropped and a leading slash is added; ``""`` stays
+    ``""``, which the gateway reads as no version segment at all.
+    """
+    if prefix is None:
+        return DEFAULT_API_PATH_PREFIX
+    prefix = str(prefix).strip().rstrip("/")
+    if prefix and not prefix.startswith("/"):
+        prefix = "/" + prefix
+    return prefix
+
+
+def changes_destination(instance, data):
+    """Whether saving ``data`` moves ``instance`` to another endpoint.
+
+    The gateway calls base_url + api_path_prefix + path in the API format, so
+    a change to any of the three moves the provider. Only the keys ``data``
+    carries are compared, so a partial update that leaves one out does not
+    move it. ``extra_config`` replaces the saved one whole, so a prefix it
+    leaves out goes back to the default.
     """
     if "base_url" in data:
         new_url = normalized_base_url(data["base_url"])
         if new_url != normalized_base_url(instance.base_url):
+            return True
+    if "extra_config" in data:
+        new_prefix = stated_api_path_prefix(data["extra_config"])
+        saved_prefix = stated_api_path_prefix(instance.extra_config)
+        if normalized_api_path_prefix(new_prefix) != normalized_api_path_prefix(
+            saved_prefix
+        ):
             return True
     if "api_format" not in data:
         return False
@@ -219,8 +323,47 @@ def _shown_credentials(instance):
     return AgentccProviderCredentialSerializer().get_credentials(instance)
 
 
-# The shapes ``mask_key`` gives a key in a read.
-_MASKED_KEY = re.compile(r"\*{4}|.{4}\.\.\..{4}")
+# The shapes a read has shown a saved value in: the placeholder, and the
+# "abcd...wxyz" and "****" an older read gave, which a client may still hold.
+_MASKED_KEY = re.compile(r"\*{4}|.{4}\.\.\..{4}|" + re.escape(MASKED_PLACEHOLDER))
+
+MASKED_VALUE_ERROR = "Send the full API key, not the masked value."
+
+
+def masked_value_error(credentials):
+    """``MASKED_VALUE_ERROR`` if any value has a shape a read shows, or ``None``.
+
+    Such a value is a read sent back, not a key, whatever field it is in.
+    """
+    for value in credentials.values():
+        if isinstance(value, str) and _MASKED_KEY.fullmatch(value.strip()):
+            return MASKED_VALUE_ERROR
+    return None
+
+
+def new_credentials_error(credentials, provider_name, api_format):
+    """Why ``credentials`` cannot be saved as new ones, or ``None``.
+
+    No value may have a masked shape. Bedrock and Vertex need one of their own
+    secret fields (or an api_key); every other provider needs a non-empty
+    api_key, so an empty one is refused too.
+    """
+    if reason := masked_value_error(credentials):
+        return reason
+    if uses_provider_secrets(provider_name, api_format):
+        if any(
+            isinstance(credentials.get(field), str) and credentials[field].strip()
+            for field in SECRET_CREDENTIAL_FIELDS
+        ):
+            return None
+        return (
+            "credentials must contain the provider's keys: a non-empty "
+            "'api_key', AWS access key ID and secret, or service-account JSON"
+        )
+    api_key = credentials.get("api_key")
+    if not isinstance(api_key, str) or not api_key.strip():
+        return "credentials must contain a non-empty 'api_key' field"
+    return None
 
 
 class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
@@ -229,7 +372,8 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     ``credentials`` is optional and write-only. When sent, it replaces the
     saved credentials the way create stores them, so a key can be rotated
     here as well as through the rotate action. The view requires it whenever
-    ``base_url`` or ``api_format`` changes on a row with saved credentials.
+    ``base_url``, the ``extra_config`` API path prefix or ``api_format``
+    changes on a row with saved credentials.
     """
 
     credentials = serializers.DictField(
@@ -272,21 +416,28 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
             data = {k: v for k, v in data.items() if k != "credentials"}
         return super().to_internal_value(data)
 
-    def validate_credentials(self, value):
-        api_key = value.get("api_key")
-        if not isinstance(api_key, str) or not api_key.strip():
-            raise serializers.ValidationError(
-                "credentials must contain a non-empty 'api_key' field"
-            )
-        # A masked key a read returned (this one or an older one) is not saved
-        # as a key, whatever else the dict carries.
-        if _MASKED_KEY.fullmatch(api_key):
-            raise serializers.ValidationError(
-                "Send the full API key, not the masked value."
-            )
+    def validate_extra_config(self, value):
+        # A whole read sent back carries the placeholder under a secret-named
+        # key a row saved earlier; that is refused here too, not stored.
+        if reason := extra_config_secret_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate(self, attrs):
+        # A masked value a read returned (this one or an older one) is not
+        # saved as a key, whatever else the dict carries. Bedrock and Vertex
+        # keys count as a new key, as they do in update-provider.
+        if "credentials" in attrs:
+            api_format = attrs.get("api_format")
+            provider_name = None
+            if self.instance is not None:
+                provider_name = self.instance.provider_name
+                api_format = attrs.get("api_format", self.instance.api_format)
+            reason = new_credentials_error(
+                attrs["credentials"], provider_name, api_format
+            )
+            if reason:
+                raise serializers.ValidationError({"credentials": reason})
         # A new key in this request ends the keyless case, so only a request
         # without one has to keep the keyless endpoint's requirements.
         if (

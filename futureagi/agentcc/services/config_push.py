@@ -31,6 +31,10 @@ from agentcc.guardrail_config_validation import (
 from agentcc.guardrail_settings import normalize_saved_guardrail_settings
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cache_config
+from agentcc.services.credential_manager import (
+    CREDENTIAL_FIELD_SPELLINGS,
+    SECRET_FIELD_SPELLINGS,
+)
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -459,6 +463,10 @@ def _normalize_provider_extra_config(provider_name, extra_config):
     normalized = {}
     ignored = []
     for key, value in extra_config.items():
+        if key in SECRET_FIELD_SPELLINGS:
+            # Only ever a fallback for the encrypted credentials; see
+            # _extra_config_secret_fallback.
+            continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
         elif value not in (None, "", [], {}):
@@ -471,6 +479,35 @@ def _normalize_provider_extra_config(provider_name, extra_config):
             keys=sorted(ignored),
         )
     return normalized
+
+
+def _extra_config_secret_fallback(provider_name, extra_config, credentials):
+    """Secrets a row kept in plain-text extra_config, for fields it lacks.
+
+    Rows saved before secrets were refused there may hold their only key in
+    extra_config, under any spelling the contract reads. Each such field is
+    used only when ``credentials`` (the encrypted ones, normalized) has none,
+    taking the first spelling present in the contract's order. Such a row
+    still counts as holding a key, so it cannot be moved without a new one.
+    """
+    if not isinstance(extra_config, dict):
+        return {}
+    fallback = {}
+    for spelling, field in CREDENTIAL_FIELD_SPELLINGS.items():
+        if spelling not in SECRET_FIELD_SPELLINGS:
+            continue
+        if field in credentials or field in fallback:
+            continue
+        value = extra_config.get(spelling)
+        if isinstance(value, str) and value.strip():
+            fallback[field] = value
+    if fallback:
+        logger.warning(
+            "provider_extra_config_secret_fallback",
+            provider=provider_name,
+            fields=sorted(fallback),
+        )
+    return fallback
 
 
 def _assemble_providers(org_id):
@@ -496,11 +533,15 @@ def _assemble_providers(org_id):
             continue
 
         try:
+            saved = _normalize_provider_credentials(cred.provider_name, decrypted)
             raw = {
                 **_normalize_provider_extra_config(
                     cred.provider_name, cred.extra_config
                 ),
-                **_normalize_provider_credentials(cred.provider_name, decrypted),
+                **_extra_config_secret_fallback(
+                    cred.provider_name, cred.extra_config, saved
+                ),
+                **saved,
                 "base_url": cred.base_url,
                 "api_format": cred.api_format,
                 "models": cred.models_list,

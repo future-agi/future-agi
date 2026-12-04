@@ -341,6 +341,62 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("api_key");
   });
 
+  it("asks for the key again before moving a provider to a new path prefix", async () => {
+    // The gateway calls base URL + prefix + path, so a new prefix is a new
+    // address for the stored key.
+    renderEditDialog({
+      base_url: "https://api.openai.com",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "/openai/v1" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "sk-synthetic-moved" },
+    });
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: "Save Changes" }).disabled,
+        ).toBe(false),
+      { timeout: 3000 },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_path_prefix: "/openai/v1",
+      api_key: "sk-synthetic-moved",
+    });
+  });
+
+  it("keeps the stored key when the path prefix differs only by slashes", async () => {
+    // A provider saved before the field existed reads back as the default.
+    renderEditDialog({
+      base_url: "https://api.openai.com",
+      api_format: "openai",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("api_key");
+  });
+
   it("holds Save while the provider's models are still loading", () => {
     // Saving mid-fetch validates against an empty model list and rejects a
     // valid API key, so the action stays disabled until the request settles.
@@ -936,9 +992,8 @@ describe("AddProviderDialog model discovery", () => {
     });
   });
 
-  it("lists again when the prefix is edited, with the stored key untouched", async () => {
-    // The debounced key effect returns early on a blank key in edit mode, so
-    // without its own effect this change would never reach the provider.
+  it("does not list a new prefix with the stored key, only with a typed one", async () => {
+    // The stored key is only listed at the prefix it was saved with.
     renderEditDialogFor("perplexity", {
       base_url: "https://api.perplexity.ai",
       api_format: "openai",
@@ -949,13 +1004,44 @@ describe("AddProviderDialog model discovery", () => {
 
     const prefix = screen.getByLabelText("API Path Prefix");
     await userEvent.clear(prefix);
+    await new Promise((r) => setTimeout(r, 900));
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "sk-synthetic-typed" },
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    const typed = fetchMutate.mock.calls[1][0];
+    expect(typed).toMatchObject({
+      apiKey: "sk-synthetic-typed",
+      apiPathPrefix: "",
+    });
+    expect(typed.providerName).toBeUndefined();
+  });
+
+  it("lists again with the stored key when the prefix differs only by slashes", async () => {
+    // The debounced key effect returns early on a blank key in edit mode, so
+    // without its own effect this change would never reach the provider.
+    renderEditDialogFor("perplexity", {
+      base_url: "https://api.perplexity.ai",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
 
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
       timeout: 3000,
     });
     expect(fetchMutate.mock.calls[1][0]).toMatchObject({
       providerName: "perplexity",
-      apiPathPrefix: "",
+      apiPathPrefix: "v1/",
     });
     // A blank key still means "keep the stored one", so none is sent.
     expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();

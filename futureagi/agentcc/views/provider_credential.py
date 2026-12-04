@@ -1,5 +1,6 @@
 import requests as http_requests
 import structlog
+from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
@@ -16,8 +17,11 @@ from agentcc.serializers.provider_credential import (
     AgentccProviderCredentialUpdateSerializer,
     changes_destination,
     holds_saved_credentials,
+    new_credentials_error,
+    stated_api_path_prefix,
 )
 from agentcc.services.config_push import push_org_config
+from agentcc.services.credential_manager import secret_keys_in, without_secret_keys
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -154,56 +158,101 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
+    def _lock_scoped(self, scoped):
+        """``scoped`` re-read under a row lock, within this organization.
+
+        Call inside ``transaction.atomic()``. Every rule that decides what a
+        write keeps or replaces runs on this copy: a concurrent update-provider
+        re-key that landed after the first read is what gets compared.
+        """
+        try:
+            return self.get_queryset().select_for_update().get(pk=scoped.pk)
+        except AgentccProviderCredential.DoesNotExist:
+            raise NotFound() from None
+
     def partial_update(self, request, *args, **kwargs):
         try:
             # Resolve the object before any write or gateway push. A missing or
             # out-of-organization credential answers 404 below, with no writes.
-            instance = self.get_object()
+            scoped = self.get_object()
             serializer = AgentccProviderCredentialUpdateSerializer(
-                instance, data=request.data
+                scoped, data=request.data
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            # The URL check can wait on DNS, so it runs before the row lock.
+            # What the row is moved to, and with which key, is decided below.
+            new_base_url = serializer.validated_data.get("base_url")
             try:
                 ensure_provider_base_url_allowed(
-                    serializer.validated_data.get("base_url"),
-                    saved_base_url=instance.base_url,
+                    new_base_url, saved_base_url=scoped.base_url
                 )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
-            # A saved key only goes where it was saved for: moving the provider
-            # to another URL or API format takes a key sent with the move.
-            data = serializer.validated_data
-            if (
-                changes_destination(instance, data)
-                and "credentials" not in data
-                and holds_saved_credentials(instance)
-            ):
-                return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
 
-            safe_fields = {
-                "display_name",
-                "base_url",
-                "api_format",
-                "models_list",
-                "default_timeout_seconds",
-                "max_concurrent",
-                "conn_pool_size",
-                "extra_config",
-                "is_active",
-            }
-            update_fields = ["updated_at"]
-            for field, value in serializer.validated_data.items():
-                if field in safe_fields:
-                    setattr(instance, field, value)
-                    update_fields.append(field)
-            if "credentials" in data:
-                instance.encrypted_credentials = CredentialManager.encrypt(
-                    data["credentials"]
+            with transaction.atomic():
+                instance = self._lock_scoped(scoped)
+                serializer = AgentccProviderCredentialUpdateSerializer(
+                    instance, data=request.data
                 )
-                instance.last_rotated_at = timezone.now()
-                update_fields += ["encrypted_credentials", "last_rotated_at"]
-            instance.save(update_fields=update_fields)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+                data = serializer.validated_data
+                # Passed above only as the URL saved then: check it again
+                # against the URL saved now.
+                if instance.base_url != scoped.base_url:
+                    try:
+                        ensure_provider_base_url_allowed(
+                            data.get("base_url"), saved_base_url=instance.base_url
+                        )
+                    except ValueError as e:
+                        return self._gm.bad_request(str(e))
+                # A saved key only goes where it was saved for: moving the
+                # provider to another URL, path prefix or API format takes a
+                # key sent with the move.
+                moves = changes_destination(instance, data)
+                if (
+                    moves
+                    and "credentials" not in data
+                    and holds_saved_credentials(instance)
+                ):
+                    return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+                # A secret an older save left in extra_config is pushed only
+                # for fields the encrypted credentials lack; none of it goes
+                # to the new destination with the new key.
+                if (
+                    moves
+                    and "extra_config" not in data
+                    and secret_keys_in(instance.extra_config)
+                ):
+                    data = {
+                        **data,
+                        "extra_config": without_secret_keys(instance.extra_config),
+                    }
+
+                safe_fields = {
+                    "display_name",
+                    "base_url",
+                    "api_format",
+                    "models_list",
+                    "default_timeout_seconds",
+                    "max_concurrent",
+                    "conn_pool_size",
+                    "extra_config",
+                    "is_active",
+                }
+                update_fields = ["updated_at"]
+                for field, value in data.items():
+                    if field in safe_fields:
+                        setattr(instance, field, value)
+                        update_fields.append(field)
+                if "credentials" in data:
+                    instance.encrypted_credentials = CredentialManager.encrypt(
+                        data["credentials"]
+                    )
+                    instance.last_rotated_at = timezone.now()
+                    update_fields += ["encrypted_credentials", "last_rotated_at"]
+                instance.save(update_fields=update_fields)
 
             synced = self._push_config_to_gateway(instance.organization)
 
@@ -233,7 +282,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
     def rotate(self, request, pk=None):
         """Rotate credentials — accepts new credentials, encrypts, and updates."""
         try:
-            instance = self.get_object()
+            scoped = self.get_object()
             if not isinstance(request.data, dict):
                 return self._gm.bad_request("Request body must be a JSON object")
             credentials = request.data.get("credentials")
@@ -241,18 +290,24 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 return self._gm.bad_request(
                     "credentials must be a JSON object with at least an 'api_key' field"
                 )
-            if "api_key" not in credentials:
-                return self._gm.bad_request("credentials must contain 'api_key'")
 
-            instance.encrypted_credentials = CredentialManager.encrypt(credentials)
-            instance.last_rotated_at = timezone.now()
-            instance.save(
-                update_fields=[
-                    "encrypted_credentials",
-                    "last_rotated_at",
-                    "updated_at",
-                ]
-            )
+            with transaction.atomic():
+                # Checked on the row as it is now, not as first read.
+                instance = self._lock_scoped(scoped)
+                reason = new_credentials_error(
+                    credentials, instance.provider_name, instance.api_format
+                )
+                if reason:
+                    return self._gm.bad_request(reason)
+                instance.encrypted_credentials = CredentialManager.encrypt(credentials)
+                instance.last_rotated_at = timezone.now()
+                instance.save(
+                    update_fields=[
+                        "encrypted_credentials",
+                        "last_rotated_at",
+                        "updated_at",
+                    ]
+                )
 
             synced = self._push_config_to_gateway(instance.organization)
 
@@ -277,7 +332,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         base_url = None
         api_format = None
         api_path_prefix = None
-        saved_base_url = None
+        cred = None
         saved_models = []
 
         if provider_name:
@@ -306,38 +361,39 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                     )
                 api_key = decrypted.get("api_key", "")
                 base_url = cred.base_url.rstrip("/") if cred.base_url else ""
-                saved_base_url = base_url
                 api_format = cred.api_format
-                api_path_prefix = (cred.extra_config or {}).get("api_path_prefix")
+                api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
 
-        # The saved key only ever goes where it was saved for: a caller who can
-        # use the credential but not read it must not be able to redirect it.
-        uses_saved_key = saved_base_url is not None and not request.data.get("api_key")
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
-        if (
-            uses_saved_key
-            and requested_base_url
-            and requested_base_url != saved_base_url
-        ):
-            return self._gm.bad_request(
-                "The saved API key is only sent to the provider's saved base URL. "
-                "Provide an api_key to fetch models from a different one."
-            )
-
-        # Raw values from request body override or fill gaps.
-        base_url = (requested_base_url or base_url or "").rstrip("/")
+        requested_format = request.data.get("api_format")
+        # The saved key only ever goes where it was saved for: its base URL,
+        # API format (the google branch puts the key in the query string) and
+        # path prefix. A caller who can use the credential but not read it
+        # must send a key of its own to list from anywhere else.
+        uses_saved_key = cred is not None and not request.data.get("api_key")
+        if uses_saved_key:
+            requested = {}
+            if requested_base_url:
+                requested["base_url"] = requested_base_url
+            if requested_format:
+                requested["api_format"] = requested_format
+            # Presence, not truthiness: "" is an explicit "no version segment".
+            if "api_path_prefix" in request.data:
+                requested["extra_config"] = {
+                    "api_path_prefix": request.data.get("api_path_prefix")
+                }
+            if changes_destination(cred, requested):
+                return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+        else:
+            # A key of the caller's own may be listed wherever it says.
+            base_url = (requested_base_url or base_url or "").rstrip("/")
+            api_format = requested_format or api_format
+            if "api_path_prefix" in request.data:
+                api_path_prefix = request.data.get("api_path_prefix")
         api_key = request.data.get("api_key") or api_key or ""
-        # The format decides the discovery URL and how the key is sent (the
-        # google branch puts it in the query string), so a saved key keeps the
-        # format it was saved with.
-        if not uses_saved_key:
-            api_format = request.data.get("api_format") or api_format
+        base_url = base_url or ""
         api_format = api_format or "openai"
-        # Presence, not truthiness: "" is an explicit "no version segment", and
-        # an `or` chain would silently swap it for the stored value.
-        if "api_path_prefix" in request.data:
-            api_path_prefix = request.data.get("api_path_prefix")
 
         if not api_key:
             msg = (
@@ -364,12 +420,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         except ConnectionError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
+            # The class and status only: an HTTP error's text carries the
+            # request URL, and the Gemini listing sends the key in its query.
+            response = getattr(e, "response", None)
             logger.warning(
                 "fetch_models_error",
                 provider_name=provider_name,
                 api_format=api_format,
                 base_url=base_url,
-                error=str(e),
+                error_type=type(e).__name__,
+                status_code=getattr(response, "status_code", None),
             )
             # Never expose raw exception message — may contain credentials/URLs
             return self._gm.success_response(
