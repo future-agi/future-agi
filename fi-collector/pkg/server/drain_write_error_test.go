@@ -113,6 +113,8 @@ func TestWriteErrorReason(t *testing.T) {
 	}{
 		{"lost rows win over a ClickHouse error", errors.Join(refused, lost), "dead_letter_write_failed", "[]"},
 		{"ClickHouse error", fmt.Errorf("insert: %w", refused), "clickhouse_error", "[status 400 code 27]"},
+		// A retry budget that ends during a backoff keeps the last status.
+		{"ClickHouse error, then the budget ended", errors.Join(refused, context.DeadlineExceeded), "clickhouse_error", "[status 400 code 27]"},
 		{"context ended", context.DeadlineExceeded, "context_ended", "[]"},
 		{"other", errors.New("insert not confirmed"), "not_inserted", "[]"},
 	} {

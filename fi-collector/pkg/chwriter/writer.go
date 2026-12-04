@@ -39,6 +39,9 @@
 //     surface back to the caller — at-least-once semantics are violated only
 //     if the disk write fails too, which itself is a hard error, counted in
 //     Stats.DeadLetterWriteFailures and Stats.RowsLost, and logged.
+//   - Curated inserts (InsertBestEffort) retry the same way, within one
+//     request timeout, then dead-letter to a sibling "curated_" file whose
+//     lines name their table in `_dead_letter_table`.
 package chwriter
 
 import (
@@ -49,6 +52,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand"
 	"net/http"
@@ -128,6 +132,10 @@ type Stats struct {
 	// CuratedRowsUnencodable counts curated rows left out of their insert
 	// because they could not be JSON-encoded (never dead-lettered).
 	CuratedRowsUnencodable uint64
+	// CuratedRowsDeadLettered counts curated rows written to the curated
+	// dead-letter file; CuratedRowsLost those whose dead-letter write failed.
+	CuratedRowsDeadLettered uint64
+	CuratedRowsLost         uint64
 	// UnencodableLogsSuppressed counts the per-row log lines about
 	// unencodable rows (span or curated) left out by the log rate limit. The
 	// rows themselves are still counted above.
@@ -170,6 +178,9 @@ type Writer struct {
 	lostLog logLimiter
 	// now is the limiters' clock; nil means time.Now (tests set it).
 	now func() time.Time
+	// curatedDL is the curated dead-letter file, opened on first use and
+	// written under dlMu like dlFile.
+	curatedDL *os.File
 }
 
 // The per-row log lines about unencodable rows are rate-limited: at most
@@ -427,26 +438,16 @@ func keptRows(rows []map[string]any, start, end int, skip []bool, nskip int) []m
 	return out
 }
 
-// InsertBestEffort inserts `rows` into a NON-pinned table (the CURATED
-// dimension RMTs `end_users` / `trace_sessions`, P3b step2 HALF 2) with
-// BEST-EFFORT semantics that mirror Django's curated_writer.py: a SINGLE POST,
-// NO retry/backoff, NO dead-letter. It returns the error for the caller to log
-// and SWALLOW — the periodic Django backfill (ch25_backfill_curated_dimensions)
-// reconciles any gap; the RMT version-merge collapses a later successful write.
-//
-// WHY NOT the full Insert path. Insert's retry+backoff would run SYNCHRONOUSLY
-// inside the span flush loop and, on a CH outage, block span draining for
-// seconds — letting the pending span buffer grow unbounded (the exact OOM this
-// collector exists to prevent; best-effort must "never break OR slow"
-// ingestion). And its dead-letter writes to the SPANS file, whose documented
-// replay is `INSERT INTO spans` — curated rows there would corrupt the spans
-// table. So this path is deliberately fire-once: bounded latency (one request
-// timeout), curated rows never pollute the span dead-letter, and curated
-// outcomes bump only the Curated* counters so /healthz stays span-only.
-//
-// It shares the writer's HTTP client (keep-alive pooling) and the per-call URL
-// builder; these tables are written far less often than spans so the extra
-// concat is negligible.
+// InsertBestEffort inserts `rows` into a NON-pinned curated table
+// (`end_users` / `trace_sessions` / `traces`). It retries like InsertTable
+// (transport errors, 429 and 5xx; not another 4xx or an unconfirmed 200), all
+// attempts within one request timeout, so an outage delays a drain no longer
+// than one request would. Each attempt gets at most a third of it (a half with
+// MaxRetries 1), so a timed-out attempt leaves time for another. Rows it could
+// not insert are dead-lettered to the
+// curated dead-letter file (deadLetterCurated), never the spans one: a spans
+// replay must not read them. Only Curated* counters move, so /healthz stays
+// span-only. A row that cannot be encoded is left out and not dead-lettered.
 func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[string]any) error {
 	if len(rows) == 0 {
 		return nil
@@ -454,9 +455,11 @@ func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[
 	// A row that cannot be encoded is left out and the others are sent.
 	body, skipped := encodeBatch(rows)
 	var skipErr error
+	var skip []bool
 	if len(skipped) > 0 {
 		atomic.AddUint64(&w.stats.CuratedRowsUnencodable, uint64(len(skipped)))
 		for _, i := range skipped {
+			skip = markSkipped(skip, i, len(rows))
 			w.logUnencodable(table, rows[i], unencodableColumns(rows[i]), "curated row left out of the insert", nil)
 		}
 		skipErr = fmt.Errorf("chwriter: curated insert into %s: %d rows could not be encoded and were left out", table, len(skipped))
@@ -465,16 +468,45 @@ func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[
 		atomic.AddUint64(&w.stats.CuratedBatchesFailed, 1)
 		return skipErr
 	}
-	status, err := w.doRequest(ctx, w.insertURL(table), body)
-	if err == nil && status == http.StatusOK {
+	budget, cancel := context.WithTimeout(ctx, w.cfg.RequestTimeout)
+	opts := TableInsertOptions{AttemptTimeout: w.cfg.RequestTimeout / time.Duration(min(w.cfg.MaxRetries+1, 3))}
+	err := w.insertTableChunk(budget, table, w.insertURL(table), body, opts)
+	cancel()
+	if err == nil {
 		atomic.AddUint64(&w.stats.CuratedBatchesInserted, 1)
 		return skipErr
 	}
 	atomic.AddUint64(&w.stats.CuratedBatchesFailed, 1)
-	if err == nil {
-		err = fmt.Errorf("chwriter: curated insert into %s: HTTP %d", table, status)
+	return joinDropped(w.deadLetterCurated(table, keptRows(rows, 0, len(rows), skip, len(skipped)), err), skipErr)
+}
+
+// deadLetterTableKey names, on each curated dead-letter line, the table the
+// row goes back into; a replay sets input_format_skip_unknown_fields=1.
+const deadLetterTableKey = "_dead_letter_table"
+
+// curatedDeadLetterFile is the curated dead-letter file: beside the spans
+// one, its name prefixed with "curated_".
+func (w *Writer) curatedDeadLetterFile() string {
+	return filepath.Join(filepath.Dir(w.cfg.DeadLetterFile), "curated_"+filepath.Base(w.cfg.DeadLetterFile))
+}
+
+// deadLetterCurated appends the rows of a failed curated insert into table,
+// each copied with deadLetterTableKey set, to the curated dead-letter file.
+// The error wraps cause; when the write fails too it also matches
+// ErrDeadLetterWrite and the rows count in Stats.CuratedRowsLost.
+func (w *Writer) deadLetterCurated(table string, rows []map[string]any, cause error) error {
+	lines := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		lines[i] = make(map[string]any, len(r)+1)
+		maps.Copy(lines[i], r)
+		lines[i][deadLetterTableKey] = table
 	}
-	return joinDropped(err, skipErr)
+	if _, err := w.writeDeadLetterTo(&w.curatedDL, w.curatedDeadLetterFile(), lines); err != nil {
+		atomic.AddUint64(&w.stats.CuratedRowsLost, uint64(len(rows)))
+		return fmt.Errorf("chwriter: curated insert into %s failed and %d rows were lost: %w (insert: %w)", table, len(rows), deadLetterWriteError{err}, cause)
+	}
+	atomic.AddUint64(&w.stats.CuratedRowsDeadLettered, uint64(len(rows)))
+	return fmt.Errorf("chwriter: curated insert into %s failed; %d rows dead-lettered: %w", table, len(rows), cause)
 }
 
 // InsertTable inserts `rows` durably (chunked by maxInsertBytes, with full
@@ -531,9 +563,12 @@ func (w *Writer) InsertTableWith(ctx context.Context, table string, rows []map[s
 		}
 		if i == len(rows)-1 || (limit > 0 && buf.Len() >= limit) {
 			chunkLen := i - start + 1
-			if err := w.insertTableChunk(ctx, table, insertURL, buf.Bytes(), chunkLen, opts); err != nil {
+			if err := w.insertTableChunk(ctx, table, insertURL, buf.Bytes(), opts); err != nil {
+				atomic.AddUint64(&w.stats.TrajectoryBatchesFailed, 1)
 				return err
 			}
+			atomic.AddUint64(&w.stats.TrajectoryBatchesInserted, 1)
+			atomic.AddUint64(&w.stats.TrajectoryItemsInserted, uint64(chunkLen))
 			buf = bytes.Buffer{}
 			if i < len(rows)-1 {
 				buf.Grow(size)
@@ -544,7 +579,11 @@ func (w *Writer) InsertTableWith(ctx context.Context, table string, rows []map[s
 	return nil
 }
 
-func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, body []byte, rowCount int, opts TableInsertOptions) error {
+// insertTableChunk POSTs one body with retry/backoff (transport errors, 429,
+// 5xx) and stops at once on another 4xx or an unconfirmed 200. When ctx ends
+// during a backoff, the error joins the last attempt's error with ctx's, so a
+// ClickHouse status is not lost. The caller counts the outcome.
+func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, body []byte, opts TableInsertOptions) error {
 	attempts := opts.MaxAttempts
 	if attempts <= 0 {
 		attempts = w.cfg.MaxRetries + 1
@@ -553,7 +592,7 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
 			if err := w.sleepBackoff(ctx, attempt); err != nil {
-				lastErr = err
+				lastErr = errors.Join(lastErr, err)
 				break
 			}
 		}
@@ -564,8 +603,6 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 		status, err := w.doRequest(attemptCtx, insertURL, body)
 		cancel()
 		if err == nil && status == http.StatusOK {
-			atomic.AddUint64(&w.stats.TrajectoryBatchesInserted, 1)
-			atomic.AddUint64(&w.stats.TrajectoryItemsInserted, uint64(rowCount))
 			return nil
 		}
 		lastErr = err
@@ -578,7 +615,6 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 			break
 		}
 	}
-	atomic.AddUint64(&w.stats.TrajectoryBatchesFailed, 1)
 	if lastErr == nil {
 		lastErr = fmt.Errorf("chwriter: %s insert failed", table)
 	}
@@ -588,9 +624,8 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 // insert is the body behind Insert (the pinned span hot path): encode →
 // POST with retry/backoff → dead-letter on exhaustion, one chunk of about
 // maxInsertBytes at a time. `url` selects the target table. The curated path
-// uses InsertBestEffort instead — single POST, no retry, no dead-letter — so
-// it deliberately does NOT share this. A non-nil held holds schema refusals
-// (InsertOptions.HoldSchemaRefusals).
+// (InsertBestEffort) has its own retry budget and dead-letter file. A non-nil
+// held holds schema refusals (InsertOptions.HoldSchemaRefusals).
 func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
 	if len(rows) == 0 {
 		return nil
@@ -1212,16 +1247,22 @@ func (e deadLetterWriteError) Is(target error) bool { return target == ErrDeadLe
 // writeDeadLetter is appendDeadLetter under dlMu, without the logging. It
 // returns the rows it wrote with values replaced by null.
 func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodableRow, err error) {
+	return w.writeDeadLetterTo(&w.dlFile, w.cfg.DeadLetterFile, rows)
+}
+
+// writeDeadLetterTo is writeDeadLetter into the file at path, kept open in
+// *dl (guarded by dlMu).
+func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]any) (converted []unencodableRow, err error) {
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 
-	if w.dlFile == nil {
-		f, err := os.OpenFile(w.cfg.DeadLetterFile,
+	if *dl == nil {
+		f, err := os.OpenFile(path,
 			os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
 			return nil, err
 		}
-		w.dlFile = f
+		*dl = f
 	}
 
 	for i, r := range rows {
@@ -1235,26 +1276,30 @@ func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodable
 			atomic.AddUint64(&w.stats.RowsUnencodable, 1)
 			converted = append(converted, u)
 		}
-		if _, err := w.dlFile.Write(append(b, '\n')); err != nil {
+		if _, err := (*dl).Write(append(b, '\n')); err != nil {
 			return converted, err
 		}
 	}
 	// Sync the dead-letter before reporting the upstream error. A crash before
 	// this completes can lose these rows; this is not a durable pre-ack queue
 	// and does not provide automatic replay or an exactly-once guarantee.
-	return converted, w.dlFile.Sync()
+	return converted, (*dl).Sync()
 }
 
-// Close flushes the dead-letter file. The HTTP client transport doesn't
+// Close flushes the dead-letter files. The HTTP client transport doesn't
 // need explicit shutdown; the std-lib pool is GC-friendly.
 func (w *Writer) Close() error {
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
-	if w.dlFile == nil {
-		return nil
+	var err error
+	for _, dl := range []**os.File{&w.dlFile, &w.curatedDL} {
+		if *dl != nil {
+			if cerr := (*dl).Close(); err == nil {
+				err = cerr
+			}
+			*dl = nil
+		}
 	}
-	err := w.dlFile.Close()
-	w.dlFile = nil
 	return err
 }
 
@@ -1307,6 +1352,8 @@ func (w *Writer) Snapshot() Stats {
 		CuratedBatchesInserted:    atomic.LoadUint64(&w.stats.CuratedBatchesInserted),
 		CuratedBatchesFailed:      atomic.LoadUint64(&w.stats.CuratedBatchesFailed),
 		CuratedRowsUnencodable:    atomic.LoadUint64(&w.stats.CuratedRowsUnencodable),
+		CuratedRowsDeadLettered:   atomic.LoadUint64(&w.stats.CuratedRowsDeadLettered),
+		CuratedRowsLost:           atomic.LoadUint64(&w.stats.CuratedRowsLost),
 		UnencodableLogsSuppressed: atomic.LoadUint64(&w.stats.UnencodableLogsSuppressed),
 		TrajectoryBatchesInserted: atomic.LoadUint64(&w.stats.TrajectoryBatchesInserted),
 		TrajectoryItemsInserted:   atomic.LoadUint64(&w.stats.TrajectoryItemsInserted),

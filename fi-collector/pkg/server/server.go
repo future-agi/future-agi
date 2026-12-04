@@ -316,10 +316,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		trajGate:        trajGate,
 		propertyCatalog: propertyCatalogWriter,
 		// Share the span writer's HTTP client (keep-alive) for the curated RMTs,
-		// but the curated path writes BEST-EFFORT (chwriter.InsertBestEffort:
-		// single POST, no retry, no dead-letter) so it can't stall the span flush
-		// loop or pollute the span dead-letter. Targets end_users /
-		// trace_sessions, never the pinned span table.
+		// but the curated path (chwriter.InsertBestEffort) retries within one
+		// request timeout and dead-letters to its own file, never the span one.
+		// Targets end_users / trace_sessions / traces, never the span table.
 		curated:       curatedwriter.New(writer),
 		pendCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
@@ -1245,13 +1244,12 @@ func (s *Server) drainNow(ctx context.Context) {
 
 	// CH-derived dimensions (P3b step2 HALF 2): BEST-EFFORT mirror the
 	// drain-scoped curated end_users / trace_sessions identities AFTER the span
-	// insert. curated.Write uses chwriter.InsertBestEffort (single POST, no
-	// retry, no dead-letter — see its doc), so even on a CH outage this adds at
-	// most two bounded requests and can NEVER stall span draining or pollute the
-	// span dead-letter. An error is logged (rate-limited) and does not touch
-	// the span batch — the span insert above already completed and Django's
-	// backfill reconciles any curated gap. One `stamp` (taken at the swap,
-	// above) stamps version/first_seen for every curated row in this drain.
+	// insert. curated.Write uses chwriter.InsertBestEffort (retries within one
+	// request timeout per table, then the curated dead-letter file — see its
+	// doc), so a CH outage adds a bounded delay. An error is logged
+	// (rate-limited) and does not touch the span batch — the span insert above
+	// already completed. One `stamp` (taken at the swap, above) stamps
+	// version/first_seen for every curated row in this drain.
 	if curated != nil && !curated.Empty() {
 		if err := s.curated.Write(ctx, curated, stamp); err != nil {
 			s.logWriteError("curated", len(curated.EndUsers())+len(curated.Sessions())+len(curated.Traces()), err)

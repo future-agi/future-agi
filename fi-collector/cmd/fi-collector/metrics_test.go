@@ -93,6 +93,12 @@ fi_collector_writer_rows_inserted_total 4
 # HELP fi_collector_writer_rows_dead_lettered_total Span rows written to the dead-letter file since the process started.
 # TYPE fi_collector_writer_rows_dead_lettered_total counter
 fi_collector_writer_rows_dead_lettered_total 2
+# HELP fi_collector_writer_curated_rows_dead_lettered_total Curated rows written to the curated dead-letter file since the process started.
+# TYPE fi_collector_writer_curated_rows_dead_lettered_total counter
+fi_collector_writer_curated_rows_dead_lettered_total 3
+# HELP fi_collector_writer_curated_rows_lost_total Curated rows whose insert and dead-letter write both failed since the process started.
+# TYPE fi_collector_writer_curated_rows_lost_total counter
+fi_collector_writer_curated_rows_lost_total 1
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
@@ -111,7 +117,8 @@ func TestMetricsGolden(t *testing.T) {
 	var buf bytes.Buffer
 	// Once no row is parked or in flight (no series reports those), accepted
 	// rows reconcile: 4 inserted + 2 dead-lettered + 9 lost = 15.
-	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2}
+	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
+		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
 	writeMetrics(&buf, stats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
@@ -125,6 +132,8 @@ func TestMetricsGolden(t *testing.T) {
 		"fi_collector_writer_rows_accepted_total":              {kind: "counter", value: 15},
 		"fi_collector_writer_rows_inserted_total":              {kind: "counter", value: 4},
 		"fi_collector_writer_rows_dead_lettered_total":         {kind: "counter", value: 2},
+		"fi_collector_writer_curated_rows_dead_lettered_total": {kind: "counter", value: 3},
+		"fi_collector_writer_curated_rows_lost_total":          {kind: "counter", value: 1},
 		"fi_collector_usage_events_dropped_total":              {kind: "counter", value: 5},
 		"fi_collector_usage_events_failed_total":               {kind: "counter", value: 3},
 		"fi_collector_usage_events_written_total":              {kind: "counter", value: 12345678901},
@@ -173,7 +182,8 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	if want := []string{"fi_collector_usage_events_enabled", "fi_collector_start_time_seconds",
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
-		"fi_collector_writer_rows_dead_lettered_total"}; !slices.Equal(order, want) {
+		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
+		"fi_collector_writer_curated_rows_lost_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
