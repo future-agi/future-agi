@@ -90,9 +90,7 @@ def _scrub_adapter_content(view: dict) -> None:
         return
     scrubbed = {}
     for key, value in attributes.items():
-        redact = isinstance(key, str) and key.startswith(
-            _ADAPTER_CONTENT_KEY_PREFIXES
-        )
+        redact = isinstance(key, str) and key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
         scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
     view["attributes"] = scrubbed
 
