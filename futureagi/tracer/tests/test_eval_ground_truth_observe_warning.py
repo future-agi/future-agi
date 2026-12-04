@@ -9,6 +9,8 @@ that the run-level warning still marks the runs Ground Truth cannot calibrate.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 # Breaks the tracer.utils.eval <-> model_hub.tasks import cycle, as in test_eval_task_runtime.py.
@@ -812,8 +814,12 @@ def test_another_tenants_ground_truth_is_never_injected(
     assert _gt_warnings(_latest_log(custom_eval_config)) == []
 
 
-def _stub_engine_dropping_ground_truth(monkeypatch, *, kept):
-    """The engine as the agent evaluator answers after the first-message fit."""
+def _stub_engine_dropping_ground_truth(monkeypatch, *, kept, encode=json.dumps):
+    """The engine as the agent evaluator answers after the first-message fit.
+
+    The agent evaluator sends its metadata as a JSON string, and the engine
+    passes it on as it is; ``encode`` builds that string by default.
+    """
     from evaluations.engine.runner import EvalResult
 
     requests = []
@@ -828,13 +834,15 @@ def _stub_engine_dropping_ground_truth(monkeypatch, *, kept):
             runtime=0.001,
             model_used="stub-model",
             metrics=None,
-            metadata={
-                "examples_dropped": {
-                    "feedback": 0,
-                    "ground_truth": 1,
-                    "ground_truth_kept": kept,
+            metadata=encode(
+                {
+                    "examples_dropped": {
+                        "feedback": 0,
+                        "ground_truth": 1,
+                        "ground_truth_kept": kept,
+                    }
                 }
-            },
+            ),
             output_type="Pass/Fail",
             start_time=0.0,
             end_time=0.001,
@@ -850,6 +858,13 @@ def _stub_engine_dropping_ground_truth(monkeypatch, *, kept):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
+    "encode",
+    [
+        pytest.param(json.dumps, id="metadata-as-the-evaluator-sends-it"),
+        pytest.param(lambda metadata: metadata, id="metadata-already-a-dict"),
+    ],
+)
+@pytest.mark.parametrize(
     ("kept", "warned"),
     [
         pytest.param(0, True, id="every-reference-example-gave-way"),
@@ -859,6 +874,7 @@ def _stub_engine_dropping_ground_truth(monkeypatch, *, kept):
 def test_the_warning_fires_when_the_fit_dropped_every_reference_example(
     kept,
     warned,
+    encode,
     organization,
     workspace,
     project,
@@ -872,7 +888,7 @@ def test_the_warning_fires_when_the_fit_dropped_every_reference_example(
     _use_eval_type(eval_template, AGENT_EVALUATOR_TYPE_ID)
     _make_ground_truth(eval_template, organization, workspace)
     _stub_retrieval(monkeypatch)
-    requests = _stub_engine_dropping_ground_truth(monkeypatch, kept=kept)
+    requests = _stub_engine_dropping_ground_truth(monkeypatch, kept=kept, encode=encode)
 
     _run_span_eval(observation_span, custom_eval_config)
 
