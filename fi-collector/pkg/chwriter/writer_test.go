@@ -554,6 +554,78 @@ func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
 	}
 }
 
+// When every attempt hangs, the request timeout ends the retries: with
+// MaxRetries 3 each attempt gets a third of it, so the third attempt runs into
+// the budget's deadline and no fourth starts. Without the shared budget a
+// fourth attempt would run past the request timeout.
+func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.RequestTimeout = 300 * time.Millisecond
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	var deadlines []time.Time
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		d, _ := r.Context().Deadline()
+		deadlines = append(deadlines, d)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	start := time.Now()
+	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
+	elapsed := time.Since(start)
+	if err == nil || len(deadlines) != 3 {
+		t.Fatalf("err=%v after %d attempts, want a failure after 3", err, len(deadlines))
+	}
+	if elapsed > cfg.RequestTimeout+100*time.Millisecond {
+		t.Errorf("InsertBestEffort took %v, want about one request timeout (%v)", elapsed, cfg.RequestTimeout)
+	}
+	// The third attempt's own third would end after the budget (backoffs
+	// aside); its deadline is the budget's, about one request timeout in.
+	if last := deadlines[2].Sub(start); last < cfg.RequestTimeout-20*time.Millisecond || last > cfg.RequestTimeout+50*time.Millisecond {
+		t.Errorf("third attempt's deadline %v after start, want the budget's (about %v)", last, cfg.RequestTimeout)
+	}
+	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 || s.CuratedRowsLost != 0 {
+		t.Errorf("stats %+v, want the row dead-lettered", s)
+	}
+}
+
+// When the budget ends during a backoff, the error still carries the last
+// ClickHouse status next to the deadline.
+func TestInsertBestEffortBudgetEndingInABackoffKeepsTheStatus(t *testing.T) {
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.RequestTimeout = 100 * time.Millisecond
+	cfg.MaxRetries = 5 // every backoff draws from [0, 10s): one runs past the budget
+	cfg.InitialBackoff = 10 * time.Second
+	cfg.MaxBackoff = 10 * time.Second
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader("busy")), Request: r}, nil
+	})
+	start := time.Now()
+	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
+	if elapsed := time.Since(start); elapsed > cfg.RequestTimeout+100*time.Millisecond {
+		t.Errorf("InsertBestEffort took %v, want about one request timeout (%v)", elapsed, cfg.RequestTimeout)
+	}
+	var se *StatusError
+	if !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
+		t.Errorf("err=%v, want it to carry the 503 StatusError", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err=%v, want it to carry the budget's deadline", err)
+	}
+	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 {
+		t.Errorf("stats %+v, want the row dead-lettered", s)
+	}
+}
+
 func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 	// CH treats &, <, > literally; we must NOT use the json package's default
 	// HTML-escape which would turn "a&b" into "a&b" and bloat payloads.
