@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
 // versionWorkspace is one authenticated workspace stamping resources through
-// the production stampProjectVersion against a real PostgreSQL.
+// StampResourceAttrs against a real PostgreSQL.
 type versionWorkspace struct {
 	org, ws    string
 	stamp      func(ctx context.Context, project, id, name string) string
@@ -33,11 +33,9 @@ func newVersionWorkspace(f routingFixture, pg *PGResolver, org string, isDefault
 		return id
 	}
 	w.stamp = func(ctx context.Context, project, id, name string) string {
-		attrs := pcommon.NewMap()
-		attrs.PutStr("project_name", project)
-		attrs.PutStr("project_version_id", id)
-		attrs.PutStr("project_version_name", name)
-		if err := a.stampProjectVersion(ctx, key, result, project, attrs); err != nil {
+		td := ptrace.NewTraces()
+		attrs := versionResource(td, project, id, name)
+		if _, err := StampResourceAttrs(ctx, a, key, td, result); err != nil {
 			f.t.Errorf("stamp: %v", err)
 		}
 		return getStrAttr(attrs, "fi.project_version_id")

@@ -83,6 +83,10 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 	if err := a.ResolveProjectsForKey(ctx, cacheKey, result, names); err != nil {
 		return 0, fmt.Errorf("stamp: resolve projects: %w", err)
 	}
+	versions, err := a.resolveProjectVersions(ctx, cacheKey, result, rss)
+	if err != nil {
+		return 0, err
+	}
 
 	// Stamp resolvable spans, collect unresolvable project names.
 	unresolvable := make(map[string]struct{})
@@ -100,7 +104,7 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 		attrs.PutStr("fi.project_id", projectID)
 		attrs.PutStr("fi.org_id", result.OrgID)
 		stampObserveProjectType(attrs, result, projectID)
-		if err := a.stampProjectVersion(ctx, cacheKey, result, projectID, attrs); err != nil {
+		if err := a.stampProjectVersion(result, projectID, attrs, versions); err != nil {
 			return 0, err
 		}
 	}
