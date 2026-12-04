@@ -296,4 +296,7 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   const regenerate = regen.steps.find(step => step.name === 'Regenerate frontend contracts from the regenerated schema');
   assert.equal(pathspec(regenerate), pathspec(frontend.steps.find(step => step.name === 'Collect regenerated frontend contracts')));
   assert.ok(regen.steps.indexOf(download) < regen.steps.indexOf(regenerate));
+  // A failed generation fails the job instead of publishing an empty patch.
+  assert.doesNotMatch(regenerate.run, /contracts:generate[^\n]*\|\| true/);
+  assert.match(regenerate.run, /if ! yarn contracts:generate [^\n]*; then\n[^\n]*::error::[^\n]*\n\s*exit 1/);
 });

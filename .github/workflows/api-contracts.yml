@@ -683,7 +683,12 @@ jobs:
       - name: Regenerate frontend contracts from the regenerated schema
         run: |
           cp "$RUNNER_TEMP/regenerated-swagger/swagger.json" ../api_contracts/openapi/swagger.json
-          yarn contracts:generate > /dev/null 2>&1 || true
+          # Output stays hidden (EE routes), but a failed generation fails here
+          # rather than publishing an empty patch.
+          if ! yarn contracts:generate > /tmp/frontend-contracts-generate.log 2>&1; then
+            echo "::error::Frontend contract generation failed against the regenerated schema. Logs are suppressed to avoid printing private EE source context."
+            exit 1
+          fi
           git diff --binary -- 'src/generated/' ':(glob)src/**/*.generated.*' > "$RUNNER_TEMP/frontend-contracts-from-backend.patch"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
