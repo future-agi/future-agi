@@ -377,7 +377,12 @@ def test_build_preflight_warns_of_nothing(auth_client, agent, production, case):
     elif case == "none_missing":
         _lacking(production, ["KEY"], credential_names=["KEY"])
     else:
-        _lacking(production, preflight_status="legacy")
+        _lacking(
+            production,
+            preflight_status="legacy",
+            credential_names=[],
+            credential_fingerprints={},
+        )
 
     body = auth_client.get(
         f"/simulate/agent-definitions/{agent.id}/build-preflight/"
@@ -385,6 +390,46 @@ def test_build_preflight_warns_of_nothing(auth_client, agent, production, case):
 
     assert body["ok"] is True
     assert [one["name"] for one in body["checks"]] == ["version", "code", "credentials"]
+
+
+@pytest.mark.parametrize("names", [["LIVEKIT_URL", "VAPI_API_KEY"], []])
+def test_build_preflight_and_the_build_agree_on_a_legacy_version(
+    client,
+    auth_client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    names,
+):
+    # A legacy row's values belong to the environment that saved it: a version
+    # whose names nothing can answer is blocked in build-preflight and refused at
+    # creation alike; with no names, both let it build.
+    _lacking(
+        production,
+        None,
+        preflight_status="legacy",
+        credential_names=names,
+        credential_fingerprints={},
+    )
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+    response = _post(client, workspace, _creation(agent))
+
+    [credentials] = [one for one in body["checks"] if one["name"] == "credentials"]
+    if names:
+        assert body["ok"] is False
+        assert credentials["status"] == "blocked"
+        assert response.status_code == 422
+        assert response.json()["error"] == "credential_missing"
+        assert response.json()["names"] == sorted(names)
+        assert credentials["message"] == response.json()["message"]
+    else:
+        assert body["ok"] is True
+        assert credentials["status"] == "ok"
+        assert response.status_code == 202
 
 
 def test_a_build_missing_a_required_value_makes_its_job(

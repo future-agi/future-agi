@@ -850,6 +850,15 @@ export const AccountsOrganizationMembersListResponse = zod.object({
  * Re-activates a deactivated org membership and restores workspace
 memberships that were soft-deactivated during removal.  If no prior
 workspace memberships exist, the user is added to the default workspace.
+
+An account that is off as a whole is turned back on only when this
+organization turned it off (``User.deactivation_source``). With
+``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also
+turned back on when this organization holds its only membership. One
+turned off by staff never is. Any other such account gets the
+no-deactivated-membership answer, and the only change is that an invite
+still pending for it here is cancelled, along with the membership that
+was waiting on it.
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const AccountsOrganizationMembersReactivateCreateBody = zod.object({
@@ -44644,6 +44653,20 @@ export const ModelHubSkillsIntakeReviewCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubSkillsLimitsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    max_tags: zod.number(),
+    max_files: zod.number(),
+    max_file_bytes: zod.number(),
+    max_version_bytes: zod.number(),
+    max_zip_bytes: zod.number(),
+    max_unzipped_bytes: zod.number(),
+    max_import_skills: zod.number(),
+    max_loose_files: zod.number(),
+  }),
+});
+
 /**
  * A recorded load is client-reported delivery, never proof of skill use.
 Both resource kinds share this read and the caller's workspace scope.
@@ -70933,6 +70956,10 @@ export const simulateApiHarnessEnvironmentsCapabilitiesQueryKeysItemMax = 255;
 
 export const simulateApiHarnessEnvironmentsCapabilitiesQueryKeysMax = 200;
 
+export const simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysMax = 200;
+
 export const simulateApiHarnessEnvironmentsCapabilitiesQueryTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsCapabilitiesQueryTrialsMax = 20;
 
@@ -70952,6 +70979,20 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesQueryParams = zod.object(
       .optional()
       .describe(
         "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+      ),
+    exclude_keys: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysItemMax,
+          ),
+      )
+      .max(simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysMax)
+      .optional()
+      .describe(
+        "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
       ),
     trials: zod
       .number()
@@ -71682,6 +71723,10 @@ export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsItem
 
 export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsMax = 1000;
 
+export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsMax = 1000;
+
 export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyTrialsMax = 20;
 
@@ -71698,7 +71743,24 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesBody = zod.object({
           simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsItemMax,
         ),
     )
-    .max(simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsMax),
+    .max(simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsMax)
+    .optional(),
+  exclude_scenario_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsItemMax,
+        ),
+    )
+    .max(
+      simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsMax,
+    )
+    .optional()
+    .describe(
+      "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
+    ),
   trials: zod
     .number()
     .min(1)
@@ -72438,6 +72500,10 @@ export const simulateApiHarnessEnvironmentsCapabilityCasesQueryKeysItemMax = 255
 
 export const simulateApiHarnessEnvironmentsCapabilityCasesQueryKeysMax = 200;
 
+export const simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysMax = 200;
+
 export const simulateApiHarnessEnvironmentsCapabilityCasesQueryTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsCapabilityCasesQueryTrialsMax = 20;
 
@@ -72459,6 +72525,20 @@ export const SimulateApiHarnessEnvironmentsCapabilityCasesQueryParams =
       .optional()
       .describe(
         "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+      ),
+    exclude_keys: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysItemMax,
+          ),
+      )
+      .max(simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysMax)
+      .optional()
+      .describe(
+        "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
       ),
     trials: zod
       .number()
@@ -72846,6 +72926,10 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionR
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionSelectedScenarioKeysDefault =
   [];
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionTrialsDefault = 1;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableRegradeCallCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringNotApplicableMin = 0;
 
@@ -73630,6 +73714,31 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           })
           .optional(),
         must_pass_failed: zod.array(zod.string().min(1)).optional(),
+        regrade_available: zod
+          .object({
+            changed_evals: zod.array(
+              zod.object({
+                id: zod.string().uuid(),
+                name: zod.string().min(1),
+              }),
+            ),
+            tool_evaluation_added: zod.boolean(),
+            regrade_call_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableRegradeCallCountMin,
+              ),
+            scenario_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin,
+              ),
+            estimated_credits: zod.number(),
+          })
+          .optional()
+          .describe(
+            "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+          ),
       }),
       is_baseline: zod.boolean(),
       comparability: zod
@@ -83515,6 +83624,12 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .describe(
       "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     ),
+  exclude_scenario_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
+    ),
   split: zod
     .enum(["train", "test"])
     .optional()
@@ -83638,6 +83753,10 @@ export const simulateApiHarnessEnvironmentsRunBodyScenarioIdsItemMax = 255;
 
 export const simulateApiHarnessEnvironmentsRunBodyScenarioIdsMax = 1000;
 
+export const simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsMax = 1000;
+
 export const simulateApiHarnessEnvironmentsRunBodyTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsRunBodyTrialsMax = 20;
 
@@ -83653,6 +83772,18 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .optional()
     .describe(
       "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  exclude_scenario_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsItemMax),
+    )
+    .max(simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsMax)
+    .optional()
+    .describe(
+      "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
     ),
   split: zod
     .enum(["train", "test"])
@@ -83720,7 +83851,7 @@ export const SimulateApiHarnessEnvironmentsRunsEvaluationsRunEvaluationsParams =
 
 export const SimulateApiHarnessEnvironmentsRunsEvaluationsRunEvaluationsBody =
   zod.object({
-    eval_config_ids: zod.array(zod.string().uuid()).min(1),
+    eval_config_ids: zod.array(zod.string().uuid()),
     enable_tool_evaluation: zod
       .boolean()
       .optional()
@@ -86253,13 +86384,87 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteSuiteMembersResponseItem
     number: zod.number(),
     name: zod.string(),
     use_case: zod.string(),
-    issue_cluster_id: zod.string().min(1),
-    issue_project_id: zod.string().uuid(),
+    issue_cluster_id: zod.union([zod.string().min(1), zod.null()]),
+    issue_project_id: zod.union([zod.string().uuid(), zod.null()]),
   });
 export const SimulateApiHarnessEnvironmentsVersionsSuiteSuiteMembersResponse =
   zod.array(
     SimulateApiHarnessEnvironmentsVersionsSuiteSuiteMembersResponseItem,
   );
+
+/**
+ * One page of a suite version's members matching the search, as
+``suite_members`` lists them; ``total`` counts every match.
+ */
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams =
+  zod.object({
+    id: zod.string(),
+    version_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQuerySearchMax = 200;
+
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryLimitMax = 200;
+
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMin = 0;
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMax = 2147483647;
+
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryParams =
+  zod.object({
+    search: zod
+      .string()
+      .max(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQuerySearchMax,
+      )
+      .optional()
+      .describe("Matches the scenario key, name or use case, ignoring case."),
+    limit: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryLimitMax,
+      )
+      .optional()
+      .describe("Page size; 50 if unset."),
+    cursor: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMin,
+      )
+      .max(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMax,
+      )
+      .optional()
+      .describe("The previous page's next."),
+    split: zod
+      .enum(["train", "test"])
+      .optional()
+      .describe(
+        "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+      ),
+  });
+
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse =
+  zod.object({
+    items: zod.array(
+      zod.object({
+        scenario_key: zod.string().min(1),
+        number: zod.number(),
+        name: zod.string(),
+        use_case: zod.string(),
+        issue_cluster_id: zod.union([zod.string().min(1), zod.null()]),
+        issue_project_id: zod.union([zod.string().uuid(), zod.null()]),
+      }),
+    ),
+    next: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe("The cursor for the next page; null on the last."),
+      zod.null(),
+    ]),
+    total: zod.number().describe("Every match, across all pages."),
+  });
 
 /**
  * Unlock a locked version, as a workspace admin or owner. Its versions, splits and
@@ -89199,6 +89404,10 @@ export const simulateApiHarnessJobsRunsBodyScenarioIdsItemMax = 255;
 
 export const simulateApiHarnessJobsRunsBodyScenarioIdsMax = 1000;
 
+export const simulateApiHarnessJobsRunsBodyExcludeScenarioIdsItemMax = 255;
+
+export const simulateApiHarnessJobsRunsBodyExcludeScenarioIdsMax = 1000;
+
 export const simulateApiHarnessJobsRunsBodyTrialsDefault = 1;
 export const simulateApiHarnessJobsRunsBodyTrialsMax = 20;
 
@@ -89211,6 +89420,18 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .optional()
     .describe(
       "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  exclude_scenario_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessJobsRunsBodyExcludeScenarioIdsItemMax),
+    )
+    .max(simulateApiHarnessJobsRunsBodyExcludeScenarioIdsMax)
+    .optional()
+    .describe(
+      "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
     ),
   split: zod
     .enum(["train", "test"])
@@ -100135,6 +100356,10 @@ export const SimulateTestExecutionDebugAnalysisRetrieveParams = zod.object({
   test_execution_id: zod.string(),
 });
 
+export const simulateTestExecutionDebugAnalysisRetrieveResponseCostCallsCountMin = 0;
+
+export const simulateTestExecutionDebugAnalysisRetrieveResponseScoringWarningRegradeCallCountMin = 0;
+
 export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
   test_execution_id: zod.string().uuid(),
   status: zod.enum([
@@ -100186,6 +100411,15 @@ export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
       ),
     }),
   ),
+  cost: zod.object({
+    status: zod.enum(["estimated", "actual", "unavailable"]),
+    credits: zod.number(),
+    credits_max: zod.number(),
+    calls_count: zod
+      .number()
+      .min(simulateTestExecutionDebugAnalysisRetrieveResponseCostCallsCountMin),
+    already_run: zod.boolean(),
+  }),
   summary: zod.object({
     measured_call_count: zod.number(),
     broken_goal_count: zod.number(),
@@ -100220,6 +100454,19 @@ export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
       call_ids: zod.array(zod.string().uuid()),
     }),
   ),
+  scoring_warning: zod.object({
+    kind: zod.enum(["tool_evaluation_disabled"]),
+    affected_call_ids: zod.array(zod.string().uuid()),
+    affected_call_count: zod.number().min(1),
+    affected_goals: zod.array(zod.string().min(1)),
+    message: zod.string().min(1),
+    estimated_regrade_credits: zod.number(),
+    regrade_call_count: zod
+      .number()
+      .min(
+        simulateTestExecutionDebugAnalysisRetrieveResponseScoringWarningRegradeCallCountMin,
+      ),
+  }),
 });
 
 /**
@@ -100320,6 +100567,17 @@ export const SimulateTestExecutionsKpisListResponse = zod.object({
     .describe(
       "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
     ),
+  scenario_count: zod
+    .number()
+    .optional()
+    .describe(
+      "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+    ),
+  started_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("When this run started (not when its run test was made)."),
   avg_score: zod.number().optional(),
   avg_response: zod.number().optional(),
   calls_attempted: zod.number().optional(),
@@ -103944,6 +104202,10 @@ export const simulateV3TestExecutionCallsResponseExecutionSelectedScenarioKeysDe
   [];
 export const simulateV3TestExecutionCallsResponseExecutionTrialsDefault = 1;
 
+export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegradeCallCountMin = 0;
+
+export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin = 0;
+
 export const simulateV3TestExecutionCallsResponseSummaryScoringNotApplicableMin = 0;
 
 export const simulateV3TestExecutionCallsResponseSummaryScoringPendingMin = 0;
@@ -104712,6 +104974,31 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       })
       .optional(),
     must_pass_failed: zod.array(zod.string().min(1)).optional(),
+    regrade_available: zod
+      .object({
+        changed_evals: zod.array(
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+        ),
+        tool_evaluation_added: zod.boolean(),
+        regrade_call_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegradeCallCountMin,
+          ),
+        scenario_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin,
+          ),
+        estimated_credits: zod.number(),
+      })
+      .optional()
+      .describe(
+        "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+      ),
   }),
   summary: zod.object({
     total: zod.number(),
@@ -136717,6 +137004,12 @@ export const TracerProjectListProjectsResponse = zod.object({
           .number()
           .min(tracerProjectListProjectsResponseResultTableItemIssuesMin),
         tags: zod.array(zod.string().min(1)),
+        linked_agent: zod
+          .object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          })
+          .optional(),
       }),
     ),
   }),
@@ -136914,6 +137207,14 @@ export const TracerProjectReadParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerProjectReadQueryIncludeHasTracesDefault = false;
+
+export const TracerProjectReadQueryParams = zod.object({
+  include_has_traces: zod
+    .boolean()
+    .default(tracerProjectReadQueryIncludeHasTracesDefault),
+});
+
 export const tracerProjectReadResponseStatusDefault = true;
 export const tracerProjectReadResponseResultNameMax = 255;
 
@@ -136966,6 +137267,13 @@ export const TracerProjectReadResponse = zod.object({
       .optional()
       .describe("Any valid JSON value."),
     sampling_rate: zod.number(),
+    linked_agent: zod
+      .object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+      })
+      .optional(),
+    has_traces: zod.boolean().optional(),
   }),
 });
 
@@ -144092,12 +144400,25 @@ export const TracerUserAlertsCreateResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const tracerUserAlertsBulkMuteBodyProjectIdDefault = [];
+export const tracerUserAlertsBulkMuteBodyStatusDefault = [];
+export const tracerUserAlertsBulkMuteBodyMetricTypeDefault = [];
 export const tracerUserAlertsBulkMuteBodyIdsDefault = [];
 export const tracerUserAlertsBulkMuteBodyIsMuteDefault = true;
 export const tracerUserAlertsBulkMuteBodySelectAllDefault = false;
 export const tracerUserAlertsBulkMuteBodyExcludeIdsDefault = [];
 
 export const TracerUserAlertsBulkMuteBody = zod.object({
+  search_text: zod.string().optional(),
+  project_id: zod
+    .array(zod.string().uuid())
+    .default(tracerUserAlertsBulkMuteBodyProjectIdDefault),
+  status: zod
+    .array(zod.enum(["triggered", "healthy"]))
+    .default(tracerUserAlertsBulkMuteBodyStatusDefault),
+  metric_type: zod
+    .array(zod.string().min(1))
+    .default(tracerUserAlertsBulkMuteBodyMetricTypeDefault),
   ids: zod
     .array(zod.string().uuid())
     .default(tracerUserAlertsBulkMuteBodyIdsDefault),
