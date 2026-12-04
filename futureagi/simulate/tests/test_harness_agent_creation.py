@@ -1555,6 +1555,7 @@ class TestOneAgentPerRepository:
 
         assert refused.value.code == "scenario_provision_failed"
         assert "is a chat agent" in refused.value.message
+        assert "Connect the code as a new agent" in refused.value.message
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "text"
 

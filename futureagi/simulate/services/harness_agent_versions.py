@@ -21,17 +21,20 @@ from enum import Enum
 from typing import Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import JSONField, Max, Q
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.selectors.agent_environments import (
     environment_jobs,
     in_scope,
@@ -4040,18 +4043,55 @@ def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
     return str(agent.get("connector") or "auto").strip().lower() == "auto"
 
 
+def agent_type_fixed(definition_id: Any, agent_type: str) -> bool:
+    """Whether an agent keeps its type against ``agent_type``: a document of another
+    type is stored for it, or it has run calls."""
+    Types = AgentDefinition.AgentTypeChoices
+    stored = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition_id=definition_id,
+        status=AgentVersionSetup.Status.STORED,
+    )
+    other = (
+        stored.exclude(agent_type=Types.VOICE)
+        if agent_type == Types.VOICE
+        else stored.filter(agent_type=Types.VOICE)
+    )
+    return (
+        other.exists()
+        or CallExecution.all_objects.filter(
+            test_execution__agent_definition_id=definition_id
+        ).exists()
+    )
+
+
+def set_agent_type(
+    definition_id: Any, agent_type: str, version_ids: Iterable[Any] | None = None
+) -> None:
+    """Give an agent ``agent_type``, with the type in its versions' snapshots (all of
+    them, or only ``version_ids``). Only the type key of a snapshot is written."""
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).exclude(
+        agent_type=agent_type
+    ).update(agent_type=agent_type, updated_at=timezone.now())
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    if version_ids is not None:
+        versions = versions.filter(id__in=list(version_ids))
+    versions.exclude(configuration_snapshot__agent_type=str(agent_type)).update(
+        configuration_snapshot=RawSQL(
+            "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
+            " '{agent_type}', %s::jsonb)",
+            (json.dumps(str(agent_type)),),
+            output_field=JSONField(),
+        )
+    )
+
+
 def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
     """Give a repository agent the type its code was authored as, while nothing has
-    fixed it yet: no reading of another type is stored and no call has run on it.
-    True when the agent has that type now. A provider agent, an environment's own
-    agent, an agent read as another type or one that has run calls keeps its type,
-    so a run of another type is refused."""
-    from django.db.models import JSONField
-    from django.db.models.expressions import RawSQL
-
-    from simulate.models import CallExecution
-    from simulate.models.agent_setup import AgentVersionSetup
-
+    fixed it yet (``agent_type_fixed``). True when the agent has that type now. A
+    provider agent, an environment's own agent, or an agent whose type is fixed
+    keeps its type, so a run of another type is refused."""
     Types = AgentDefinition.AgentTypeChoices
     wanted = {"voice": Types.VOICE, "text": Types.TEXT}.get(modality)
     if wanted is None:
@@ -4078,35 +4118,9 @@ def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
         ).exists()
         if definition.provider or not repository_agent:
             return False
-        readings = AgentVersionSetup.all_objects.filter(
-            agent_version__agent_definition_id=definition.id,
-            status=AgentVersionSetup.Status.STORED,
-            origin=AgentVersionSetup.Origin.READING,
-        )
-        read_as_other = (
-            readings.exclude(agent_type=Types.VOICE)
-            if wanted == Types.VOICE
-            else readings.filter(agent_type=Types.VOICE)
-        )
-        if read_as_other.exists():
+        if agent_type_fixed(definition.id, wanted):
             return False
-        if CallExecution.all_objects.filter(
-            test_execution__agent_definition_id=definition.id
-        ).exists():
-            return False
-        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
-            agent_type=wanted, updated_at=timezone.now()
-        )
-        AgentVersion.no_workspace_objects.filter(
-            agent_definition_id=definition.id,
-            configuration_snapshot__has_key="agent_type",
-        ).update(
-            configuration_snapshot=RawSQL(
-                "jsonb_set(configuration_snapshot, '{agent_type}', %s::jsonb)",
-                (json.dumps(str(wanted)),),
-                output_field=JSONField(),
-            )
-        )
+        set_agent_type(definition.id, wanted)
     logger.info(
         "harness_agent_type_aligned definition=%s from=%s to=%s",
         definition.id,
@@ -4227,9 +4241,6 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
-        agent_type=_connector_agent_type(
-            str((payload.get("agent") or {}).get("connector") or "auto")
-        ),
     )
     if connected.created:
         if check.required_variable_names is None:

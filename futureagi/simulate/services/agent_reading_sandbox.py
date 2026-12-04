@@ -20,8 +20,6 @@ from django.utils import timezone
 from simulate.models import (
     AgentDefinition,
     AgentScan,
-    AgentVersion,
-    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
@@ -460,8 +458,8 @@ def read_version(
     or a channel change fails the version for good; anything the next attempt may
     outlive is raised for the caller to retry. With ``document_only`` the reading
     only stores the document of a version that has none, whatever its check says,
-    and decides nothing about the version; it gives an agent a build connected its
-    type only when the agent was never read and has run no calls. ``check_id`` names the
+    and decides nothing about the version; it gives a connected agent its type unless
+    a document of another type is stored for it or it has run calls. ``check_id`` names the
     check the reading is part of, the same on every attempt of it; the charge is
     keyed by it. A call without one is a check of its own, under a new id, so a
     reading is never charged by its version alone."""
@@ -796,6 +794,11 @@ def _store_reading(
     *,
     document_only: bool = False,
 ) -> ReadOutcome:
+    from simulate.services.harness_agent_versions import (
+        agent_type_fixed,
+        set_agent_type,
+    )
+
     unwrapped = _unwrap(agent)
     if unwrapped is None:
         return ReadOutcome(
@@ -831,14 +834,10 @@ def _store_reading(
             return ReadOutcome("skipped", code="not_pending", spend=spend)
         current = AgentDefinition.no_workspace_objects.get(id=definition.id)
         if document_only:
-            if (
-                _build_connected(locked)
-                and not _agent_read_before(definition.id)
-                and not _has_run_calls(definition.id)
-            ):
-                _set_channel(current, locked.agent_version_id, channel)
+            if _connected(locked) and not agent_type_fixed(definition.id, channel):
+                set_agent_type(definition.id, channel, [locked.agent_version_id])
         elif _first_reading(locked) or not _agent_read_before(definition.id):
-            _set_channel(current, locked.agent_version_id, channel)
+            set_agent_type(definition.id, channel, [locked.agent_version_id])
         elif current.agent_type != channel:
             message = (
                 "This version is a "
@@ -949,35 +948,10 @@ def _has_document(agent_version_id: UUID) -> bool:
     ).exists()
 
 
-def _set_channel(
-    definition: AgentDefinition, agent_version_id: UUID, channel: str
-) -> None:
-    if definition.agent_type != channel:
-        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
-            agent_type=channel, updated_at=timezone.now()
-        )
-    version = (
-        AgentVersion.no_workspace_objects.select_for_update()
-        .only("id", "configuration_snapshot")
-        .get(id=agent_version_id)
-    )
-    snapshot = version.configuration_snapshot or {}
-    if snapshot.get("agent_type") != channel:
-        AgentVersion.no_workspace_objects.filter(id=version.id).update(
-            configuration_snapshot={**snapshot, "agent_type": str(channel)}
-        )
-
-
-def _build_connected(runtime: HarnessAgentVersionRuntime) -> bool:
+def _connected(runtime: HarnessAgentVersionRuntime) -> bool:
     from simulate.services.harness_agent_versions import CONNECTED_OWNER
 
     return (runtime.agent_payload or {}).get("definition_owner") == CONNECTED_OWNER
-
-
-def _has_run_calls(definition_id: UUID) -> bool:
-    return CallExecution.all_objects.filter(
-        test_execution__agent_definition_id=definition_id
-    ).exists()
 
 
 def _agent_read_before(definition_id: UUID) -> bool:

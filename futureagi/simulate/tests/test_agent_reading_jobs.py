@@ -909,7 +909,7 @@ class TestDocumentOnlyReading:
         assert _runtime(version).preflight_status == Status.PASSED
 
     @pytest.mark.usefixtures("storage", "no_evals")
-    def test_a_build_connected_agent_never_read_takes_the_readings_type(
+    def test_a_connected_agent_with_no_document_or_calls_takes_the_readings_type(
         self, agent, monkeypatch
     ):
         version = _connect(agent)
@@ -937,7 +937,7 @@ class TestDocumentOnlyReading:
         assert _runtime(version).preflight_status == Status.PASSED
 
     @pytest.mark.usefixtures("storage", "no_evals")
-    def test_a_build_connected_agent_read_before_keeps_its_type(
+    def test_a_connected_agent_with_a_chat_document_keeps_its_type(
         self, agent, monkeypatch
     ):
         read = _connect(agent)

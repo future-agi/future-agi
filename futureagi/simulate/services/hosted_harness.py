@@ -3686,8 +3686,8 @@ def _authored_modality(job: HostedHarnessJob) -> str | None:
 def _connected_agent_type(
     job: HostedHarnessJob, definition: Any, modality: str
 ) -> None:
-    """A connected agent runs only calls of its own type. A repository agent with no
-    calls yet takes the type its code was authored as; otherwise a run of another
+    """A connected agent runs only calls of its own type. A repository agent whose type
+    is not fixed takes the type its code was authored as; otherwise a run of another
     type is refused here, saying why."""
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import align_repo_agent_type
@@ -3702,6 +3702,14 @@ def _connected_agent_type(
         definition.agent_type = wanted
         return
     current = "voice" if definition.agent_type == Types.VOICE else "chat"
+    wanted_name = "voice" if modality == "voice" else "chat"
+    advice = (
+        f" Build the environment from a {wanted_name} agent."
+        if getattr(definition, "provider", None)
+        else " An agent's type is fixed once a document of the other type is stored"
+        " for it or it has run calls. Connect the code as a new agent and build from"
+        " it."
+    )
     logger.info(
         "harness_agent_modality_refused",
         job_id=str(job.id),
@@ -3712,9 +3720,7 @@ def _connected_agent_type(
     raise HostedHarnessError(
         "scenario_provision_failed",
         f"This environment's agent is a {current} agent, so it can't run"
-        f" {'voice' if modality == 'voice' else 'chat'} calls. An agent's type is"
-        " fixed once it has been read or has run calls. Connect the code as a new"
-        " agent and build from it.",
+        f" {wanted_name} calls.{advice}",
     )
 
 

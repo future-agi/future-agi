@@ -305,13 +305,11 @@ def connect_checked_source(
     secret_files: list | None = None,
     queue_check: bool = True,
     source_fingerprint: str | None = None,
-    agent_type: str = AgentDefinition.AgentTypeChoices.TEXT,
     project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
-    instead, whatever its type. Without ``queue_check`` the version's check is left to
-    the caller."""
+    instead. Without ``queue_check`` the version's check is left to the caller."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
     with transaction.atomic():
@@ -332,7 +330,7 @@ def connect_checked_source(
             organization=organization,
             workspace=workspace,
             agent_name=str(name).strip()[:255],
-            agent_type=agent_type,
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
             inbound=True,
             description="",
         )
