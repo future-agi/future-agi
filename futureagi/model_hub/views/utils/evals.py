@@ -126,7 +126,7 @@ def _build_eval_setup(
         source=source,
         source_id=str(template.id),
         protect=protect,
-        organization_id=org.id if org is not None else None,
+        organization_id=org.id,
         workspace_id=workspace.id if workspace else None,
     )
     # Ground-truth and feedback examples join the evaluator's message. A caller

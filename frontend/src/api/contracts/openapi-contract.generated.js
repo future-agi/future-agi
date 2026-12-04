@@ -123102,6 +123102,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "unmeasured",
         "not_applicable",
         "by_kind",
+        "fingerprint",
       ],
       type: "object",
       properties: {
@@ -123135,6 +123136,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/AskKindCounts",
           },
+        },
+        fingerprint: {
+          title: "Fingerprint",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -123299,6 +123305,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Answers",
           type: "integer",
           minimum: 0,
+        },
+        fingerprints: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 5,
         },
       },
     },

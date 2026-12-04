@@ -103111,6 +103111,8 @@ export const simulateV3TestExecutionAskLaunchBodyQuestionsMax = 5;
 
 export const simulateV3TestExecutionAskLaunchBodyAcceptedAnswersMin = 0;
 
+export const simulateV3TestExecutionAskLaunchBodyAcceptedFingerprintsMax = 5;
+
 export const SimulateV3TestExecutionAskLaunchBody = zod.object({
   selection: zod.object({
     kind: zod.enum(["runs", "calls"]),
@@ -103209,6 +103211,10 @@ export const SimulateV3TestExecutionAskLaunchBody = zod.object({
     answers: zod
       .number()
       .min(simulateV3TestExecutionAskLaunchBodyAcceptedAnswersMin)
+      .optional(),
+    fingerprints: zod
+      .array(zod.string().min(1))
+      .max(simulateV3TestExecutionAskLaunchBodyAcceptedFingerprintsMax)
       .optional(),
   }),
   launch_key: zod.string().uuid(),
@@ -103359,6 +103365,7 @@ export const SimulateV3TestExecutionAskCheckResponse = zod.object({
           not_captured: zod.record(zod.string(), zod.number()),
         }),
       ),
+      fingerprint: zod.string().min(1),
     }),
   ),
   answers: zod.number(),

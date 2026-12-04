@@ -71,11 +71,15 @@ def by_use():
         yield
 
 
-def _launch(client, run, *, requested, answers=None, launch_key=None, **body):
+def _launch(
+    client, run, *, requested, answers=None, fingerprints=None, launch_key=None, **body
+):
     """The run page's launch, with the number of answers accepted when it is given."""
     accepted = {"requested": requested, "credits_estimate": None}
     if answers is not None:
         accepted["answers"] = answers
+    if fingerprints is not None:
+        accepted["fingerprints"] = fingerprints
     with TestCase.captureOnCommitCallbacks(execute=True):
         return client.post(
             view.ASKS.format(run.id),
@@ -452,16 +456,20 @@ def test_a_launch_with_a_chosen_mapping_stores_it_and_the_summary_shows_it_by_ki
         eval_template=template, run_test=run.run_test, name=template.name
     )
 
+    questions = [
+        view.QUESTION,
+        _eval(template, mapping, eval_config_id=str(config.id)),
+    ]
+    checked = _check(auth_client, run, questions=questions)
+    assert checked.status_code == status.HTTP_200_OK, checked.data
     response = _launch(
         auth_client,
         run,
         requested=3,
-        questions=[
-            view.QUESTION,
-            _eval(template, mapping, eval_config_id=str(config.id)),
-        ],
+        questions=questions,
         # The typed question's three and the eval's three.
         answers=6,
+        fingerprints=[q["fingerprint"] for q in checked.data["questions"]],
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.data
@@ -506,12 +514,16 @@ def test_a_runs_config_id_is_served_together_with_its_applied_settings(
         model="gpt-4o",
         config={"run_config": {"agent_mode": "deep", "check_internet": True}},
     )
+    questions = [_eval(template, eval_config_id=str(config.id))]
+    checked = _check(auth_client, run, questions=questions)
+    assert checked.status_code == status.HTTP_200_OK, checked.data
     response = _launch(
         auth_client,
         run,
         requested=3,
-        questions=[_eval(template, eval_config_id=str(config.id))],
+        questions=questions,
         answers=3,
+        fingerprints=[q["fingerprint"] for q in checked.data["questions"]],
     )
     assert response.status_code == status.HTTP_201_CREATED, response.data
     ask = SimulateAsk.objects.get(id=response.data["id"])
@@ -639,13 +651,19 @@ def test_the_same_launch_key_with_a_config_of_another_same_named_eval_is_refused
     )
     key = uuid.uuid4()
 
+    ours_questions = [_eval(template, eval_config_id=str(ours.id))]
+    ours_checked = _check(auth_client, run, questions=ours_questions)
+    assert ours_checked.status_code == status.HTTP_200_OK, ours_checked.data
+    ours_fps = [q["fingerprint"] for q in ours_checked.data["questions"]]
+
     first = _launch(
         auth_client,
         run,
         requested=3,
         launch_key=key,
-        questions=[_eval(template, eval_config_id=str(ours.id))],
+        questions=ours_questions,
         answers=3,
+        fingerprints=ours_fps,
     )
     swapped = _launch(
         auth_client,
@@ -654,6 +672,7 @@ def test_the_same_launch_key_with_a_config_of_another_same_named_eval_is_refused
         launch_key=key,
         questions=[_eval(template, eval_config_id=str(theirs.id))],
         answers=3,
+        fingerprints=ours_fps,
     )
     by_name = _launch(
         auth_client,
@@ -668,8 +687,9 @@ def test_the_same_launch_key_with_a_config_of_another_same_named_eval_is_refused
         run,
         requested=3,
         launch_key=key,
-        questions=[_eval(template, eval_config_id=str(ours.id))],
+        questions=ours_questions,
         answers=3,
+        fingerprints=ours_fps,
     )
 
     assert first.status_code == status.HTTP_201_CREATED, first.data

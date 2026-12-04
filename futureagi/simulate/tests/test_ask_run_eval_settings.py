@@ -37,6 +37,7 @@ from simulate.selectors.run_asks import ask_summary
 from simulate.serializers.run_ask import AskConfiguredEvalSummarySerializer
 from simulate.services import ask_engine, run_asks
 from simulate.services.ask_selection import (
+    AI_PROVIDERS_SETTINGS_PATH,
     FrozenSelection,
     LaunchRefused,
     SelectionKind,
@@ -292,11 +293,13 @@ def test_condition2_all_refusal_codes_are_distinct():
     all_codes = [
         *ask_engine.REFUSED_DIFF_RUN_CONFIG_CODES.values(),
         *ask_engine.REFUSED_ENABLED_RUN_CONFIG_CODES.values(),
+        *ask_engine.REFUSED_DIFF_NESTED_CONFIG_CODES.values(),
         ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
         ask_engine.REFUSAL_ENTITLEMENT_DENIED,
         ask_engine.REFUSAL_MAPPING_ERROR,
         ask_engine.REFUSAL_MISSING_KEY,
         ask_engine.REFUSAL_DECISION_MODEL_UNSUPPORTED,
+        ask_engine.REFUSAL_EVAL_BUILD_FAILED,
     ]
     assert len(all_codes) == len(set(all_codes))
 
@@ -629,14 +632,100 @@ def test_ruling4_refuses_on_model_read_back_not_evaluator_class(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("exc_factory", "described", "expected_code", "expect_settings_path"),
+    [
+        (
+            lambda: ValueError("unknown"),
+            {"code": "JEV_MODEL_UNKNOWN", "message": "Unknown decision model."},
+            "eval_unknown_decision_model",
+            False,
+        ),
+        (
+            lambda: ValueError("unknown-decision"),
+            {"code": "DECISION_MODEL_UNKNOWN", "message": "Unknown decision model."},
+            "eval_unknown_decision_model",
+            False,
+        ),
+        (
+            lambda: _capability_denied("EE_CODE_UNAVAILABLE"),
+            None,
+            "JEV_UNAVAILABLE",
+            False,
+        ),
+        (
+            lambda: _capability_denied("plan_denied"),
+            None,
+            "eval_entitlement_denied",
+            False,
+        ),
+        (
+            lambda: PermissionError("not entitled"),
+            None,
+            "eval_entitlement_denied",
+            False,
+        ),
+        (
+            lambda: ValueError("bad mapping"),
+            {"code": "JEV_SCORE_LEVELS_REQUIRED", "message": "Levels required."},
+            "eval_mapping_error",
+            False,
+        ),
+        (
+            lambda: _missing_provider_key_error(),
+            None,
+            "eval_missing_key",
+            True,
+        ),
+        (
+            lambda: _invalid_custom_model_key_error(),
+            None,
+            "eval_missing_key",
+            True,
+        ),
+        (
+            lambda: RuntimeError("gateway missing key"),
+            {"code": "DECISION_KEY_MISSING", "message": "Missing provider key."},
+            "eval_missing_key",
+            True,
+        ),
+        (
+            lambda: ValueError("No API key found for organization org-1"),
+            None,
+            "eval_missing_key",
+            True,
+        ),
+        (
+            lambda: RuntimeError("secret-key-must-never-leak-98765"),
+            None,
+            "eval_build_failed",
+            False,
+        ),
+    ],
+    ids=[
+        "jev_model_unknown",
+        "decision_model_unknown",
+        "capability_denied_ee_unavailable",
+        "capability_denied_plan",
+        "permission_error",
+        "mapping_error",
+        "missing_provider_key_error",
+        "invalid_custom_model_key_error",
+        "decision_key_missing",
+        "no_api_key_found_value_error",
+        "unexpected_build_error",
+    ],
+)
 def test_ruling4_engine_build_refusals_translated_to_distinct_codes(
-    organization, workspace, user, stub_agent_eval
+    organization,
+    workspace,
+    user,
+    stub_agent_eval,
+    exc_factory,
+    described,
+    expected_code,
+    expect_settings_path,
 ):
-    from agentic_eval.core_evals.run_prompt.litellm_models import (
-        MissingProviderKeyError,
-    )
-    from tfc.capabilities.errors import CapabilityDenied
-
     execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
     template = _make_template(organization, workspace, user)
     eval_config = SimulateEvalConfig.objects.create(
@@ -646,63 +735,69 @@ def test_ruling4_engine_build_refusals_translated_to_distinct_codes(
         model="gpt-4o",
     )
 
-    class _FakeMappingError(ValueError):
-        pass
-
-    cases = [
-        (
-            _FakeMappingError("unknown"),
-            {"code": "JEV_MODEL_UNKNOWN", "message": "Unknown decision model."},
-            ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
-        ),
-        (
-            _FakeMappingError("unknown-decision"),
-            {"code": "DECISION_MODEL_UNKNOWN", "message": "Unknown decision model."},
-            ask_engine.REFUSAL_UNKNOWN_DECISION_MODEL,
-        ),
-        (
-            CapabilityDenied(
-                feature_id="jev_models", reason_code="plan_denied", detail="No plan."
-            ),
-            None,
-            ask_engine.REFUSAL_ENTITLEMENT_DENIED,
-        ),
-        (
-            _FakeMappingError("bad mapping"),
-            {"code": "JEV_SCORE_LEVELS_REQUIRED", "message": "Levels required."},
-            ask_engine.REFUSAL_MAPPING_ERROR,
-        ),
-        (
-            MissingProviderKeyError("typesafe"),
-            None,
-            ask_engine.REFUSAL_MISSING_KEY,
-        ),
-        (
-            RuntimeError("gateway missing key"),
-            {"code": "DECISION_KEY_MISSING", "message": "Missing provider key."},
-            ask_engine.REFUSAL_MISSING_KEY,
-        ),
+    patches = [
+        patch(
+            "simulate.services.ask_engine.build_eval_instance",
+            side_effect=exc_factory(),
+        )
     ]
-
-    for exc, described, expected_code in cases:
-        with (
-            patch("simulate.services.ask_engine.build_eval_instance", side_effect=exc),
+    if described is not None:
+        patches.append(
             patch(
                 "simulate.services.ask_engine.describe_jev_error",
                 return_value=described,
-            ),
-            pytest.raises(LaunchRefused) as refused,
-        ):
-            ask_engine.configured_eval(
-                "q1",
-                template,
-                modality="voice",
-                mapping={"agent_prompt": "agent_instructions"},
-                eval_config=eval_config,
-                organization=organization,
-                workspace=workspace,
             )
-        assert refused.value.code == expected_code
+        )
+    with (
+        patches[0],
+        patches[1]
+        if len(patches) > 1
+        else patch.object(ask_engine.logger, "warning") as warn_spy,
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert refused.value.code == expected_code
+    if expect_settings_path:
+        assert refused.value.details.get("settings_path") == AI_PROVIDERS_SETTINGS_PATH
+    if expected_code == "eval_build_failed":
+        assert "secret-key-must-never-leak-98765" not in refused.value.message
+        warn_spy.assert_called_once()
+        logged_text = str(warn_spy.call_args)
+        assert "RuntimeError" in logged_text
+        assert "secret-key-must-never-leak-98765" not in logged_text
+
+
+def _capability_denied(reason_code: str):
+    from tfc.capabilities.errors import CapabilityDenied
+
+    return CapabilityDenied(
+        feature_id="jev_models", reason_code=reason_code, detail="Denied."
+    )
+
+
+def _missing_provider_key_error():
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+
+    return MissingProviderKeyError("typesafe")
+
+
+def _invalid_custom_model_key_error():
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidCustomModelKeyError,
+    )
+
+    return InvalidCustomModelKeyError("bad-key", "openai")
 
 
 # --- Lifted build helper does nothing that matters & writes zero SQL ----------------
@@ -1035,6 +1130,7 @@ def test_ruling5_http_check_and_launch_each_build_evaluator_once(
         )
         assert checked.status_code == 200, checked.data
         assert build_spy.call_count == 1
+        fingerprint = checked.data["questions"][0]["fingerprint"]
 
         build_spy.reset_mock()
         with TestCase.captureOnCommitCallbacks(execute=True):
@@ -1047,6 +1143,7 @@ def test_ruling5_http_check_and_launch_each_build_evaluator_once(
                         "requested": 2,
                         "credits_estimate": None,
                         "answers": 2,
+                        "fingerprints": [fingerprint],
                     },
                     "launch_key": str(uuid.uuid4()),
                 },
@@ -1307,3 +1404,511 @@ def test_open_build_without_ee_refuses_config_backed_eval(
             workspace=workspace,
         )
     assert refused.value.code == "AGENT_EVALUATOR_UNAVAILABLE"
+
+
+# --- HTTP check-to-launch fingerprint guard ------------------------------------------
+
+
+@pytest.mark.django_db
+def test_http_check_returns_fingerprint_and_launch_refuses_edited_config_with_409(
+    auth_client, organization, workspace, user, stub_agent_eval
+):
+    from django.test import TestCase
+
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=2)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "quick"}},
+    )
+    question = {
+        "configured_eval": {
+            "name": template.name,
+            "eval_config_id": str(eval_config.id),
+        },
+        "mapping": {"agent_prompt": "agent_instructions"},
+    }
+    selection_body = {"kind": "runs"}
+
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch(
+            "simulate.services.ask_selection._usage_check",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch("simulate.services.ask_engine._queue") as queued,
+    ):
+        checked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {"selection": selection_body, "questions": [question]},
+            format="json",
+        )
+        assert checked.status_code == 200, checked.data
+        fingerprint = checked.data["questions"][0]["fingerprint"]
+        assert isinstance(fingerprint, str) and len(fingerprint) == 64
+
+        # Omitting fingerprints on a config-backed launch is refused with 400.
+        missing_fp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                "selection": selection_body,
+                "questions": [question],
+                "accepted": {
+                    "requested": 2,
+                    "credits_estimate": None,
+                    "answers": 2,
+                },
+                "launch_key": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+        assert missing_fp.status_code == 400, missing_fp.data
+        assert missing_fp.data["code"] == "fingerprints_required"
+        assert SimulateAsk.objects.count() == 0
+
+        # Editing the config between HTTP check and HTTP launch refuses with 409 question_changed.
+        eval_config.config = {"run_config": {"agent_mode": "deep"}}
+        eval_config.save(update_fields=["config"])
+
+        stale_launch = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                "selection": selection_body,
+                "questions": [question],
+                "accepted": {
+                    "requested": 2,
+                    "credits_estimate": None,
+                    "answers": 2,
+                    "fingerprints": [fingerprint],
+                },
+                "launch_key": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+        assert stale_launch.status_code == 409, stale_launch.data
+        assert stale_launch.data["code"] == "question_changed"
+        assert "changed" in stale_launch.data["message"].lower()
+        assert SimulateAsk.objects.count() == 0
+        assert SimulateEvalResult.objects.count() == 0
+        queued.assert_not_called()
+
+        # Re-checking yields a new fingerprint; launching with it succeeds.
+        rechecked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {"selection": selection_body, "questions": [question]},
+            format="json",
+        )
+        assert rechecked.status_code == 200, rechecked.data
+        fresh_fp = rechecked.data["questions"][0]["fingerprint"]
+        assert fresh_fp != fingerprint
+
+        launch_key = str(uuid.uuid4())
+        launch_body = {
+            "selection": selection_body,
+            "questions": [question],
+            "accepted": {
+                "requested": 2,
+                "credits_estimate": None,
+                "answers": 2,
+                "fingerprints": [fresh_fp],
+            },
+            "launch_key": launch_key,
+        }
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            launched = auth_client.post(
+                f"/simulate/v3/test-executions/{execution.id}/asks/",
+                launch_body,
+                format="json",
+            )
+        assert launched.status_code == 201, launched.data
+        queued.assert_called_once()
+
+        # Replaying the same launch_key after another config edit still returns the ask (200).
+        eval_config.model = "turing_flash"
+        eval_config.save(update_fields=["model"])
+        replayed = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            launch_body,
+            format="json",
+        )
+        assert replayed.status_code == 200, replayed.data
+        assert replayed.data["id"] == launched.data["id"]
+
+
+# --- Nested config["config"] prompt/format refusals & init_kwargs parity ------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("nested_patch", "expected_code"),
+    [
+        (
+            {"rule_prompt": "Different prompt {{agent_prompt}}"},
+            "eval_setting_rule_prompt_unsupported",
+        ),
+        (
+            {"system_prompt": "You are a strict auditor."},
+            "eval_setting_system_prompt_unsupported",
+        ),
+        (
+            {"messages": [{"role": "user", "content": "Evaluate {{agent_prompt}}"}]},
+            "eval_setting_messages_unsupported",
+        ),
+        (
+            {"template_format": "jinja2"},
+            "eval_setting_template_format_unsupported",
+        ),
+    ],
+    ids=["rule_prompt", "system_prompt", "messages", "template_format"],
+)
+def test_nested_config_prompt_or_format_overrides_refused_with_distinct_codes(
+    organization, workspace, user, stub_agent_eval, nested_patch, expected_code
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"config": nested_patch},
+    )
+
+    with pytest.raises(LaunchRefused) as refused:
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert refused.value.code == expected_code
+
+
+@pytest.mark.django_db
+def test_nested_shape_init_kwargs_match_between_run_and_ask(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    kb = KnowledgeBaseFile.objects.create(
+        name="Nested KB", organization=organization, workspace=workspace
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        kb_id=kb,
+        config={
+            "model": "gpt-4o-mini",
+            "config": {
+                # Matches template defaults, plus examples that an ask never carries.
+                "rule_prompt": template.criteria,
+                "template_format": "mustache",
+                "few_shot_examples": [{"input": "x", "output": "Yes"}],
+            },
+            "run_config": {
+                "model": "claude-3-5-sonnet",
+                "agent_mode": "deep",
+                "check_internet": False,
+                "tools": {"kb": True},
+                "knowledge_bases": ["kb-1"],
+                "summary": {"type": "detailed"},
+            },
+        },
+    )
+
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+    stored_q = ask.questions[0]
+
+    run_instance = evals_module.build_eval_instance(
+        copy.deepcopy(eval_config.config),
+        template,
+        organization,
+        model=eval_config.model,
+        workspace=workspace,
+        kb_id=eval_config.kb_id,
+    )
+    ask_instance = evals_module.build_eval_instance(
+        copy.deepcopy(stored_q["runtime_config"]),
+        template,
+        organization,
+        model=stored_q["config_model"],
+        workspace=workspace,
+        kb_id=stored_q["kb_arg"],
+        with_examples=False,
+    )
+
+    # Examples are never carried by an ask; every other evaluator init kwarg matches.
+    run_kwargs = dict(run_instance.init_kwargs)
+    assert "few_shot_examples" in run_kwargs
+    assert "few_shot_examples" not in ask_instance.init_kwargs
+    run_kwargs.pop("few_shot_examples")
+    assert ask_instance.init_kwargs == run_kwargs
+
+
+# --- By-name path stays on template.model without building an evaluator -------------
+
+
+@pytest.mark.django_db
+def test_by_name_eval_skips_evaluator_build_and_keeps_template_model(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    sel = _selection_for(execution, calls, user)
+
+    def _forbidden(*args, **kwargs):
+        raise AssertionError("by-name eval must not build an evaluator")
+
+    with (
+        patch(
+            "simulate.services.ask_engine.build_eval_instance", side_effect=_forbidden
+        ),
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        defn = ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            organization=organization,
+            workspace=workspace,
+        )
+        assert defn.model == "turing_large"
+        assert defn.eval_config_id is None
+        assert defn.applied_settings is None
+
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=1,
+            answers_required=True,
+        )
+    assert ask.questions[0]["model"] == "turing_large"
+    assert ask.questions[0]["applied_settings"] is None
+
+
+# --- Lifted eval setup keeps organization_id=org.id verbatim ------------------------
+
+
+def test_build_eval_instance_preserves_direct_org_id_access():
+    source = inspect.getsource(evals_module._build_eval_setup)
+    assert "organization_id=org.id," in source
+    assert "org.id if org is not None" not in source
+
+
+# --- HTTP refusal tests for override codes, missing key settings_path, build errors -
+
+
+@pytest.mark.django_db
+def test_http_check_refuses_config_overrides_and_build_errors_with_409(
+    auth_client, organization, workspace, user, stub_agent_eval
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user)
+    override_cfg = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"run_config": {"pass_threshold": 0.9}},
+    )
+    plain_cfg = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-plain",
+        model="gpt-4o",
+    )
+    selection_body = {"kind": "runs"}
+
+    # Unsupported pass_threshold override returns 409 with its own code.
+    override_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+        {
+            "selection": selection_body,
+            "questions": [
+                {
+                    "configured_eval": {
+                        "name": template.name,
+                        "eval_config_id": str(override_cfg.id),
+                    },
+                    "mapping": {"agent_prompt": "agent_instructions"},
+                }
+            ],
+        },
+        format="json",
+    )
+    assert override_resp.status_code == 409, override_resp.data
+    assert override_resp.data["code"] == "eval_setting_pass_threshold_unsupported"
+
+    # Missing provider key returns 409 with settings_path.
+    with patch(
+        "simulate.services.ask_engine.build_eval_instance",
+        side_effect=_missing_provider_key_error(),
+    ):
+        missing_key_resp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {
+                "selection": selection_body,
+                "questions": [
+                    {
+                        "configured_eval": {
+                            "name": template.name,
+                            "eval_config_id": str(plain_cfg.id),
+                        },
+                        "mapping": {"agent_prompt": "agent_instructions"},
+                    }
+                ],
+            },
+            format="json",
+        )
+    assert missing_key_resp.status_code == 409, missing_key_resp.data
+    assert missing_key_resp.data["code"] == "eval_missing_key"
+    assert missing_key_resp.data["settings_path"] == AI_PROVIDERS_SETTINGS_PATH
+
+    # Untranslated build exception returns 409 eval_build_failed (never 500 or raw message).
+    with patch(
+        "simulate.services.ask_engine.build_eval_instance",
+        side_effect=RuntimeError("raw-secret-provider-token"),
+    ):
+        generic_resp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {
+                "selection": selection_body,
+                "questions": [
+                    {
+                        "configured_eval": {
+                            "name": template.name,
+                            "eval_config_id": str(plain_cfg.id),
+                        },
+                        "mapping": {"agent_prompt": "agent_instructions"},
+                    }
+                ],
+            },
+            format="json",
+        )
+    assert generic_resp.status_code == 409, generic_resp.data
+    assert generic_resp.data["code"] == "eval_build_failed"
+    assert "raw-secret-provider-token" not in str(generic_resp.data)
+
+
+# --- Legacy rows stored with eval_config_id but without runtime_config --------------
+
+
+@pytest.mark.django_db
+def test_legacy_pre_stopgap_row_with_eval_config_id_without_runtime_config(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+    )
+    legacy_question = {
+        "key": "q1",
+        "name": template.name,
+        "criteria": template.criteria,
+        "own_criteria": template.criteria,
+        "model": "turing_large",
+        "answer_type": "yes_no",
+        "labels": ["Yes", "No"],
+        "descriptions": {},
+        "inputs": [["agent_prompt", "agent_instructions"]],
+        "eval_template_id": str(template.id),
+        "eval_config_id": str(eval_config.id),
+        "modality": "voice",
+        "configured": True,
+        "template_version": 1,
+        "template_digest": ask_engine.template_digest(template),
+        "version": "legacy-v",
+    }
+    ask = SimulateAsk.objects.create(
+        organization=organization,
+        workspace=workspace,
+        selection=_selection_for(execution, calls, user).as_json(),
+        questions=[legacy_question],
+        shown={"requested": 1, "answers": 1, "credits_estimate": None},
+        credits_estimate=None,
+        asked_by=user,
+    )
+    row = SimulateEvalResult.objects.create(
+        organization=organization,
+        workspace=workspace,
+        origin=SimulateEvalResult.Origin.ASK,
+        ask=ask,
+        call_execution=calls[0],
+        question_key="q1",
+        question_definition=legacy_question,
+        state=SimulateEvalResult.State.PENDING,
+    )
+
+    seen = {}
+
+    def fake_run_eval_func(config, mappings, tpl, org, **kwargs):
+        seen["config"] = copy.deepcopy(config)
+        seen["model"] = kwargs.get("model")
+        seen["kb_id"] = kwargs.get("kb_id")
+        return {
+            "output": {"choice": "Yes", "score": 1.0},
+            "reason": "ok",
+            "metadata": {},
+        }
+
+    with (
+        patch("simulate.services.ask_engine._too_large", return_value=False),
+        patch("simulate.services.ask_engine.run_eval_func", fake_run_eval_func),
+    ):
+        ask_engine.grade_row(str(row.id))
+
+    assert seen["model"] == "turing_large"
+    assert seen["kb_id"] is None
+    assert seen["config"]["run_config"] == {"model": "turing_large"}
+
+    summary = ask_summary(ask)
+    assert summary["questions"][0]["configured_eval"] == {
+        "name": template.name,
+        "eval_config_id": None,
+        "mapping": {"agent_prompt": "agent_instructions"},
+        "applied_settings": None,
+    }

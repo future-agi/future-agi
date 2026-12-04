@@ -169,6 +169,13 @@ class AskAcceptedSerializer(serializers.Serializer):
     # configured eval): it has no estimate, so this number is what the launch is
     # held to. A launch of typed questions only may leave it out.
     answers = serializers.IntegerField(min_value=0, required=False)
+    # Per-question check digests. Required when any question uses a run's eval_config_id
+    # so an edit between check and launch is refused as question_changed.
+    fingerprints = serializers.ListField(
+        child=serializers.CharField(allow_blank=False),
+        required=False,
+        max_length=MAX_QUESTIONS,
+    )
 
 
 class AskLaunchRequestSerializer(AskCheckRequestSerializer):
@@ -202,6 +209,7 @@ class AskCheckedQuestionSerializer(serializers.Serializer):
     unmeasured = serializers.IntegerField()
     not_applicable = serializers.IntegerField()
     by_kind = serializers.DictField(child=AskKindCountsSerializer())
+    fingerprint = serializers.CharField()
 
 
 class AskCheckResponseSerializer(serializers.Serializer):

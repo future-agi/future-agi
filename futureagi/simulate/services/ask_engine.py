@@ -59,6 +59,7 @@ from simulate.ee_boundary import (
 )
 from simulate.models import CallExecution, SimulateAsk, SimulateEvalResult
 from simulate.services.ask_selection import (
+    AI_PROVIDERS_SETTINGS_PATH,
     MAX_GRADINGS,
     TYPED_GRADING_DEADLINE_SECONDS,
     FrozenSelection,
@@ -239,6 +240,7 @@ class Definition:
             ),
             "answer_type": self.answer_type.value,
             "labels": list(self.labels),
+            "descriptions": dict(self.descriptions),
             "inputs": [[key, kind.value] for key, kind in self.inputs],
             "modality": self.modality,
             "eval_template_id": self.eval_template_id,
@@ -252,6 +254,13 @@ class Definition:
             "template_version": self.template_version,
             "version_model": self.version_model,
         }
+
+    def launch_fingerprint(self) -> str:
+        """Digest of ``launch_inputs`` returned at check and verified at launch."""
+        encoded = json.dumps(
+            self.launch_inputs(), sort_keys=True, separators=(",", ":")
+        )
+        return hashlib.sha256(encoded.encode()).hexdigest()
 
     def as_json(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -461,6 +470,12 @@ REFUSED_DIFF_RUN_CONFIG_CODES: Mapping[str, str] = {
 REFUSED_ENABLED_RUN_CONFIG_CODES: Mapping[str, str] = {
     "data_injection": "eval_setting_data_injection_unsupported",
 }
+REFUSED_DIFF_NESTED_CONFIG_CODES: Mapping[str, str] = {
+    "rule_prompt": "eval_setting_rule_prompt_unsupported",
+    "system_prompt": "eval_setting_system_prompt_unsupported",
+    "messages": "eval_setting_messages_unsupported",
+    "template_format": "eval_setting_template_format_unsupported",
+}
 CARRIED_CONFIG_INPUTS: tuple[str, ...] = (
     "eval_config.model",
     "config.model",
@@ -509,6 +524,7 @@ REFUSAL_ENTITLEMENT_DENIED = "eval_entitlement_denied"
 REFUSAL_MAPPING_ERROR = "eval_mapping_error"
 REFUSAL_MISSING_KEY = "eval_missing_key"
 REFUSAL_DECISION_MODEL_UNSUPPORTED = "eval_decision_model_unsupported"
+REFUSAL_EVAL_BUILD_FAILED = "eval_build_failed"
 
 
 def scoped_eval_config(config_id: Any, *, run_test_id: Any):
@@ -557,11 +573,12 @@ def _extract_eval_config_settings(
     named carried ``run_config`` keys plus top-level ``model`` when set (never a copy of
     whole ``eval_config.config``).
     """
-    raw_config = eval_config.config if isinstance(eval_config.config, Mapping) else {}
-    raw_run_config = (
-        raw_config.get("run_config")
-        if isinstance(raw_config.get("run_config"), Mapping)
-        else {}
+    raw_config: Mapping[str, Any] = (
+        eval_config.config if isinstance(eval_config.config, Mapping) else {}
+    )
+    maybe_run_config = raw_config.get("run_config")
+    raw_run_config: Mapping[str, Any] = (
+        maybe_run_config if isinstance(maybe_run_config, Mapping) else {}
     )
 
     if raw_run_config.get("output_type") is not None and raw_run_config[
@@ -635,6 +652,25 @@ def _extract_eval_config_settings(
             "This run's evaluation enables data injection, which an ask can't supply.",
         )
 
+    maybe_nested = raw_config.get("config")
+    raw_nested: Mapping[str, Any] = (
+        maybe_nested if isinstance(maybe_nested, Mapping) else {}
+    )
+    template_config = template.config or {}
+    for nested_key, refusal_code in REFUSED_DIFF_NESTED_CONFIG_CODES.items():
+        if nested_key not in raw_nested:
+            continue
+        template_val = (
+            template_config.get("template_format", "mustache")
+            if nested_key == "template_format"
+            else template_config.get(nested_key)
+        )
+        if raw_nested[nested_key] != template_val:
+            raise LaunchRefused(
+                refusal_code,
+                f"This run's evaluation changes {nested_key} from the template, which an ask can't carry.",
+            )
+
     carried_run_config = {
         key: copy.deepcopy(raw_run_config[key])
         for key in CARRIED_RUN_CONFIG_KEYS
@@ -684,6 +720,7 @@ def _translate_build_error(exc: Exception) -> LaunchRefused | None:
         return LaunchRefused(
             REFUSAL_MISSING_KEY,
             "Add the provider API key for this evaluation's model before asking.",
+            settings_path=AI_PROVIDERS_SETTINGS_PATH,
         )
     described = describe_jev_error(exc)
     if described is not None:
@@ -697,6 +734,7 @@ def _translate_build_error(exc: Exception) -> LaunchRefused | None:
             return LaunchRefused(
                 REFUSAL_MISSING_KEY,
                 "Add the provider API key for this evaluation's model before asking.",
+                settings_path=AI_PROVIDERS_SETTINGS_PATH,
             )
         return LaunchRefused(
             REFUSAL_MAPPING_ERROR,
@@ -706,6 +744,7 @@ def _translate_build_error(exc: Exception) -> LaunchRefused | None:
         return LaunchRefused(
             REFUSAL_MISSING_KEY,
             "Add the provider API key for this evaluation's model before asking.",
+            settings_path=AI_PROVIDERS_SETTINGS_PATH,
         )
     return None
 
@@ -741,11 +780,18 @@ def _resolve_eval_model(
             with_examples=False,
         )
         resolved = getattr(eval_instance, "_model", None)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - refuse cleanly without leaking secrets
         refused = _translate_build_error(exc)
         if refused is not None:
             raise refused from None
-        raise
+        logger.warning(
+            "ask_eval_build_failed",
+            exception_type=type(exc).__name__,
+        )
+        raise LaunchRefused(
+            REFUSAL_EVAL_BUILD_FAILED,
+            "This evaluation couldn't be prepared for asking.",
+        ) from None
     finally:
         # Drop the built evaluator at once; never log it or any key it read.
         eval_instance = None
@@ -867,20 +913,7 @@ def configured_eval(
         applied_settings = None
         eval_config_id = None
         run_test_id = None
-        if _resolve_model:
-            name_runtime = (
-                {"run_config": {"model": template.model}} if template.model else {}
-            )
-            resolved_model = _resolve_eval_model(
-                template,
-                runtime_config=name_runtime,
-                model_arg=template.model,
-                kb_id=None,
-                organization=organization,
-                workspace=resolved_workspace,
-            )
-        else:
-            resolved_model = template.model
+        resolved_model = template.model
 
     return Definition(
         key=key,
@@ -1821,7 +1854,9 @@ def _grade(row) -> dict[str, Any]:
     organization = row.ask.organization
     # The row's id travels into the evaluator's log row, so a row closed as a dead
     # worker's can still name the call that was charged.
-    if question.get("eval_config_id") is not None:
+    # Branch on runtime_config so pre-stopgap rows carrying eval_config_id alone still
+    # grade with question["model"].
+    if "runtime_config" in question:
         run_config: dict[str, Any] = copy.deepcopy(question.get("runtime_config") or {})
         run_config[ROW_ID_KEY] = str(row.id)
         passed_model = question.get("config_model")

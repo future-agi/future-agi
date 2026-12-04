@@ -84,11 +84,16 @@ def _configured_eval(question: Mapping[str, Any]) -> dict[str, Any] | None:
     config settings that were applied; None for a typed question."""
     if not question.get("configured"):
         return None
+    has_applied_config = "runtime_config" in question
     return {
         "name": question["name"],
-        "eval_config_id": question.get("eval_config_id"),
+        "eval_config_id": (
+            question.get("eval_config_id") if has_applied_config else None
+        ),
         "mapping": dict(question.get("inputs") or []),
-        "applied_settings": question.get("applied_settings"),
+        "applied_settings": (
+            question.get("applied_settings") if has_applied_config else None
+        ),
     }
 
 
