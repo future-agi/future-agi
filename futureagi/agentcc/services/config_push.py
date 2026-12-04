@@ -344,21 +344,33 @@ def _normalize_url(url):
     return url.strip().rstrip("/").lower()
 
 
+_FI_EVAL_PROVIDERS = (None, "", "futureagi")
+
+
 def _inject_fi_credentials(checks, org_id):
     """
     Inject the org's FI platform credentials into futureagi-eval config.
 
-    Behavior:
+    Only a Future AGI check receives them: the config's provider must be
+    absent, empty, or exactly "futureagi" (the value the rule-provider default
+    gives this rule, and the only one the gateway builds the Future AGI check
+    for). A check stored under this name with any other provider is left
+    exactly as it is: no base_url or call_type default and no keys, since the
+    gateway hands that config to the other provider.
+
+    Behavior for a Future AGI check:
     - base_url missing → fill with django_settings.BASE_URL, force-inject the
       org's OrgApiKey for api_key/secret_key. This is the common case: the
       guardrail is calling its own platform, and the user shouldn't have to
       know their own platform's API key.
     - base_url present and matches this platform's BASE_URL → same as above,
       force-inject (heals user-typed wrong keys for the local platform).
-    - base_url points at a *different* environment (e.g. local gateway
-      explicitly targeting https://dev.api.futureagi.com) → respect whatever
-      api_key/secret_key the user provided. Local keys would 401 against the
-      remote env, so auto-injecting would break this case.
+    - base_url points elsewhere → respect whatever api_key/secret_key the
+      user provided. Settings saves allow https://api.futureagi.com there,
+      as on a self-hosted install that calls Future AGI's API, or another
+      https path or port on BASE_URL's host (services/outbound_settings.py);
+      local keys would 401 against Future AGI's API, so auto-injecting would
+      break that case. Older saved versions may name another host.
     """
     fi_check = checks.get("futureagi-eval")
     if fi_check is None:
@@ -368,6 +380,16 @@ def _inject_fi_credentials(checks, org_id):
         return
 
     cfg = fi_check.get("config") or {}
+
+    provider = cfg.get("provider")
+    if provider not in _FI_EVAL_PROVIDERS:
+        shown = provider[:64] if isinstance(provider, str) else type(provider).__name__
+        logger.info(
+            "fi_credentials_skipped_other_provider",
+            org_id=str(org_id),
+            provider=shown,
+        )
+        return
 
     cfg.setdefault("call_type", "protect")
     cfg.setdefault("base_url", django_settings.BASE_URL)

@@ -200,6 +200,24 @@ describe("Error Feed detail: Export", () => {
   });
 });
 
+describe("Error Feed detail: openEpoch query param (C4)", () => {
+  beforeEach(() => {
+    detailMock.status = "escalating";
+    detailMock.status_changed_at = null;
+  });
+
+  it("auto-opens RunEpochDrawer when ?openEpoch=1 is present and clears the param", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/dashboard/error-feed/${CLUSTER_ID}?openEpoch=1`,
+    );
+    render(<ErrorFeedDetailView />);
+    expect(await screen.findByTestId("run-epoch-open")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+});
+
 describe("Error Feed detail: Reopened banner", () => {
   beforeEach(() => {
     detailMock.status = "reopened";

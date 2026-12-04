@@ -180,9 +180,17 @@ const runEvaluationsAgainPath = (id, executionId) =>
 // without rerunning the calls. The 202 body is `{ call_execution_count }`.
 // A refusal carries its sentence under `detail`; a 503 means the grading job
 // could not be queued and every score is as it was.
-export const runEvaluationsAgain = async (id, executionId, evalConfigIds) =>
+export const runEvaluationsAgain = async (
+  id,
+  executionId,
+  evalConfigIds,
+  options,
+) =>
   (
     await axios.post(runEvaluationsAgainPath(id, executionId), {
       eval_config_ids: evalConfigIds,
+      ...(options?.enableToolEvaluation !== undefined && {
+        enable_tool_evaluation: options.enableToolEvaluation,
+      }),
     })
   ).data;

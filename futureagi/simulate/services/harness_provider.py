@@ -1196,12 +1196,21 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         detail = "; ".join(str(item.get("message") or "") for item in results)
         return _check(check_id, label, "passed", detail)
     aliases = sorted({alias for item in failed for alias in item.get("aliases") or []})
+    # A key the provider could not tell from a bad one is not missing; the report names it as unverified.
+    refused = sorted(
+        {
+            alias
+            for item in failed
+            if not item.get("unverified")
+            for alias in item.get("aliases") or []
+        }
+    )
     return _check(
         check_id,
         label,
         "failed",
         "; ".join(str(item.get("message") or "") for item in failed),
-        missing=aliases,
+        missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
     )
 
@@ -1793,6 +1802,7 @@ def _environment_agent_maker(
             user=user,
             repository_id=repository_id,
             source_fingerprint=source_fingerprint,
+            agent_reused=agent_reused,
         )
 
     return make
@@ -2625,6 +2635,18 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+        from simulate.services.hosted_harness_gateway import resolve_detected_connector
+
+        # Settled once, here, before the job and its agent version are stored: an
+        # ``auto`` job whose source uses Vapi or Retell and that carries that
+        # provider's complete credential family is stored on that connector. Every
+        # launch reads the stored connector and never infers one from key names.
+        # A build of an existing agent version takes that version's connector,
+        # settled when the version itself was checked.
+        if not connected_build:
+            payload = resolve_detected_connector(
+                payload, source_analysis[0] if source_analysis else ()
+            )
         design_runtime = connected_runtime
         if review_pending and replayed is None:
             from simulate.services.harness_design_review import refreshed_agent
@@ -3037,12 +3059,15 @@ class HostedHarnessProvider:
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
-            if coder is not None:
-                # The cases a coding agent may not run are chosen before its first run,
-                # and it runs only the default suite.
+            # The cases a coding agent may not run, chosen before its first run; it runs
+            # only the default suite.
+            hidden = (
                 require_default_suite(
                     environment, request.validated_data.get("suite_version_id")
-                )
+                ).scenario_keys
+                if coder is not None
+                else ()
+            )
             picks = VersionPicks(
                 agent_version_id=request.validated_data.get("agent_version_id"),
                 environment_version_id=request.validated_data.get(
@@ -3060,32 +3085,32 @@ class HostedHarnessProvider:
                     trials = (
                         rerun_of.test_execution.trials if rerun_of.test_execution else 1
                     )
-            if "scenario_ids" in request.validated_data:
-                scenario_keys = list(request.validated_data["scenario_ids"])
+            from simulate.services.hosted_harness import (
+                all_run_keys,
+                exclude_from_suite,
+            )
+
+            def every_key() -> list[str]:
+                return all_run_keys(environment, picks=picks, hidden=hidden)
+
+            named = exclude_from_suite(
+                request.validated_data.get("exclude_scenario_ids"),
+                include=request.validated_data.get("scenario_ids"),
+                split=split,
+                suite=every_key,
+            )
+            if named is not None:
+                scenario_keys = list(named)
             elif split is not None:
                 # A split's scenarios are its lock's: the run resolves them.
                 scenario_keys = []
             elif rerun_of is not None:
-                from simulate.selectors.held_back import held_back
-
-                chosen = held_back(environment) if coder is not None else None
                 scenario_keys = _rerun_keys(
-                    rerun_of,
-                    request.validated_data["only"],
-                    hidden=chosen.scenario_keys if chosen is not None else (),
+                    rerun_of, request.validated_data["only"], hidden=hidden
                 )
             else:
-                # Run all: every scenario of the chosen suite, resolved here, then
-                # planned and checked as a list.
-                from simulate.selectors.held_back import held_back
-                from simulate.services.hosted_harness import all_run_keys
-
-                chosen = held_back(environment) if coder is not None else None
-                scenario_keys = all_run_keys(
-                    environment,
-                    picks=picks,
-                    hidden=chosen.scenario_keys if chosen is not None else (),
-                )
+                # Run all: resolved here, then planned and checked as a list.
+                scenario_keys = every_key()
             child, created = create_selected_harness_run(
                 environment,
                 scenario_keys=scenario_keys,

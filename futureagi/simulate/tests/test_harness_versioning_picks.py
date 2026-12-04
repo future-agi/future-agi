@@ -25,7 +25,10 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.harness_versioning import archives, assembly
-from simulate.services.harness_versioning.read import run_version_labels
+from simulate.services.harness_versioning.read import (
+    run_version_labels,
+    suite_member_page,
+)
 from simulate.services.harness_versioning.run_warnings import (
     preview_run,
     run_warnings,
@@ -1470,11 +1473,13 @@ class TestRunLabels:
         assert labels[str(default.test_execution_id)]["agent_version"] == {
             "id": str(environment.agent_version_id),
             "label": "v1",
+            "git_ref": "main",
         }
         assert labels[str(default.test_execution_id)]["agent_differs"] is False
         assert labels[str(other.test_execution_id)]["agent_version"] == {
             "id": str(environment.agent_version_id),
             "label": "v1",
+            "git_ref": "main",
         }
         assert labels[str(other.test_execution_id)]["agent_differs"] is True
 
@@ -1509,6 +1514,7 @@ class TestRunLabels:
             assert payload["pinned_agent_version"] == {
                 "id": str(environment.agent_version_id),
                 "label": "v1",
+                "git_ref": "main",
             }
             assert payload["agent_differs"] is True
             assert payload["agent_version"] == "v1"
@@ -2250,6 +2256,154 @@ class TestSplitApi:
 
         assert response.status_code == 422, response.content
         assert response.json()["error"] == "split_needs_locked_version"
+
+
+class TestSplitMemberPage:
+    """A split's page lists exactly the scenarios the run plan names for it."""
+
+    def _page(self, auth_client, environment, suite_version_id=None, **params):
+        suite = suite_version_id or environment.suite_version_id
+        return auth_client.get(
+            f"{BASE}/{environment.id}/versions/suite/{suite}/members/page/", params
+        )
+
+    def _plan(self, auth_client, environment, **params):
+        return auth_client.get(f"{BASE}/{environment.id}/run-plan/", params)
+
+    @staticmethod
+    def _keys(response):
+        return [one["scenario_key"] for one in response.json()["items"]]
+
+    @pytest.mark.parametrize(("split", "expected"), [("train", TRAIN), ("test", TEST)])
+    def test_each_split_lists_and_counts_only_its_own_scenarios(
+        self, auth_client, user, workspace, storage, split, expected
+    ):
+        environment, _ = _locked(user, workspace, f"sp-page-{split}", storage)
+
+        page = self._page(auth_client, environment, split=split)
+        plan = self._plan(auth_client, environment, split=split)
+
+        assert page.status_code == 200, page.content
+        assert self._keys(page) == plan.json()["scenario_keys"] == expected
+        assert page.json()["total"] == len(expected)
+        assert page.json()["next"] is None
+
+    def test_a_split_with_search_and_paging(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, _ = _locked(user, workspace, "sp-page-both", storage)
+
+        first = self._page(auth_client, environment, split="test", search="-", limit=1)
+        second = self._page(
+            auth_client, environment, split="test", search="-", limit=1, cursor=1
+        )
+        pin = self._page(auth_client, environment, split="test", search="PIN")
+        other = self._page(auth_client, environment, split="test", search=TRAIN[0])
+
+        assert self._keys(first) + self._keys(second) == TEST
+        assert (first.json()["next"], second.json()["next"]) == ("1", None)
+        assert first.json()["total"] == second.json()["total"] == len(TEST)
+        assert (self._keys(pin), pin.json()["total"]) == (["explain-pin"], 1)
+        assert other.json() == {"items": [], "next": None, "total": 0}
+
+    def test_the_split_is_the_lock_roster_less_what_the_run_leaves_out(
+        self, auth_client, user, workspace, storage
+    ):
+        # TEST[0] is production-only now, so no split runs it; the lock's roster put
+        # TEST[1] in train, which wins over the split it first got.
+        environment, locked_version = _locked(user, workspace, "sp-page-out", storage)
+        _needs_production(environment, {TEST[0]})
+        [moved] = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id, scenario_key=TEST[1]
+        ).values_list("scenario_id", flat=True)
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=locked_version, scenario_id=moved
+        ).update(split="train")
+
+        with patch(
+            "simulate.services.harness_versioning.locked_versions.actors_enabled",
+            return_value=True,
+        ):
+            page = self._page(auth_client, environment, split="train")
+            plan = self._plan(auth_client, environment, split="train")
+            test = self._page(auth_client, environment, split="test")
+            test_plan = self._plan(auth_client, environment, split="test")
+
+        assert self._keys(page) == plan.json()["scenario_keys"] == [*TRAIN, TEST[1]]
+        assert page.json()["total"] == 2
+        # The test split has none left to play: both refuse it alike.
+        assert test.status_code == test_plan.status_code == 422, test.content
+        assert test.json()["error"] == test_plan.json()["error"] == "split_empty"
+
+    def test_held_back_scenarios_stay_out_of_a_split(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-page-hidden", storage)
+
+        page = suite_member_page(
+            environment,
+            environment.suite_version_id,
+            hidden=(TEST[0],),
+            split="test",
+        )
+
+        assert [one["scenario_key"] for one in page["items"]] == TEST[1:]
+        assert page["total"] == len(TEST) - 1
+
+    @pytest.mark.parametrize("locked", [False, None])
+    def test_a_pair_without_a_lock_is_refused_as_the_run_plan_refuses_it(
+        self, auth_client, user, workspace, storage, locked
+    ):
+        if locked is None:
+            environment = _environment(user, workspace, "sp-page-never", storage)
+        else:
+            environment, _ = _locked(
+                user, workspace, "sp-page-unlocked", storage, locked=False
+            )
+
+        page = self._page(auth_client, environment, split="train")
+        plan = self._plan(auth_client, environment, split="train")
+        whole = self._page(auth_client, environment)
+
+        assert page.status_code == plan.status_code == 422, page.content
+        assert page.json() == plan.json()
+        assert page.json()["error"] == "split_needs_locked_version"
+        assert whole.status_code == 200
+
+    def test_another_suite_version_reads_its_own_pair(
+        self, auth_client, user, workspace, storage
+    ):
+        # The lock covers the default pair only; an older suite is planned on its own.
+        environment, _ = _locked(user, workspace, "sp-page-older", storage)
+        older = _suite(environment, 1)
+
+        page = self._page(auth_client, environment, older.id, split="test")
+        plan = self._plan(
+            auth_client, environment, split="test", suite_version_id=str(older.id)
+        )
+
+        assert page.status_code == plan.status_code == 422, page.content
+        assert page.json() == plan.json()
+
+    @pytest.mark.parametrize("split", ["validation", "TRAIN"])
+    def test_an_invalid_split_is_a_400(
+        self, auth_client, user, workspace, storage, split
+    ):
+        environment, _ = _locked(user, workspace, "sp-page-bad", storage)
+
+        assert self._page(auth_client, environment, split=split).status_code == 400
+
+    def test_the_whole_list_ignores_a_split(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, _ = _locked(user, workspace, "sp-page-list", storage)
+
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/",
+            {"split": "train"},
+        )
+
+        assert response.status_code == 200
+        assert [one["scenario_key"] for one in response.json()] == [*TRAIN, *TEST]
 
 
 class TestSplitLabels:

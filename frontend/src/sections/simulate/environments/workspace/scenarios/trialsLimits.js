@@ -1,22 +1,25 @@
+import { useCapabilities } from "src/hooks/useCapabilities";
+
 export const MIN_TRIALS = 1;
 export const MAX_TRIALS = 20;
-// The server's default ceiling, used until it says its own.
-export const MAX_RUNS = 1000;
 
 export const TRIALS_COPY = {
   range: `${MIN_TRIALS} to ${MAX_TRIALS} repeats`,
   notWhole: `Use a whole number from ${MIN_TRIALS} to ${MAX_TRIALS}`,
   tooMany: `Up to ${MAX_TRIALS} repeats`,
-  tooManyRuns: (scenarios, trials, max = MAX_RUNS) =>
-    `Up to ${max} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
+  tooManyRuns: (scenarios, trials, maxRuns) =>
+    `Up to ${maxRuns} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
 };
 
-export const runsProblem = (scenarios, trials, max = MAX_RUNS) =>
-  scenarios > 0 && scenarios * trials > max
-    ? TRIALS_COPY.tooManyRuns(scenarios, trials, max)
+export const useMaxRuns = () =>
+  useCapabilities().data?.run_limits?.max_executions_per_run;
+
+export const runsProblem = (scenarios, trials, maxRuns) =>
+  Number.isInteger(maxRuns) && scenarios > 0 && scenarios * trials > maxRuns
+    ? TRIALS_COPY.tooManyRuns(scenarios, trials, maxRuns)
     : null;
 
-export const trialsProblem = (text, scenarioCount = 0, maxRuns = MAX_RUNS) => {
+export const trialsProblem = (text, scenarioCount = 0, maxRuns = undefined) => {
   const typed = String(text ?? "").trim();
   const value = Number(typed);
   if (!typed || !Number.isInteger(value) || value < MIN_TRIALS)
