@@ -207,16 +207,25 @@ it("does not select an incompatible saved agent", async () => {
   });
 });
 
-it("returns GitHub installation to the same world without replaying the last outcome", async () => {
-  window.history.replaceState(
-    {},
-    "",
-    `${route}&connectReady=github&github=cancelled`,
-  );
+it("installs the GitHub App in its own window, staying on the same world", async () => {
+  const popup = { location: {}, closed: false, close: vi.fn() };
+  const open = vi.spyOn(window, "open").mockReturnValue(popup);
+  const post = vi.spyOn(axios, "post").mockResolvedValue({
+    data: { result: { install_url: "https://github.com/apps/x/new" } },
+  });
+  window.history.replaceState({}, "", `${route}&connectReady=github`);
   mount("chat", "world");
   fireEvent.click(
     await screen.findByRole("button", { name: "Install GitHub App" }),
   );
-  const target = new URLSearchParams(window.location.search).get("return_to");
-  expect(target).toBe(`${route}&connectReady=github`);
+  expect(open).toHaveBeenCalledTimes(1);
+  await waitFor(() =>
+    expect(popup.location.href).toBe("https://github.com/apps/x/new"),
+  );
+  expect(post).toHaveBeenCalledWith(endpoints.integrations.github.install, {});
+  expect(window.location.pathname + window.location.search).toBe(
+    `${route}&connectReady=github`,
+  );
+  expect(screen.getByText(/Finish in the GitHub window/)).toBeVisible();
+  open.mockRestore();
 });
