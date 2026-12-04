@@ -86754,11 +86754,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessEnvironmentRename: {
-      required: ["name"],
       type: "object",
       properties: {
         name: {
           title: "Name",
+          description: "Updated display name for the environment.",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        start_command: {
+          title: "Start command",
+          description:
+            "Command that starts the agent server (fixes runtime_native_command_missing).",
+          type: "string",
+          maxLength: 1000,
+          minLength: 1,
+        },
+        session_id: {
+          title: "Session id",
+          description:
+            "Session ID field name used to keep conversation context across turns.",
           type: "string",
           maxLength: 255,
           minLength: 1,
