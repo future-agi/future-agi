@@ -706,9 +706,10 @@ class DjangoOrmRawEventInspector:
     def load_raw_events(self, test_execution_id: str) -> Sequence[Mapping[str, Any]]:
         from simulate.models.hosted_harness import HostedHarnessEvent
 
+        execution_uuid = uuid.UUID(test_execution_id)
         return list(
             HostedHarnessEvent.no_workspace_objects.filter(
-                attempt__job__test_execution_id=test_execution_id
+                attempt__job__test_execution_id=execution_uuid
             )
             .order_by("sequence")
             .values("event_id", "event_type", "payload", "rejection_message")
