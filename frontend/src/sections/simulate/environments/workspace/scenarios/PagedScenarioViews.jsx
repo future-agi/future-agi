@@ -151,6 +151,7 @@ export default function PagedScenarioViews({
             lockTooltip={lockTooltip}
             rowHeight={rowHeight}
             envId={env?.id}
+            worldSurface={env?.worldSurface || null}
             batch={batch}
             total={total}
             isValidating={isValidating}

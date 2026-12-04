@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
@@ -100,6 +101,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        "alk_visual_artifacts",
     }
 )
 
@@ -2204,3 +2206,43 @@ def _dispatch_evaluations_once(
             call_execution.id, _release
         )
         return False
+
+
+def store_alk_visual_evidence(
+    call_execution: Any,
+    *,
+    surface: str = "browser",
+    works_by: str | None = None,
+    video_url: str | None = None,
+    timeline: Mapping[str, Any] | list[dict[str, Any]] | None = None,
+    screenshots: list[dict[str, Any]] | None = None,
+    cua_guards: Mapping[str, Any] | None = None,
+    site_changes: list[dict[str, Any]] | None = None,
+    viewport: Mapping[str, Any] | None = None,
+    allowed_sites: list[str] | None = None,
+) -> dict[str, Any]:
+    """Persist ALK Browser/Desktop visual artifacts onto ``call_execution.call_metadata``."""
+    with locked_call_metadata_update(call_execution) as locked:
+        metadata = dict(locked.call_metadata or {})
+        existing = dict(metadata.get("alk_visual_artifacts") or {})
+        existing["surface"] = surface
+        if works_by is not None:
+            existing["works_by"] = works_by
+        if video_url is not None:
+            existing["video_url"] = video_url
+        if timeline is not None:
+            existing["timeline"] = timeline
+        if screenshots is not None:
+            existing["screenshots"] = list(screenshots)
+        if cua_guards is not None:
+            existing["cua_guards"] = dict(cua_guards)
+        if site_changes is not None:
+            existing["site_changes"] = list(site_changes)
+        if viewport is not None:
+            existing["viewport"] = dict(viewport)
+        if allowed_sites is not None:
+            existing["allowed_sites"] = list(allowed_sites)
+        metadata["alk_visual_artifacts"] = existing
+        locked.call_metadata = metadata
+        locked.save(update_fields=["call_metadata"])
+        return existing

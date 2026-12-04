@@ -1189,6 +1189,8 @@ ALK_DAYTONA_DOCKERFILE = os.getenv("ALK_DAYTONA_DOCKERFILE", "")
 E2B_API_KEY = os.getenv("E2B_API_KEY", "")
 ALK_E2B_TEMPLATE_REFERENCE = os.getenv("ALK_E2B_TEMPLATE_REFERENCE", "")
 ALK_E2B_TEMPLATE_BUILD_ID = os.getenv("ALK_E2B_TEMPLATE_BUILD_ID", "")
+ALK_E2B_DESKTOP_TEMPLATE_REFERENCE = os.getenv("ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "")
+ALK_E2B_DESKTOP_TEMPLATE_BUILD_ID = os.getenv("ALK_E2B_DESKTOP_TEMPLATE_BUILD_ID", "")
 # E2B allocates resources at template-build time. Admission fails closed when a request exceeds
 # the configured template profile. The continuous-runtime limit is plan-specific and therefore
 # has no implicit default; deployment must set it explicitly before selecting E2B.

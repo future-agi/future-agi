@@ -115,6 +115,31 @@ class HarnessEnvironmentDetailQuerySerializer(serializers.Serializer):
         return super().to_internal_value(dict(data.items()))
 
 
+class HarnessEnvironmentSurfaceSitesSerializer(serializers.Serializer):
+    """Editable Browser/CUA surface settings (stored separately from immutable build provenance)."""
+
+    browser_allowed_sites = serializers.ListField(
+        child=serializers.CharField(), required=False, allow_empty=True
+    )
+    browser_host_overrides = serializers.DictField(
+        child=serializers.CharField(), required=False
+    )
+    browser_first_page = serializers.CharField(required=False, allow_blank=True)
+    browser_viewport = serializers.DictField(required=False)
+    browser_local_world = serializers.BooleanField(required=False)
+    browser_read_only_writes = serializers.BooleanField(required=False)
+    surface_works_by = serializers.ChoiceField(choices=["page", "screen"], required=False)
+    simulated_sites = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True
+    )
+    action_limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+    max_parallel_browsers = serializers.IntegerField(required=False, min_value=1, max_value=100)
+
+
+class HarnessEnvironmentSurfaceSitesResponseSerializer(serializers.Serializer):
+    surface = serializers.DictField(allow_null=True)
+
+
 class HarnessEnvironmentRenameSerializer(serializers.Serializer):
     """The only field an environment exposes for editing.
 
@@ -1065,6 +1090,7 @@ class HarnessEnvironmentWorldSerializer(serializers.Serializer):
     stores = HarnessEnvironmentStoreSerializer(many=True)
     tables = HarnessEnvironmentWorldTableSerializer(many=True)
     total_rows = serializers.IntegerField(help_text="The seeded rows across `tables`.")
+    surface = serializers.DictField(required=False, allow_null=True, help_text="Browser/desktop surface configuration when present.")
 
 
 class HarnessEnvironmentSubGoalSerializer(serializers.Serializer):
@@ -1098,6 +1124,9 @@ class HarnessEnvironmentScenarioSerializer(serializers.Serializer):
     outcome = serializers.CharField(allow_null=True)
     status = serializers.CharField()
     call_execution_id = serializers.UUIDField(allow_null=True)
+    surface_task = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, allow_null=True
+    )
 
 
 class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSerializer):

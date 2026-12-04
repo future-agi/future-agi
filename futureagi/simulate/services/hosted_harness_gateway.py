@@ -2699,6 +2699,11 @@ def _resolved_egress_domains(
         values.extend(simulator_livekit)
     values.extend(_connector_egress_domains(payload, target_secrets))
     values.extend(domain for domain in customer_domains if isinstance(domain, str))
+    from simulate.services.browser_surface import effective_surface_metadata
+
+    surface_sites = effective_surface_metadata(payload).get("browser_allowed_sites") or []
+    if isinstance(surface_sites, list):
+        values.extend(domain for domain in surface_sites if isinstance(domain, str))
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -3092,6 +3097,7 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.authoring": "1",
+                    **_surface_launch_labels(payload),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
             )
@@ -3592,6 +3598,7 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.attempt": str(attempt.id),
+                    **_surface_launch_labels(dispatch_payload),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
                 allowed_cidrs=allowed_cidrs,
@@ -4553,6 +4560,7 @@ class HostedHarnessGateway:
             labels={
                 "futureagi.job": str(job.id),
                 "futureagi.conversation": str(conversation.id),
+                **_surface_launch_labels(job.payload),
             },
             allowed_domains=tuple(sorted(allowed_domains)),
         )
@@ -7125,20 +7133,43 @@ _SERVER_ONLY_METADATA = (
 )
 
 
+def _surface_launch_labels(
+    payload: Mapping[str, Any] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return sandbox labels (e.g. ``environment_needs="desktop"``) for E2B template routing."""
+    from simulate.services.browser_surface import environment_needs_for_job
+
+    needs = environment_needs_for_job(payload, contract=contract)
+    return {"environment_needs": ",".join(needs)} if needs else {}
+
+
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the job payload without metadata only the server reads."""
+    from simulate.services.browser_surface import effective_surface_metadata
+
     document = dict(payload)
-    if isinstance(document.get("metadata"), dict):
+    has_overrides = isinstance(document.get("surface_overrides"), Mapping) and bool(
+        document["surface_overrides"]
+    )
+    document.pop("surface_overrides", None)
+    if isinstance(document.get("metadata"), dict) or has_overrides:
+        merged_metadata = (
+            effective_surface_metadata(payload)
+            if has_overrides
+            else dict(document.get("metadata") or {})
+        )
         document["metadata"] = {
             key: value
-            for key, value in document["metadata"].items()
+            for key, value in merged_metadata.items()
             if key not in _SERVER_ONLY_METADATA
         }
         from simulate.services.harness_designs import is_design
 
         if is_design(document["metadata"]):
             design = dict(document["metadata"]["design"])
-            if payload["metadata"].get("design_source_selection"):
+            if (payload.get("metadata") or {}).get("design_source_selection"):
                 design.pop("documents", None)
             if template := design.get("template"):
                 design["template"] = {

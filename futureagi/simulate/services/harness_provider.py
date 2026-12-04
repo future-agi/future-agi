@@ -3722,6 +3722,9 @@ class HostedHarnessProvider:
         )
         from simulate.services.harness_environment import (
             environment_actor_side,
+            normalize_scenario_persona,
+            registration_key,
+            scenario_stage_docs_by_key,
             working_contract,
         )
         from simulate.services.harness_tool_reach import door_reach, fault_targets
@@ -3742,6 +3745,7 @@ class HostedHarnessProvider:
         from simulate.services.harness_source_citations import visible_citations
 
         citations = visible_citations(request, job, page)
+        stage_docs = scenario_stage_docs_by_key(job)
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
@@ -3751,8 +3755,21 @@ class HostedHarnessProvider:
                 actor_cast=actor_cast,
                 label=labels.get(one.scenario_key),
             )
+            doc = stage_docs.get(registration_key(one.scenario_key)) or {}
+            surface_task = doc.get("surface_task")
+            persona_fallback = (
+                normalize_scenario_persona(doc.get("persona"))
+                if not row.get("persona")
+                else None
+            )
             row = {
                 **row,
+                **({"persona": persona_fallback} if persona_fallback else {}),
+                **(
+                    {"surface_task": surface_task}
+                    if isinstance(surface_task, dict) and surface_task
+                    else {}
+                ),
                 "tags": tagged.get(one.scenario_key, []),
                 "source_citations": citations.get(one.scenario_key, []),
             }

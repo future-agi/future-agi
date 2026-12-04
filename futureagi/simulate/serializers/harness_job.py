@@ -798,6 +798,15 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "metadata contains reserved execution-control keys"
             )
+        from simulate.services.browser_surface import (
+            SurfaceValidationError,
+            validate_surface_metadata,
+        )
+
+        try:
+            validate_surface_metadata(value)
+        except SurfaceValidationError as exc:
+            raise serializers.ValidationError(exc.errors) from exc
         return value
 
     def validate(self, attrs):

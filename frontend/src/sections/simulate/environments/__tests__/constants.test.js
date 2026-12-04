@@ -23,9 +23,8 @@ describe("environmentOptions", () => {
 
 describe("agentTypes", () => {
   it("gates the agent-type roster", () => {
-    expect(liveIds(ENTRY_AGENT_TYPES)).toEqual(["voice", "text"]);
+    expect(liveIds(ENTRY_AGENT_TYPES)).toEqual(["voice", "text", "browser", "computer"]);
     expect(comingSoonIds(ENTRY_AGENT_TYPES)).toEqual([
-      "computer",
       "code",
       "robotics",
     ]);
@@ -40,7 +39,7 @@ describe("repoProviders", () => {
 
 describe("hostedPlatforms", () => {
   it("keeps only the voice and text rosters", () => {
-    expect(Object.keys(HOSTED_PLATFORMS_BY_TYPE)).toEqual(["voice", "text"]);
+    expect(Object.keys(HOSTED_PLATFORMS_BY_TYPE)).toEqual(["voice", "text", "browser", "computer"]);
     expect(HOSTED_PLATFORMS_BY_TYPE.voice.map((p) => p.id)).toEqual([
       "vapi",
       "retell",

@@ -46,6 +46,7 @@ import {
 } from "./scenarios.constants";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 
 // A seeded-from-template env is read-only until forked; every mutating control
 // on the table carries this on a tooltip so the disabled state reads as
@@ -156,6 +157,7 @@ export default function ScenarioTable({
   lockTooltip = LOCK_TOOLTIP,
   rowHeight = "Short",
   envId = null,
+  worldSurface = null,
   batch = null,
   total,
   isValidating,
@@ -614,6 +616,13 @@ export default function ScenarioTable({
                         </Typography>
                       </TruncTooltip>
                     )}
+                    {(row.surfaceTask || worldSurface) && (
+                      <SurfaceTaskChips
+                        surfaceTask={row.surfaceTask}
+                        worldSurface={worldSurface}
+                        compact
+                      />
+                    )}
                   </TableCell>
 
                   <TableCell sx={{ overflow: "hidden", verticalAlign: "top" }}>
@@ -750,6 +759,7 @@ ScenarioTable.propTypes = {
   editLocked: PropTypes.bool,
   lockTooltip: PropTypes.string,
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   batch: BATCH_SHAPE,
   total: PropTypes.number,
   rowHeight: PropTypes.oneOf(Object.keys(ROW_HEIGHTS)),

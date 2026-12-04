@@ -973,8 +973,8 @@ def environment_detail(
         "id": str(job.id),
         "overview": overview,
         "contract": contract_section,
-        "world": _world_section(
-            environment, personas, stores, contract=contract, rules=rules
+        "world": _world_section_with_surface(
+            job, environment, personas, stores, contract=contract, rules=rules
         ),
         "scenarios": scenarios,
         "evaluations": {
@@ -1236,6 +1236,44 @@ def _persona_of(cells: dict[str, str]) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def normalize_scenario_persona(raw: Any) -> dict[str, Any] | None:
+    """Normalize an authored scenario persona (dict or string) to a dict."""
+    if isinstance(raw, dict):
+        return raw or None
+    if isinstance(raw, str):
+        text = raw.strip()
+        return {"name": text} if text else None
+    return None
+
+
+def scenario_stage_docs_by_key(job: HostedHarnessJob) -> dict[str, dict[str, Any]]:
+    """Index authored scenario docs from a job stage output by normalized scenario_key."""
+    docs: Any = None
+    for entry in job.stage_outputs or []:
+        if isinstance(entry, dict) and entry.get("kind") == "scenarios":
+            docs = entry.get("data")
+            if isinstance(docs, list) and docs:
+                break
+    if not (isinstance(docs, list) and docs):
+        from simulate.models import HostedHarnessStageOutput
+
+        docs = (
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="scenarios"
+            )
+            .values_list("data", flat=True)
+            .first()
+        )
+    by_key: dict[str, dict[str, Any]] = {}
+    for doc in docs if isinstance(docs, list) else []:
+        if isinstance(doc, dict):
+            for key in (doc.get("scenario_key"), doc.get("name")):
+                normalized = registration_key(key)
+                if normalized:
+                    by_key.setdefault(normalized, doc)
+    return by_key
+
+
 def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
     """Each sub-goal by name: what it checks and whether code or a judge settles it."""
     entries = catalogue.get("sub_goals") if isinstance(catalogue, dict) else None
@@ -1382,12 +1420,17 @@ def _scenarios(
                 "door_problem": door_problem(
                     faults=doc.get("faults"), actors=actors, targets=targets
                 ),
-                "persona": _persona_of(cells),
+                "persona": _persona_of(cells) or normalize_scenario_persona(doc.get("persona")),
                 "situation": cells.get("situation") or None,
                 "outcome": cells.get("outcome") or None,
                 "status": _status_of(reg, receipts.get(str(reg.id))),
                 "call_execution_id": (
                     str(reg.call_execution_id) if reg.call_execution_id else None
+                ),
+                **(
+                    {"surface_task": doc["surface_task"]}
+                    if isinstance(doc.get("surface_task"), dict) and doc.get("surface_task")
+                    else {}
                 ),
             }
         )
@@ -1997,3 +2040,68 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
         job.run_test.enable_tool_evaluation if job.run_test_id else False
     )
     return settings
+
+
+def _world_section_with_surface(
+    job: HostedHarnessJob,
+    environment: Any,
+    personas: list[dict[str, Any]],
+    stores: Any,
+    *,
+    contract: dict[str, Any],
+    rules: Any,
+) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
+
+    base = _world_section(environment, personas, stores, contract=contract, rules=rules)
+    surface = surface_summary_from_metadata(
+        effective_surface_metadata(job.payload),
+        contract if isinstance(contract, dict) else None,
+    )
+    if surface is None:
+        return base
+    section = dict(base) if isinstance(base, dict) else {
+        "runtime": {},
+        "personas": personas,
+        "stores": stores if isinstance(stores, list) else [],
+        "tables": [],
+        "total_rows": 0,
+    }
+    section["surface"] = surface
+    return section
+
+
+def update_environment_surface_sites(
+    job: HostedHarnessJob,
+    updates: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Atomically update editable Browser/CUA surface overrides without mutating creation provenance."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+        validate_surface_metadata,
+    )
+
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=job.pk)
+        payload = dict(locked.payload or {})
+        existing_overrides = dict(payload.get("surface_overrides") or {})
+        new_overrides = {**existing_overrides, **updates}
+        merged = {**effective_surface_metadata(payload), **new_overrides}
+        validate_surface_metadata(merged)
+        payload["surface_overrides"] = new_overrides
+        locked.payload = payload
+        locked.content_updated_at = timezone.now()
+        locked.save(update_fields=["payload", "content_updated_at", "updated_at"])
+
+    detail = environment_detail(locked)
+    world = detail.get("world") if isinstance(detail, dict) else None
+    if isinstance(world, dict) and "surface" in world:
+        return world["surface"]
+    return surface_summary_from_metadata(merged)
