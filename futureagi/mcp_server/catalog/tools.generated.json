@@ -13356,11 +13356,63 @@
           },
           "group_by": {
             "type": "string",
-            "description": "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list."
+            "description": "goal (the default), sub_goal, persona, accent, age, attack, task, suite, tag, batch, source or added_by; empty for a flat list."
           },
           "lifecycle": {
             "type": "string",
             "description": "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written."
+          },
+          "must_pass": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Filter to must-pass (true) or non-must-pass (false) scenarios on versioned environments."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "named_suite_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Only scenarios belonging to this versioned named suite."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality_review": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unreviewed",
+                  "looks_good",
+                  "flagged",
+                  "set_aside"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "unreviewed",
+                    "looks_good",
+                    "flagged",
+                    "set_aside"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios matching one of these quality review statuses."
           },
           "agent_version_id": {
             "type": "string",
@@ -14046,6 +14098,9 @@
             "ordering",
             "group_by",
             "lifecycle",
+            "must_pass",
+            "named_suite_id",
+            "quality_review",
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
