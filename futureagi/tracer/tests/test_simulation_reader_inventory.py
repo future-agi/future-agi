@@ -1857,6 +1857,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
     },
+    "tracer.services.clickhouse.v2.query_builders.why_decompose": {
+        "eval_segments_query": filed(
+            PROJECT_SET,
+            why=(
+                "segment split of an eval metric reads the spans of the one project "
+                "the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config it reads is checked "
+                "to belong to that project first"
+            ),
+        ),
+        "span_segments_query": filed(
+            PROJECT_SET,
+            why=(
+                "segment split of a span metric reads the spans of the one project "
+                "the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.span_list": {
         "SpanListQueryBuilderV2._latest_state_source_sql": _SPAN_LIST_SOURCE,
         "SpanListQueryBuilderV2._latest_window_source_sql": _SPAN_LIST_SOURCE,
