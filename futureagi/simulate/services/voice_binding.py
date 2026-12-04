@@ -245,7 +245,9 @@ def workspace_scope_q(workspace, organization_id):
     return scope
 
 
-def workspace_id_scope_q(workspace_id, organization_id):
+def workspace_id_scope_q(
+    workspace_id: UUID | str | None, organization_id: UUID | str
+) -> Q:
     if workspace_id is None:
         return Q(workspace__isnull=True)
     owned = Workspace.no_workspace_objects.filter(
