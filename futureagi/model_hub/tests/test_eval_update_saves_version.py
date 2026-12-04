@@ -16,6 +16,7 @@ from model_hub.services.eval_template_as_of import (
 pytestmark = pytest.mark.django_db
 
 _CREATE_V2_URL = "/model-hub/eval-templates/create-v2/"
+_LEGACY_UPDATE_URL = "/model-hub/update-eval-template/"
 
 
 def _update_url(template_id):
@@ -464,6 +465,367 @@ class TestUpdateSavesVersion:
         assert response.status_code == 400
         assert "null" in str(response.data).lower()
         assert len(_live_versions(template_id)) == 1
+
+    def test_non_draft_update_locks_row_before_reading_and_mutating(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="update-lock-order-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={
+                "output": "Pass/Fail",
+                "template_format": "mustache",
+                "pass_threshold": 0.5,
+            },
+            eval_tags=["llm"],
+            criteria="C1 {{response}}",
+            model="turing_large",
+            pass_threshold=0.5,
+            visible_ui=True,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        saw_for_update_before_jev = []
+
+        with CaptureQueriesContext(connection) as ctx:
+            from model_hub.utils import jev_templates
+
+            real_validate = jev_templates.validate_jev_template_save
+
+            def _spy_validate(*args, **kwargs):
+                saw_for_update_before_jev.append(
+                    any(
+                        "model_hub_evaltemplate" in q["sql"].lower()
+                        and "for update" in q["sql"].lower()
+                        for q in ctx.captured_queries
+                    )
+                )
+                return real_validate(*args, **kwargs)
+
+            with patch(
+                "model_hub.utils.jev_templates.validate_jev_template_save",
+                side_effect=_spy_validate,
+            ):
+                response = auth_client.put(
+                    _update_url(template.id),
+                    {"pass_threshold": 0.8},
+                    format="json",
+                )
+
+        assert response.status_code == 200, response.data
+        assert saw_for_update_before_jev == [True]
+
+    def test_non_draft_update_reads_fresh_post_lock_state_instead_of_stale_row(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="update-fresh-post-lock-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={
+                "output": "Pass/Fail",
+                "template_format": "mustache",
+                "pass_threshold": 0.5,
+                "rule_prompt": "C1 {{response}}",
+            },
+            eval_tags=["llm"],
+            criteria="C1 {{response}}",
+            model="turing_large",
+            pass_threshold=0.5,
+            visible_ui=True,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        # Simulate a concurrent Save committing C2 right before the update
+        # acquires the row lock. If the update reads the row before locking,
+        # its config write overwrites C2 and builds V2 from stale C1.
+        real_select_for_update = EvalTemplate.no_workspace_objects.select_for_update
+        injected = {"done": False}
+
+        def _commit_before_lock(*args, **kwargs):
+            if not injected["done"]:
+                injected["done"] = True
+                EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+                    criteria="C2 {{response}}",
+                    config={
+                        "output": "Pass/Fail",
+                        "template_format": "mustache",
+                        "pass_threshold": 0.5,
+                        "rule_prompt": "C2 {{response}}",
+                    },
+                )
+            return real_select_for_update(*args, **kwargs)
+
+        with patch.object(
+            EvalTemplate.no_workspace_objects,
+            "select_for_update",
+            side_effect=_commit_before_lock,
+        ):
+            response = auth_client.put(
+                _update_url(template.id),
+                {"pass_threshold": 0.8},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.data
+        assert injected["done"] is True
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert fresh_row.criteria == "C2 {{response}}"
+        assert fresh_row.config["rule_prompt"] == "C2 {{response}}"
+        assert fresh_row.pass_threshold == 0.8
+        assert v2.criteria == "C2 {{response}}"
+        assert v2.config_snapshot["rule_prompt"] == "C2 {{response}}"
+        assert v2.pass_threshold == 0.8
+        assert differing_graded_fields(fresh_row, v2) == []
+
+
+class TestLegacyUpdateSavesVersion:
+    """Failing-first tests for POST /model-hub/update-eval-template/."""
+
+    def test_legacy_update_graded_fields_saves_new_default_version(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-versioned-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={
+                "output": "choices",
+                "choices_map": {"yes": "pass", "no": "fail"},
+                "multi_choice": False,
+            },
+            eval_tags=["llm"],
+            criteria="V1 {{response}}",
+            model="turing_large",
+            choices=["yes", "no"],
+            multi_choice=False,
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        # 1. Criteria + choices_map + multi_choice without model: saves V2 and
+        # does not add config["model"] when absent from the row.
+        resp1 = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(template.id),
+                "criteria": "V2 {{response}}",
+                "choices_map": {"exact": "pass", "partial": "neutral", "bad": "fail"},
+                "multi_choice": True,
+            },
+            format="json",
+        )
+        assert resp1.status_code == 200, resp1.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        assert versions[0].is_default is False
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert [v.id for v in _flagged_defaults(template.id)] == [v2.id]
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert "model" not in (fresh_row.config or {})
+        assert "model" not in (v2.config_snapshot or {})
+        assert v2.criteria == "V2 {{response}}"
+        assert v2.choices == ["exact", "partial", "bad"]
+        assert v2.multi_choice is True
+        assert differing_graded_fields(fresh_row, v2) == []
+
+        # 2. Model change saves V3.
+        resp2 = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(template.id),
+                "model": "gpt-4o",
+            },
+            format="json",
+        )
+        assert resp2.status_code == 200, resp2.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 3
+        v3 = versions[2]
+        assert v3.is_default is True
+        assert [v.id for v in _flagged_defaults(template.id)] == [v3.id]
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.model == "gpt-4o"
+        assert differing_graded_fields(fresh_row, v3) == []
+
+        # 3. Function-eval config change saves V4.
+        resp3 = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(template.id),
+                "function_eval": True,
+                "config": {"config": {"code": "return 1"}},
+            },
+            format="json",
+        )
+        assert resp3.status_code == 200, resp3.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 4
+        v4 = versions[3]
+        assert v4.is_default is True
+        assert [v.id for v in _flagged_defaults(template.id)] == [v4.id]
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.config["function_eval"] is True
+        assert fresh_row.config["config"] == {"code": "return 1"}
+        assert differing_graded_fields(fresh_row, v4) == []
+
+    def test_legacy_update_version_failure_rolls_back_row_write(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-rollback-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Original {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        with patch.object(
+            EvalTemplateVersion.objects,
+            "create_version",
+            side_effect=RuntimeError("simulated legacy version failure"),
+        ):
+            response = auth_client.post(
+                _LEGACY_UPDATE_URL,
+                {
+                    "eval_template_id": str(template.id),
+                    "criteria": "Must roll back {{response}}",
+                },
+                format="json",
+            )
+
+        assert response.status_code == 400
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Original {{response}}"
+        versions = _live_versions(template.id)
+        assert [v.id for v in versions] == [v1.id]
+        assert versions[0].is_default is True
+
+    def test_legacy_update_locks_row_before_reading_and_mutating(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-lock-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "choices", "multi_choice": False},
+            eval_tags=["llm"],
+            criteria="C1 {{response}}",
+            model="turing_large",
+            multi_choice=False,
+            visible_ui=True,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        real_select_for_update = EvalTemplate.no_workspace_objects.select_for_update
+        injected = {"done": False}
+
+        def _commit_before_lock(*args, **kwargs):
+            if not injected["done"]:
+                injected["done"] = True
+                EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+                    criteria="C2 {{response}}",
+                )
+            return real_select_for_update(*args, **kwargs)
+
+        with CaptureQueriesContext(connection) as ctx:
+            with patch.object(
+                EvalTemplate.no_workspace_objects,
+                "select_for_update",
+                side_effect=_commit_before_lock,
+            ):
+                response = auth_client.post(
+                    _LEGACY_UPDATE_URL,
+                    {
+                        "eval_template_id": str(template.id),
+                        "multi_choice": True,
+                    },
+                    format="json",
+                )
+
+        assert response.status_code == 200, response.data
+        assert injected["done"] is True
+        assert any(
+            "model_hub_evaltemplate" in q["sql"].lower()
+            and "for update" in q["sql"].lower()
+            for q in ctx.captured_queries
+        )
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert fresh_row.criteria == "C2 {{response}}"
+        assert fresh_row.multi_choice is True
+        assert v2.criteria == "C2 {{response}}"
+        assert v2.multi_choice is True
+        assert differing_graded_fields(fresh_row, v2) == []
 
 
 class TestSaveAlignsRow:
@@ -1041,3 +1403,156 @@ class TestUpdateSavesVersionPins:
         diffs = differing_graded_fields(template, v1)
         assert diffs == [SAVE_ADDED_MODEL_KEY]
         assert counts_as_differing(diffs) is False
+
+    def test_pin_legacy_update_unversioned_template_creates_no_version(
+        self, auth_client, organization, workspace
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-unversioned-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Initial {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+
+        response = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(template.id),
+                "criteria": "Updated {{response}}",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert _live_versions(template.id) == []
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Updated {{response}}"
+
+    def test_pin_legacy_update_non_graded_metadata_only_creates_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-meta-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="V1 {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        # Leave an unsaved draft difference on the row first to confirm a
+        # metadata-only legacy update does not publish it either.
+        draft_resp = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Draft {{response}}", "is_draft": True},
+            format="json",
+        )
+        assert draft_resp.status_code == 200, draft_resp.data
+
+        response = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(template.id),
+                "name": "legacy-update-meta-renamed",
+                "description": "Metadata only",
+                "eval_tags": ["llm", "meta"],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.name == "legacy-update-meta-renamed"
+        assert fresh_row.description == "Metadata only"
+        assert fresh_row.eval_tags == ["llm", "meta"]
+
+    def test_pin_legacy_update_noop_graded_payload_creates_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-noop-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Same {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(template.id),
+                "criteria": "Same {{response}}",
+                "model": "turing_large",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_pin_legacy_update_composite_creates_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name="legacy-update-composite-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type=COMPOSITE,
+            config={"output": "Pass/Fail"},
+            eval_tags=["composite"],
+            criteria="Initial",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=composite,
+            config_snapshot={"children": []},
+            criteria="",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.post(
+            _LEGACY_UPDATE_URL,
+            {
+                "eval_template_id": str(composite.id),
+                "criteria": "Updated composite text",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(composite.id)] == [v1.id]
