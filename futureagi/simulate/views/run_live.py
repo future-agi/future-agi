@@ -9,6 +9,10 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
+from simulate.selectors.live_trial_evidence import (
+    get_live_trial_evidence,
+    scoped_live_trial_call,
+)
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
     LiveRunEventsQuerySerializer,
@@ -83,6 +87,17 @@ def _execution_not_found_response() -> Response:
     )
 
 
+def _trial_not_found_response() -> Response:
+    return Response(
+        build_error_envelope(
+            "Trial not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="not_found",
+        ),
+        status=status.HTTP_404_NOT_FOUND,
+    )
+
+
 class RunLiveSnapshotView(APIView):
     """GET: derived live run snapshot, counters, banners, and per-trial states."""
 
@@ -142,7 +157,23 @@ class RunLiveTrialView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = scoped_live_execution(
+            test_execution_id=test_execution_id,
+            organization=_request_organization(request),
+            workspace=getattr(request, "workspace", None),
+        )
+        if execution is None:
+            return _execution_not_found_response()
+        call_execution = scoped_live_trial_call(
+            execution=execution,
+            call_execution_id=call_execution_id,
+        )
+        if call_execution is None:
+            return _trial_not_found_response()
+        return Response(
+            get_live_trial_evidence(execution, call_execution),
+            status=status.HTTP_200_OK,
+        )
 
 
 class RunResumePlanView(APIView):

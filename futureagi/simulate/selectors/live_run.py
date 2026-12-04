@@ -819,8 +819,8 @@ def _resolve_live_cursor(
 ) -> str:
     # Prefer the platform-assigned contiguous per-run live sequence counter when present on the job.
     raw_seq = getattr(job, "live_event_seq", None) if job is not None else None
-    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq >= 0:
-        return str(raw_seq) if raw_seq > 0 else ""
+    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq > 0:
+        return str(raw_seq)
     if job is not None and attempt.attempt_number > 1:
         total_live_events = HostedHarnessEvent.no_workspace_objects.filter(
             attempt__job_id=job.id,
