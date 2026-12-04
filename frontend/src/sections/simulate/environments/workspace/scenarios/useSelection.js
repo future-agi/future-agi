@@ -100,7 +100,9 @@ export default function useSelection(total = 0) {
     },
     [mode],
   );
-  // A stable ref so change handlers call the latest reset.
+  // Stable refs so change handlers and effects call the latest clear or reset without adding them to their deps.
+  const clearRef = useRef(clear);
+  clearRef.current = clear;
   const resetRef = useRef(reset);
   resetRef.current = reset;
 
@@ -142,6 +144,7 @@ export default function useSelection(total = 0) {
     clear,
     replace,
     replaceAll,
+    clearRef,
     reset,
     resetRef,
     quietRef,
