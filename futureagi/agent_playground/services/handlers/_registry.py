@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import threading
+import functools
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,11 +10,6 @@ if TYPE_CHECKING:
 _TEMPLATE_HANDLERS: dict[str, NodePortHandler] = {}
 # NodeType value -> handler instance
 _TYPE_HANDLERS: dict[str, NodePortHandler] = {}
-# fallback handler (cached)
-_default_handler: NodePortHandler | None = None
-
-_lock = threading.Lock()
-_loaded = False
 
 
 def register_handler(
@@ -30,20 +25,14 @@ def register_handler(
         _TYPE_HANDLERS[node_type] = handler
 
 
-def _ensure_handlers_loaded() -> None:
-    """Lazy-import all handler modules to trigger registration."""
-    global _loaded, _default_handler
-    if _loaded:
-        return
-    with _lock:
-        if _loaded:
-            return  # type: ignore[unreachable]
-        import agent_playground.services.handlers.llm_prompt  # noqa: F401
-        import agent_playground.services.handlers.subgraph  # noqa: F401
-        from agent_playground.services.handlers.default import DefaultHandler
+@functools.cache
+def _load_handlers() -> NodePortHandler:
+    """Import the handler modules once so they register; return the default."""
+    import agent_playground.services.handlers.llm_prompt  # noqa: F401
+    import agent_playground.services.handlers.subgraph  # noqa: F401
+    from agent_playground.services.handlers.default import DefaultHandler
 
-        _default_handler = DefaultHandler()
-        _loaded = True
+    return DefaultHandler()
 
 
 def get_handler(
@@ -53,11 +42,11 @@ def get_handler(
     """Look up a handler.
 
     Priority: template name > node type > default.
-    Always returns a handler — falls back to cached DefaultHandler.
+    Always returns a handler — falls back to the cached DefaultHandler.
     """
-    _ensure_handlers_loaded()
+    default_handler = _load_handlers()
     if template_name and template_name in _TEMPLATE_HANDLERS:
         return _TEMPLATE_HANDLERS[template_name]
     if node_type and node_type in _TYPE_HANDLERS:
         return _TYPE_HANDLERS[node_type]
-    return _default_handler  # type: ignore[return-value]
+    return default_handler
