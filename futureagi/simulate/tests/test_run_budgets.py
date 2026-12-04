@@ -2009,7 +2009,6 @@ class TestAuditRegressionsB1ToB10:
         _set_org_check_allowed(
             monkeypatch,
             allowed=False,
-            reason="Free tier limit reached",
             error_code="FREE_TIER_LIMIT",
         )
         res = asyncio.run(
@@ -2053,7 +2052,6 @@ class TestAuditRegressionsB1ToB10:
         workspace,
         cloud_billing,
         monkeypatch,
-        django_capture_on_commit_callbacks,
     ):
         """_check_and_update_test_execution_completion must defer finalization to
         transaction.on_commit so a finalize error cannot roll back COMPLETED status."""
@@ -2090,18 +2088,15 @@ class TestAuditRegressionsB1ToB10:
         executor = TestExecutor(initialize_voice_service=False)
         monkeypatch.setattr(executor, "_after_run_completed", lambda *_a, **_kw: None)
 
-        with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            with transaction.atomic():
-                assert (
-                    executor._check_and_update_test_execution_completion(execution.id)
-                    is True
-                )
-                # Must NOT have run inline inside the atomic block!
-                assert calls_seen == []
+        with transaction.atomic():
+            assert (
+                executor._check_and_update_test_execution_completion(execution.id)
+                is True
+            )
+            # Must NOT have run inline inside the atomic block!
+            assert calls_seen == []
 
-        assert len(callbacks) >= 1
-        for cb in callbacks:
-            cb()
+        # Runs after real commit; raised DatabaseError must NOT roll back COMPLETED.
         assert calls_seen == [str(execution.id)]
         execution.refresh_from_db()
         assert execution.status == TestExecution.ExecutionStatus.COMPLETED
