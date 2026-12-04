@@ -556,6 +556,87 @@ def test_resume_plan_external_action_tools_from_environment_contract(
     ]
 
 
+@pytest.mark.parametrize(
+    ("live_contract", "verified_contract", "expected_tools"),
+    [
+        (
+            SEALED_TOOLS_CONTRACT,
+            EXTERNAL_TOOLS_CONTRACT,
+            ["charge_card", "send_refund_email"],
+        ),
+        (
+            EXTERNAL_TOOLS_CONTRACT,
+            SEALED_TOOLS_CONTRACT,
+            [],
+        ),
+    ],
+    ids=["verified-adds-external-tools", "verified-seals-external-tools"],
+)
+def test_resume_plan_verified_stage_output_overrides_conflicting_live_stage_outputs(
+    auth_client,
+    interrupted_run,  # noqa: F811
+    live_contract,
+    verified_contract,
+    expected_tools,
+):
+    HostedHarnessJob.no_workspace_objects.filter(id=interrupted_run.id).update(
+        capability_snapshot=None
+    )
+    environment = HostedHarnessJob.no_workspace_objects.get(
+        id=interrupted_run.environment_id
+    )
+    environment.stage_outputs = [{"kind": "contract", "data": live_contract}]
+    environment.save(update_fields=["stage_outputs", "updated_at"])
+    HostedHarnessStageOutput.no_workspace_objects.create(
+        job=environment,
+        kind="contract",
+        data=verified_contract,
+    )
+
+    response = _get_resume_plan(auth_client, interrupted_run.test_execution_id)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["external_action_tools"] == expected_tools
+
+
+def test_resume_plan_pinned_version_takes_precedence_over_verified_stage_output(
+    auth_client,
+    organization,
+    interrupted_run,  # noqa: F811
+):
+    HostedHarnessJob.no_workspace_objects.filter(id=interrupted_run.id).update(
+        capability_snapshot=None
+    )
+    environment = HostedHarnessJob.no_workspace_objects.get(
+        id=interrupted_run.environment_id
+    )
+    HostedHarnessStageOutput.no_workspace_objects.create(
+        job=environment,
+        kind="contract",
+        data=EXTERNAL_TOOLS_CONTRACT,
+    )
+    pinned_sealed = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=environment,
+        organization=organization,
+        version_number=1,
+        status=VersionStatus.ACTIVE,
+        origin=VersionOrigin.AUTHORING,
+        hash="sha256:" + "4" * 64,
+        archive_object_key="harness/env/pinned-sealed.tar.gz",
+        archive_sha256="4" * 64,
+        archive_size=128,
+        documents={"contract": SEALED_TOOLS_CONTRACT},
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=interrupted_run.id).update(
+        environment_version=pinned_sealed
+    )
+
+    response = _get_resume_plan(auth_client, interrupted_run.test_execution_id)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["external_action_tools"] == []
+
+
 def test_resume_plan_external_action_tools_uses_pinned_environment_version(
     auth_client,
     organization,

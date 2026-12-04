@@ -6,12 +6,13 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, TypedDict, cast
 
-from django.db.models import QuerySet
+from django.db.models import Prefetch, QuerySet
 
 from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    HostedHarnessStageOutput,
     TestExecution,
 )
 from simulate.selectors.environment_documents import version_contract
@@ -201,6 +202,15 @@ def _run_contract(job: HostedHarnessJob) -> dict[str, Any]:
         return {}
     environment = (
         HostedHarnessJob.no_workspace_objects.select_related("environment_version")
+        .prefetch_related(
+            Prefetch(
+                "normalized_stage_outputs",
+                queryset=HostedHarnessStageOutput.no_workspace_objects.filter(
+                    kind="contract", deleted=False
+                ),
+                to_attr="row_outputs",
+            )
+        )
         .filter(id=job.environment_id)
         .first()
     )
@@ -226,9 +236,9 @@ def _run_contract(job: HostedHarnessJob) -> dict[str, Any]:
         )
     else:
         contract = version_contract(environment)
-    if contract:
+    if contract or getattr(environment, "row_outputs", None):
         return contract
-    fallback = stage_output(environment, "contract") or stage_output(job, "contract")
+    fallback = stage_output(job, "contract")
     return fallback if isinstance(fallback, dict) else {}
 
 
