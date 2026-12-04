@@ -79,6 +79,7 @@ class TestReferenceIdsAreNotNames:
             ("See ref#A12B9 for details", "ref#A12B9"),
             ("Trace 0b5c3f2e-dead-4bee-9f1a-12ab34cd56ef failed", "0b5c3f2e-dead"),
             ("Customer cus_NffrFeUfNV2Hib was charged", "cus_NffrFeUfNV2Hib"),
+            ("订单ORDER-8841-AB已发货", "AB"),
         ],
     )
     def test_a_name_read_into_an_id_is_dropped(self, text, tag):
@@ -143,6 +144,13 @@ class TestRealNamesAreStillFound:
             ("张伟的订单号是12345", "张伟"),
             ("张伟25岁", "张伟"),
             ("订单8841张伟", "张伟"),
+            ("张伟的订单号是12345", "张伟的订单号是12345"),
+            ("张伟25岁", "张伟25岁"),
+            ("订单8841张伟", "订单8841张伟"),
+            ("Иванов-42 позвонил", "Иванов-42"),
+            ("Генрих 8 был королём", "Генрих 8"),
+            ("张伟 nightly-refund-check", "张伟 nightly-refund"),
+            ("42 张伟", "42 张伟"),
         ],
     )
     def test_a_name_is_kept(self, text, name):
@@ -167,6 +175,7 @@ class TestRealNamesAreStillFound:
             ("Flat-302, Sector-62, Noida", "Flat-302"),
             ("Flat-302, Sector-62, Noida", "Sector-62"),
             ("Unit#12B, 5 Main St", "Unit#12B"),
+            ("東京都港区1-2-3", "東京都港区1"),
         ],
     )
     def test_a_whole_place_or_a_place_without_an_id_is_kept(self, text, place):

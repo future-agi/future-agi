@@ -390,6 +390,7 @@ _NAME_ENTITIES = frozenset({"PERSON", "LOCATION"})
 # reference IDs join their parts with. Anything else ends it (spaces, quotes,
 # dots, apostrophes, accented or non-Latin letters, superscripts, ...), so a
 # name in JSON or a query string is a token of its own and "O'Brien" is two.
+# Such letters cast no verdict here, so a finding that holds one is kept whole.
 _ID_TOKEN = re.compile(r"[\w#-]+", re.ASCII)
 _ID_JOINERS = "_-#"
 _ID_PARTS = re.compile(r"[^_#-]+")
@@ -401,10 +402,13 @@ def _is_reference_id(text: str, entity: str, start: int, end: int) -> bool:
     """Whether a PERSON or LOCATION finding at ``text[start:end]`` sits in
     reference IDs or tokens rather than a name: every token it overlaps, taken
     whole, reads as one (``e2e-sim55-refund-x7k2q``, ``ORDER-8841-AB``,
-    ``INV_2024_77``). A finding that also overlaps a plain word is kept whole:
-    a dropped name is a leak, while part of an ID redacted only garbles it.
-    Linear in the length of the tokens around the finding."""
+    ``INV_2024_77``). A finding that also overlaps a plain word, or holds a
+    letter outside ASCII (``张伟25岁``, ``Иванов-42``), is kept whole: a dropped
+    name is a leak, while part of an ID redacted only garbles it. Linear in the
+    length of the tokens around the finding."""
     if entity not in _NAME_ENTITIES:
+        return False
+    if any(ch.isalpha() and not ch.isascii() for ch in text[start:end]):
         return False
     left, right = start, end
     while left > 0 and _ID_TOKEN.match(text[left - 1]):
