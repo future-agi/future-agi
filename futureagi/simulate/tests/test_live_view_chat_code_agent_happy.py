@@ -79,6 +79,17 @@ def test_chat_code_agent_happy_tool_calls_failure_and_invariants(
             )
             call_0_id = trial_0_row["call_execution_id"]
 
+            assert trial_0_row["state"] == LiveTrialState.DONE.value
+            assert trial_0_row["verdict"] == LiveTrialVerdict.PASSED.value
+            post_receipt_resp = auth_client.get(live_trial_url(execution_id, call_0_id))
+            assert post_receipt_resp.status_code == status.HTTP_200_OK
+            assert post_receipt_resp["Cache-Control"] == "no-store"
+            post_receipt_evidence = post_receipt_resp.json()
+            assert post_receipt_evidence["final"] is True
+            assert [
+                turn["text"] for turn in post_receipt_evidence["turns"]
+            ] == expected_receipt_texts
+
             replayer.emit_late_live_turn(
                 scenario_key=scenario_key_0,
                 turn_index=99,
@@ -101,6 +112,9 @@ def test_chat_code_agent_happy_tool_calls_failure_and_invariants(
             assert [
                 turn["text"] for turn in evidence["turns"]
             ] == expected_receipt_texts
+            assert all(
+                _LATE_CHAT_TURN_TEXT not in turn["text"] for turn in evidence["turns"]
+            )
             seen_late_chat_turn_ignored = True
 
     result = run_fake_guest_integration(
