@@ -37,6 +37,8 @@ const {
   useRunResumePlan,
 } = await import("../rerunScenarios");
 const { runSummaryKey } = await import("../runCalls");
+const { liveRunKey, liveRunTrialsKeyPrefix } = await import("../liveRun");
+const { runCostKey } = await import("../runCost");
 
 describe("uniqueScenarioKeys", () => {
   it("reduces calls to their scenarios, once each, skipping calls without one", () => {
@@ -199,6 +201,31 @@ describe("useRerunCallsInRun", () => {
       { variant: "error" },
     );
   });
+
+  it("invalidates liveRunKey, liveRunTrialsKeyPrefix, and runCostKey when calls are re-run", async () => {
+    axios.post.mockResolvedValueOnce({ data: { success_count: 1 } });
+    const client = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useRerunCallsInRun("ex1"), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(["c1"]);
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunKey("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunTrialsKeyPrefix("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: runCostKey("ex1"),
+    });
+  });
 });
 
 describe("useResumeRun", () => {
@@ -257,5 +284,30 @@ describe("useResumeRun", () => {
     await act(async () => landRefetch());
     await waitFor(() => expect(result.current.resume.isPending).toBe(false));
     expect(result.current.read.data.execution.status).toBe("running");
+  });
+
+  it("invalidates liveRunKey, liveRunTrialsKeyPrefix, and runCostKey so live streaming resumes", async () => {
+    axios.post.mockResolvedValueOnce({ data: { success_count: 1 } });
+    const client = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useResumeRun("ex1"), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunKey("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunTrialsKeyPrefix("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: runCostKey("ex1"),
+    });
   });
 });
