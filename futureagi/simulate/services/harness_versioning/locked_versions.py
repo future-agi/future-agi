@@ -592,9 +592,10 @@ def ready_line(job: HostedHarnessJob) -> ReadyLine | None:
         return None
     splits = release_splits(root)
     source_lock = HarnessReleaseLock._base_manager.filter(suite=root).first()
-    environment_digest = ((composition_of(job) or {}).get("environment") or {}).get(
-        "digest"
-    )
+    environment_digests = [
+        release.get("digest")
+        for release in (composition_of(job) or {}).get("environment") or []
+    ]
     return ReadyLine(
         release=root,
         splits=splits,
@@ -602,7 +603,7 @@ def ready_line(job: HostedHarnessJob) -> ReadyLine | None:
             str(entry.get("key")) for entry in root.manifest.get("scenarios") or []
         ),
         comparable=suite.digest == root.digest
-        and environment_digest == root.environment.digest,
+        and environment_digests == [root.environment.digest],
         source_lock=source_lock,
     )
 

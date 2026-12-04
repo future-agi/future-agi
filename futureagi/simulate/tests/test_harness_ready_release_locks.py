@@ -387,7 +387,7 @@ def test_an_environment_change_cannot_claim_ready_comparability(
     _, suite = package()
     lock_release(suite)
     job = compositions._hosted(organization, workspace, suite)
-    job.payload["metadata"]["release_composition"]["environment"]["digest"] = (
+    job.payload["metadata"]["release_composition"]["environment"][0]["digest"] = (
         "sha256:" + "f" * 64
     )
     line = ready_line(job)
