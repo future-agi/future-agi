@@ -193,7 +193,7 @@ def test_own_live_trace_is_still_used(observe_project, user):
 
     span = _send(observe_project, user, payload)
 
-    assert span.trace_id == a_trace.id
+    assert str(span.trace_id) == str(a_trace.id)
     current = Trace.objects.using("default").get(id=a_trace.id)
     assert current.input == "synthetic sender input"
     assert current.output == "synthetic sender output"
