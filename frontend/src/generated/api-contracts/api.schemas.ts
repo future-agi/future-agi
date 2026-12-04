@@ -37454,6 +37454,10 @@ export interface HarnessPreflightResponseApi {
   effective_parallelism: number;
   resource_profile: HarnessPreflightResponseApiResourceProfile;
   snapshot: HarnessPreflightResponseApiSnapshot;
+  rejected: string[];
+  credential_files: string[];
+  /** @minLength 1 */
+  agent_definition_id?: string;
 }
 
 export interface HarnessSecretFileUploadResponseApi {

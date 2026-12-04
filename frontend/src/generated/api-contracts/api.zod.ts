@@ -88419,6 +88419,9 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   effective_parallelism: zod.number(),
   resource_profile: zod.object({}).passthrough(),
   snapshot: zod.object({}).passthrough(),
+  rejected: zod.array(zod.string().min(1)),
+  credential_files: zod.array(zod.string().min(1)),
+  agent_definition_id: zod.string().min(1).optional(),
 });
 
 /**

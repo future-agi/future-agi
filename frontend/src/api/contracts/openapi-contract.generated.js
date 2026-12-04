@@ -87345,6 +87345,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "effective_parallelism",
         "resource_profile",
         "snapshot",
+        "rejected",
+        "credential_files",
       ],
       type: "object",
       properties: {
@@ -87382,6 +87384,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         snapshot: {
           title: "Snapshot",
           type: "object",
+        },
+        rejected: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        credential_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        agent_definition_id: {
+          title: "Agent definition id",
+          type: "string",
+          minLength: 1,
         },
       },
     },

@@ -1514,6 +1514,8 @@ def _sandbox_preflight_body(payload, report):
         "state": "connected" if ready else "failed",
         "checks": checks,
         "credentials": credentials,
+        "rejected": [],
+        "credential_files": sorted({str(name) for name in required_files}),
         "parallelism_enabled": False,
         "effective_parallelism": payload["runtime"]["parallelism"],
         "resource_profile": None,

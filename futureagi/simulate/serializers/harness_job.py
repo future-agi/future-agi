@@ -1339,6 +1339,9 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     effective_parallelism = serializers.IntegerField()
     resource_profile = serializers.JSONField(allow_null=True)
     snapshot = serializers.JSONField()
+    rejected = serializers.ListField(child=serializers.CharField())
+    credential_files = serializers.ListField(child=serializers.CharField())
+    agent_definition_id = serializers.CharField(required=False)
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):

@@ -212841,7 +212841,9 @@
                 "parallelism_enabled",
                 "effective_parallelism",
                 "resource_profile",
-                "snapshot"
+                "snapshot",
+                "rejected",
+                "credential_files"
             ],
             "type": "object",
             "properties": {
@@ -212882,6 +212884,25 @@
                 "snapshot": {
                     "title": "Snapshot",
                     "type": "object"
+                },
+                "rejected": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "credential_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
