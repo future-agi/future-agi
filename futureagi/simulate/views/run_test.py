@@ -1088,9 +1088,16 @@ class RunTestExecutionView(APIView):
                         "Repository harness reruns currently require the complete saved scenario "
                         "suite so the recreated environment and seeded worlds remain aligned."
                     )
-                queued = _dispatch_repository_harness_rerun(
-                    repository_execution, environment_values={}
-                )
+                from simulate.services.hosted_harness import HostedHarnessError
+
+                try:
+                    queued = _dispatch_repository_harness_rerun(
+                        repository_execution, environment_values={}
+                    )
+                except HostedHarnessError as exc:
+                    if exc.code not in _CREDENTIALS_RERUN_REFUSALS:
+                        raise
+                    return Response(exc.as_dict(), status=exc.status_code)
                 return Response(
                     {
                         "message": (
@@ -7042,9 +7049,15 @@ def _latest_repository_harness_execution(run_test):
     return None
 
 
-# Refusals of a rerun with changed credentials, answered as the harness states them.
+# Refusals of a saved-environment rerun answered as the harness states them: those of
+# changed credentials, and a pause of the platform telephony its calls need.
 _CREDENTIALS_RERUN_REFUSALS = frozenset(
-    {"agent_preflight_failed", "credential_blob_too_large", "version_not_runnable"}
+    {
+        "agent_preflight_failed",
+        "credential_blob_too_large",
+        "platform_telephony_paused",
+        "version_not_runnable",
+    }
 )
 
 
@@ -7918,8 +7931,19 @@ class TestExecutionRerunView(APIView):
                             source_execution, environment_values={}
                         )
                     except Exception as dispatch_error:
-                        from simulate.services.hosted_harness import is_harness_refusal
+                        from simulate.services.hosted_harness import (
+                            HostedHarnessError,
+                            is_harness_refusal,
+                        )
 
+                        if (
+                            isinstance(dispatch_error, HostedHarnessError)
+                            and dispatch_error.code in _CREDENTIALS_RERUN_REFUSALS
+                        ):
+                            return Response(
+                                dispatch_error.as_dict(),
+                                status=dispatch_error.status_code,
+                            )
                         if is_harness_refusal(dispatch_error):
                             # A refusal of the request, not a fault: no error event.
                             logger.warning(
