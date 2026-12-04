@@ -87,6 +87,7 @@ import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
 import RunResultsHeader from "./live/RunResultsHeader";
+import { RunShareButton } from "./live/RunShareDialog";
 import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
 import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
 import {
@@ -518,6 +519,23 @@ export default function RunDetail({
             trials={liveRun.trials}
             envName={env?.name}
             onBack={back}
+            shareSlot={
+              <RunShareButton
+                executionId={executionId}
+                runStatus={liveRun.run?.status}
+                runLabel={
+                  [
+                    Number.isFinite(liveRun.run?.ordinal)
+                      ? `Run ${liveRun.run.ordinal}`
+                      : null,
+                    env?.name || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || null
+                }
+                iconOnly
+              />
+            }
             actions={headerActions}
           />
           {identity?.buildNotice && (

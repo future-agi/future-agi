@@ -12,6 +12,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import axios from "src/utils/axios";
 import { LIVE_RUN_STATUS } from "../liveRun.constants";
@@ -29,6 +30,7 @@ import {
   isRunShareable,
   resolveRunShareUrl,
   revokeRunShare,
+  runShareKey,
   runSharePath,
   sharedRunReportPath,
   useCreateRunShare,
@@ -282,5 +284,89 @@ describe("runShare API helpers and hooks", () => {
       expect(revokedPublicHook.result.current.isError).toBe(true),
     );
     expect(revokedPublicHook.result.current.error?.statusCode).toBe(404);
+  });
+
+  it("ignores a stale GET started during an in-flight replacement even when AbortSignal is ignored", async () => {
+    const oldShare = {
+      ...LIVE_VIEW_FIXTURES.shareResponse,
+      token: "shr_stale_mid",
+      url: "https://app.futureagi.com/shared/runs/shr_stale_mid",
+    };
+    const newShare = {
+      ...LIVE_VIEW_FIXTURES.shareResponse,
+      token: "shr_fresh_mid",
+      url: "https://app.futureagi.com/shared/runs/shr_fresh_mid",
+    };
+
+    let releaseMidGet;
+    let releasePost;
+    let getCalls = 0;
+
+    // Spy on axios directly so the deferred GET ignores AbortSignal completely,
+    // exercising the per-execution mutation epoch guard.
+    const getSpy = vi.spyOn(axios, "get").mockImplementation(() => {
+      getCalls += 1;
+      if (getCalls === 1) {
+        return Promise.resolve({ data: oldShare });
+      }
+      return new Promise((resolve) => {
+        releaseMidGet = () => resolve({ data: oldShare });
+      });
+    });
+    const postSpy = vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releasePost = () => resolve({ data: newShare });
+        }),
+    );
+
+    try {
+      const { queryClient, Wrapper } = makeWrapper();
+      const shareHook = renderHook(
+        () => useRunShare(LIVE_VIEW_IDS.testExecutionId),
+        { wrapper: Wrapper },
+      );
+      await waitFor(() =>
+        expect(shareHook.result.current.share?.token).toBe("shr_stale_mid"),
+      );
+
+      const createHook = renderHook(
+        () => useCreateRunShare(LIVE_VIEW_IDS.testExecutionId),
+        { wrapper: Wrapper },
+      );
+
+      let postPromise;
+      await act(async () => {
+        postPromise = createHook.result.current.mutateAsync({
+          expiresInDays: RUN_SHARE_EXPIRY_DAYS.THIRTY_DAYS,
+        });
+      });
+
+      // Trigger a GET *during* the in-flight POST.
+      const midGetPromise = queryClient.refetchQueries({
+        queryKey: runShareKey(LIVE_VIEW_IDS.testExecutionId),
+      });
+      await waitFor(() => expect(releaseMidGet).toBeTypeOf("function"));
+
+      // Commit the POST first, then resolve the stale mid-mutation GET.
+      await act(async () => {
+        releasePost();
+        await postPromise;
+      });
+      await waitFor(() =>
+        expect(shareHook.result.current.share?.token).toBe("shr_fresh_mid"),
+      );
+
+      await act(async () => {
+        releaseMidGet();
+        await midGetPromise;
+      });
+
+      expect(shareHook.result.current.share?.token).toBe("shr_fresh_mid");
+      expect(shareHook.result.current.share?.url).toBe(newShare.url);
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
   });
 });

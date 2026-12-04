@@ -24,6 +24,50 @@ const UNAUTHENTICATED_HEADERS = Object.freeze({
   "X-Workspace-Id": null,
 });
 
+// Per-execution mutation epoch and active-mutation tracker so stale GET reads
+// started before or during a create/replace/revoke mutation can never overwrite
+// the newer committed link or revoked state in the React Query cache.
+const shareMutationStateByExecution = new Map();
+
+function getShareMutationState(executionId) {
+  if (!executionId) return { epoch: 0, activeMutations: 0 };
+  let state = shareMutationStateByExecution.get(executionId);
+  if (!state) {
+    state = { epoch: 0, activeMutations: 0 };
+    shareMutationStateByExecution.set(executionId, state);
+  }
+  return state;
+}
+
+function getShareEpoch(executionId) {
+  return getShareMutationState(executionId).epoch;
+}
+
+function hasActiveShareMutation(executionId) {
+  return getShareMutationState(executionId).activeMutations > 0;
+}
+
+function beginShareMutation(executionId) {
+  const state = getShareMutationState(executionId);
+  state.epoch += 1;
+  state.activeMutations += 1;
+  return state.epoch;
+}
+
+function commitShareMutation(executionId, mutationEpoch) {
+  const state = getShareMutationState(executionId);
+  if (state.epoch !== mutationEpoch) {
+    return false;
+  }
+  state.epoch += 1;
+  return true;
+}
+
+function endShareMutation(executionId) {
+  const state = getShareMutationState(executionId);
+  state.activeMutations = Math.max(0, state.activeMutations - 1);
+}
+
 export const runSharePath = (executionId) =>
   apiPath("/simulate/v3/test-executions/{test_execution_id}/share/", {
     test_execution_id: executionId,
@@ -66,9 +110,9 @@ export function resolveRunShareUrl(share) {
   return `${origin}${SHARED_RUN_PUBLIC_PATH_PREFIX}/${encodeURIComponent(token)}`;
 }
 
-export async function fetchRunShare(executionId) {
+export async function fetchRunShare(executionId, { signal } = {}) {
   try {
-    const response = await axios.get(runSharePath(executionId));
+    const response = await axios.get(runSharePath(executionId), { signal });
     return response.data ?? null;
   } catch (error) {
     const status = error?.statusCode ?? error?.response?.status;
@@ -101,17 +145,44 @@ export async function revokeRunShare(executionId) {
   return null;
 }
 
-export async function fetchSharedRunReport(token) {
+export async function fetchSharedRunReport(token, { signal } = {}) {
   const response = await axios.get(sharedRunReportPath(token), {
     headers: { ...UNAUTHENTICATED_HEADERS },
+    signal,
   });
   return response.data;
 }
 
 export function useRunShare(executionId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: runShareKey(executionId),
-    queryFn: () => fetchRunShare(executionId),
+    queryFn: async ({ signal }) => {
+      const startEpoch = getShareEpoch(executionId);
+      const startedDuringMutation = hasActiveShareMutation(executionId);
+      try {
+        const result = await fetchRunShare(executionId, { signal });
+        if (
+          startedDuringMutation ||
+          getShareEpoch(executionId) !== startEpoch ||
+          hasActiveShareMutation(executionId)
+        ) {
+          const cached = queryClient.getQueryData(runShareKey(executionId));
+          return cached === undefined ? null : cached;
+        }
+        return result;
+      } catch (error) {
+        if (
+          startedDuringMutation ||
+          getShareEpoch(executionId) !== startEpoch ||
+          hasActiveShareMutation(executionId)
+        ) {
+          const cached = queryClient.getQueryData(runShareKey(executionId));
+          return cached === undefined ? null : cached;
+        }
+        throw error;
+      }
+    },
     enabled: Boolean(executionId) && Boolean(enabled),
     retry: false,
     staleTime: 30_000,
@@ -132,10 +203,31 @@ export function useCreateRunShare(executionId) {
       expiresInDays = RUN_SHARE_EXPIRY_DAYS.NEVER,
     } = {}) => createRunShare(overrideId ?? executionId, { expiresInDays }),
     meta: { errorHandled: true },
-    onSuccess: (share, variables) => {
+    onMutate: async (variables) => {
       const targetId = variables?.executionId ?? executionId;
+      if (!targetId) return {};
+      const mutationEpoch = beginShareMutation(targetId);
+      await queryClient.cancelQueries({ queryKey: runShareKey(targetId) });
+      return { targetId, mutationEpoch };
+    },
+    onSuccess: (share, variables, context) => {
+      const targetId =
+        context?.targetId ?? variables?.executionId ?? executionId;
       if (!targetId) return;
+      if (
+        context?.mutationEpoch !== undefined &&
+        !commitShareMutation(targetId, context.mutationEpoch)
+      ) {
+        return;
+      }
       queryClient.setQueryData(runShareKey(targetId), share ?? null);
+    },
+    onSettled: (_, __, variables, context) => {
+      const targetId =
+        context?.targetId ?? variables?.executionId ?? executionId;
+      if (targetId) {
+        endShareMutation(targetId);
+      }
     },
   });
 }
@@ -146,12 +238,34 @@ export function useRevokeRunShare(executionId) {
     mutationFn: ({ executionId: overrideId } = {}) =>
       revokeRunShare(overrideId ?? executionId),
     meta: { errorHandled: true },
-    onSuccess: (_, variables) => {
+    onMutate: async (variables) => {
       const targetId = variables?.executionId ?? executionId;
+      if (!targetId) return {};
+      const mutationEpoch = beginShareMutation(targetId);
+      await queryClient.cancelQueries({ queryKey: runShareKey(targetId) });
+      return { targetId, mutationEpoch };
+    },
+    onSuccess: (_, variables, context) => {
+      const targetId =
+        context?.targetId ?? variables?.executionId ?? executionId;
       if (!targetId) return;
+      if (
+        context?.mutationEpoch !== undefined &&
+        !commitShareMutation(targetId, context.mutationEpoch)
+      ) {
+        return;
+      }
       queryClient.setQueryData(runShareKey(targetId), null);
-      queryClient.invalidateQueries({ queryKey: runShareKey(targetId) });
-      queryClient.removeQueries({ queryKey: ["simulation-shared-run-report"] });
+      queryClient.removeQueries({
+        queryKey: ["simulation-shared-run-report"],
+      });
+    },
+    onSettled: (_, __, variables, context) => {
+      const targetId =
+        context?.targetId ?? variables?.executionId ?? executionId;
+      if (targetId) {
+        endShareMutation(targetId);
+      }
     },
   });
 }
@@ -160,7 +274,7 @@ export function useSharedRunReport(token, { enabled = true } = {}) {
   const normalizedToken = typeof token === "string" ? token.trim() : "";
   const query = useQuery({
     queryKey: sharedRunReportKey(normalizedToken),
-    queryFn: () => fetchSharedRunReport(normalizedToken),
+    queryFn: ({ signal }) => fetchSharedRunReport(normalizedToken, { signal }),
     enabled: Boolean(normalizedToken) && Boolean(enabled),
     retry: false,
     staleTime: 60_000,

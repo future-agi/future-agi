@@ -23,6 +23,7 @@ import {
 
 const waitFor = (cb, opts) => rtlWaitFor(cb, { timeout: 10000, ...opts });
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import { runShareKey } from "src/api/simulate-environments/runShare";
 import {
   LIVE_VIEW_FIXTURES,
   LIVE_VIEW_IDS,
@@ -54,6 +55,7 @@ function renderWithQuery(ui) {
   const utils = render(<Wrapper>{ui}</Wrapper>);
   return {
     ...utils,
+    queryClient,
     rerender: (nextUi) => utils.rerender(<Wrapper>{nextUi}</Wrapper>),
   };
 }
@@ -345,5 +347,164 @@ describe("RunShareDialog & RunShareButton (T18)", () => {
         name: RUN_SHARE_COPY.dialog.rotateButton,
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the replacement link displayed and copied if an older in-flight GET resolves after Replace link succeeds", async () => {
+    const oldShare = {
+      token: "shr_old_token_1",
+      url: "https://app.futureagi.com/shared/runs/shr_old_token_1",
+      expires_at: "2027-01-03T10:18:00.000Z",
+      created_at: "2026-12-04T10:18:00.000Z",
+    };
+    const newShare = {
+      token: "shr_new_token_2",
+      url: "https://app.futureagi.com/shared/runs/shr_new_token_2",
+      expires_at: "2027-01-03T10:25:00.000Z",
+      created_at: "2026-12-04T10:25:00.000Z",
+    };
+
+    let getCount = 0;
+    let releaseStaleGet = null;
+    const staleGetStarted = new Promise((resolve) => {
+      server.use(
+        http.get(
+          "*/simulate/v3/test-executions/:testExecutionId/share/",
+          () => {
+            getCount += 1;
+            if (getCount === 1) {
+              return HttpResponse.json(oldShare);
+            }
+            resolve();
+            return new Promise((resolveResponse) => {
+              releaseStaleGet = () =>
+                resolveResponse(HttpResponse.json(oldShare));
+            });
+          },
+        ),
+        http.post("*/simulate/v3/test-executions/:testExecutionId/share/", () =>
+          HttpResponse.json(newShare, { status: 201 }),
+        ),
+      );
+    });
+
+    const { queryClient } = renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={vi.fn()}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(oldShare.url)).toBeInTheDocument(),
+    );
+
+    // Start a background GET that captures the old link and stays pending.
+    const refetchPromise = queryClient.refetchQueries({
+      queryKey: runShareKey(LIVE_VIEW_IDS.testExecutionId),
+    });
+    await staleGetStarted;
+
+    // Click Replace link while the older GET is still in flight.
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.rotateButton }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(newShare.url)).toBeInTheDocument(),
+    );
+
+    // Now resolve the stale GET with the revoked old link.
+    releaseStaleGet();
+    await refetchPromise;
+
+    // The replacement link must remain displayed and Open report / Copy must use it.
+    expect(screen.getByText(newShare.url)).toBeInTheDocument();
+    expect(screen.queryByText(oldShare.url)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", {
+        name: RUN_SHARE_COPY.dialog.openReportButton,
+      }),
+    ).toHaveAttribute("href", newShare.url);
+
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(newShare.url));
+  });
+
+  it("keeps the revoked empty state if an older in-flight GET resolves after Revoke link succeeds", async () => {
+    const oldShare = {
+      token: "shr_revoke_race_1",
+      url: "https://app.futureagi.com/shared/runs/shr_revoke_race_1",
+      expires_at: "2027-01-03T10:18:00.000Z",
+      created_at: "2026-12-04T10:18:00.000Z",
+    };
+
+    let getCount = 0;
+    let releaseStaleGet = null;
+    const staleGetStarted = new Promise((resolve) => {
+      server.use(
+        http.get(
+          "*/simulate/v3/test-executions/:testExecutionId/share/",
+          () => {
+            getCount += 1;
+            if (getCount === 1) {
+              return HttpResponse.json(oldShare);
+            }
+            resolve();
+            return new Promise((resolveResponse) => {
+              releaseStaleGet = () =>
+                resolveResponse(HttpResponse.json(oldShare));
+            });
+          },
+        ),
+        http.delete(
+          "*/simulate/v3/test-executions/:testExecutionId/share/",
+          () => new HttpResponse(null, { status: 204 }),
+        ),
+      );
+    });
+
+    const { queryClient } = renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={vi.fn()}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.STOPPED}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(oldShare.url)).toBeInTheDocument(),
+    );
+
+    const refetchPromise = queryClient.refetchQueries({
+      queryKey: runShareKey(LIVE_VIEW_IDS.testExecutionId),
+    });
+    await staleGetStarted;
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.revokeButton }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(RUN_SHARE_COPY.dialog.emptyLinkLabel),
+      ).toBeInTheDocument(),
+    );
+
+    releaseStaleGet();
+    await refetchPromise;
+
+    expect(
+      screen.getByText(RUN_SHARE_COPY.dialog.emptyLinkLabel),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(oldShare.url)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
   });
 });
