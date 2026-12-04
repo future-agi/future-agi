@@ -237,7 +237,7 @@ class ResolveQuery(SelectorQuery):
     include_content = s.BooleanField(default=False)
     file_offset = s.IntegerField(
         min_value=0,
-        max_value=limits.MAX_FILES,
+        max_value=limits.STORED_MAX_FILES,
         default=0,
         help_text="Zero-based file offset. Pin version when following next_file_offset.",
     )
@@ -260,7 +260,9 @@ class DownloadQuery(SelectorQuery):
             raise s.ValidationError("Choose skill names or a tag.")
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         if "version" in attrs and (len(names) != 1 or attrs.get("tag")):
             raise s.ValidationError(
@@ -398,7 +400,9 @@ class ImportRequest(ImportPreviewRequest):
             attrs[field] = value
         if len(attrs["selected"]) > limits.MAX_IMPORT_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Import up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Import up to {limits.MAX_IMPORT_SKILLS} skills at a time.",
+                status=413,
             )
         return attrs
 
@@ -887,6 +891,19 @@ class Template(HubSerializer):
     description = s.CharField()
     tags = s.ListField(child=s.CharField())
     files = TemplateFile(many=True)
+
+
+class Limits(HubSerializer):
+    """The configured bounds the UI states and checks, read from the limits module."""
+
+    max_tags = s.IntegerField(source="MAX_TAGS")
+    max_files = s.IntegerField(source="MAX_FILES")
+    max_file_bytes = s.IntegerField(source="MAX_FILE_BYTES")
+    max_version_bytes = s.IntegerField(source="MAX_VERSION_BYTES")
+    max_zip_bytes = s.IntegerField(source="MAX_ZIP_BYTES")
+    max_unzipped_bytes = s.IntegerField(source="MAX_UNZIPPED_BYTES")
+    max_import_skills = s.IntegerField(source="MAX_IMPORT_SKILLS")
+    max_loose_files = s.IntegerField(source="MAX_LOOSE_FILES")
 
 
 class ImportOmission(HubSerializer):
