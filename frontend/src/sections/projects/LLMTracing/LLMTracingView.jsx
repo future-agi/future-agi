@@ -133,7 +133,7 @@ const convertGraphSelectionsToFilters = (
   return filters;
 };
 import { ShowComponent } from "src/components/show";
-import { useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -275,7 +275,7 @@ import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulate
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { enqueueSnackbar } from "notistack";
-import { getAnnotationSaveFailure } from "src/sections/project-detail/annotationSaveResult";
+import { useSpanAnnotationSave } from "./useSpanAnnotationSave";
 import {
   useUpdateSavedView,
   useCreateSavedView,
@@ -791,22 +791,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
-  const { mutate: addAnnotationValues } = useMutation({
-    mutationFn: (data) =>
-      axios.post(endpoints.project.addAnnotationValuesForSpan(), data),
-    onSuccess: (response) => {
-      const failure = getAnnotationSaveFailure(response);
-      if (failure) {
-        enqueueSnackbar(failure.message, { variant: failure.variant });
-        return;
-      }
-      enqueueSnackbar("Annotation saved", { variant: "success" });
-      setOpenAnnotateDrawer(false);
-    },
-    onError: () => {
-      enqueueSnackbar("Failed to save annotation", { variant: "error" });
-    },
-  });
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
   const [extraFilters, setExtraFiltersRaw] = useState([]);
   // A link from a skill surface (SKILL-TRACES §7.1 source bar, UX-02): its
@@ -896,6 +880,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
+  const { mutate: addAnnotationValues } = useSpanAnnotationSave({
+    projectId: observeId,
+    onSaved: () => setOpenAnnotateDrawer(false),
+  });
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
   const { canEdit: canAddScenarios } = useSimulationAccess();

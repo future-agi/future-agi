@@ -127,6 +127,8 @@ const RunAnnotations = ({ traceData }) => {
   };
 
   const { mutate: addAnnotationValues } = useMutation({
+    // onError reports the failure; skip the app-level MutationCache toast.
+    meta: { errorHandled: true },
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValues(), data),
     onSuccess: (response) => {
