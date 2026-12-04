@@ -368,6 +368,19 @@ class TestSyncWithoutSideRow:
         assert _versions(classic_agent) == [1, 2]
 
     def test_a_sync_that_finds_no_change_unblocks_the_build(self, classic_agent):
+        from tracer.models.project import Project
+
+        project = Project.no_workspace_objects.create(
+            name=f"classic-prod-{classic_agent.id.hex[:8]}",
+            organization=classic_agent.organization,
+            workspace=classic_agent.workspace,
+            model_type="GenerativeLLM",
+            trace_type="observe",
+        )
+        AgentDefinition.objects.filter(id=classic_agent.id).update(
+            production_project=project
+        )
+        classic_agent.refresh_from_db()
         first = AgentVersion.no_workspace_objects.get(agent_definition=classic_agent)
         agent_versions.store_provider_document(
             first,
