@@ -48,30 +48,35 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
     userGoal: 'A developer reads whether an agent, environment and suite pairing can run and why, '
       + 'asks for an unchecked pairing to be checked, and is told to wait rather than run it while the check runs',
     steps: ['seed a built, certified Environment whose contract routes issue_refund to production, '
-              + 'and a built one whose pairing was never certified (e2e/lib/harness_environment_seed.py)',
+              + 'a built one whose pairing was never certified, and one whose re-check is queued and never '
+              + 'launched (e2e/lib/harness_environment_seed.py)',
             'read the certified pairing\'s readiness (GET capabilities)',
             'read the uncertified pairing\'s readiness',
             'ask for it to be checked again (POST capabilities/recheck)',
-            'read its readiness while the check runs',
+            'read the readiness of the pairing whose check is queued',
             'try to run a scenario on that pairing'],
     backendChecks: ['the certified pairing names the seeded default versions, reads its evidence from the pair certificate, '
                       + 'and its measured rows are exactly five Supported and tool routing Blocked as production_only, answer blocked',
                     'the uncertified pairing reads not_run and unchecked',
-                    'recheck answers 202 with a validating recheck validation, and the report then reads validating with that job',
-                    'the validation is a queued certify-only job of this Environment pinned to its pending bundle, '
-                      + 'and the default agent did not move',
+                    'recheck answers 202 with a validating recheck validation, a certify-only recheck job of this '
+                      + 'Environment, and the default agent did not move',
+                    'the pairing whose check is queued reads validating with that job, a queued certify-only job '
+                      + 'pinned to its pending bundle',
                     'the run answers 409 pair_validating, retryable, with when to retry and the check it waits on, '
                       + 'and creates no run job'],
   }),
 }, async ({ actor, probe }, testInfo) => {
-  // Two seeds through the backend container (Django start-up each) and six API calls.
-  test.setTimeout(120_000);
+  // Three seeds through the backend container (Django start-up each) and six API calls.
+  test.setTimeout(150_000);
   const scope = { organizationId: actor.organizationId, workspaceId: actor.workspaceId };
   const certified = seedHarnessEnvironment({ ...scope, productionOnly: 'issue_refund' });
   const unchecked = seedHarnessEnvironment({ ...scope, certified: false });
+  // The stack's worker launches a re-check, which fails at once here (the seeded source is not
+  // on GitHub), so a flow that waits on one must use a check that never launches.
+  const validating = seedHarnessEnvironment({ ...scope, certified: false, pendingCheck: true });
   await testInfo.attach('seeded', {
     contentType: 'application/json',
-    body: JSON.stringify({ ...scope, certified, unchecked }),
+    body: JSON.stringify({ ...scope, certified, unchecked, validating }),
   });
 
   await test.step('api: the certified pairing reads its readiness', async () => {
@@ -109,40 +114,55 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
   });
   await testInfo.attach('validation', { contentType: 'application/json', body: JSON.stringify(recheck) });
 
-  await test.step('api: the report reads validating with that job', async () => {
-    const report = await actor.api.get<Report>(capabilities);
-    expect([report.validation.state, report.validation.job_id, report.answer.kind])
-      .toEqual(['validating', recheck.job_id, 'validating']);
-  });
-
-  await test.step('storage: a queued certify-only job checks the pending bundle; the default did not move', async () => {
-    const [job] = await probe.pg<{ state: string; environment_id: string; agent_version_id: string;
-                                   certify_only: string; purpose: string; bundle_state: string }>(
-      `SELECT j.state, j.environment_id::text, j.agent_version_id::text,
+  await test.step('storage: the re-check is a certify-only job of this Environment; the default did not move', async () => {
+    // Its state is not read: the stack's worker may already have launched and ended it.
+    const [job] = await probe.pg<{ environment_id: string; agent_version_id: string;
+                                   certify_only: string; purpose: string }>(
+      `SELECT j.environment_id::text, j.agent_version_id::text,
               j.payload->'metadata'->>'certify_only' AS certify_only,
-              j.payload->'metadata'->>'validation_purpose' AS purpose, b.state AS bundle_state
+              j.payload->'metadata'->>'validation_purpose' AS purpose
          FROM simulate_hosted_harness_job j
-         JOIN simulate_harness_assembled_bundle b ON b.id = j.assembled_bundle_id
         WHERE j.id = $1`, [recheck.job_id]);
-    expect(job).toEqual({ state: 'queued', environment_id: unchecked.environmentId,
-      agent_version_id: unchecked.agentVersionId, certify_only: 'true', purpose: 'recheck', bundle_state: 'pending' });
+    expect(job).toEqual({ environment_id: unchecked.environmentId,
+      agent_version_id: unchecked.agentVersionId, certify_only: 'true', purpose: 'recheck' });
     const [environment] = await probe.pg<{ agent_version_id: string }>(
       'SELECT agent_version_id::text FROM simulate_hosted_harness_job WHERE id = $1', [unchecked.environmentId]);
     expect(environment.agent_version_id).toBe(unchecked.agentVersionId);
   });
 
+  const pending = validating.pendingCheckJobId;
+  const capabilitiesOfValidating = `${ENVIRONMENTS}/${validating.environmentId}/capabilities/`;
+  await test.step('api: the pairing whose check is queued reads validating with that job', async () => {
+    const report = await actor.api.get<Report>(capabilitiesOfValidating);
+    expect([report.validation.state, report.validation.job_id, report.answer.kind])
+      .toEqual(['validating', pending, 'validating']);
+  });
+
+  await test.step('storage: the queued check is a certify-only job pinned to the pending bundle', async () => {
+    const [job] = await probe.pg<{ state: string; environment_id: string; certify_only: string;
+                                   purpose: string; bundle_state: string }>(
+      `SELECT j.state, j.environment_id::text,
+              j.payload->'metadata'->>'certify_only' AS certify_only,
+              j.payload->'metadata'->>'validation_purpose' AS purpose, b.state AS bundle_state
+         FROM simulate_hosted_harness_job j
+         JOIN simulate_harness_assembled_bundle b ON b.id = j.assembled_bundle_id
+        WHERE j.id = $1`, [pending]);
+    expect(job).toEqual({ state: 'queued', environment_id: validating.environmentId,
+      certify_only: 'true', purpose: 'recheck', bundle_state: 'pending' });
+  });
+
   await test.step('api: a run of the pairing waits for the check', async () => {
-    const response = await actor.api.request<Refusal>('post', `${ENVIRONMENTS}/${unchecked.environmentId}/run/`, {
-      data: { scenario_ids: unchecked.scenarioKeys.slice(0, 1), trials: 1 },
+    const response = await actor.api.request<Refusal>('post', `${ENVIRONMENTS}/${validating.environmentId}/run/`, {
+      data: { scenario_ids: validating.scenarioKeys.slice(0, 1), trials: 1 },
       headers: { 'Idempotency-Key': `e2e-sim3-${testInfo.workerIndex}-${Date.now().toString(36)}` },
     });
     expect([response.status, response.body.error, response.body.retryable]).toEqual([409, 'pair_validating', true]);
     expect(response.body.retry_after).toBeGreaterThan(0);
-    expect(response.body.check?.job_id).toBe(recheck.job_id);
+    expect(response.body.check?.job_id).toBe(pending);
     const [runs] = await probe.pg<{ n: string }>(
       `SELECT count(*) AS n FROM simulate_hosted_harness_job
         WHERE environment_id = $1 AND (payload->'metadata'->>'certify_only') IS DISTINCT FROM 'true'`,
-      [unchecked.environmentId]);
+      [validating.environmentId]);
     expect(Number(runs.n)).toBe(0);
   });
 });
