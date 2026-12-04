@@ -638,6 +638,23 @@ describe("BuildEnvironmentDialog", () => {
     await expectSubmitTooltip("Replace the rejected keys first");
   });
 
+  it("asks a viewer to get an editor to replace the rejected keys", async () => {
+    auth.role = "Viewer";
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], rejected: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+
+    await waitFor(() => expect(buildButton()).toBeDisabled());
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    await expectSubmitTooltip("Ask an editor to replace the rejected keys");
+  });
+
   it("does not offer a viewer the agent keys form", async () => {
     auth.role = "Viewer";
     preflight.current = rejected();

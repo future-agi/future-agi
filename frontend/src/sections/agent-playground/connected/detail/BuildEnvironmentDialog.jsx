@@ -384,7 +384,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               : preflight.data && !preflight.data.ok
                 ? "Fix what the preflight found first"
                 : rejectedKeys.length
-                  ? "Replace the rejected keys first"
+                  ? canEdit
+                    ? "Replace the rejected keys first"
+                    : "Ask an editor to replace the rejected keys"
                   : "";
   const canBuild =
     !lacksTracingProject &&
