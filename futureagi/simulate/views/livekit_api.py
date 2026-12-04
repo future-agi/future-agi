@@ -374,7 +374,7 @@ def _temporal_unavailable(call_id, workflow_id) -> Response:
         call_id=call_id,
         workflow_id=workflow_id,
     )
-    response = _gm.custom_error_response(
+    response: Response = _gm.custom_error_response(
         status.HTTP_503_SERVICE_UNAVAILABLE,
         "The workflow service is temporarily unavailable; retry shortly",
     )
@@ -444,11 +444,12 @@ class TemporalSignalView(InternalAPIView):
                     call_id=call_id,
                     workflow_id=workflow_id,
                 )
-                return _gm.custom_error_response(
+                not_found: Response = _gm.custom_error_response(
                     status.HTTP_404_NOT_FOUND,
                     _WORKFLOW_NOT_FOUND,
                     code=_WORKFLOW_NOT_FOUND,
                 )
+                return not_found
             return _temporal_unavailable(call_id, workflow_id)
         except OSError:
             # Sockets and timeouts raise OSError.
