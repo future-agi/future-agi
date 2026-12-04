@@ -18,7 +18,7 @@ scan):
 - wait: no trusted verdict on this head yet.
 
 Every result but approve withdraws the approver's live approvals, except the
-admin rule's on an admin's pull request (see withdrawable); wait and
+admin rule's on a qualifying author's pull request (see withdrawable); wait and
 needs-human also remove devflow:train. Before each approval or label it adds,
 it reads the pull request again. In `observe` mode it only writes the
 decision to the job summary.
@@ -48,12 +48,18 @@ STOP_LABEL = "needs-human"
 TRAIN_LABEL = "devflow:train"
 HOLD_LABEL = "train:hold"  # a person took the pull request off the train
 REVIEWED_LABEL = "devflow:reviewed"
-# The admin rule's approval body (admin-pr-approval.yml, approve job). The
-# same App writes it, so only this body tells the two rules apart.
+# The admin rule's approval bodies (admin-pr-approval.yml, approve job): one
+# for an admin author, one for a trusted author. The same App writes them, so
+# only these bodies tell the two rules apart.
 ADMIN_APPROVAL_BODY = (
     "Approved automatically: the author is a repository admin. "
     "The change still lands only through its branch's required checks."
 )
+TRUSTED_APPROVAL_BODY = (
+    "Approved automatically: the author is on the trusted-author list. "
+    "The change still lands only through its branch's required checks."
+)
+RULE_BODIES = (ADMIN_APPROVAL_BODY, TRUSTED_APPROVAL_BODY)
 BASE = "dev"
 MODES = ("devflow", "observe")
 TIERS = ("low", "medium", "high")  # ordinal
@@ -153,6 +159,23 @@ def login_key(login) -> str:
     return lower(login).removesuffix("[bot]")
 
 
+def trusted_logins(value) -> frozenset:
+    """The repository variable AUTO_APPROVE_LOGINS as lower-case logins.
+    Commas or whitespace separate them; empty entries are dropped."""
+    return frozenset(login for login in re.split(r"[\s,]+", lower(value)) if login)
+
+
+def author_qualifies(pr: dict, permissions: dict, trusted: frozenset) -> bool:
+    """True when the admin rule approves this author: an admin, or, into dev
+    only, a listed login with write access (maintain reads as write). The
+    same test as the admin job in admin-pr-approval.yml."""
+    author = lower((pr.get("user") or {}).get("login"))
+    permission = permissions.get(author)
+    if permission == "admin":
+        return True
+    return (pr.get("base") or {}).get("ref") == BASE and permission in WRITE and author in trusted
+
+
 def name_of(review: dict) -> str:
     return (review.get("user") or {}).get("login") or ""
 
@@ -205,18 +228,20 @@ def max_tier(*tiers) -> str:
     return max(tiers, key=TIERS.index)
 
 
-def withdrawable(reviews: list, approver: str, edits: dict, author_admin: bool) -> list:
+def withdrawable(reviews: list, approver: str, edits: dict, qualifies: bool) -> list:
     """Ids of the approver's reviews that still approve, on any commit, except
-    the admin rule's own on an admin's pull request: that rule approves the
-    admin's next head again, so withdrawing it only drops the pull request
-    from the queue. An approval is the admin rule's only with its exact body,
-    never edited by another login."""
+    the admin rule's own on a qualifying author's pull request (see
+    author_qualifies): that rule approves the author's next head again, so
+    withdrawing it only drops the pull request from the queue. An approval is
+    the admin rule's only with one of its exact bodies, never edited by
+    another login. Either body counts, so an admin moved to the trusted-author
+    list (or back) keeps the approval already on their pull request."""
     return [
         r.get("id")
         for r in reviews
         if login_key(name_of(r)) == login_key(approver)
         and r.get("state") == "APPROVED"
-        and not (author_admin and r.get("body") == ADMIN_APPROVAL_BODY and not edited_by_others(r, edits))
+        and not (qualifies and r.get("body") in RULE_BODIES and not edited_by_others(r, edits))
     ]
 
 
@@ -384,6 +409,7 @@ def decide(
     assigner: str,
     tight: bool = False,
     scan: Sequence[str] = (),
+    trusted: frozenset = frozenset(),
 ) -> dict:
     """Return {"action": "skip"|"wait"|"needs-human"|"train"|"approve", "reasons": [...], "head": sha,
     "withdraw": [review ids]}. `withdraw` is what act() dismisses: empty on
@@ -394,7 +420,8 @@ def decide(
     to its body's editors (see edited_by_others). `permissions` maps a
     lower-case login to its repository permission (admin, write, read or
     none). `tight` (APPROVAL_MODE_TIGHT is "1") makes the lowest tier medium.
-    `scan` is risk_scan()'s hits on the pull request's files.
+    `scan` is risk_scan()'s hits on the pull request's files. `trusted` is
+    trusted_logins() of AUTO_APPROVE_LOGINS.
 
     The tier has three votes, and one high vote makes it high: the reviewer's
     `tier`, the verdict's `tier_check` (a separate judgement of the diff
@@ -403,7 +430,7 @@ def decide(
     """
     head = (pr.get("head") or {}).get("sha") or ""
     author = (pr.get("user") or {}).get("login") or ""
-    live = withdrawable(reviews, assigner, edits, permissions.get(lower(author)) == "admin")
+    live = withdrawable(reviews, assigner, edits, author_qualifies(pr, permissions, trusted))
 
     def out(action, *reasons):
         withdraw = [] if action in ("approve", "skip") else live
@@ -709,14 +736,16 @@ def act(repo: str, number: int, pr: dict, reviews: list, result: dict, approver:
         add_label(repo, number, TRAIN_LABEL)
 
 
-def process(repo: str, number: int, approver: str, observe: bool, dry_run: bool, tight: bool) -> dict:
+def process(
+    repo: str, number: int, approver: str, observe: bool, dry_run: bool, tight: bool, trusted: frozenset
+) -> dict:
     pr = json.loads(gh("api", f"repos/{repo}/pulls/{number}"))
     reviews = gh_list(f"repos/{repo}/pulls/{number}/reviews?per_page=100")
     events = gh_list(f"repos/{repo}/issues/{number}/events?per_page=100")
     edits = review_edits(repo, number)
     logins = {(pr.get("user") or {}).get("login"), assigned_login(events, approver)} - {None}
     permissions = {lower(login): permission(repo, login) for login in logins}
-    result = decide(pr, reviews, events, edits, permissions, approver, tight, scan_pr(repo, number, pr))
+    result = decide(pr, reviews, events, edits, permissions, approver, tight, scan_pr(repo, number, pr), trusted)
     print(json.dumps({"pr": number, **result}, indent=2))
     write_summary(result, number, observe)
     if not (observe or dry_run):
@@ -740,6 +769,7 @@ def main(argv=None) -> int:
         print("::error::DEVFLOW_APPROVER_BOT is not the approver App's bot login; nothing was decided.", file=sys.stderr)
         return 2
     observe, tight = args.mode == "observe", os.environ.get("APPROVAL_MODE_TIGHT") == "1"
+    trusted = trusted_logins(os.environ.get("AUTO_APPROVE_LOGINS"))
     failed = 0
     try:
         numbers = sweep_numbers(args.repo, approver) if args.sweep else [args.pr]
@@ -748,7 +778,7 @@ def main(argv=None) -> int:
         return 2
     for number in numbers:
         try:
-            process(args.repo, number, approver, observe, args.dry_run, tight)
+            process(args.repo, number, approver, observe, args.dry_run, tight, trusted)
         except subprocess.CalledProcessError as err:
             # One pull request's failure never stops the sweep; the run still fails.
             print(f"#{number}: gh failed: {' '.join(err.cmd)}\n{err.stderr}", file=sys.stderr)
