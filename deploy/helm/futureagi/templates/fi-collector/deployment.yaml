@@ -11,6 +11,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    # Dead letters are kept for replay: helm uninstall leaves the claim.
+    helm.sh/resource-policy: keep
 spec:
   accessModes: [{{ $pv.accessMode | default "ReadWriteOnce" | quote }}]
   {{- include "futureagi.storageClass" (dict "root" . "storageClass" $pv.storageClass) | nindent 2 }}
@@ -85,7 +88,7 @@ spec:
           {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $c.preStopSleepSeconds "native" true)) "indent" 10) }}
           env:
             {{- if $pv.enabled }}
-            # Each pod writes its own directory on the shared volume.
+            # Each pod writes its own directory on the volume (see _env.tpl).
             - name: POD_NAME
               valueFrom:
                 fieldRef:
@@ -114,9 +117,6 @@ spec:
             # Dead-letter file: spans ClickHouse refused, kept for replay.
             - name: data
               mountPath: /var/lib/fi-collector
-              {{- if $pv.enabled }}
-              subPathExpr: $(POD_NAME)
-              {{- end }}
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
             {{- with $c.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}

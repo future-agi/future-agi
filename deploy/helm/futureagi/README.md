@@ -115,6 +115,8 @@ Kept on purpose, delete them when you mean it:
 - Secrets created by `externalSecrets` (their ExternalSecrets are hooks with
   `creationPolicy: Orphan`).
 - The bundled datastores' PersistentVolumeClaims (`data-futureagi-postgres-0`, ...).
+- With `fiCollector.persistence`, the collector's dead-letter claim
+  (`futureagi-fi-collector-data`).
 
 ```sh
 kubectl -n futureagi delete secret futureagi-secrets
@@ -1247,6 +1249,15 @@ For bundled datastores, use a tested PersistentVolumeClaim backup/restore
 process such as Velero or storage snapshots. Snapshot creation alone does not
 prove application-consistent recovery.
 
+With `fiCollector.persistence`, each collector pod keeps its dead-letter file at
+`<pod name>/dead_letter.jsonl` on the claim, and every rollout leaves the
+previous pod's directory behind. The collector image has no shell: mount the
+claim in a short-lived pod (with a ReadWriteOnce claim, while the collector is
+scaled to 0), replay each file as the
+[collector README](../../../fi-collector/README.md#replaying-the-dead-letter-file)
+describes, then delete that pod's directory. A full volume makes new dead-letter
+writes fail, which `/metrics` counts.
+
 ## Observability
 
 - **Logs.** `config.envType: production` (the default) writes JSON logs;
@@ -1769,7 +1780,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
 | `fiCollector.extraVolumes` | `[]` | Extra volumes, e.g. the CA of `postgres.external.sslMode=verify-full`. |
 | `fiCollector.extraVolumeMounts` | `[]` | Extra volume mounts. |
-| `fiCollector.persistence.enabled` | `false` | Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts and evictions do not delete them. Each pod writes a directory named after itself; a file a deleted pod left stays there for a manual replay (fi-collector README, "Replaying the dead-letter file"). Off: a 1Gi emptyDir, deleted with the pod. |
+| `fiCollector.persistence.enabled` | `false` | Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod. |
 | `fiCollector.persistence.accessMode` | `"ReadWriteOnce"` | `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume. |
 | `fiCollector.persistence.size` | `"1Gi"` | Size of the volume. |
 | `fiCollector.persistence.storageClass` | `""` | StorageClass of the volume. Empty: `global.storageClass`, else the cluster default. |

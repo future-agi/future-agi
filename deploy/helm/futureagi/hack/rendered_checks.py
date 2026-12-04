@@ -318,8 +318,8 @@ def prestop_seconds(container: dict) -> int:
 
 def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
     """A collector whose data volume is a claim writes one directory per pod,
-    and never surges while its claim is ReadWriteOnce (the new pod could not
-    attach it)."""
+    never surges while its claim is ReadWriteOnce (the new pod could not
+    attach it), and the chart's claim survives helm uninstall."""
     spec = pod_spec(doc)
     data = next((v for v in spec.get("volumes", []) if v["name"] == "data"), {})
     claim = data.get("persistentVolumeClaim", {}).get("claimName")
@@ -327,27 +327,39 @@ def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[s
         return []
     failed = []
     container = spec["containers"][0]
-    mount = next(
-        (m for m in container.get("volumeMounts", []) if m["name"] == "data"), {}
-    )
-    if mount.get("subPathExpr") != "$(POD_NAME)" or not any(
-        e["name"] == "POD_NAME"
-        and e.get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
-        == "metadata.name"
-        for e in container.get("env", [])
+    env = container.get("env", [])
+    names = [e["name"] for e in env]
+    values = env_values(container)
+    # The collector creates its own directory (as its user, under fsGroup);
+    # POD_NAME must come first for $(POD_NAME) to expand.
+    per_pod = "/var/lib/fi-collector/$(POD_NAME)/"
+    if (
+        not names
+        or names[0] != "POD_NAME"
+        or env[0].get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
+        != "metadata.name"
+        or not (values.get("FI_DEAD_LETTER_FILE") or "").startswith(per_pod)
+        or not (values.get("FI_OBSERVED_CATALOG_SPOOL_DIR") or "").startswith(per_pod)
     ):
         failed.append(f"{where}: the data claim is not split into per-pod directories")
-    modes = next(
+    pvc = next(
         (
-            d["spec"].get("accessModes", [])
+            d
             for d in docs
             if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == claim
         ),
         None,
     )
+    if pvc is None:
+        return failed  # existingClaim: not ours to check
     rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
-    if modes is not None and "ReadWriteMany" not in modes and rolling.get("maxSurge") != 0:
+    if "ReadWriteMany" not in pvc["spec"].get("accessModes", []) and rolling.get(
+        "maxSurge"
+    ) != 0:
         failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
+    annotations = pvc["metadata"].get("annotations") or {}
+    if annotations.get("helm.sh/resource-policy") != "keep":
+        failed.append(f"{where}: helm uninstall would delete the dead-letter claim")
     return failed
 
 

@@ -863,7 +863,7 @@ fiCollector:
   # -- Extra volume mounts.
   extraVolumeMounts: []
   persistence:
-    # -- Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts and evictions do not delete them. Each pod writes a directory named after itself; a file a deleted pod left stays there for a manual replay (fi-collector README, "Replaying the dead-letter file"). Off: a 1Gi emptyDir, deleted with the pod.
+    # -- Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod.
     enabled: false
     # -- `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume.
     accessMode: ReadWriteOnce
