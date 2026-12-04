@@ -174,17 +174,24 @@ def calculate_rouge(reference, hypothesis):
         reference (str): The reference sentence.
         hypothesis (str): The generated sentence.
     Returns:
-        dict: ROUGE scores (precision, recall, fmeasure for each metric).
+        dict: ``result`` is the ROUGE-1 F-measure as a float; ``reason`` gives
+        ROUGE-1 precision, recall and F-measure.
     """
 
     from rouge_score import rouge_scorer  # lazy
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference, hypothesis)
 
-    # Parse rouge1 score and store as string
-    rouge1_score = f"ROUGE-1: P={scores['rouge1'].precision:.3f}, R={scores['rouge1'].recall:.3f}, F={scores['rouge1'].fmeasure:.3f}"
-    score = f'{scores["rouge1"].fmeasure:.3f}'
-    return {"result": score, "reason": f"ROUGE score: {rouge1_score}"}
+    # Numeric result, so a zero score counts as a failure; only the
+    # explanation is rounded.
+    rouge1 = scores["rouge1"]
+    return {
+        "result": rouge1.fmeasure,
+        "reason": (
+            f"ROUGE score: ROUGE-1: P={rouge1.precision:.3f}, "
+            f"R={rouge1.recall:.3f}, F={rouge1.fmeasure:.3f}"
+        ),
+    }
 
 def _pil_to_uint8_tensor(img, size: int = 299):
     """
