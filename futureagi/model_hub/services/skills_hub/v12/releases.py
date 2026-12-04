@@ -51,6 +51,7 @@ from model_hub.services.skills_hub.v12.authoring import (
     require_draft_revision,
     version_files,
 )
+from model_hub.services.skills_hub.v12.compiler import with_configured_bounds
 from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.resolution_leases import (
     require_distribution_eligibility,
@@ -123,7 +124,7 @@ def compare_context(
         if private:
             assert revision is not None  # Validated before locking the graph.
             draft = require_draft_revision(draft, revision)
-            compiled = compile_owned_draft(context=context, draft=draft)
+            compiled = compile_owned_draft(context=context, draft=draft, stored=True)
             snapshots["draft"] = (
                 compiled.files,
                 compiled.lock["links"],
@@ -477,11 +478,13 @@ def review_context_release(
                     status=428,
                 )
             draft = require_draft_revision(draft, revision)
-            compiled = compile_owned_draft(context=context, draft=draft)
+            compiled = compile_owned_draft(context=context, draft=draft, stored=True)
+            # Review the stored draft, reporting what publish's configured
+            # bounds will reject.
             files, lock, checks, digest = (
                 compiled.files,
                 compiled.lock,
-                compiled.checks,
+                with_configured_bounds(checks=compiled.checks, files=compiled.files),
                 compiled.digest,
             )
             candidate = {"kind": "draft", "revision": revision, "digest": digest}

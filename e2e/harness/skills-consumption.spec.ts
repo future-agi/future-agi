@@ -5,7 +5,8 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { test, expect } from '../lib/fixtures';
 import { E2E } from '../lib/env';
 import { skillsArchive, uploadSkillsArchive } from '../lib/skills-upload';
-import { expectedSkillCommand, installSkillCommand, parseSkillToolResult, readSkillViaMcp,
+import { parseToolResult } from '../lib/mcp-client';
+import { expectedSkillCommand, installSkillCommand, readSkillViaMcp,
   safeSkillPath, sha256, skillDigest, validateSkillCommand, verifySkillFiles } from '../lib/skills-consumption';
 import type { SkillManifest } from '../lib/skills-consumption';
 
@@ -40,10 +41,10 @@ base('Skills harness: digest, exact inventory and corruption checks fail closed'
 
 base('Skills harness: MCP truncation, tool errors and dual-output disagreement are rejected', () => {
   const result = (payload: object) => ({ content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload });
-  expect(parseSkillToolResult(result({ version: 1 }))).toEqual({ version: 1 });
-  expect(() => parseSkillToolResult(result({ _mcp: { truncated: true } }))).toThrow(/truncated/);
-  expect(() => parseSkillToolResult({ ...result({}), isError: true })).toThrow(/tool error/);
-  expect(() => parseSkillToolResult({ ...result({ version: 1 }), structuredContent: { version: 2 } })).toThrow(/disagreement/);
+  expect(parseToolResult(result({ version: 1 }))).toEqual({ version: 1 });
+  expect(() => parseToolResult(result({ _mcp: { truncated: true } }))).toThrow(/truncated/);
+  expect(() => parseToolResult({ ...result({}), isError: true })).toThrow(/tool error/);
+  expect(() => parseToolResult({ ...result({ version: 1 }), structuredContent: { version: 2 } })).toThrow(/disagreement/);
 });
 
 base('Skills harness: clipboard commands cannot inject shell text or a foreign host', () => {

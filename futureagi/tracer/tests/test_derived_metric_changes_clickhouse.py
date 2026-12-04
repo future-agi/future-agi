@@ -357,7 +357,9 @@ def test_eval_rerun_uses_storage_arrival_column_and_only_used_configs(
     queries = [q for q, _, _ in store.analytics.calls if f"FROM {table}\n" in q]
     assert queries and all("custom_eval_config_id IN" in q for q in queries)
     assert (
-        "_version >=" if table.endswith("_v2") else "_peerdb_synced_at >="
+        "_version >="
+        if table.endswith("_v2")
+        else "toUnixTimestamp64Micro(_peerdb_synced_at) >="
     ) in queries[-1]
     assert discover(store, eval_config_ids=(str(uuid4()),)).units == ()
 
