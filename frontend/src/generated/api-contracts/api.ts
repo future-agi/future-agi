@@ -115,6 +115,8 @@ import type {
   AgentFixRunDetailApi,
   AgentFixRunListApi,
   AgentFixShipApi,
+  AgentFixVerifyCreateApi,
+  AgentFixVerifyOptionsApi,
   AgentFoundCheckResponseApi,
   AgentPlaygroundErrorResponseApi,
   AgentPlaygroundGraphsExecutionsListParams,
@@ -139,6 +141,8 @@ import type {
   AgentScanResponseApi,
   AgentScanStartedResponseApi,
   AgentSourceRequestApi,
+  AgentTracingPullRequestForbiddenApi,
+  AgentTracingPullRequestResponseApi,
   AgentVersionActionResponseApi,
   AgentVersionActivateResponseApi,
   AgentVersionChangeRequestApi,
@@ -261,6 +265,12 @@ import type {
   ApiTracesSpanAttributeDetailListParams,
   ApiTracesSpanAttributeKeysListParams,
   ApiTracesSpanAttributeValuesListParams,
+  AskCheckRequestApi,
+  AskCheckResponseApi,
+  AskDetailResponseApi,
+  AskLaunchRequestApi,
+  AskLaunchResponseApi,
+  AskListResponseApi,
   AssignItemsApi,
   AutoReloadSettingsRequestApi,
   AutoReloadSettingsResponseApi,
@@ -1213,6 +1223,7 @@ import type {
   PreviewRunPromptApi,
   PricingCalculationResponseApi,
   PricingCardDetailsResponseApi,
+  ProductionProjectConflictResponseApi,
   ProjectApi,
   ProjectDetailResponseApi,
   ProjectGraphDataResponseApi,
@@ -1444,6 +1455,7 @@ import type {
   SimulateApiAgentFixRunsLaunchOptionsParams,
   SimulateApiAgentFixRunsListParams,
   SimulateApiAgentFixRunsSubmitAttemptBody,
+  SimulateApiAgentFixRunsVerifyOptionsParams,
   SimulateApiAgentPromptOptimiserList200,
   SimulateApiAgentPromptOptimiserListParams,
   SimulateApiAlkSimulateCallExecutionsRecordingUploadBody,
@@ -1499,6 +1511,7 @@ import type {
   SimulateTestExecutionsPreviewCallsListParams,
   SimulateTestExecutionsReadParams,
   SimulateV3CallExecutionWorkersParams,
+  SimulateV3TestExecutionAsksParams,
   SimulateV3TestExecutionCallsParams,
   SimulateV3TestExecutionTracesParams,
   SimulateV3TestExecutionTrialRoutesParams,
@@ -77614,6 +77627,11 @@ export type simulateAgentDefinitionsCreateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponse422 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 422;
@@ -77633,7 +77651,7 @@ export type simulateAgentDefinitionsCreateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 201 | 400 | 403 | 404 | 422 | 500 | 503
+    200 | 201 | 400 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -77647,6 +77665,7 @@ export type simulateAgentDefinitionsCreateCreateResponseError = (
   | simulateAgentDefinitionsCreateCreateResponse400
   | simulateAgentDefinitionsCreateCreateResponse403
   | simulateAgentDefinitionsCreateCreateResponse404
+  | simulateAgentDefinitionsCreateCreateResponse409
   | simulateAgentDefinitionsCreateCreateResponse422
   | simulateAgentDefinitionsCreateCreateResponse500
   | simulateAgentDefinitionsCreateCreateResponse503
@@ -77909,6 +77928,11 @@ export type simulateAgentDefinitionsEditUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsEditUpdateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsEditUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -77916,7 +77940,7 @@ export type simulateAgentDefinitionsEditUpdateResponse500 = {
 
 export type simulateAgentDefinitionsEditUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type simulateAgentDefinitionsEditUpdateResponseSuccess =
@@ -77927,6 +77951,7 @@ export type simulateAgentDefinitionsEditUpdateResponseError = (
   | simulateAgentDefinitionsEditUpdateResponse400
   | simulateAgentDefinitionsEditUpdateResponse403
   | simulateAgentDefinitionsEditUpdateResponse404
+  | simulateAgentDefinitionsEditUpdateResponse409
   | simulateAgentDefinitionsEditUpdateResponse500
   | simulateAgentDefinitionsEditUpdateResponseDefault
 ) & {
@@ -78091,6 +78116,114 @@ export const simulateAgentDefinitionsRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse200 = {
+  data: AgentTracingPullRequestResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse201 = {
+  data: AgentTracingPullRequestResponseApi;
+  status: 201;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse403 = {
+  data: AgentTracingPullRequestForbiddenApi;
+  status: 403;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse422 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 422;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse429 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 429;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse502 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 502;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse503 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 503;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 403 | 404 | 409 | 422 | 429 | 502 | 503
+  >;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponseSuccess = (
+  | simulateAgentDefinitionsTracingPrCreateResponse200
+  | simulateAgentDefinitionsTracingPrCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateAgentDefinitionsTracingPrCreateResponseError = (
+  | simulateAgentDefinitionsTracingPrCreateResponse400
+  | simulateAgentDefinitionsTracingPrCreateResponse403
+  | simulateAgentDefinitionsTracingPrCreateResponse404
+  | simulateAgentDefinitionsTracingPrCreateResponse409
+  | simulateAgentDefinitionsTracingPrCreateResponse422
+  | simulateAgentDefinitionsTracingPrCreateResponse429
+  | simulateAgentDefinitionsTracingPrCreateResponse502
+  | simulateAgentDefinitionsTracingPrCreateResponse503
+  | simulateAgentDefinitionsTracingPrCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse =
+  | simulateAgentDefinitionsTracingPrCreateResponseSuccess
+  | simulateAgentDefinitionsTracingPrCreateResponseError;
+
+export const getSimulateAgentDefinitionsTracingPrCreateUrl = (
+  agentId: string,
+) => {
+  return `/simulate/agent-definitions/${agentId}/tracing-pr/`;
+};
+
+/**
+ * POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
+traceAI auto-tracing for a connected GitHub code agent.
+ */
+export const simulateAgentDefinitionsTracingPrCreate = async (
+  agentId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsTracingPrCreateResponse> => {
+  return apiMutator<simulateAgentDefinitionsTracingPrCreateResponse>(
+    getSimulateAgentDefinitionsTracingPrCreateUrl(agentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -79564,6 +79697,11 @@ export type simulateAgentsConnectCreateResponse403 = {
   status: 403;
 };
 
+export type simulateAgentsConnectCreateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentsConnectCreateResponse422 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 422;
@@ -79571,7 +79709,7 @@ export type simulateAgentsConnectCreateResponse422 = {
 
 export type simulateAgentsConnectCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 422>;
+  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 409 | 422>;
 };
 
 export type simulateAgentsConnectCreateResponseSuccess = (
@@ -79583,6 +79721,7 @@ export type simulateAgentsConnectCreateResponseSuccess = (
 export type simulateAgentsConnectCreateResponseError = (
   | simulateAgentsConnectCreateResponse400
   | simulateAgentsConnectCreateResponse403
+  | simulateAgentsConnectCreateResponse409
   | simulateAgentsConnectCreateResponse422
   | simulateAgentsConnectCreateResponseDefault
 ) & {
@@ -81331,6 +81470,114 @@ export const simulateApiAgentFixRunsLaunchOptions = async (
 ): Promise<simulateApiAgentFixRunsLaunchOptionsResponse> => {
   return apiMutator<simulateApiAgentFixRunsLaunchOptionsResponse>(
     getSimulateApiAgentFixRunsLaunchOptionsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponseSuccess =
+  simulateApiAgentFixRunsVerifyChangeResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsVerifyChangeResponseError =
+  simulateApiAgentFixRunsVerifyChangeResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsVerifyChangeResponse =
+  | simulateApiAgentFixRunsVerifyChangeResponseSuccess
+  | simulateApiAgentFixRunsVerifyChangeResponseError;
+
+export const getSimulateApiAgentFixRunsVerifyChangeUrl = () => {
+  return `/simulate/api/agent-fix-runs/verify-change/`;
+};
+
+/**
+ * Verify a user-selected agent version (code or hosted) against a finished
+baseline run without spinning up a coding sandbox.
+ */
+export const simulateApiAgentFixRunsVerifyChange = async (
+  agentFixVerifyCreateApi: AgentFixVerifyCreateApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsVerifyChangeResponse> => {
+  return apiMutator<simulateApiAgentFixRunsVerifyChangeResponse>(
+    getSimulateApiAgentFixRunsVerifyChangeUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixVerifyCreateApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponse200 = {
+  data: AgentFixVerifyOptionsApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponseSuccess =
+  simulateApiAgentFixRunsVerifyOptionsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsVerifyOptionsResponseError =
+  simulateApiAgentFixRunsVerifyOptionsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsVerifyOptionsResponse =
+  | simulateApiAgentFixRunsVerifyOptionsResponseSuccess
+  | simulateApiAgentFixRunsVerifyOptionsResponseError;
+
+export const getSimulateApiAgentFixRunsVerifyOptionsUrl = (
+  params?: SimulateApiAgentFixRunsVerifyOptionsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/agent-fix-runs/verify-options/?${stringifiedParams}`
+    : `/simulate/api/agent-fix-runs/verify-options/`;
+};
+
+/**
+ * Selectable agent versions, finished baseline runs, and scenario split counts
+for verifying a change without a coding sandbox.
+ */
+export const simulateApiAgentFixRunsVerifyOptions = async (
+  params?: SimulateApiAgentFixRunsVerifyOptionsParams,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsVerifyOptionsResponse> => {
+  return apiMutator<simulateApiAgentFixRunsVerifyOptionsResponse>(
+    getSimulateApiAgentFixRunsVerifyOptionsUrl(params),
     {
       ...options,
       method: "GET",
@@ -98416,6 +98663,337 @@ export const simulateV3TestExecutionAnalytics = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionAsksResponse200 = {
+  data: AskListResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAsksResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAsksResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateV3TestExecutionAsksResponseSuccess =
+  simulateV3TestExecutionAsksResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAsksResponseError = (
+  | simulateV3TestExecutionAsksResponse404
+  | simulateV3TestExecutionAsksResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAsksResponse =
+  | simulateV3TestExecutionAsksResponseSuccess
+  | simulateV3TestExecutionAsksResponseError;
+
+export const getSimulateV3TestExecutionAsksUrl = (
+  testExecutionId: string,
+  params?: SimulateV3TestExecutionAsksParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/v3/test-executions/${testExecutionId}/asks/?${stringifiedParams}`
+    : `/simulate/v3/test-executions/${testExecutionId}/asks/`;
+};
+
+export const simulateV3TestExecutionAsks = async (
+  testExecutionId: string,
+  params?: SimulateV3TestExecutionAsksParams,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAsksResponse> => {
+  return apiMutator<simulateV3TestExecutionAsksResponse>(
+    getSimulateV3TestExecutionAsksUrl(testExecutionId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskLaunchResponse200 = {
+  data: AskLaunchResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskLaunchResponse201 = {
+  data: AskLaunchResponseApi;
+  status: 201;
+};
+
+export type simulateV3TestExecutionAskLaunchResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionAskLaunchResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionAskLaunchResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskLaunchResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionAskLaunchResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateV3TestExecutionAskLaunchResponseSuccess = (
+  | simulateV3TestExecutionAskLaunchResponse200
+  | simulateV3TestExecutionAskLaunchResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateV3TestExecutionAskLaunchResponseError = (
+  | simulateV3TestExecutionAskLaunchResponse400
+  | simulateV3TestExecutionAskLaunchResponse403
+  | simulateV3TestExecutionAskLaunchResponse404
+  | simulateV3TestExecutionAskLaunchResponse409
+  | simulateV3TestExecutionAskLaunchResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskLaunchResponse =
+  | simulateV3TestExecutionAskLaunchResponseSuccess
+  | simulateV3TestExecutionAskLaunchResponseError;
+
+export const getSimulateV3TestExecutionAskLaunchUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/`;
+};
+
+export const simulateV3TestExecutionAskLaunch = async (
+  testExecutionId: string,
+  askLaunchRequestApi: AskLaunchRequestApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskLaunchResponse> => {
+  return apiMutator<simulateV3TestExecutionAskLaunchResponse>(
+    getSimulateV3TestExecutionAskLaunchUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(askLaunchRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskCheckResponse200 = {
+  data: AskCheckResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskCheckResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionAskCheckResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionAskCheckResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskCheckResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionAskCheckResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateV3TestExecutionAskCheckResponseSuccess =
+  simulateV3TestExecutionAskCheckResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskCheckResponseError = (
+  | simulateV3TestExecutionAskCheckResponse400
+  | simulateV3TestExecutionAskCheckResponse403
+  | simulateV3TestExecutionAskCheckResponse404
+  | simulateV3TestExecutionAskCheckResponse409
+  | simulateV3TestExecutionAskCheckResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskCheckResponse =
+  | simulateV3TestExecutionAskCheckResponseSuccess
+  | simulateV3TestExecutionAskCheckResponseError;
+
+export const getSimulateV3TestExecutionAskCheckUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/check/`;
+};
+
+export const simulateV3TestExecutionAskCheck = async (
+  testExecutionId: string,
+  askCheckRequestApi: AskCheckRequestApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskCheckResponse> => {
+  return apiMutator<simulateV3TestExecutionAskCheckResponse>(
+    getSimulateV3TestExecutionAskCheckUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(askCheckRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskDetailResponse200 = {
+  data: AskDetailResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskDetailResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskDetailResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateV3TestExecutionAskDetailResponseSuccess =
+  simulateV3TestExecutionAskDetailResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskDetailResponseError = (
+  | simulateV3TestExecutionAskDetailResponse404
+  | simulateV3TestExecutionAskDetailResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskDetailResponse =
+  | simulateV3TestExecutionAskDetailResponseSuccess
+  | simulateV3TestExecutionAskDetailResponseError;
+
+export const getSimulateV3TestExecutionAskDetailUrl = (
+  testExecutionId: string,
+  askId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/${askId}/`;
+};
+
+export const simulateV3TestExecutionAskDetail = async (
+  testExecutionId: string,
+  askId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskDetailResponse> => {
+  return apiMutator<simulateV3TestExecutionAskDetailResponse>(
+    getSimulateV3TestExecutionAskDetailUrl(testExecutionId, askId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskStopResponse200 = {
+  data: AskDetailResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskStopResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionAskStopResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskStopResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionAskStopResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409>;
+};
+
+export type simulateV3TestExecutionAskStopResponseSuccess =
+  simulateV3TestExecutionAskStopResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskStopResponseError = (
+  | simulateV3TestExecutionAskStopResponse403
+  | simulateV3TestExecutionAskStopResponse404
+  | simulateV3TestExecutionAskStopResponse409
+  | simulateV3TestExecutionAskStopResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskStopResponse =
+  | simulateV3TestExecutionAskStopResponseSuccess
+  | simulateV3TestExecutionAskStopResponseError;
+
+export const getSimulateV3TestExecutionAskStopUrl = (
+  testExecutionId: string,
+  askId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/${askId}/stop/`;
+};
+
+export const simulateV3TestExecutionAskStop = async (
+  testExecutionId: string,
+  askId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskStopResponse> => {
+  return apiMutator<simulateV3TestExecutionAskStopResponse>(
+    getSimulateV3TestExecutionAskStopUrl(testExecutionId, askId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };

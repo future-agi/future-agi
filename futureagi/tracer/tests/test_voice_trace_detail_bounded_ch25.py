@@ -91,6 +91,7 @@ def detail_tables(ch_client, monkeypatch):
             attrs_number Map(String, Float64),
             attrs_bool Map(String, UInt8),
             attributes_extra String,
+            resource_attrs JSON(max_dynamic_paths=512),
             metadata String,
             input String,
             output String,

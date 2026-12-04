@@ -41,8 +41,17 @@ from tracer.services.clickhouse.query_builders.filters import (
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     LatestFilterPredicate,
     partition_trace_filter_plans,
+    simulation_row_sql,
     supports_trace_filters,
     targets_trace_filter_domain,
+    with_simulation_filter,
+)
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_EXCLUDE,
+    SIMULATION_FILTER_INCLUDE,
+    SIMULATION_FILTER_ONLY,
+    marked_row_sql,
+    resolve_simulation_filter,
 )
 from tracer.utils.filter_operators import normalize_span_attribute_filter_type
 
@@ -253,9 +262,13 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         bounded_sampling_salt: str | None = None,
         bounded_sampling_rate: float | None = None,
         eval_count_mode: bool = False,
+        simulation_filter: str = SIMULATION_FILTER_INCLUDE,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id=project_id, project_ids=project_ids, **kwargs)
+        self.simulation_filter = resolve_simulation_filter(
+            simulation_filter, default=SIMULATION_FILTER_INCLUDE
+        )
         self.page_number = page_number
         self.page_size = page_size
         self.filters = filters or []
@@ -421,6 +434,12 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return partition_trace_filter_plans(
             filters,
             filter_builder_cls=self._FILTER_BUILDER_CLS,
+        )
+
+    def _has_simulation_filter(self) -> bool:
+        return self.simulation_filter in (
+            SIMULATION_FILTER_EXCLUDE,
+            SIMULATION_FILTER_ONLY,
         )
 
     def _bounded_match_filters(self) -> list[dict[str, Any]]:
@@ -2684,6 +2703,17 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if self.project_version_id:
             params["project_version_id"] = self.project_version_id
             project_version_fragment = "AND project_version_id = %(project_version_id)s"
+        sim_aggregate = sim_having = ""
+        if self._has_simulation_filter():
+            sim_aggregate = (
+                f",\n                argMax(toUInt8({marked_row_sql(map_column='span_attr_str')}), "
+                "_peerdb_version) AS latest_sim_marked"
+            )
+            sim_having = (
+                "\n          AND countIf(latest_sim_marked = 1) = 0"
+                if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
+                else "\n          AND countIf(latest_sim_marked = 1) > 0"
+            )
         query = f"""
         SELECT grouped_trace_id AS trace_id
         FROM (
@@ -2692,7 +2722,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 argMax(tuple(parent_span_id), _peerdb_version).1
                     AS latest_parent_span_id,
                 argMax(start_time, _peerdb_version) AS latest_start_time,
-                argMax(is_deleted, _peerdb_version) AS latest_is_deleted
+                argMax(is_deleted, _peerdb_version) AS latest_is_deleted{sim_aggregate}
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}
               {project_version_fragment}
@@ -2706,14 +2736,16 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 id
         ) AS latest_root_spans
         WHERE latest_is_deleted = 0
-          AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
-          AND latest_start_time >= fromUnixTimestamp64Micro(
-                %(exact_graph_root_start_us)s
-              )
-          AND latest_start_time < fromUnixTimestamp64Micro(
-                %(exact_graph_root_end_us)s
-              )
         GROUP BY grouped_trace_id
+        HAVING countIf(
+            (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+            AND latest_start_time >= fromUnixTimestamp64Micro(
+                %(exact_graph_root_start_us)s
+            )
+            AND latest_start_time < fromUnixTimestamp64Micro(
+                %(exact_graph_root_end_us)s
+            )
+        ) > 0{sim_having}
         ORDER BY grouped_trace_id
         LIMIT %(exact_graph_root_limit)s
         """
@@ -2788,6 +2820,18 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 "AND trace_id > %(exact_graph_root_after_trace_id)s"
             )
 
+        sim_aggregate = sim_condition = ""
+        # Partition root enumeration is intersected with trace-level graph
+        # membership. Dropping marked roots in ``exclude`` mode is a sound
+        # superset; ``only`` mode keeps unmarked roots so a trace whose mark
+        # sits on a child span in another hour partition is never missed.
+        if self.simulation_filter == SIMULATION_FILTER_EXCLUDE:
+            sim_aggregate = (
+                f",\n                argMax(toUInt8({simulation_row_sql(mode=SIMULATION_FILTER_EXCLUDE)}), "
+                "_peerdb_version) AS latest_sim_root_match"
+            )
+            sim_condition = "\n          AND latest_sim_root_match = 1"
+
         query = f"""
         SELECT grouped_trace_id AS trace_id
         FROM (
@@ -2796,7 +2840,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 argMax(tuple(parent_span_id), _peerdb_version).1
                     AS latest_parent_span_id,
                 argMax(start_time, _peerdb_version) AS latest_start_time,
-                argMax(is_deleted, _peerdb_version) AS latest_is_deleted
+                argMax(is_deleted, _peerdb_version) AS latest_is_deleted{sim_aggregate}
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}
               {project_version_fragment}
@@ -2821,7 +2865,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                 trace_id,
                 id
         ) AS latest_root_spans
-        WHERE latest_is_deleted = 0
+        WHERE latest_is_deleted = 0{sim_condition}
           AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
           AND latest_start_time >= fromUnixTimestamp64Micro(
                 %(exact_graph_root_start_us)s
@@ -4322,6 +4366,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         plans, residual_filters = self._partition_trace_filter_plans(match_filters)
         root_plans = [plan for plan in plans if plan.scope == "root"]
         any_span_plans = [plan for plan in plans if plan.scope == "any"]
+        has_sim_filter = self._has_simulation_filter()
         # Public trace time filters bind only to the canonical root. Once a
         # finite candidate trace identity is known, non-root membership must
         # inspect every current child version: ingestion enforces no maximum
@@ -4329,7 +4374,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         # is the same contract used by exact graphs, task/eval selection, and
         # list pagination. Root-only classifiers can still prune their physical
         # scan to the request window because no child can affect membership.
-        has_non_root_membership = bool(any_span_plans or residual_filters)
+        has_non_root_membership = bool(
+            any_span_plans or residual_filters or has_sim_filter
+        )
         scope_span_witnesses_to_request_window = (
             scope_to_request_window
             and not self._bounded_global_span_witnesses
@@ -4405,6 +4452,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
 
         plan_aggregates = [aggregate for plan in plans for aggregate in plan.aggregates]
+        if has_sim_filter:
+            plan_aggregates.append(
+                f"argMax(toUInt8({marked_row_sql(map_column='span_attr_str')}), "
+                "_peerdb_version) AS _latest_sim_marked_value"
+            )
         plan_aggregate_fragment = (
             ",\n                        "
             + ",\n                        ".join(plan_aggregates)
@@ -4490,6 +4542,14 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         any_span_having_fragment = (
             f"\n              AND {any_span_having}" if any_span_having else ""
         )
+        if self.simulation_filter == SIMULATION_FILTER_EXCLUDE:
+            any_span_having_fragment += (
+                "\n              AND countIf(_latest_sim_marked_value = 1) = 0"
+            )
+        elif self.simulation_filter == SIMULATION_FILTER_ONLY:
+            any_span_having_fragment += (
+                "\n              AND countIf(_latest_sim_marked_value = 1) > 0"
+            )
 
         # Identity-only eval/task selectors must retain the exact physical
         # child span that proved each any-span filter.  A trace-level result id
@@ -5234,7 +5294,17 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self.params["limit"] = offset + 2 * self.page_size
 
         # Build optional filter fragment
-        filter_fragment = f"AND {extra_where}" if extra_where else ""
+        sim_child_start_param = None
+        if self._has_simulation_filter() and isinstance(self.start_date, datetime):
+            sim_child_start_param = "sim_child_start_date"
+            self.params[sim_child_start_param] = self.start_date - timedelta(days=1)
+        filter_fragment = with_simulation_filter(
+            f"AND {extra_where}" if extra_where else "",
+            simulation_filter=self.simulation_filter,
+            table=self.TABLE,
+            project_filter_sql=self.project_filter_sql(),
+            child_start_param=sim_child_start_param,
+        )
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )
@@ -5373,7 +5443,17 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             )
         )
         self.params.update(datetime_params)
-        filter_fragment = f"AND {extra_where}" if extra_where else ""
+        sim_child_start_param = None
+        if self._has_simulation_filter() and isinstance(self.start_date, datetime):
+            sim_child_start_param = "sim_child_start_date"
+            self.params[sim_child_start_param] = self.start_date - timedelta(days=1)
+        filter_fragment = with_simulation_filter(
+            f"AND {extra_where}" if extra_where else "",
+            simulation_filter=self.simulation_filter,
+            table=self.TABLE,
+            project_filter_sql=self.project_filter_sql(),
+            child_start_param=sim_child_start_param,
+        )
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )
@@ -5602,7 +5682,18 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
         params.update(datetime_params)
 
-        filter_fragment = f"AND {extra_where}" if extra_where else ""
+        sim_child_start_param = None
+        count_start = params.get("start_date")
+        if self._has_simulation_filter() and isinstance(count_start, datetime):
+            sim_child_start_param = "sim_child_start_date"
+            params[sim_child_start_param] = count_start - timedelta(days=1)
+        filter_fragment = with_simulation_filter(
+            f"AND {extra_where}" if extra_where else "",
+            simulation_filter=self.simulation_filter,
+            table=self.TABLE,
+            project_filter_sql=self.project_filter_sql(),
+            child_start_param=sim_child_start_param,
+        )
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )

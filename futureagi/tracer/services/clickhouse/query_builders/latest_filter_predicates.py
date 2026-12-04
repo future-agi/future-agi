@@ -402,8 +402,31 @@ def is_internal_trace_root_filter(item: dict[str, Any]) -> bool:
     return col_type == _INTERNAL_ROOT_METRIC_TYPE and key == "observation_type"
 
 
+TRACE_SIMULATION_EXCLUSION_FILTER = {
+    "column_id": "simulation_marked",
+    "filter_config": {
+        "col_type": _INTERNAL_ROOT_METRIC_TYPE,
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": False,
+    },
+    "_eval_task_trace_root": True,
+}
+
+TRACE_SIMULATION_ONLY_FILTER = {
+    "column_id": "simulation_marked",
+    "filter_config": {
+        "col_type": _INTERNAL_ROOT_METRIC_TYPE,
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": True,
+    },
+    "_eval_task_trace_root": True,
+}
+
+
 def is_internal_simulator_call_filter(item: dict[str, Any]) -> bool:
-    """Whether ``item`` is the private Voice "exclude simulation calls" leaf."""
+    """Whether ``item`` is the private Voice simulation-call filter leaf."""
 
     if not isinstance(item, dict) or item.get("_eval_task_trace_root") is not True:
         return False
@@ -412,13 +435,137 @@ def is_internal_simulator_call_filter(item: dict[str, Any]) -> bool:
     return col_type == _INTERNAL_ROOT_METRIC_TYPE and key == "simulator_call"
 
 
-def simulator_call_root_predicate() -> tuple[str, dict[str, Any]]:
-    """Match a CH25 span that is a voice-call root placed by a simulator.
+def is_internal_simulation_marked_filter(item: dict[str, Any]) -> bool:
+    """Whether ``item`` is the private trace simulation-mark filter leaf."""
 
-    The Voice list applies the same ``simulator_call_sql`` to each latest
-    conversation root and drops those traces; graphs drop a trace when this
-    matches its live root. With no simulator numbers configured nothing
-    matches, rather than rendering an empty ``IN ()``.
+    if not isinstance(item, dict) or item.get("_eval_task_trace_root") is not True:
+        return False
+    key, config = _parts(item)
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    return col_type == _INTERNAL_ROOT_METRIC_TYPE and key == "simulation_marked"
+
+
+def internal_boolean_filter_value(item: dict[str, Any]) -> bool:
+    """Return the boolean target value of an internal simulation filter leaf."""
+    _, config = _parts(item)
+    raw = config.get("filter_value", config.get("filterValue"))
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"true", "1", "yes"}
+    return bool(raw)
+
+
+def simulation_row_sql(*, mode: str) -> str:
+    """Row predicate for excluding or isolating canonically marked spans (v1 tokens)."""
+    from tracer.services.simulation_visibility import (
+        SIMULATION_FILTER_EXCLUDE,
+        SIMULATION_FILTER_ONLY,
+        marked_row_sql,
+        unmarked_row_sql,
+    )
+
+    if mode == SIMULATION_FILTER_EXCLUDE:
+        return unmarked_row_sql(map_column="span_attr_str")
+    if mode == SIMULATION_FILTER_ONLY:
+        return marked_row_sql(map_column="span_attr_str")
+    raise ValueError(f"Unsupported simulation_row_sql mode: {mode!r}")
+
+
+def with_simulation_filter(
+    where_fragment: str,
+    *,
+    simulation_filter: str,
+    table: str | None = None,
+    project_filter_sql: str | None = None,
+    child_start_param: str | None = None,
+) -> str:
+    """Append the canonical trace-level simulation predicate to a legacy ``AND ...`` fragment.
+
+    When ``table`` and ``project_filter_sql`` are supplied, evaluates simulation
+    marks across all live spans of each trace so an unmarked root with a marked
+    child matches the same trace-level semantics as bounded lists and graphs.
+    """
+    from tracer.services.simulation_visibility import (
+        SIMULATION_FILTER_EXCLUDE,
+        SIMULATION_FILTER_ONLY,
+        marked_row_sql,
+        unmarked_row_sql,
+    )
+
+    if simulation_filter not in (SIMULATION_FILTER_EXCLUDE, SIMULATION_FILTER_ONLY):
+        return where_fragment
+    if table and project_filter_sql:
+        marked_sql = marked_row_sql(map_column="span_attr_str")
+        time_floor = (
+            f" AND start_time >= %({child_start_param})s" if child_start_param else ""
+        )
+        subquery = (
+            f"SELECT DISTINCT trace_id FROM {table} "
+            f"WHERE {project_filter_sql} AND is_deleted = 0{time_floor} "
+            f"AND {marked_sql}"
+        )
+        if simulation_filter == SIMULATION_FILTER_EXCLUDE:
+            return (
+                f"{where_fragment}\n"
+                f"          AND {unmarked_row_sql(map_column='span_attr_str')}\n"
+                f"          AND trace_id NOT IN ({subquery})"
+            )
+        return f"{where_fragment}\n          AND trace_id IN ({subquery})"
+    return (
+        f"{where_fragment}\n          AND {simulation_row_sql(mode=simulation_filter)}"
+    )
+
+
+def simulation_filter_plan(mode: str, *, scope: str) -> LatestFilterPredicate:
+    """Latest-state plan excluding or isolating canonically marked traces/spans.
+
+    Never joins the request's public filter list so cursor shape, batch size,
+    and seed-lane selection remain purely functions of user filters.
+    """
+    from tracer.services.simulation_visibility import (
+        SIMULATION_FILTER_EXCLUDE,
+        SIMULATION_FILTER_ONLY,
+        marked_row_sql,
+    )
+
+    if mode not in (SIMULATION_FILTER_EXCLUDE, SIMULATION_FILTER_ONLY):
+        raise ValueError(f"Unsupported simulation_filter_plan mode: {mode!r}")
+    if scope == "any":
+        marked_expr = marked_row_sql(map_column="span_attr_str")
+        return LatestFilterPredicate(
+            aggregates=(
+                f"argMax(toUInt8({marked_expr}), _peerdb_version) "
+                "AS _latest_sim_marked_value",
+            ),
+            predicate="_latest_sim_marked_value = 1",
+            seed_predicate=marked_expr,
+            params={},
+            scope="any",
+            exclude_group_matches=(mode == SIMULATION_FILTER_EXCLUDE),
+        )
+    row_expr = simulation_row_sql(mode=mode)
+    alias = (
+        "_latest_sim_unmarked_value"
+        if mode == SIMULATION_FILTER_EXCLUDE
+        else "_latest_sim_marked_value"
+    )
+    return LatestFilterPredicate(
+        aggregates=(f"argMax(toUInt8({row_expr}), _peerdb_version) AS {alias}",),
+        predicate=f"{alias} = 1",
+        seed_predicate=row_expr,
+        params={},
+        scope=scope,
+    )
+
+
+def simulator_call_root_predicate() -> tuple[str, dict[str, Any]]:
+    """Match a CH25 span that is a voice-call root from a simulator.
+
+    Matches both canonical simulation marks (``fi.simulation.origin`` /
+    ``fi.simulator.call_execution_id``) and configured simulator phone numbers.
+    When no simulator numbers are configured, only the lightweight attribute/
+    resource mark predicate is emitted (no ``raw_log`` parse and no empty ``IN ()``).
     """
 
     from tracer.services.clickhouse.query_builders.voice_call_list import (
@@ -428,20 +575,24 @@ def simulator_call_root_predicate() -> tuple[str, dict[str, Any]]:
     from tracer.services.clickhouse.v2.query_builders.filters import (
         rewrite_v1_sql_to_v2,
     )
+    from tracer.services.simulation_visibility import resource_mark_sql
+    from tracer.services.simulator_phones import all_simulator_phone_numbers
 
-    if not VAPI_PHONE_NUMBERS:
-        return "0", {}
+    phones = all_simulator_phone_numbers(VAPI_PHONE_NUMBERS)
     simulator_call = simulator_call_sql(
         provider="provider",
         raw_log_json="JSONExtractRaw(span_attributes_raw, 'raw_log')",
         raw_log_text="JSONExtractString(span_attributes_raw, 'raw_log')",
         span_attr_str="span_attr_str",
+        resource_marked=resource_mark_sql(schema="v1"),
+        include_phone_numbers=bool(phones),
     )
     predicate = rewrite_v1_sql_to_v2(
         "(parent_span_id IS NULL OR parent_span_id = '') "
         f"AND observation_type = 'conversation' AND {simulator_call}"
     )
-    return predicate, {"simulator_phone_numbers": tuple(VAPI_PHONE_NUMBERS)}
+    params = {"simulator_phone_numbers": tuple(phones)} if phones else {}
+    return predicate, params
 
 
 def _normalize_value(
@@ -1627,7 +1778,8 @@ def compile_exact_graph_filter_predicates(
     ordinary_filters: list[dict[str, Any]] = []
     structured_filters: list[tuple[int, dict[str, Any]]] = []
     trace_root_filters: list[tuple[int, dict[str, Any]]] = []
-    exclude_simulator_calls = False
+    simulator_call_modes: list[bool] = []
+    simulation_marked_modes: list[bool] = []
     for index, item in enumerate(filters or []):
         if not isinstance(item, dict):
             raise UnsupportedFilterShapeError("filter must be an object")
@@ -1639,7 +1791,10 @@ def compile_exact_graph_filter_predicates(
             trace_root_filters.append((index, item))
             continue
         if is_internal_simulator_call_filter(item):
-            exclude_simulator_calls = True
+            simulator_call_modes.append(internal_boolean_filter_value(item))
+            continue
+        if is_internal_simulation_marked_filter(item):
+            simulation_marked_modes.append(internal_boolean_filter_value(item))
             continue
         col_type = config.get("col_type") or config.get("colType")
         raw_value = config.get("filter_value", config.get("filterValue"))
@@ -1735,13 +1890,14 @@ def compile_exact_graph_filter_predicates(
         )
         params.update(root_plan.params)
 
-    if exclude_simulator_calls:
-        # The Voice list's simulator toggle: drop every row of a trace whose
-        # live root is a simulator call.
+    for want_simulated in simulator_call_modes:
+        # The Voice list's simulation filter: exclude (False) or isolate (True)
+        # every row of a trace whose live root is a simulator call.
         simulator_root, simulator_params = simulator_call_root_predicate()
+        membership_op = "IN" if want_simulated else "NOT IN"
         clauses.append(
             f"""
-            trace_id NOT IN (
+            trace_id {membership_op} (
                 SELECT DISTINCT trace_id
                 FROM ({latest_span_membership_source_sql(predicate=simulator_root)})
                 WHERE matched
@@ -1749,6 +1905,24 @@ def compile_exact_graph_filter_predicates(
             """
         )
         params.update(simulator_params)
+
+    for want_simulated in simulation_marked_modes:
+        from tracer.services.simulation_visibility import marked_row_sql
+
+        marked_span = marked_row_sql(map_column="attrs_string")
+        if normalized_observe_type == "span":
+            clauses.append(marked_span if want_simulated else f"NOT {marked_span}")
+        else:
+            membership_op = "IN" if want_simulated else "NOT IN"
+            clauses.append(
+                f"""
+            trace_id {membership_op} (
+                SELECT DISTINCT trace_id
+                FROM ({latest_span_membership_source_sql(predicate=marked_span)})
+                WHERE matched
+            )
+            """
+            )
 
     return " AND ".join(f"({clause})" for clause in clauses), params
 
@@ -2425,18 +2599,25 @@ def targets_span_filter_domain(filters: list[dict[str, Any]]) -> bool:
 
 __all__ = [
     "LatestFilterPredicate",
+    "TRACE_SIMULATION_EXCLUSION_FILTER",
+    "TRACE_SIMULATION_ONLY_FILTER",
     "UnsupportedFilterShapeError",
     "compile_exact_graph_filter_predicates",
     "compile_span_attribute_row_predicate",
     "compile_span_filter_plans",
     "compile_trace_filter_plans",
+    "internal_boolean_filter_value",
+    "is_internal_simulation_marked_filter",
     "is_internal_simulator_call_filter",
     "is_internal_trace_root_filter",
     "partition_span_filter_plans",
     "partition_trace_filter_plans",
+    "simulation_filter_plan",
+    "simulation_row_sql",
     "simulator_call_root_predicate",
     "supports_span_filters",
     "supports_trace_filters",
     "targets_span_filter_domain",
     "targets_trace_filter_domain",
+    "with_simulation_filter",
 ]
