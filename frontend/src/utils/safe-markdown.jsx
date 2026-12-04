@@ -20,7 +20,6 @@ import ReactMarkdown from "react-markdown";
 const LINK_PROTOCOLS = ["http:", "https:", "mailto:"];
 const WEB_PROTOCOLS = ["http:", "https:"];
 const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp)[;,]/i;
-const LINK_REL = "noopener noreferrer nofollow";
 
 // Text properties a highlight span may set. None of them can load a resource.
 const STYLE_KEYS = [
@@ -155,7 +154,7 @@ function SafeLink({ node, href, target, rel, ping, children, ...rest }) {
       {...rest}
       href={href}
       target={inPage ? undefined : "_blank"}
-      rel={LINK_REL}
+      rel="noopener noreferrer nofollow"
     >
       <InsideLinkContext.Provider value={true}>
         {children}
@@ -200,7 +199,7 @@ function SafeImage({ src, alt, title, width, height, className }) {
         href={src.trim()}
         title={src}
         target="_blank"
-        rel={LINK_REL}
+        rel="noopener noreferrer nofollow"
         data-markdown-image-link=""
       >
         {alt || src}
