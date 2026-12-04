@@ -7,8 +7,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import status as http_status
+from rest_framework.views import APIView
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
@@ -16,6 +20,12 @@ from integrations.models import (
     SyncLog,
     SyncStatus,
 )
+from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
+from tracer.models.project import Project
 
 
 def _result(response):
@@ -336,6 +346,274 @@ class TestIntegrationConnectionCreateAPI:
         assert "project not found" in message
         assert not IntegrationConnection.no_workspace_objects.filter(
             project=other_project
+        ).exists()
+
+
+# ---------------------------------------------------------------------------
+# Connection Create: organization and workspace come from the request
+# ---------------------------------------------------------------------------
+
+
+def _mock_valid_service(mock_get_svc):
+    mock_svc = MagicMock()
+    mock_svc.validate_credentials.return_value = {
+        "valid": True,
+        "projects": [{"id": "p1", "name": "my-lf-project"}],
+        "total_traces": 0,
+    }
+    mock_get_svc.return_value = mock_svc
+    return mock_svc
+
+
+def _override_request_context(**attrs):
+    """Set ``attrs`` on the request after authentication has run.
+
+    The test client always sets ``request.organization`` from the workspace
+    header. This models a request whose organization is unset, or whose
+    workspace is outside its organization.
+    """
+    from integrations.views.integration_connection import IntegrationConnectionViewSet
+
+    def _initial(view_self, request, *args, **kwargs):
+        APIView.initial(view_self, request, *args, **kwargs)
+        for name, value in attrs.items():
+            setattr(request, name, value)
+
+    return patch.object(IntegrationConnectionViewSet, "initial", _initial)
+
+
+def _error_message(response):
+    body = response.json()
+    return str(body.get("result") or body.get("detail") or "").lower()
+
+
+@pytest.fixture
+def org_b_with_ws(user):
+    """A second organization the user belongs to, with its default workspace.
+
+    The user's profile organization stays the first organization.
+    """
+    org_b = Organization.objects.create(name="Integrations Org B")
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=org_b,
+        role="Member",
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    clear_workspace_context()
+    set_workspace_context(organization=org_b)
+    ws_b = Workspace.objects.create(
+        name="Integrations Org B Workspace",
+        organization=org_b,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    clear_workspace_context()
+    return org_b, ws_b
+
+
+@pytest.fixture
+def org_b_client(user, org_b_with_ws):
+    """The same user, acting in org B's workspace."""
+    _, ws_b = org_b_with_ws
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=user)
+    client.set_workspace(ws_b)
+    yield client
+    client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+@pytest.mark.api
+class TestCreateUsesRequestOrganization:
+    URL = "/integrations/connections/"
+
+    @staticmethod
+    def _langfuse_payload():
+        return {
+            "platform": "langfuse",
+            "host_url": "https://langfuse.example.com",
+            "public_key": "pk-lf-test123",
+            "secret_key": "sk-lf-test456",
+            "external_project_name": "my-lf-project",
+            "backfill_option": "new_only",
+        }
+
+    @staticmethod
+    def _linear_payload():
+        return {
+            "platform": "linear",
+            "host_url": "https://linear.app",
+            "credentials": {"api_key": "lin_api_test_abc123"},
+            "external_project_name": "Engineering",
+            "backfill_option": "new_only",
+        }
+
+    def _post(self, client, payload):
+        return client.post(
+            self.URL,
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_single_org_create_saves_under_request_org(
+        self, mock_get_svc, auth_client, organization, workspace
+    ):
+        _mock_valid_service(mock_get_svc)
+
+        resp = self._post(auth_client, self._langfuse_payload())
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        conn = IntegrationConnection.no_workspace_objects.get(
+            external_project_name="my-lf-project"
+        )
+        assert conn.organization_id == organization.id
+        assert conn.workspace_id == workspace.id
+        assert conn.project.organization_id == organization.id
+        assert conn.project.workspace_id == workspace.id
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_member_of_two_orgs_creates_in_request_org(
+        self, mock_get_svc, user, organization, org_b_with_ws, org_b_client
+    ):
+        _mock_valid_service(mock_get_svc)
+        org_b, ws_b = org_b_with_ws
+        user.refresh_from_db()
+        assert user.organization_id == organization.id
+
+        resp = self._post(org_b_client, self._langfuse_payload())
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        conn = IntegrationConnection.no_workspace_objects.get(
+            external_project_name="my-lf-project"
+        )
+        assert conn.organization_id == org_b.id
+        assert conn.workspace_id == ws_b.id
+        assert conn.project.organization_id == org_b.id
+        assert conn.project.workspace_id == ws_b.id
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_action_only_duplicate_check_scoped_to_request_org(
+        self, mock_get_svc, organization, workspace, org_b_with_ws, org_b_client
+    ):
+        _mock_valid_service(mock_get_svc)
+        org_b, ws_b = org_b_with_ws
+        # A live Linear connection in the profile organization must not block
+        # a create in the organization the request is acting in.
+        IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            platform="linear",
+            display_name="Linear",
+            host_url="https://linear.app",
+            encrypted_credentials=b"existing",
+            external_project_name="Engineering",
+            status=ConnectionStatus.ACTIVE,
+        )
+
+        first = self._post(org_b_client, self._linear_payload())
+        assert first.status_code == http_status.HTTP_201_CREATED
+
+        second = self._post(org_b_client, self._linear_payload())
+        assert second.status_code == http_status.HTTP_400_BAD_REQUEST
+        assert "edit" in _error_message(second)
+
+        assert (
+            IntegrationConnection.no_workspace_objects.filter(
+                organization=org_b, workspace=ws_b, platform="linear"
+            ).count()
+            == 1
+        )
+        assert (
+            IntegrationConnection.no_workspace_objects.filter(
+                organization=organization, platform="linear"
+            ).count()
+            == 1
+        )
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_former_member_creates_in_request_org_not_profile_org(
+        self, mock_get_svc, user, organization, org_b_with_ws, org_b_client
+    ):
+        _mock_valid_service(mock_get_svc)
+        org_b, ws_b = org_b_with_ws
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+        user.refresh_from_db()
+        assert user.organization_id == organization.id
+
+        resp = self._post(org_b_client, self._langfuse_payload())
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        assert (
+            IntegrationConnection.no_workspace_objects.filter(
+                organization=org_b, workspace=ws_b
+            ).count()
+            == 1
+        )
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        assert not Project.no_workspace_objects.filter(
+            organization=organization, name="my-lf-project"
+        ).exists()
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_former_member_without_request_org_is_refused(
+        self, mock_get_svc, user, organization, org_b_with_ws, org_b_client
+    ):
+        _mock_valid_service(mock_get_svc)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+
+        with _override_request_context(organization=None):
+            resp = self._post(org_b_client, self._langfuse_payload())
+
+        assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+        assert "organization" in _error_message(resp)
+        mock_get_svc.assert_not_called()
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert not Project.no_workspace_objects.filter(
+            organization=organization, name="my-lf-project"
+        ).exists()
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_workspace_outside_request_org_is_refused(
+        self, mock_get_svc, organization, workspace, org_b_with_ws, org_b_client
+    ):
+        _mock_valid_service(mock_get_svc)
+
+        # Request organization is org B; workspace is the first org's.
+        with _override_request_context(workspace=workspace):
+            resp = self._post(org_b_client, self._langfuse_payload())
+
+        assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+        mock_get_svc.assert_not_called()
+        assert not IntegrationConnection.no_workspace_objects.exists()
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_request_without_organization_is_refused(
+        self, mock_get_svc, auth_client, organization
+    ):
+        _mock_valid_service(mock_get_svc)
+
+        with _override_request_context(organization=None):
+            resp = self._post(auth_client, self._langfuse_payload())
+
+        assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+        assert "organization" in _error_message(resp)
+        mock_get_svc.assert_not_called()
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert not Project.no_workspace_objects.filter(
+            organization=organization, name="my-lf-project"
         ).exists()
 
 

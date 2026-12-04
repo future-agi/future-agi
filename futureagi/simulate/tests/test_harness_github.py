@@ -141,6 +141,43 @@ class TestGet:
         assert result.status == "rate_limited"
         assert result.reset_at > time.time() + 100
 
+    def test_a_429_without_a_wait_backs_off_a_minute_not_to_the_quota_reset(self):
+        quota_reset = int(time.time()) + 3000
+        throttled = _response(
+            429,
+            headers={
+                "X-RateLimit-Remaining": "15",
+                "X-RateLimit-Reset": str(quota_reset),
+            },
+        )
+        with _get(throttled) as get:
+            first = github_get("/x", accept="a", credential=CRED, purpose="t")
+            again = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert first.status == again.status == "rate_limited"
+        assert time.time() + 50 < first.reset_at < time.time() + 70
+        assert get.call_count == 1
+
+    def test_a_secondary_limit_403_without_headers_backs_off_a_minute(self):
+        throttled = _response(
+            403,
+            body={
+                "message": "You have exceeded a secondary rate limit. Please wait"
+                " a few minutes before you try again.",
+            },
+        )
+        with _get(throttled) as get:
+            first = github_get("/x", accept="a", credential=CRED, purpose="t")
+            again = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert first.status == again.status == "rate_limited"
+        assert time.time() + 50 < first.reset_at < time.time() + 70
+        assert get.call_count == 1
+
+    def test_a_forbidden_for_another_reason_is_not_a_rate_limit(self):
+        with _get(_response(403, body={"message": "Resource not accessible"})):
+            result = github_get("/x", accept="a", credential=CRED, purpose="t")
+        assert result.status == "error"
+        assert waiting_until(CRED) is None
+
     def test_a_forbidden_without_rate_headers_is_an_error(self):
         with _get(_response(403)):
             result = github_get("/x", accept="a", credential=CRED, purpose="t")
