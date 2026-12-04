@@ -41,6 +41,16 @@ export function epoch(ids: Ids, number: number, env: Env, createdAt: string): Js
   return {
     id: ids.epoch,
     number,
+    mode: 'epoch',
+    baseline_run: {
+      id: SOURCE_RUN_ID,
+      run_id: null,
+      number: SOURCE_RUN_NUMBER,
+      agent_version_id: AGENT_VERSION_ID,
+      agent_version_label: 'v1',
+      agent_version_number: 1,
+    },
+    checked_version: null,
     environment_id: env.id,
     environment: { name: env.name, version: 1, default_agent_version_id: AGENT_VERSION_ID },
     source_run_id: SOURCE_RUN_ID,
@@ -97,6 +107,7 @@ export function epoch(ids: Ids, number: number, env: Env, createdAt: string): Js
           tiers: [],
         },
         check_runs: [],
+        cost_credits: null,
         pull_request_url: '',
         wording: {
           headline: 'Target pass rate 0% → 100%. No must-pass scenario broke.',

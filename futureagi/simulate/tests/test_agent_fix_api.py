@@ -1542,12 +1542,7 @@ class TestUserApi:
         def split(seed, failing, parents=None):
             return [f"{seed}|{','.join(sorted(failing))}"]
 
-        with (
-            patch("simulate.selectors.agent_fix.split_held_back", side_effect=split),
-            patch(
-                "simulate.services.agent_fix_runs.split_held_back", side_effect=split
-            ),
-        ):
+        with patch("simulate.selectors.agent_fix.split_held_back", side_effect=split):
             options = browser_client.get(
                 f"{BASE}/launch-options/",
                 {"source_run_id": str(source_run.test_execution_id)},
@@ -1563,7 +1558,9 @@ class TestUserApi:
 
         assert launched.status_code == 201, launched.content
         stored = AgentFixRun.no_workspace_objects.get(id=launched.json()["id"])
-        assert options["held_back_scenario_keys"] == [f"{source_run.id}|{KEYS[0]}"]
+        assert options["held_back_scenario_keys"] == [
+            f"{source_run.environment_id}|{KEYS[0]}"
+        ]
         assert (
             stored.request["held_back_scenario_keys"]
             == (options["held_back_scenario_keys"])
@@ -2141,6 +2138,7 @@ class TestUserApi:
                 "test_execution_id": str(baseline.test_execution_id),
                 "label": "baseline",
                 "state": baseline.state,
+                "cost_credits": None,
             }
         ]
         [shown] = body["candidates"]

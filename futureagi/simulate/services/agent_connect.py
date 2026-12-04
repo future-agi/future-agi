@@ -27,6 +27,10 @@ from simulate.services.harness_agent_versions import (
     uploaded_fingerprint,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectSelection,
+    apply_production_project_selection,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -302,17 +306,28 @@ def connect_checked_source(
     queue_check: bool = True,
     source_fingerprint: str | None = None,
     agent_type: str = AgentDefinition.AgentTypeChoices.TEXT,
+    project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
     instead, whatever its type. Without ``queue_check`` the version's check is left to
     the caller."""
     workspace_id = getattr(workspace, "id", None)
+    user_id = str(getattr(user, "pk", "") or "") or None
     with transaction.atomic():
         advisory_xact_lock(connect_lock_name(organization.id, workspace_id, source))
         found = existing_connected_agent(organization.id, workspace_id, source)
         if found is not None:
-            return Connected(*found, created=False)
+            definition, version = found
+            if project_selection is not None and project_selection.has_any:
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
+            return Connected(definition, version, created=False)
         definition = AgentDefinition.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
@@ -339,6 +354,14 @@ def connect_checked_source(
             activate=queue_check,
             source_fingerprint=source_fingerprint,
         )
+        if project_selection is not None and project_selection.has_any:
+            apply_production_project_selection(
+                agent_definition=definition,
+                selection=project_selection,
+                workspace=workspace,
+                user_id=user_id,
+                existing_agent=False,
+            )
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),
@@ -358,6 +381,7 @@ def connect_agent(
     source: Mapping[str, Any],
     name: str,
     env_values: Mapping[str, str] | None = None,
+    project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
     reading. The same repository, folder and branch connected again answers the
@@ -366,11 +390,21 @@ def connect_agent(
 
     _require_reading()
     workspace_id = getattr(workspace, "id", None)
+    user_id = str(getattr(user, "pk", "") or "") or None
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, workspace_id, cleaned)
     found = existing_connected_agent(organization.id, workspace_id, cleaned)
     if found is not None:
         definition, version = found
+        if project_selection is not None and project_selection.has_any:
+            with transaction.atomic():
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
         logger.info(
             "agent_connect_exists",
             agent_definition_id=str(definition.id),
@@ -387,6 +421,7 @@ def connect_agent(
         name=name,
         secret_values=env_values,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
+        project_selection=project_selection,
     )
 
 
