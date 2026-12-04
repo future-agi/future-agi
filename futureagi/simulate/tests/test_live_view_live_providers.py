@@ -40,14 +40,18 @@ from simulate.testing.live_provider_lane import (
     LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR,
     LIVE_VIEW_RETELL_API_KEY_ENV_VAR,
     LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR,
+    LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR,
     LIVE_VIEW_VAPI_API_KEY_ENV_VAR,
     LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR,
     LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR,
     LIVE_VIEW_VAPI_SCENARIO_IDS_ENV_VAR,
+    LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR,
     LIVE_VIEW_WORKSPACE_ID_ENV_VAR,
     RETELL_API_BASE_URL,
     VAPI_API_BASE_URL,
     DefaultWebSocketProbe,
+    DjangoOrmRawEventInspector,
+    FileServerLogReader,
     HttpResponse,
     ListenCheckOutcome,
     ListenLeakError,
@@ -66,6 +70,7 @@ from simulate.testing.live_provider_lane import (
     StopConfirmationError,
     WebSocketHandshakeResult,
     assert_no_secret_leak_in_logs,
+    assert_no_secret_leak_in_raw_persisted_events,
     is_live_provider_lane_enabled,
     load_live_provider_lane_config,
     validate_livekit_listen_payload,
@@ -126,6 +131,11 @@ def _make_lane_config(
     provider: LiveProviderName = LiveProviderName.VAPI,
     require_livekit_listen: bool = False,
     check_share: bool = True,
+    scenario_ids: tuple[str, ...] | None = (
+        "scenario-alpha",
+        "scenario-beta",
+        "scenario-gamma",
+    ),
 ) -> tuple[LiveProviderLaneConfig, ProviderTargetConfig]:
     target = ProviderTargetConfig(
         provider=provider,
@@ -134,7 +144,7 @@ def _make_lane_config(
         else RETELL_ENV_ID,
         api_key=f"secret-{provider.value}-api-key",
         target_id=f"{provider.value}-assistant-001",
-        scenario_ids=("scenario-alpha", "scenario-beta", "scenario-gamma"),
+        scenario_ids=scenario_ids,
     )
     config = LiveProviderLaneConfig(
         base_url="https://platform.example",
@@ -175,9 +185,14 @@ class _StubLiveProviderPlatform:
     provider: LiveProviderName = LiveProviderName.VAPI
     preflight_status: int = 200
     run_submit_unconfirmed: bool = False
+    run_response_scenario_count: int = 3
+    run_response_total_calls: int = 3
+    environment_scenarios: list[dict[str, Any]] = field(default_factory=list)
     emit_trial_turns: bool = True
     emit_event_turns: bool = True
     trial_evidence_final: bool = False
+    stopped_done_trial_final: bool = True
+    stopped_done_trial_listen_available: bool = False
     listen_payload: dict[str, Any] = field(default_factory=dict)
     complete_before_turns: bool = False
     stop_final_run_status: str = LiveRunStatus.STOPPED.value
@@ -192,6 +207,7 @@ class _StubLiveProviderPlatform:
     validate_serializers: bool = True
 
     requests_seen: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
+    run_post_bodies: list[dict[str, Any]] = field(default_factory=list)
     cancel_calls: int = 0
     share_create_calls: int = 0
     share_delete_calls: int = 0
@@ -201,6 +217,15 @@ class _StubLiveProviderPlatform:
     _events_emitted: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if not self.environment_scenarios:
+            self.environment_scenarios = [
+                {"scenario_key": "scenario-archived", "status": "archived"},
+                {"scenario_key": "scenario-alpha", "status": "ready"},
+                {"scenario_key": "scenario-alpha", "status": "ready"},
+                {"scenario_key": "scenario-beta", "status": "ready"},
+                {"scenario_key": "scenario-gamma", "status": "ready"},
+                {"scenario_key": "scenario-delta", "status": "ready"},
+            ]
         if not self.listen_payload:
             if self.provider == LiveProviderName.VAPI:
                 self.listen_payload = {
@@ -694,8 +719,26 @@ class _StubLiveProviderPlatform:
                 text="",
             )
 
+        if method == "GET" and (
+            url.endswith(f"/harness-environments/{VAPI_ENV_ID}/")
+            or url.endswith(f"/harness-environments/{RETELL_ENV_ID}/")
+        ):
+            return HttpResponse(
+                status_code=200,
+                body={
+                    "id": (
+                        VAPI_ENV_ID
+                        if self.provider == LiveProviderName.VAPI
+                        else RETELL_ENV_ID
+                    ),
+                    "scenarios": list(self.environment_scenarios),
+                },
+                text="",
+            )
+
         if method == "POST" and url.endswith("/run/"):
             assert "Idempotency-Key" in normalized_headers
+            self.run_post_bodies.append(dict(json_body or {}))
             if self.run_submit_unconfirmed:
                 return HttpResponse(
                     status_code=202,
@@ -715,9 +758,9 @@ class _StubLiveProviderPlatform:
                 "run_id": RUN_ID,
                 "run_test_id": RUN_TEST_ID,
                 "test_execution_id": TEST_EXECUTION_ID,
-                "scenario_count": 3,
+                "scenario_count": self.run_response_scenario_count,
                 "trials": 1,
-                "total_calls": 3,
+                "total_calls": self.run_response_total_calls,
                 "state": "queued",
                 "stage": "provisioning",
                 "versions": {
@@ -785,6 +828,28 @@ class _StubLiveProviderPlatform:
                 if self.emit_trial_turns
                 else []
             )
+            if self._cancelled and self._stop_polls >= 2:
+                listen_resp: dict[str, Any] = (
+                    dict(self.listen_payload)
+                    if self.stopped_done_trial_listen_available
+                    else {
+                        "available": False,
+                        "url": None,
+                        "reason": "call_ended",
+                    }
+                )
+                return HttpResponse(
+                    status_code=200,
+                    body={
+                        "turns": turns,
+                        "subgoals": [],
+                        "evals": [],
+                        "recording": None,
+                        "listen": listen_resp,
+                        "final": self.stopped_done_trial_final,
+                    },
+                    text="",
+                )
             return HttpResponse(
                 status_code=200,
                 body={
@@ -980,24 +1045,67 @@ class TestLiveProviderOptInGatingAndConfig:
             LIVE_VIEW_LIVE_ENV_VAR: "1",
             LIVE_VIEW_BASE_URL_ENV_VAR: "https://staging.futureagi.com",
             LIVE_VIEW_AUTH_TOKEN_ENV_VAR: "token-1",
+            LIVE_VIEW_PROVIDERS_ENV_VAR: "vapi",
             LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR: VAPI_ENV_ID,
             LIVE_VIEW_VAPI_API_KEY_ENV_VAR: "vapi-key",
             LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR: "vapi-asst-1",
             LIVE_VIEW_VAPI_SCENARIO_IDS_ENV_VAR: "only-one,only-two",
         }
-        with pytest.raises(LiveProviderConfigError, match="exactly 3 scenario ID"):
+        with pytest.raises(
+            LiveProviderConfigError, match="exactly 3 distinct scenario ID"
+        ):
             load_live_provider_lane_config(wrong_scenarios_env)
 
-    def test_single_and_dual_provider_configs_parse_cleanly(self) -> None:
+        duplicate_scenarios_env = {
+            **wrong_scenarios_env,
+            LIVE_VIEW_VAPI_SCENARIO_IDS_ENV_VAR: "s1, s1, s2",
+        }
+        with pytest.raises(LiveProviderConfigError, match="distinct scenario IDs"):
+            load_live_provider_lane_config(duplicate_scenarios_env)
+
+    def test_default_and_all_provider_mode_require_both_vapi_and_retell(self) -> None:
+        vapi_only_default_env = {
+            LIVE_VIEW_LIVE_ENV_VAR: "1",
+            LIVE_VIEW_BASE_URL_ENV_VAR: "https://staging.futureagi.com/",
+            LIVE_VIEW_AUTH_TOKEN_ENV_VAR: "token-1",
+            LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR: VAPI_ENV_ID,
+            LIVE_VIEW_VAPI_API_KEY_ENV_VAR: "vapi-key",
+            LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR: "vapi-asst-1",
+        }
+        with pytest.raises(LiveProviderConfigError) as exc_info:
+            load_live_provider_lane_config(vapi_only_default_env)
+        message = str(exc_info.value)
+        assert LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR in message
+        assert LIVE_VIEW_RETELL_API_KEY_ENV_VAR in message
+        assert LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR in message
+
+        explicit_both_missing_retell = {
+            **vapi_only_default_env,
+            LIVE_VIEW_PROVIDERS_ENV_VAR: "vapi,retell",
+        }
+        with pytest.raises(
+            LiveProviderConfigError, match=LIVE_VIEW_RETELL_API_KEY_ENV_VAR
+        ):
+            load_live_provider_lane_config(explicit_both_missing_retell)
+
+    def test_single_explicit_and_dual_provider_configs_parse_cleanly(
+        self, tmp_path: Path
+    ) -> None:
+        server_log = tmp_path / "platform.log"
+        server_log.write_text("server started\n", encoding="utf-8")
+
         single_env = {
             LIVE_VIEW_LIVE_ENV_VAR: "1",
             LIVE_VIEW_BASE_URL_ENV_VAR: "https://staging.futureagi.com/",
             LIVE_VIEW_AUTH_TOKEN_ENV_VAR: "token-1",
             LIVE_VIEW_WORKSPACE_ID_ENV_VAR: WORKSPACE_ID,
+            LIVE_VIEW_PROVIDERS_ENV_VAR: "vapi",
             LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR: VAPI_ENV_ID,
             LIVE_VIEW_VAPI_API_KEY_ENV_VAR: "vapi-key",
             LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR: "vapi-asst-1",
             LIVE_VIEW_VAPI_SCENARIO_IDS_ENV_VAR: "s1, s2, s3",
+            LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR: "1",
+            LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR: str(server_log),
         }
         single_config = load_live_provider_lane_config(single_env)
         assert single_config is not None
@@ -1008,9 +1116,18 @@ class TestLiveProviderOptInGatingAndConfig:
             "s2",
             "s3",
         )
+        assert single_config.verify_raw_db_events is True
+        assert single_config.server_log_paths == (str(server_log),)
 
         dual_env = {
-            **single_env,
+            LIVE_VIEW_LIVE_ENV_VAR: "1",
+            LIVE_VIEW_BASE_URL_ENV_VAR: "https://staging.futureagi.com/",
+            LIVE_VIEW_AUTH_TOKEN_ENV_VAR: "token-1",
+            LIVE_VIEW_WORKSPACE_ID_ENV_VAR: WORKSPACE_ID,
+            LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR: VAPI_ENV_ID,
+            LIVE_VIEW_VAPI_API_KEY_ENV_VAR: "vapi-key",
+            LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR: "vapi-asst-1",
+            LIVE_VIEW_VAPI_SCENARIO_IDS_ENV_VAR: "s1, s2, s3",
             LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR: RETELL_ENV_ID,
             LIVE_VIEW_RETELL_API_KEY_ENV_VAR: "retell-key",
             LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR: "retell-agent-1",
@@ -1062,10 +1179,50 @@ class TestLiveProviderLaneRunnerHappyPaths:
         assert result.stop.confirmed_by == "provider_call_ended"
         assert result.stop.finished_trial_count == 1
         assert result.stop.unfinished_trial_count == 2
+        assert result.stop.verified_final_receipt_count == 1
         assert result.share_checked is True
+        assert platform.run_post_bodies == [
+            {
+                "trials": 1,
+                "scenario_ids": [
+                    "scenario-alpha",
+                    "scenario-beta",
+                    "scenario-gamma",
+                ],
+            }
+        ]
         assert platform.cancel_calls == 1
         assert platform.share_create_calls == 1
         assert platform.share_delete_calls == 1
+
+    def test_auto_selects_exactly_three_distinct_runnable_scenarios_when_omitted(
+        self,
+    ) -> None:
+        config, target = _make_lane_config(
+            provider=LiveProviderName.VAPI,
+            scenario_ids=None,
+        )
+        platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
+        runner = LiveProviderLaneRunner(
+            config,
+            http_transport=platform,
+            ws_probe=_StubWebSocketProbe(),
+            sleep_fn=lambda _: None,
+            monotonic_fn=lambda: 0.0,
+            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+        )
+        result = runner.run_provider(target)
+        assert result.scenario_count == 3
+        assert platform.run_post_bodies == [
+            {
+                "trials": 1,
+                "scenario_ids": [
+                    "scenario-alpha",
+                    "scenario-beta",
+                    "scenario-gamma",
+                ],
+            }
+        ]
 
     def test_vapi_pre_b14_listen_payload_without_mode_succeeds(self) -> None:
         config, target = _make_lane_config(provider=LiveProviderName.VAPI)
@@ -1548,6 +1705,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
 
         monkeypatch.setenv(LIVE_VIEW_BASE_URL_ENV_VAR, "https://staging.futureagi.com")
         monkeypatch.setenv(LIVE_VIEW_AUTH_TOKEN_ENV_VAR, "token-1")
+        monkeypatch.setenv(LIVE_VIEW_PROVIDERS_ENV_VAR, "vapi")
         monkeypatch.setenv(LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR, VAPI_ENV_ID)
         monkeypatch.setenv(LIVE_VIEW_VAPI_API_KEY_ENV_VAR, "vapi-key")
         monkeypatch.setenv(LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR, "vapi-asst")
@@ -1557,7 +1715,244 @@ class TestLiveProviderLaneRunnerFailureDetection:
         with pytest.raises(pytest.skip.Exception, match="not configured/selected"):
             e2e_case.test_live_provider_e2e_three_scenario_run(LiveProviderName.RETELL)
 
-    def test_nightly_workflow_is_strictly_opt_in_with_zero_pr_triggers(self) -> None:
+    def test_post_start_validation_failure_cancels_already_created_run(self) -> None:
+        config, target = _make_lane_config()
+        platform_bad_scenario_count = _StubLiveProviderPlatform(
+            run_response_scenario_count=5,
+            run_response_total_calls=5,
+        )
+        with pytest.raises(LiveProviderLaneError, match="exact scenario_count=3"):
+            LiveProviderLaneRunner(
+                config,
+                http_transport=platform_bad_scenario_count,
+                ws_probe=_StubWebSocketProbe(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+            ).run_provider(target)
+        assert platform_bad_scenario_count.cancel_calls == 1
+
+        platform_bad_total_calls = _StubLiveProviderPlatform(
+            run_response_scenario_count=3,
+            run_response_total_calls=6,
+        )
+        with pytest.raises(LiveProviderLaneError, match="exact total_calls=3"):
+            LiveProviderLaneRunner(
+                config,
+                http_transport=platform_bad_total_calls,
+                ws_probe=_StubWebSocketProbe(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+            ).run_provider(target)
+        assert platform_bad_total_calls.cancel_calls == 1
+
+    def test_fewer_than_three_runnable_scenarios_fails_before_post_run(self) -> None:
+        config, target = _make_lane_config(scenario_ids=None)
+        platform = _StubLiveProviderPlatform(
+            environment_scenarios=[
+                {"scenario_key": "scenario-alpha", "status": "ready"},
+                {"scenario_key": "scenario-beta", "status": "ready"},
+                {"scenario_key": "scenario-archived", "status": "archived"},
+            ]
+        )
+        with pytest.raises(LiveProviderLaneError, match="need exactly 3"):
+            LiveProviderLaneRunner(
+                config,
+                http_transport=platform,
+                ws_probe=_StubWebSocketProbe(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+            ).run_provider(target)
+        assert platform.run_post_bodies == []
+
+    def test_stopped_done_trial_must_have_final_receipt_and_closed_listen(self) -> None:
+        config, target = _make_lane_config()
+        platform_missing_receipt = _StubLiveProviderPlatform(
+            stopped_done_trial_final=False
+        )
+        with pytest.raises(StopConfirmationError, match="final=True receipt evidence"):
+            LiveProviderLaneRunner(
+                config,
+                http_transport=platform_missing_receipt,
+                ws_probe=_StubWebSocketProbe(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+            ).run_provider(target)
+
+        platform_open_listen = _StubLiveProviderPlatform(
+            stopped_done_trial_final=True,
+            stopped_done_trial_listen_available=True,
+        )
+        with pytest.raises(StopConfirmationError, match="listen.available=True"):
+            LiveProviderLaneRunner(
+                config,
+                http_transport=platform_open_listen,
+                ws_probe=_StubWebSocketProbe(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+            ).run_provider(target)
+
+    def test_t17_catches_leak_in_raw_persisted_db_events_even_when_api_redacts(
+        self,
+    ) -> None:
+        config, target = _make_lane_config()
+        platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
+
+        class _LeakyRawEventInspector:
+            def load_raw_events(self, test_execution_id: str) -> list[dict[str, Any]]:
+                assert test_execution_id == TEST_EXECUTION_ID
+                return [
+                    {
+                        "event_id": "evt-call-monitor-1",
+                        "event_type": LiveViewEventType.CALL_MONITOR.value,
+                        "payload": {
+                            "scenario_key": "scenario-alpha__t1",
+                            "provider": "vapi",
+                            "listen_url": VAPI_SECRET_LISTEN_URL,
+                            "redacted": True,
+                        },
+                        "rejection_message": None,
+                    }
+                ]
+
+        runner = LiveProviderLaneRunner(
+            config,
+            http_transport=platform,
+            ws_probe=_StubWebSocketProbe(),
+            raw_event_inspector=_LeakyRawEventInspector(),
+            sleep_fn=lambda _: None,
+            monotonic_fn=lambda: 0.0,
+            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+        )
+        with pytest.raises(ListenLeakError) as exc_info:
+            runner.run_provider(target)
+        assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
+
+    def test_t17_catches_leak_in_server_worker_logs(self, tmp_path: Path) -> None:
+        log_file = tmp_path / "worker.log"
+        log_file.write_text(
+            f"INFO call monitor url={VAPI_SECRET_LISTEN_URL}\n",
+            encoding="utf-8",
+        )
+        config, target = _make_lane_config()
+        platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
+        runner = LiveProviderLaneRunner(
+            config,
+            http_transport=platform,
+            ws_probe=_StubWebSocketProbe(),
+            server_log_reader=FileServerLogReader((str(log_file),)),
+            sleep_fn=lambda _: None,
+            monotonic_fn=lambda: 0.0,
+            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+        )
+        with pytest.raises(ListenLeakError) as exc_info:
+            runner.run_provider(target)
+        assert "server/worker logs" in str(exc_info.value)
+        assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
+
+        clean_log = tmp_path / "worker_clean.log"
+        clean_log.write_text("INFO call monitor redacted=true\n", encoding="utf-8")
+        clean_platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
+        clean_result = LiveProviderLaneRunner(
+            config,
+            http_transport=clean_platform,
+            ws_probe=_StubWebSocketProbe(),
+            server_log_reader=FileServerLogReader((str(clean_log),)),
+            sleep_fn=lambda _: None,
+            monotonic_fn=lambda: 0.0,
+            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+        ).run_provider(target)
+        assert clean_result.server_logs_checked is True
+
+    @pytest.mark.integration
+    @pytest.mark.django_db
+    def test_t17_django_orm_raw_event_inspector_checks_persisted_rows(self) -> None:
+        from accounts.models import Organization
+        from django.utils import timezone
+
+        from simulate.models import (
+            HostedHarnessAttempt,
+            HostedHarnessEvent,
+            HostedHarnessJob,
+            RunTest,
+            TestExecution,
+        )
+
+        organization = Organization.objects.create(name="LV-Q3 Raw DB Org")
+        run_test = RunTest.objects.create(
+            name="LV-Q3 Raw DB Run",
+            organization=organization,
+        )
+        execution = TestExecution.objects.create(run_test=run_test)
+        job = HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            run_id=uuid.uuid4(),
+            idempotency_key=f"lv-q3-{uuid.uuid4()}",
+            request_digest="sha256:" + ("a" * 64),
+            schema_version="futureagi.harness-job.v1",
+            payload={},
+            seed=11,
+            scenario_count=3,
+            artifact_level="standard",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now(),
+            run_test=run_test,
+            test_execution=execution,
+        )
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash="b" * 64,
+            fence_hash="c" * 64,
+            expires_at=timezone.now(),
+        )
+        redacted_event = HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"evt-ok-{uuid.uuid4().hex[:12]}",
+            attempt=attempt,
+            sequence=1,
+            live_seq=1,
+            stage="running",
+            event_type=LiveViewEventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": "scenario-alpha__t1",
+                "provider": "vapi",
+                "expires_at": "2026-12-04T10:30:00.000Z",
+                "redacted": True,
+            },
+            digest="sha256:" + ("c" * 64),
+            emitted_at=timezone.now(),
+        )
+        inspector = DjangoOrmRawEventInspector()
+        rows = inspector.load_raw_events(str(execution.id))
+        assert len(rows) == 1
+        assert rows[0]["event_id"] == redacted_event.event_id
+        assert_no_secret_leak_in_raw_persisted_events(
+            rows, forbidden_secrets=[VAPI_SECRET_LISTEN_URL]
+        )
+
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"evt-leak-{uuid.uuid4().hex[:12]}",
+            attempt=attempt,
+            sequence=2,
+            live_seq=2,
+            stage="running",
+            event_type=LiveViewEventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": "scenario-alpha__t1",
+                "provider": "vapi",
+                "listen_url": VAPI_SECRET_LISTEN_URL,
+                "redacted": False,
+            },
+            digest="sha256:" + ("d" * 64),
+            emitted_at=timezone.now(),
+        )
+        leaked_rows = inspector.load_raw_events(str(execution.id))
+        with pytest.raises(ListenLeakError) as exc_info:
+            assert_no_secret_leak_in_raw_persisted_events(
+                leaked_rows, forbidden_secrets=[VAPI_SECRET_LISTEN_URL]
+            )
+        assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
+
+    def test_nightly_workflow_gating_and_provider_mapping_expressions(self) -> None:
         workflow_path = (
             Path(__file__).resolve().parents[3]
             / ".github"
@@ -1575,15 +1970,69 @@ class TestLiveProviderLaneRunnerFailureDetection:
         assert "pull_request" not in triggers
         assert "push" not in triggers
         assert workflow["concurrency"]["cancel-in-progress"] is False
+
         job = workflow["jobs"]["live-providers"]
-        assert "vars.LIVE_VIEW_LIVE_ENABLED == 'true'" in job["if"]
-        assert "future-agi/future-agi" in job["if"]
+        job_if = " ".join(str(job["if"]).split())
+        assert "github.repository == 'future-agi/future-agi'" in job_if
+        assert "vars.LIVE_VIEW_LIVE_ENABLED == 'true'" in job_if
+        # Both schedule and workflow_dispatch must require LIVE_VIEW_LIVE_ENABLED.
+        assert "workflow_dispatch" not in job_if
+        assert "||" not in job_if
+
+        def _eval_job_if(*, repository: str, enabled_var: str) -> bool:
+            return repository == "future-agi/future-agi" and enabled_var == "true"
+
+        assert _eval_job_if(repository="future-agi/future-agi", enabled_var="") is False
+        assert (
+            _eval_job_if(repository="future-agi/future-agi", enabled_var="false")
+            is False
+        )
+        assert _eval_job_if(repository="fork/future-agi", enabled_var="true") is False
+        assert (
+            _eval_job_if(repository="future-agi/future-agi", enabled_var="true") is True
+        )
+
         live_steps = [
             step
             for step in job["steps"]
             if (step.get("env") or {}).get("LIVE_VIEW_LIVE") == "1"
         ]
         assert len(live_steps) == 1
+        providers_expr = str(live_steps[0]["env"]["LIVE_VIEW_PROVIDERS"])
+        assert (
+            "(!inputs.providers || inputs.providers == 'all') && 'vapi,retell' || inputs.providers"
+            in providers_expr
+        )
+
+        def _eval_providers_expr(raw_input: str) -> str:
+            if (not raw_input) or raw_input == "all":
+                return "vapi,retell"
+            return raw_input
+
+        base_dual_env = {
+            LIVE_VIEW_LIVE_ENV_VAR: "1",
+            LIVE_VIEW_BASE_URL_ENV_VAR: "https://staging.futureagi.com",
+            LIVE_VIEW_AUTH_TOKEN_ENV_VAR: "token-1",
+            LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR: VAPI_ENV_ID,
+            LIVE_VIEW_VAPI_API_KEY_ENV_VAR: "vapi-key",
+            LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR: "vapi-asst",
+            LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR: RETELL_ENV_ID,
+            LIVE_VIEW_RETELL_API_KEY_ENV_VAR: "retell-key",
+            LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR: "retell-agent",
+        }
+        expected_sets = {
+            "": {LiveProviderName.VAPI, LiveProviderName.RETELL},
+            "all": {LiveProviderName.VAPI, LiveProviderName.RETELL},
+            "vapi": {LiveProviderName.VAPI},
+            "retell": {LiveProviderName.RETELL},
+        }
+        for dispatch_input, expected_providers in expected_sets.items():
+            resolved = _eval_providers_expr(dispatch_input)
+            parsed = load_live_provider_lane_config(
+                {**base_dual_env, LIVE_VIEW_PROVIDERS_ENV_VAR: resolved}
+            )
+            assert parsed is not None
+            assert set(parsed.providers.keys()) == expected_providers
 
 
 class TestLiveProviderE2ELane:
@@ -1614,13 +2063,16 @@ class TestLiveProviderE2ELane:
 
         result = LiveProviderLaneRunner(config).run_provider(target)
         assert uuid.UUID(result.test_execution_id)
-        assert result.scenario_count >= config.scenario_count
+        assert result.scenario_count == config.scenario_count
         assert result.turns.observed_while_running is True
         assert result.turns.final_was_false is True
         assert result.turns.trial_turns_count >= 1
         assert result.turns.event_turns_count >= 1
         assert result.stop.confirmed is True
         assert result.stop.final_status == LiveRunStatus.STOPPED.value
+        assert (
+            result.stop.verified_final_receipt_count == result.stop.finished_trial_count
+        )
         if provider == LiveProviderName.VAPI:
             assert result.listen.outcome in {
                 ListenCheckOutcome.VAPI_WS_VERIFIED,

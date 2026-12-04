@@ -5,8 +5,9 @@ name: Simulation Live View nightly live-provider E2E
 # against a real sandbox and asserts live turns while running, mid-run stop
 # confirmation with finished-only results, Listen Live (Vapi WS / LiveKit),
 # and T17 secret non-leak across events, logs, and public share payloads.
-# Strictly opt-in: never triggers on pull_request or push, and scheduled runs
-# execute only when repository variable LIVE_VIEW_LIVE_ENABLED == 'true'.
+# Strictly opt-in: never triggers on pull_request or push, and BOTH schedule
+# and workflow_dispatch runs execute only when repository variable
+# LIVE_VIEW_LIVE_ENABLED == 'true'.
 
 on:
   schedule:
@@ -15,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       providers:
-        description: "Provider subset to execute (all configured, vapi, or retell)"
+        description: "Provider subset to execute (all = vapi,retell, or single provider)"
         required: false
         type: choice
         default: all
@@ -42,7 +43,7 @@ jobs:
     name: Live provider E2E (Vapi / Retell)
     if: >-
       github.repository == 'future-agi/future-agi' &&
-      (github.event_name == 'workflow_dispatch' || vars.LIVE_VIEW_LIVE_ENABLED == 'true')
+      vars.LIVE_VIEW_LIVE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -74,6 +75,7 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -v -rs \
             simulate/tests/test_live_view_live_providers.py \
+            -m "not integration" \
             --junitxml="$RUNNER_TEMP/live-view-offline.xml"
 
       - name: Run opt-in live-provider 3-scenario E2E lane
@@ -91,7 +93,7 @@ jobs:
           LIVE_VIEW_RETELL_AGENT_ID: ${{ vars.LIVE_VIEW_RETELL_AGENT_ID }}
           LIVE_VIEW_RETELL_SCENARIO_IDS: ${{ vars.LIVE_VIEW_RETELL_SCENARIO_IDS }}
           LIVE_VIEW_RETELL_API_KEY: ${{ secrets.LIVE_VIEW_RETELL_API_KEY }}
-          LIVE_VIEW_PROVIDERS: ${{ inputs.providers == 'all' && '' || inputs.providers }}
+          LIVE_VIEW_PROVIDERS: ${{ (!inputs.providers || inputs.providers == 'all') && 'vapi,retell' || inputs.providers }}
           LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN: ${{ inputs.require_livekit_listen && '1' || vars.LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN }}
         run: |
           set -euo pipefail

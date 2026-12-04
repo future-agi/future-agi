@@ -1,4 +1,11 @@
-"""Opt-in nightly live-provider E2E lane for Simulation Live View (LIVE_VIEW_LIVE=1)."""
+"""Opt-in nightly live-provider E2E lane for Simulation Live View (LIVE_VIEW_LIVE=1).
+
+Remote-only runs verify T17 non-leak containment across API `/live/events/`,
+public share payloads, and root-logger client logs. Local/DB-attached runs can
+also enable raw persisted `HostedHarnessEvent` inspection
+(`LIVE_VIEW_VERIFY_RAW_DB_EVENTS=1`) and platform/worker log scanning
+(`LIVE_VIEW_SERVER_LOG_PATHS`).
+"""
 
 from __future__ import annotations
 
@@ -10,6 +17,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
 
@@ -43,6 +51,8 @@ LIVE_VIEW_HTTP_TIMEOUT_ENV_VAR = "LIVE_VIEW_HTTP_TIMEOUT_SECONDS"
 LIVE_VIEW_WS_TIMEOUT_ENV_VAR = "LIVE_VIEW_WS_TIMEOUT_SECONDS"
 LIVE_VIEW_CHECK_SHARE_ENV_VAR = "LIVE_VIEW_CHECK_SHARE"
 LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN_ENV_VAR = "LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN"
+LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR = "LIVE_VIEW_VERIFY_RAW_DB_EVENTS"
+LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR = "LIVE_VIEW_SERVER_LOG_PATHS"
 
 LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR = "LIVE_VIEW_VAPI_ENVIRONMENT_ID"
 LIVE_VIEW_VAPI_API_KEY_ENV_VAR = "LIVE_VIEW_VAPI_API_KEY"
@@ -220,6 +230,8 @@ class LiveProviderLaneConfig:
     ws_timeout_seconds: float = DEFAULT_WS_TIMEOUT_SECONDS
     check_share: bool = True
     require_livekit_listen: bool = False
+    verify_raw_db_events: bool = False
+    server_log_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -256,6 +268,16 @@ class WebSocketProbe(Protocol):
         *,
         timeout_seconds: float = DEFAULT_WS_TIMEOUT_SECONDS,
     ) -> WebSocketHandshakeResult: ...
+
+
+class RawEventInspector(Protocol):
+    def load_raw_events(
+        self, test_execution_id: str
+    ) -> Sequence[Mapping[str, Any]]: ...
+
+
+class ServerLogReader(Protocol):
+    def read_log_lines(self) -> Sequence[str]: ...
 
 
 @dataclass(frozen=True)
@@ -301,6 +323,7 @@ class StopVerificationResult:
     confirmed_by: str | None
     finished_trial_count: int
     unfinished_trial_count: int
+    verified_final_receipt_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -313,6 +336,8 @@ class LiveProviderRunResult:
     stop: StopVerificationResult
     share_checked: bool
     events_checked_count: int
+    raw_db_events_checked: bool = False
+    server_logs_checked: bool = False
 
 
 class _ListLogHandler(logging.Handler):
@@ -406,10 +431,10 @@ def _parse_uuid(raw_value: str, name: str, errors: list[str]) -> str:
 def _parse_requested_providers(
     env: Mapping[str, str],
     errors: list[str],
-) -> list[LiveProviderName] | None:
+) -> list[LiveProviderName]:
     raw = str(env.get(LIVE_VIEW_PROVIDERS_ENV_VAR, "")).strip()
     if not raw:
-        return None
+        return [LiveProviderName.VAPI, LiveProviderName.RETELL]
     valid_names = {member.value: member for member in LiveProviderName}
     selected: list[LiveProviderName] = []
     for raw_item in raw.split(","):
@@ -429,6 +454,29 @@ def _parse_requested_providers(
     if not selected and not errors:
         errors.append(f"{LIVE_VIEW_PROVIDERS_ENV_VAR} must name at least one provider")
     return selected
+
+
+def _parse_server_log_paths(
+    env: Mapping[str, str],
+    errors: list[str],
+) -> tuple[str, ...]:
+    raw = str(env.get(LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR, "")).strip()
+    if not raw:
+        return ()
+    paths: list[str] = []
+    for raw_item in raw.split(","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        if not Path(item).is_file():
+            errors.append(
+                f"{LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR} path does not exist or is "
+                f"not a file: {item}"
+            )
+            continue
+        if item not in paths:
+            paths.append(item)
+    return tuple(paths)
 
 
 def _load_provider_config(
@@ -468,10 +516,12 @@ def _load_provider_config(
         parsed_ids = tuple(
             item.strip() for item in raw_scenario_ids.split(",") if item.strip()
         )
-        if len(parsed_ids) != scenario_count:
+        if len(set(parsed_ids)) != len(parsed_ids):
+            errors.append(f"{spec.scenario_ids_var} must contain distinct scenario IDs")
+        elif len(parsed_ids) != scenario_count:
             errors.append(
                 f"{spec.scenario_ids_var} must contain exactly {scenario_count} "
-                f"scenario ID(s), got {len(parsed_ids)}"
+                f"distinct scenario ID(s), got {len(parsed_ids)}"
             )
         else:
             scenario_ids = parsed_ids
@@ -538,43 +588,24 @@ def load_live_provider_lane_config(
     require_livekit_listen = _parse_bool_flag(
         env, LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN_ENV_VAR, False, errors
     )
+    verify_raw_db_events = _parse_bool_flag(
+        env, LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR, False, errors
+    )
+    server_log_paths = _parse_server_log_paths(env, errors)
 
     requested_providers = _parse_requested_providers(env, errors)
     providers: dict[LiveProviderName, ProviderTargetConfig] = {}
 
-    if requested_providers is not None:
-        for provider_name in requested_providers:
-            target = _load_provider_config(
-                env,
-                PROVIDER_ENV_SPECS[provider_name],
-                scenario_count=scenario_count,
-                required=True,
-                errors=errors,
-            )
-            if target is not None:
-                providers[provider_name] = target
-    else:
-        for provider_name, spec in PROVIDER_ENV_SPECS.items():
-            target = _load_provider_config(
-                env,
-                spec,
-                scenario_count=scenario_count,
-                required=False,
-                errors=errors,
-            )
-            if target is not None:
-                providers[provider_name] = target
-        has_provider_error = any("is missing required env var" in err for err in errors)
-        if not providers and not has_provider_error:
-            errors.append(
-                "Configure at least one live provider: Vapi "
-                f"({LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR}, "
-                f"{LIVE_VIEW_VAPI_API_KEY_ENV_VAR}, "
-                f"{LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR}) or Retell "
-                f"({LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR}, "
-                f"{LIVE_VIEW_RETELL_API_KEY_ENV_VAR}, "
-                f"{LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR})"
-            )
+    for provider_name in requested_providers:
+        target = _load_provider_config(
+            env,
+            PROVIDER_ENV_SPECS[provider_name],
+            scenario_count=scenario_count,
+            required=True,
+            errors=errors,
+        )
+        if target is not None:
+            providers[provider_name] = target
 
     if errors:
         joined = "; ".join(errors)
@@ -595,6 +626,8 @@ def load_live_provider_lane_config(
         ws_timeout_seconds=ws_timeout_seconds,
         check_share=check_share,
         require_livekit_listen=require_livekit_listen,
+        verify_raw_db_events=verify_raw_db_events,
+        server_log_paths=server_log_paths,
     )
 
 
@@ -665,6 +698,35 @@ class DefaultWebSocketProbe:
                 connected=False,
                 error=f"{type(exc).__name__} connecting to {redacted}",
             )
+
+
+class DjangoOrmRawEventInspector:
+    """Reads raw persisted HostedHarnessEvent rows directly from PostgreSQL."""
+
+    def load_raw_events(self, test_execution_id: str) -> Sequence[Mapping[str, Any]]:
+        from simulate.models.hosted_harness import HostedHarnessEvent
+
+        return list(
+            HostedHarnessEvent.no_workspace_objects.filter(
+                attempt__job__test_execution_id=test_execution_id
+            )
+            .order_by("sequence")
+            .values("event_id", "event_type", "payload", "rejection_message")
+        )
+
+
+class FileServerLogReader:
+    """Reads configured platform/worker log files for T17 leak inspection."""
+
+    def __init__(self, paths: Sequence[str]) -> None:
+        self._paths = tuple(paths)
+
+    def read_log_lines(self) -> Sequence[str]:
+        lines: list[str] = []
+        for log_path in self._paths:
+            content = Path(log_path).read_text(encoding="utf-8", errors="replace")
+            lines.extend(content.splitlines())
+        return lines
 
 
 def validate_wss_url(url: Any, *, field_name: str) -> str:
@@ -1013,17 +1075,63 @@ def assert_no_secret_leak_in_share_payload(
                 )
 
 
+def assert_no_secret_leak_in_raw_persisted_events(
+    raw_events: Sequence[Mapping[str, Any]],
+    *,
+    forbidden_secrets: Sequence[str],
+) -> None:
+    """Assert T17 containment across raw persisted HostedHarnessEvent DB rows."""
+    for row in raw_events:
+        event_id = row.get("event_id")
+        event_type = row.get("event_type")
+        payload = row.get("payload")
+        if event_type == LiveViewEventType.CALL_MONITOR.value:
+            if not isinstance(payload, Mapping) or payload.get("redacted") is not True:
+                raise ListenLeakError(
+                    "Persisted call_monitor HostedHarnessEvent must store "
+                    f"payload.redacted=True (event_id={event_id!r})"
+                )
+            leaked_keys = sorted(
+                key
+                for key in FORBIDDEN_EVENT_LISTEN_KEYS
+                if payload.get(key) not in (None, "")
+            )
+            if leaked_keys:
+                joined_keys = ", ".join(leaked_keys)
+                raise ListenLeakError(
+                    "Persisted call_monitor HostedHarnessEvent exposed unredacted "
+                    f"key(s): {joined_keys}"
+                )
+        serialized = json.dumps(
+            {
+                "payload": payload,
+                "rejection_message": row.get("rejection_message"),
+            },
+            sort_keys=True,
+            default=str,
+        )
+        _assert_no_secret_substring(
+            serialized,
+            forbidden_secrets=forbidden_secrets,
+            surface=(
+                "persisted HostedHarnessEvent "
+                f"(event_id={event_id!r}, event_type={event_type!r})"
+            ),
+        )
+
+
 def assert_no_secret_leak_in_logs(
     log_messages: Sequence[str],
     *,
     forbidden_secrets: Sequence[str],
+    surface: str = "runner logs",
 ) -> None:
-    """Assert T17 containment across captured runner logs."""
+    """Assert T17 containment across captured client or server/worker logs."""
     joined_logs = "\n".join(log_messages)
     _assert_no_secret_substring(
         joined_logs,
         forbidden_secrets=forbidden_secrets,
-        surface="runner logs",
+        surface=surface,
     )
 
 
@@ -1036,6 +1144,8 @@ class LiveProviderLaneRunner:
         *,
         http_transport: HttpTransport | None = None,
         ws_probe: WebSocketProbe | None = None,
+        raw_event_inspector: RawEventInspector | None = None,
+        server_log_reader: ServerLogReader | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         monotonic_fn: Callable[[], float] = time.monotonic,
         now_epoch_fn: Callable[[], float] = time.time,
@@ -1044,6 +1154,20 @@ class LiveProviderLaneRunner:
         self._config = config
         self._http = http_transport or RequestsHttpTransport()
         self._ws_probe = ws_probe or DefaultWebSocketProbe()
+        self._raw_event_inspector: RawEventInspector | None = (
+            raw_event_inspector
+            if raw_event_inspector is not None
+            else (DjangoOrmRawEventInspector() if config.verify_raw_db_events else None)
+        )
+        self._server_log_reader: ServerLogReader | None = (
+            server_log_reader
+            if server_log_reader is not None
+            else (
+                FileServerLogReader(config.server_log_paths)
+                if config.server_log_paths
+                else None
+            )
+        )
         self._sleep = sleep_fn
         self._monotonic = monotonic_fn
         self._now_epoch = now_epoch_fn
@@ -1094,10 +1218,74 @@ class LiveProviderLaneRunner:
             target.target_id,
         )
 
-    def _start_run(self, target: ProviderTargetConfig) -> tuple[str, int]:
-        payload: dict[str, Any] = {"trials": 1}
+    def _resolve_scenario_ids(self, target: ProviderTargetConfig) -> list[str]:
+        expected_count = self._config.scenario_count
         if target.scenario_ids is not None:
-            payload["scenario_ids"] = list(target.scenario_ids)
+            distinct_ids = list(dict.fromkeys(target.scenario_ids))
+            if len(distinct_ids) != len(target.scenario_ids):
+                raise LiveProviderConfigError(
+                    f"{target.provider.value} scenario_ids must be distinct"
+                )
+            if len(distinct_ids) != expected_count:
+                raise LiveProviderConfigError(
+                    f"{target.provider.value} requires exactly {expected_count} "
+                    f"distinct scenario ID(s), got {len(distinct_ids)}"
+                )
+            return distinct_ids
+
+        response = self._http.request(
+            "GET",
+            self._platform_url(
+                f"/simulate/api/harness-environments/{target.environment_id}/"
+            ),
+            headers=self._platform_headers(),
+            timeout_seconds=self._config.http_timeout_seconds,
+        )
+        if response.status_code != 200 or not isinstance(response.body, Mapping):
+            raise LiveProviderLaneError(
+                f"Failed to fetch environment {target.environment_id} to select "
+                f"{expected_count} scenarios: HTTP {response.status_code}"
+            )
+        scenarios = response.body.get("scenarios")
+        if not isinstance(scenarios, list):
+            raise LiveProviderLaneError(
+                f"Environment {target.environment_id} detail missing scenarios list"
+            )
+
+        selected: list[str] = []
+        seen: set[str] = set()
+        for entry in scenarios:
+            if not isinstance(entry, Mapping):
+                continue
+            if str(entry.get("status") or "").strip().lower() == "archived":
+                continue
+            scenario_key = entry.get("scenario_key")
+            if not isinstance(scenario_key, str) or not scenario_key.strip():
+                continue
+            normalized_key = scenario_key.strip()
+            if normalized_key in seen:
+                continue
+            seen.add(normalized_key)
+            selected.append(normalized_key)
+            if len(selected) == expected_count:
+                break
+
+        if len(selected) != expected_count:
+            raise LiveProviderLaneError(
+                f"Environment {target.environment_id} has only {len(selected)} "
+                f"distinct runnable scenario(s); need exactly {expected_count}"
+            )
+        return selected
+
+    def _submit_run(
+        self,
+        target: ProviderTargetConfig,
+        selected_scenario_ids: Sequence[str],
+    ) -> tuple[str, Mapping[str, Any]]:
+        payload: dict[str, Any] = {
+            "trials": 1,
+            "scenario_ids": list(selected_scenario_ids),
+        }
 
         response = self._http.request(
             "POST",
@@ -1122,17 +1310,35 @@ class LiveProviderLaneRunner:
             )
 
         test_execution_id = response.body.get("test_execution_id")
-        scenario_count = response.body.get("scenario_count")
         if not isinstance(test_execution_id, str) or not test_execution_id.strip():
             raise LiveProviderLaneError("Run start response missing test_execution_id")
+        return test_execution_id.strip(), response.body
+
+    def _validate_started_run(
+        self,
+        target: ProviderTargetConfig,
+        test_execution_id: str,
+        body: Mapping[str, Any],
+    ) -> int:
+        scenario_count = body.get("scenario_count")
         if (
             not isinstance(scenario_count, int)
             or isinstance(scenario_count, bool)
-            or scenario_count < self._config.scenario_count
+            or scenario_count != self._config.scenario_count
         ):
             raise LiveProviderLaneError(
-                f"Expected at least {self._config.scenario_count} scenarios for "
+                f"Expected exact scenario_count={self._config.scenario_count} for "
                 f"{target.provider.value}, got scenario_count={scenario_count!r}"
+            )
+        total_calls = body.get("total_calls")
+        if (
+            not isinstance(total_calls, int)
+            or isinstance(total_calls, bool)
+            or total_calls != self._config.scenario_count
+        ):
+            raise LiveProviderLaneError(
+                f"Expected exact total_calls={self._config.scenario_count} for "
+                f"{target.provider.value}, got total_calls={total_calls!r}"
             )
         logger.info(
             "Started live provider run provider=%s execution_id=%s scenarios=%d",
@@ -1140,7 +1346,7 @@ class LiveProviderLaneRunner:
             test_execution_id,
             scenario_count,
         )
-        return test_execution_id, scenario_count
+        return scenario_count
 
     def _fetch_snapshot(self, test_execution_id: str) -> Mapping[str, Any]:
         response = self._http.request(
@@ -1539,6 +1745,43 @@ class LiveProviderLaneRunner:
                 finished_count, unfinished_count = validate_finished_only_results(
                     snapshot
                 )
+                if finished_count + unfinished_count != self._config.scenario_count:
+                    raise StopConfirmationError(
+                        "Stopped run trial total mismatch: "
+                        f"finished({finished_count}) + unfinished({unfinished_count}) "
+                        f"!= expected({self._config.scenario_count})"
+                    )
+                verified_final_receipt_count = 0
+                for trial in snapshot["trials"]:
+                    state = trial.get("state")
+                    call_execution_id = str(trial["call_execution_id"])
+                    if state == LiveTrialState.DONE.value:
+                        evidence = self._fetch_trial_evidence(
+                            test_execution_id, call_execution_id
+                        )
+                        if evidence.get("final") is not True:
+                            raise StopConfirmationError(
+                                f"Done trial {call_execution_id} in stopped run must "
+                                f"report final=True receipt evidence, got "
+                                f"{evidence.get('final')!r}"
+                            )
+                        listen_after = evidence.get("listen")
+                        if (
+                            isinstance(listen_after, Mapping)
+                            and listen_after.get("available") is True
+                        ):
+                            raise StopConfirmationError(
+                                f"Done trial {call_execution_id} in stopped run must "
+                                "not keep listen.available=True"
+                            )
+                        verified_final_receipt_count += 1
+                    elif state in _UNFINISHED_TRIAL_STATES:
+                        if trial.get("verdict") is not None:
+                            raise StopConfirmationError(
+                                f"Unfinished trial {call_execution_id} must keep "
+                                "verdict=None"
+                            )
+
                 stop_kind_raw = stop_payload.get("kind")
                 return StopVerificationResult(
                     observed_stop_requested=observed_stop_requested,
@@ -1551,6 +1794,7 @@ class LiveProviderLaneRunner:
                     confirmed_by=str(confirmed_by),
                     finished_trial_count=finished_count,
                     unfinished_trial_count=unfinished_count,
+                    verified_final_receipt_count=verified_final_receipt_count,
                 )
 
             if self._monotonic() >= deadline:
@@ -1635,7 +1879,13 @@ class LiveProviderLaneRunner:
             if self._preflight_provider:
                 self._preflight_target_provider(target)
 
-            test_execution_id, scenario_count = self._start_run(target)
+            selected_scenario_ids = self._resolve_scenario_ids(target)
+            test_execution_id, start_body = self._submit_run(
+                target, selected_scenario_ids
+            )
+            scenario_count = self._validate_started_run(
+                target, test_execution_id, start_body
+            )
 
             (
                 turns_observation,
@@ -1661,6 +1911,21 @@ class LiveProviderLaneRunner:
                 all_events, forbidden_secrets=observed_secrets
             )
 
+            raw_db_events_checked = False
+            if self._raw_event_inspector is not None:
+                raw_events = self._raw_event_inspector.load_raw_events(
+                    test_execution_id
+                )
+                if not raw_events and all_events:
+                    raise SnapshotInvariantError(
+                        "Raw DB event inspection returned zero HostedHarnessEvent "
+                        f"rows for execution_id={test_execution_id}"
+                    )
+                assert_no_secret_leak_in_raw_persisted_events(
+                    raw_events, forbidden_secrets=observed_secrets
+                )
+                raw_db_events_checked = True
+
             share_checked = False
             if self._config.check_share:
                 self._verify_share_non_leak(
@@ -1669,8 +1934,20 @@ class LiveProviderLaneRunner:
                 share_checked = True
 
             assert_no_secret_leak_in_logs(
-                log_handler.messages, forbidden_secrets=observed_secrets
+                log_handler.messages,
+                forbidden_secrets=observed_secrets,
+                surface="runner logs",
             )
+
+            server_logs_checked = False
+            if self._server_log_reader is not None:
+                server_log_lines = self._server_log_reader.read_log_lines()
+                assert_no_secret_leak_in_logs(
+                    server_log_lines,
+                    forbidden_secrets=observed_secrets,
+                    surface="server/worker logs",
+                )
+                server_logs_checked = True
 
             completed = True
             return LiveProviderRunResult(
@@ -1682,6 +1959,8 @@ class LiveProviderLaneRunner:
                 stop=stop_result,
                 share_checked=share_checked,
                 events_checked_count=len(all_events),
+                raw_db_events_checked=raw_db_events_checked,
+                server_logs_checked=server_logs_checked,
             )
         finally:
             if not completed and test_execution_id is not None and not cancel_requested:
