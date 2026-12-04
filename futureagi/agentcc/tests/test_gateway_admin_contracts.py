@@ -78,6 +78,41 @@ def test_vertex_provider_paste_builds_trusted_endpoint_and_contract():
         )
 
 
+@pytest.mark.parametrize(
+    ("location", "expected_base_url"),
+    [
+        (
+            "eu",
+            "https://aiplatform.eu.rep.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/eu",
+        ),
+        (
+            "us",
+            "https://aiplatform.us.rep.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/us",
+        ),
+        (
+            "global",
+            "https://aiplatform.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/global",
+        ),
+        (
+            "europe-west3",
+            "https://europe-west3-aiplatform.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/europe-west3",
+        ),
+    ],
+)
+def test_vertex_provider_base_url_follows_location(location, expected_base_url):
+    prepared = _prepare_vertex_provider_config(
+        {"gcp_project": "demo-project", "gcp_location": location},
+    )
+
+    assert prepared["base_url"] == expected_base_url
+    assert prepared["api_format"] == "gemini"
+    assert "gcp_location" not in prepared
+
+
 def test_shared_org_config_fixture_validates_against_generated_python_contract():
     payload = json.loads(ORG_CONFIG_FIXTURE.read_text())
 

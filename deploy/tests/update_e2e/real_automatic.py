@@ -320,7 +320,7 @@ def setup_timeout_seconds(policy):
     return source_observation_seconds(policy, SETUP_SOURCE_OBSERVATIONS) + SETUP_ANCILLARY_SECONDS
 
 
-def acceptance_reserve_seconds(mode):
+def acceptance_reserve_seconds(mode, scenarios=None):
     """LOWER bound on job time qualification must leave for the scenarios.
 
     Not an updater budget and not a guard waiver: it only bounds each in-job
@@ -332,17 +332,26 @@ def acceptance_reserve_seconds(mode):
     before every wait. Per fresh A install: one measured first boot (2x+60).
     Per update: a cron pickup (2 periods+60), a target start (2x boot+60) and
     the stability period. A restore adds the restored A start and the later
-    latched cron wake.
+    latched cron wake. `scenarios` names the upgrade scenarios this process
+    runs (one per parallel job); None means every scenario of the mode.
     """
     # Each fresh A also needs setup; each update its pre-stop source passes.
     # Only their full stability periods are certain, which keeps this a LOWER bound.
     boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*STABILITY_SECONDS
     update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + STABILITY_SECONDS
               + PRE_COLD_SOURCE_OBSERVATIONS*STABILITY_SECONDS)
+    forward = boot + update
+    restore = boot + update + 2*MEASURED_FIRST_BOOT_SECONDS+60 + 2*CRON_PERIOD_SECONDS+60
     if mode == 'a-b-c':
+        if scenarios is not None and list(scenarios) != ['forward']:
+            raise ValueError('a-b-c runs only its forward scenario')
         return boot + 2*update
     if mode == 'upgrade':
-        return (boot + update) + (boot + update + 2*MEASURED_FIRST_BOOT_SECONDS+60 + 2*CRON_PERIOD_SECONDS+60)
+        selected = ['forward', 'restore'] if scenarios is None else list(scenarios)
+        if (not selected or len(set(selected)) != len(selected)
+                or not set(selected) <= {'forward', 'restore'}):
+            raise ValueError('unknown upgrade scenario selection')
+        return sum(forward if name == 'forward' else restore for name in selected)
     raise ValueError('unknown acceptance mode')
 
 
@@ -1603,8 +1612,19 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         return self.model
 
     def containers(self) -> list:
+        # Compose can remove a container (a one-off run, a recreate) between the
+        # listing and the inspect. Inspect each id on its own and skip one that is
+        # no longer listed; an id that is still there must inspect cleanly.
         ids = self.docker("ps", "-aq", "--filter", "label=com.docker.compose.project=" + self.project).stdout.split()
-        return json.loads(self.docker("inspect", *[s.decode() for s in ids]).stdout) if ids else []
+        rows = []
+        for container in (s.decode() for s in ids):
+            inspected = self.docker("inspect", container, check=False)
+            if inspected.returncode == 0:
+                rows.extend(json.loads(inspected.stdout))
+                continue
+            if self.docker("ps", "-aq", "--no-trunc", "--filter", "id=" + container).stdout.split():
+                rows.extend(json.loads(self.docker("inspect", container).stdout))
+        return rows
 
     def service_id(self, service: str) -> str:
         matches = [c["Id"] for c in self.containers()

@@ -80,6 +80,7 @@ beforeEach(() => {
     if (url.endsWith('/inspection/files/')) return envelope({ path: 'AGENTS.md', version_id: versionId, digest, sha256: 'hash', total_chars: 15, offset: 0, next_offset: null, eof: true, text: '# Exact policy' });
     if (url.endsWith('/draft/')) throw { statusCode: 404, code: 'draft_not_found' };
     if (url === '/model-hub/skills/') return envelope(page([]));
+    if (url === '/model-hub/skills/limits/') return envelope({ max_tags: 20, max_files: 200, max_file_bytes: 524288, max_version_bytes: 2097152, max_zip_bytes: 10485760, max_unzipped_bytes: 20971520, max_import_skills: 50, max_loose_files: 200 });
     throw new Error(`Unexpected HTTP read ${url}`);
   });
 });
