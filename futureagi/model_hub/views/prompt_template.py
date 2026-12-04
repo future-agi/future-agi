@@ -25,8 +25,11 @@ except ImportError:
     PromptGenerator = _ee_stub("PromptGenerator")
     PromptSuggestionGenerator = _ee_stub("PromptSuggestionGenerator")
     SyntheticDataAgent = _ee_stub("SyntheticDataAgent")
+import atexit
+import concurrent.futures
+
 from django.core.cache import cache
-from django.db import close_old_connections, models, transaction
+from django.db import close_old_connections, connection, models, transaction
 from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
@@ -43,22 +46,6 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.models.organization import Organization
-from model_hub.serializers.prompt_requests import (
-    PromptRunRequestSerializer,
-    PromptRunStatusQuerySerializer,
-    PromptRunStatusResponseSerializer,
-    PromptTemplateListQuerySerializer,
-    PromptTemplatePatchSerializer,
-    PromptVersionsQuerySerializer,
-)
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-
-logger = structlog.get_logger(__name__)
-import atexit
-import concurrent.futures
-
-from django.db import connection
-
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
@@ -83,7 +70,6 @@ from model_hub.models.choices import ModalityType, OwnerChoices, StatusType
 from model_hub.models.develop_dataset import (
     Cell,
     Column,
-    Dataset,
     KnowledgeBaseFile,
     Row,
 )
@@ -103,6 +89,14 @@ from model_hub.serializers.contracts import (
     UploadFileResponseSerializer,
 )
 from model_hub.serializers.prompt_folder import PromptFolderSerializer
+from model_hub.serializers.prompt_requests import (
+    PromptRunRequestSerializer,
+    PromptRunStatusQuerySerializer,
+    PromptRunStatusResponseSerializer,
+    PromptTemplateListQuerySerializer,
+    PromptTemplatePatchSerializer,
+    PromptVersionsQuerySerializer,
+)
 from model_hub.serializers.prompt_template import (
     CommitSerializer,
     CompareVersionsSerializer,
@@ -119,6 +113,10 @@ from model_hub.serializers.prompt_template import (
     VersionDefaultSerializer,
 )
 from model_hub.services.prompt_placeholder import validate_and_parse_placeholder
+from model_hub.services.prompt_service import (
+    delete_prompt_template,
+    set_default_prompt_version,
+)
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -138,6 +136,7 @@ from model_hub.utils.workspace_scope import (
     scoped_dataset_queryset,
 )
 from model_hub.views.eval_runner import EvaluationRunner
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import BASE_URL
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -158,6 +157,8 @@ from tfc.utils.storage import (
     upload_document_to_s3,
     upload_image_to_s3,
 )
+
+logger = structlog.get_logger(__name__)
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
 # These can't be migrated to Temporal as they require 'self' context
@@ -2506,14 +2507,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 return self._gm.bad_request("Invalid evaluation configuration id.")
 
-            existing_eval_configs = set(
+            existing_eval_configs = {
                 str(config_id)
                 for config_id in PromptEvalConfig.objects.filter(
                     id__in=prompt_eval_config_ids,
                     prompt_template=template,
                     deleted=False,
                 ).values_list("id", flat=True)
-            )
+            }
             missing_eval_configs = [
                 config_id
                 for config_id in prompt_eval_config_ids
@@ -2859,7 +2860,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 try:
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
-                    token_usage_properties = lambda token_usage: {}
+
+                    def token_usage_properties(token_usage):
+                        return {}
 
                 if (
                     emit is not None
@@ -3318,29 +3321,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         validated_data = serializer.validated_data
 
         try:
-            with transaction.atomic():
-                version_obj = PromptVersion.objects.select_for_update().get(
-                    original_template=template,
-                    template_version=validated_data.get("version_name"),
-                    deleted=False,
-                )
-
-                now = timezone.now()
-                PromptVersion.objects.filter(
-                    original_template=template,
-                    deleted=False,
-                ).exclude(id=version_obj.id).update(
-                    is_default=False,
-                    updated_at=now,
-                )
-                version_obj.is_default = True
-                version_obj.updated_at = now
-                version_obj.save(update_fields=["is_default", "updated_at"])
-
+            version_obj = set_default_prompt_version(
+                template=template,
+                version_name=validated_data.get("version_name"),
+            )
             return self._gm.success_response(
                 PromptHistoryExecutionSerializer(version_obj).data
             )
-
         except PromptVersion.DoesNotExist:
             return self._gm.bad_request("Prompt Version Not Found")
 
@@ -3443,16 +3430,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
     def perform_destroy(self, instance):
-        now = timezone.now()
-        instance.deleted = True
-        instance.deleted_at = now
-        instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
-
-        # Mark all versions of the template as inactive
-        PromptVersion.objects.filter(original_template=instance).update(
-            deleted=True,
-            deleted_at=now,
-        )
+        delete_prompt_template(instance)
 
     @action(detail=False, methods=["post"], url_path="generate-prompt")
     def generate_prompt(self, request):
@@ -3510,7 +3488,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 try:
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
-                    token_usage_properties = lambda token_usage: {}
+
+                    def token_usage_properties(token_usage):
+                        return {}
 
                 _org = (
                     getattr(request, "organization", None) or request.user.organization
@@ -3648,7 +3628,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 try:
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
-                    token_usage_properties = lambda token_usage: {}
+
+                    def token_usage_properties(token_usage):
+                        return {}
 
                 _org = (
                     getattr(request, "organization", None) or request.user.organization

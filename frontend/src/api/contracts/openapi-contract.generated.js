@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1424,
+  endpointCount: 1429,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -61850,6 +61850,239 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/workspace-config/plans/": {
+      get: {
+        operationId: "workspace-config_plans_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          applied: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pending",
+                "applying",
+                "applied",
+                "partially_applied",
+                "failed",
+              ],
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 20,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ConfigPlanListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "workspace-config_plans_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CreatePlanRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/plans/{ref}/": {
+      get: {
+        operationId: "workspace-config_plans_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/plans/{ref}/apply/": {
+      post: {
+        operationId: "workspace-config_plans_apply_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ApplyPlanRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/plans/{ref}/rollback/": {
+      post: {
+        operationId: "workspace-config_plans_rollback_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RollbackPlanRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/state/": {
+      get: {
+        operationId: "workspace-config_state_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WorkspaceConfigStateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
   },
   definitions: {
     AIEvalWriterRequest: {
@@ -70215,6 +70448,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ApplyPlanRequest: {
+      type: "object",
+      properties: {
+        acknowledge_irreversible: {
+          title: "Acknowledge irreversible",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     AskCheckRequest: {
       required: ["selection", "questions"],
       type: "object",
@@ -73897,6 +74140,140 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConfigPlanListResponse: {
+      required: ["count", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+        },
+      },
+    },
+    ConfigPlanResponse: {
+      required: [
+        "id",
+        "ref",
+        "workspace",
+        "origin",
+        "source_label",
+        "source_workspace",
+        "source_plan_ref",
+        "status",
+        "summary",
+        "has_irreversible",
+        "can_rollback",
+        "changes",
+        "results",
+        "is_stale",
+        "stale_items",
+        "created_by",
+        "created_at",
+        "applied_by",
+        "applied_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        ref: {
+          title: "Ref",
+          type: "string",
+          minLength: 1,
+        },
+        workspace: {
+          $ref: "#/definitions/WorkspaceRef",
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          enum: ["file", "promote", "rollback"],
+        },
+        source_label: {
+          title: "Source label",
+          type: "string",
+        },
+        source_workspace: {
+          $ref: "#/definitions/WorkspaceRef",
+        },
+        source_plan_ref: {
+          title: "Source plan ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "pending",
+            "applying",
+            "applied",
+            "partially_applied",
+            "failed",
+          ],
+        },
+        summary: {
+          $ref: "#/definitions/PlanSummaryCounts",
+        },
+        has_irreversible: {
+          title: "Has irreversible",
+          type: "boolean",
+        },
+        can_rollback: {
+          title: "Can rollback",
+          type: "boolean",
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PlanChange",
+          },
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ChangeResult",
+          },
+        },
+        is_stale: {
+          title: "Is stale",
+          type: "boolean",
+        },
+        stale_items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/StaleItem",
+          },
+        },
+        created_by: {
+          $ref: "#/definitions/ActorRef",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        applied_by: {
+          $ref: "#/definitions/ActorRef",
+        },
+        applied_at: {
+          title: "Applied at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
     ConnectedAgentResponse: {
       type: "object",
       properties: {
@@ -74309,6 +74686,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Target node id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    CreatePlanRequest: {
+      type: "object",
+      properties: {
+        origin: {
+          title: "Origin",
+          type: "string",
+          enum: ["file", "promote"],
+          default: "file",
+        },
+        document: {
+          title: "Document",
+          type: "object",
+        },
+        source_label: {
+          title: "Source label",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+        source_workspace_id: {
+          title: "Source workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -102913,6 +103317,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RollbackPlanRequest: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
     RootSpansResponse: {
       required: ["result"],
       type: "object",
@@ -118380,6 +118789,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WorkspaceConfigStateResponse: {
+      required: ["workspace", "items", "document"],
+      type: "object",
+      properties: {
+        workspace: {
+          $ref: "#/definitions/WorkspaceRef",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManagedSettingItem",
+          },
+        },
+        document: {
+          $ref: "#/definitions/WorkspaceSettingsDocument",
+        },
+      },
+    },
     WorkspaceCreateRequest: {
       required: ["name"],
       type: "object",
@@ -126563,6 +126990,243 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           "x-nullable": true,
+        },
+      },
+    },
+    ActorRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ChangeResult: {
+      required: [
+        "kind",
+        "key",
+        "status",
+        "error_code",
+        "message",
+        "object_id",
+        "after_hash",
+        "new_version_id",
+        "removed_at",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompts"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["applied", "failed", "not_started"],
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        object_id: {
+          title: "Object id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        after_hash: {
+          title: "After hash",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        new_version_id: {
+          title: "New version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        removed_at: {
+          title: "Removed at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    PlanChange: {
+      required: [
+        "kind",
+        "key",
+        "op",
+        "summary",
+        "object_id",
+        "base_hash",
+        "target_hash",
+        "before_spec",
+        "before_version_id",
+        "removed_at",
+        "reversible",
+        "undo_note",
+        "drift",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompts"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: [
+            "add",
+            "change",
+            "remove",
+            "adopt",
+            "revert",
+            "restore",
+            "release",
+          ],
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          minLength: 1,
+        },
+        object_id: {
+          title: "Object id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        base_hash: {
+          title: "Base hash",
+          type: "string",
+          minLength: 1,
+        },
+        target_hash: {
+          title: "Target hash",
+          type: "string",
+          minLength: 1,
+        },
+        before_spec: {
+          title: "Before spec",
+          type: "object",
+          "x-nullable": true,
+        },
+        before_version_id: {
+          title: "Before version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        removed_at: {
+          title: "Removed at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reversible: {
+          title: "Reversible",
+          type: "boolean",
+        },
+        undo_note: {
+          title: "Undo note",
+          type: "string",
+          minLength: 1,
+        },
+        drift: {
+          title: "Drift",
+          type: "boolean",
+        },
+      },
+    },
+    PlanSummaryCounts: {
+      required: ["add", "change", "remove", "adopt"],
+      type: "object",
+      properties: {
+        add: {
+          title: "Add",
+          type: "integer",
+        },
+        change: {
+          title: "Change",
+          type: "integer",
+        },
+        remove: {
+          title: "Remove",
+          type: "integer",
+        },
+        adopt: {
+          title: "Adopt",
+          type: "integer",
+        },
+      },
+    },
+    StaleItem: {
+      required: ["kind", "key", "reason"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    WorkspaceRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -163832,6 +164496,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ManagedSettingItem: {
+      required: ["kind", "key", "object_id", "state", "last_plan"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompts"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        object_id: {
+          title: "Object id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["in_sync", "drift", "missing"],
+        },
+        last_plan: {
+          title: "Last plan",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    WorkspaceSettingsDocument: {
+      required: ["version"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        prompts: {
+          title: "Prompts",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/PromptSettingSpec",
+          },
+        },
+      },
+    },
     WorkspaceCreateResult: {
       required: [
         "workspace",
@@ -187950,6 +188663,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PromptSettingSpec: {
+      required: ["messages"],
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        configuration: {
+          title: "Configuration",
+          type: "object",
+        },
+        messages: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PromptSettingMessage",
+          },
+        },
+        placeholders: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+      },
+    },
     WorkspaceCreateUserError: {
       required: ["email", "error"],
       type: "object",
@@ -192779,6 +193523,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Count",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    PromptSettingMessage: {
+      required: ["role", "content"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        content: {
+          title: "Content",
+          type: "object",
+        },
+        name: {
+          title: "Name",
+          type: "string",
         },
       },
     },

@@ -1,0 +1,463 @@
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ConfigPlan, WorkspaceConfigState } from "../api";
+import PlanDrawer from "../PlanDrawer";
+import PromoteDrawer from "../PromoteDrawer";
+import SettingsAsCodeSection from "../SettingsAsCodeSection";
+
+const apiMocks = vi.hoisted(() => ({
+  fetchWorkspaceConfigState: vi.fn(),
+  fetchConfigPlans: vi.fn(),
+  fetchConfigPlanDetail: vi.fn(),
+  applyConfigPlan: vi.fn(),
+  createPromotePlan: vi.fn(),
+  createRollbackPlan: vi.fn(),
+}));
+
+const workspaceState = vi.hoisted(() => ({
+  currentWorkspaceId: "ws-staging",
+  currentWorkspaceName: "staging",
+  currentWorkspaceDisplayName: "Staging",
+  currentWorkspaceRole: "workspace_admin",
+  wsLevel: 8,
+}));
+
+const authState = vi.hoisted(() => ({
+  user: { id: "u-1", organization_role: "Owner", role: "Owner" },
+}));
+
+const workspacesData = vi.hoisted(() => ({
+  data: [
+    { id: "ws-staging", name: "staging", display_name: "Staging" },
+    { id: "ws-prod", name: "production", display_name: "Production" },
+  ],
+}));
+
+vi.mock("../api", () => apiMocks);
+
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => workspaceState,
+}));
+
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => authState,
+}));
+
+vi.mock("src/api/workspaces/list", () => ({
+  useWorkspacesList: () => ({ data: workspacesData.data }),
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+}));
+
+const testTheme = createTheme({
+  palette: {
+    // @ts-expect-error custom DS palette tokens used in components
+    status: {
+      success: { bg: "#e8f5e9", fg: "#1b5e20", solid: "#2e7d32" },
+      warning: { bg: "#fff8e1", fg: "#b45309", solid: "#d97706" },
+      danger: { bg: "#ffebee", fg: "#b91c1c", solid: "#dc2626" },
+      info: { bg: "#e3f2fd", fg: "#1d4ed8", solid: "#2563eb" },
+      neutral: { bg: "#f3f4f6", fg: "#4b5563", solid: "#6b7280" },
+    },
+  },
+});
+
+function renderWithProviders(
+  ui: ReactNode,
+  initialEntries = ["/dashboard/settings/developer"],
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={testTheme}>
+        <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function makePlan(overrides: Partial<ConfigPlan> = {}): ConfigPlan {
+  return {
+    id: "7f3a9c21-0000-4000-8000-000000000001",
+    ref: "plan-7f3a9c21",
+    workspace: { id: "ws-staging", name: "staging" },
+    origin: "file",
+    source_label: "futureagi.settings.yaml @ 3c9e1d2",
+    source_workspace: null,
+    source_plan_ref: null,
+    status: "pending",
+    summary: { add: 1, change: 1, remove: 0, adopt: 0 },
+    has_irreversible: false,
+    can_rollback: false,
+    changes: [
+      {
+        kind: "prompts",
+        key: "refund-policy",
+        op: "add",
+        summary: "New prompt (gpt-4o-mini)",
+        object_id: null,
+        base_hash: "absent",
+        target_hash: "hash-a",
+        before_spec: null,
+        before_version_id: null,
+        removed_at: null,
+        reversible: true,
+        undo_note: "Removes the prompt again",
+        drift: false,
+      },
+      {
+        kind: "prompts",
+        key: "support-greeting",
+        op: "change",
+        summary: "New default version (system message changed)",
+        object_id: "00000000-0000-4000-8000-000000000011",
+        base_hash: "hash-old",
+        target_hash: "hash-new",
+        before_spec: null,
+        before_version_id: "00000000-0000-4000-8000-000000000022",
+        removed_at: null,
+        reversible: true,
+        undo_note: "Sets v1 back as the default; new version stays in history",
+        drift: false,
+      },
+    ],
+    results: [],
+    is_stale: false,
+    stale_items: [],
+    created_by: { id: "u-1", name: "Priya N." },
+    created_at: new Date().toISOString(),
+    applied_by: null,
+    applied_at: null,
+    ...overrides,
+  };
+}
+
+describe("PlanDrawer", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders a pending reversible plan without the irreversible checkbox and applies on click", async () => {
+    const pending = makePlan();
+    const applied = makePlan({
+      status: "applied",
+      applied_by: { id: "u-1", name: "Priya N." },
+      applied_at: new Date().toISOString(),
+      results: [
+        {
+          kind: "prompts",
+          key: "refund-policy",
+          status: "applied",
+          error_code: null,
+          message: null,
+          object_id: "00000000-0000-4000-8000-000000000099",
+          after_hash: "hash-a",
+          new_version_id: null,
+          removed_at: null,
+        },
+      ],
+    });
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(pending);
+    apiMocks.applyConfigPlan.mockResolvedValue(applied);
+
+    renderWithProviders(
+      <PlanDrawer
+        open
+        workspaceId="ws-staging"
+        planRef="plan-7f3a9c21"
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText("prompts/refund-policy"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("prompts/support-greeting")).toBeInTheDocument();
+    // Irreversible checkbox stays hidden in v1 when all changes are reversible.
+    expect(
+      screen.queryByText(/I understand one change is irreversible/i),
+    ).not.toBeInTheDocument();
+
+    const applyBtn = screen.getByRole("button", { name: "Apply to staging" });
+    expect(applyBtn).toBeEnabled();
+    fireEvent.click(applyBtn);
+
+    await waitFor(() => {
+      expect(apiMocks.applyConfigPlan).toHaveBeenCalledWith("plan-7f3a9c21", {
+        acknowledge_irreversible: false,
+      });
+    });
+    expect(await screen.findByText("Applied to staging.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Applied" })).toBeDisabled();
+  });
+
+  it("shows the stale banner and disables Apply when the plan is out of date", async () => {
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(
+      makePlan({
+        is_stale: true,
+        stale_items: [
+          {
+            kind: "prompts",
+            key: "support-greeting",
+            reason: "Changed in the workspace after this plan was created.",
+          },
+        ],
+      }),
+    );
+
+    renderWithProviders(
+      <PlanDrawer
+        open
+        workspaceId="ws-staging"
+        planRef="plan-7f3a9c21"
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText(/Out of date · run fagi settings plan again/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Apply to staging" }),
+    ).toBeDisabled();
+  });
+
+  it("shows the partial-apply banner and per-row statuses when apply stopped partway", async () => {
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(
+      makePlan({
+        status: "partially_applied",
+        results: [
+          {
+            kind: "prompts",
+            key: "refund-policy",
+            status: "applied",
+            error_code: null,
+            message: null,
+            object_id: null,
+            after_hash: "hash-a",
+            new_version_id: null,
+            removed_at: null,
+          },
+          {
+            kind: "prompts",
+            key: "support-greeting",
+            status: "failed",
+            error_code: "name_taken",
+            message:
+              "a prompt with this name was created while the plan applied",
+            object_id: null,
+            after_hash: null,
+            new_version_id: null,
+            removed_at: null,
+          },
+        ],
+      }),
+    );
+
+    renderWithProviders(
+      <PlanDrawer
+        open
+        workspaceId="ws-staging"
+        planRef="plan-7f3a9c21"
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        /1 of 2 applied · prompts\/support-greeting: a prompt with this name was created while the plan applied · plan again/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Applied")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Apply to staging" }),
+    ).toBeDisabled();
+  });
+
+  it("requires ticking the irreversible confirmation when has_irreversible is true", async () => {
+    const plan = makePlan({
+      has_irreversible: true,
+      changes: [
+        {
+          ...makePlan().changes[0],
+          op: "remove",
+          reversible: false,
+          undo_note: "Cannot be undone",
+        },
+      ],
+    });
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(plan);
+
+    renderWithProviders(
+      <PlanDrawer
+        open
+        workspaceId="ws-staging"
+        planRef="plan-7f3a9c21"
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /I understand one change is irreversible/i,
+    });
+    const applyBtn = screen.getByRole("button", { name: "Apply to staging" });
+    expect(applyBtn).toBeDisabled();
+
+    fireEvent.click(checkbox);
+    expect(applyBtn).toBeEnabled();
+  });
+});
+
+describe("PromoteDrawer", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("gates promotion on typing the exact target workspace name", async () => {
+    const promotePlan = makePlan({
+      ref: "plan-99aabbcc",
+      origin: "promote",
+      workspace: { id: "ws-prod", name: "production" },
+      source_workspace: { id: "ws-staging", name: "staging" },
+      source_plan_ref: "plan-11223344",
+      source_label: "from staging @ plan-11223344",
+    });
+    apiMocks.createPromotePlan.mockResolvedValue(promotePlan);
+    apiMocks.applyConfigPlan.mockResolvedValue({
+      ...promotePlan,
+      status: "applied",
+    });
+
+    renderWithProviders(
+      <PromoteDrawer
+        open
+        targetWorkspaceId="ws-prod"
+        targetWorkspaceName="production"
+        workspaces={workspacesData.data}
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    const select = screen.getByLabelText("Source workspace");
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByRole("option", { name: "staging" }));
+
+    expect(
+      await screen.findByText("prompts/refund-policy"),
+    ).toBeInTheDocument();
+
+    const promoteBtn = screen.getByRole("button", {
+      name: "Promote to production",
+    });
+    expect(promoteBtn).toBeDisabled();
+
+    const confirmInput = screen.getByPlaceholderText(
+      'Type "production" to confirm',
+    );
+    fireEvent.change(confirmInput, { target: { value: "staging" } });
+    expect(promoteBtn).toBeDisabled();
+
+    fireEvent.change(confirmInput, { target: { value: "production" } });
+    expect(promoteBtn).toBeEnabled();
+
+    fireEvent.click(promoteBtn);
+    await waitFor(() => {
+      expect(apiMocks.applyConfigPlan).toHaveBeenCalledWith("plan-99aabbcc", {
+        acknowledge_irreversible: false,
+      });
+    });
+  });
+
+  it("maps source_drifted API errors to plain prose without raw error codes", async () => {
+    apiMocks.createPromotePlan.mockRejectedValue({
+      response: {
+        data: {
+          code: "source_drifted",
+          drifted_keys: ["prompts/support-greeting"],
+        },
+      },
+    });
+
+    renderWithProviders(
+      <PromoteDrawer
+        open
+        targetWorkspaceId="ws-prod"
+        targetWorkspaceName="production"
+        workspaces={workspacesData.data}
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.mouseDown(screen.getByLabelText("Source workspace"));
+    fireEvent.click(await screen.findByRole("option", { name: "staging" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("prompts/support-greeting");
+    expect(alert.textContent).not.toContain("source_drifted");
+  });
+});
+
+describe("SettingsAsCodeSection", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const state: WorkspaceConfigState = {
+      workspace: { id: "ws-staging", name: "staging" },
+      items: [
+        {
+          kind: "prompts",
+          key: "support-greeting",
+          object_id: "00000000-0000-4000-8000-000000000011",
+          state: "drift",
+          last_plan: "plan-7f3a9c21",
+        },
+      ],
+      document: { version: 1, prompts: {} },
+    };
+    apiMocks.fetchWorkspaceConfigState.mockResolvedValue(state);
+    apiMocks.fetchConfigPlans.mockImplementation(({ applied }) =>
+      Promise.resolve({
+        count: 1,
+        results: applied
+          ? [makePlan({ status: "applied", can_rollback: true })]
+          : [makePlan({ status: "pending" })],
+      }),
+    );
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(makePlan());
+  });
+
+  it("renders Vel v2 wording, managed drift state, history, and opens PlanDrawer via ?plan=", async () => {
+    renderWithProviders(<SettingsAsCodeSection />, [
+      "/dashboard/settings/developer?plan=plan-7f3a9c21",
+    ]);
+
+    expect(
+      screen.getAllByText("Profile = workspace · never deploys your agent")
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText("Drift")).toBeInTheDocument();
+    // Deep link opened PlanDrawer automatically.
+    expect(
+      await screen.findByText("Plan plan-7f3a9c21 · profile staging"),
+    ).toBeInTheDocument();
+    // Close the deep-linked drawer so background table actions are accessible.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(
+      await screen.findByRole("button", { name: "Roll back" }),
+    ).toBeInTheDocument();
+  });
+});
