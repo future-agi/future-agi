@@ -1628,6 +1628,39 @@ class TestUserAlertMonitorSelectAllFilters:
         assert _names_with_flag(monitors_with_and_without_project, "deleted") == set()
 
 
+
+    @pytest.mark.parametrize("search_text", ["linked triggered ", "   "])
+    def test_select_all_search_matches_the_list_with_spaces(
+        self, auth_client, monitors_with_and_without_project, search_text
+    ):
+        listed, _ = _list_monitor_rows(auth_client, search_text=search_text)
+
+        response = auth_client.post(
+            "/tracer/user-alerts/bulk-mute/",
+            {"select_all": True, "is_mute": True, "search_text": search_text},
+            format="json",
+        )
+
+        assert response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        muted = _names_with_flag(monitors_with_and_without_project, "is_mute")
+        assert muted == set(listed)
+
+    def test_delete_select_all_string_false_selects_nothing(
+        self, auth_client, monitors_with_and_without_project
+    ):
+        response = auth_client.delete(
+            "/tracer/user-alerts/",
+            {"select_all": "false"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        deleted = _names_with_flag(monitors_with_and_without_project, "deleted")
+        assert deleted == set()
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestUserAlertMonitorDuplicateAPI:

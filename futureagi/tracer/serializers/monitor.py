@@ -389,7 +389,11 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):
     """List filters a ``select_all`` bulk action applies, as the list does."""
 
-    search_text = serializers.CharField(required=False, allow_blank=True)
+    # Not trimmed: the list reads these query parameters as sent, so a bulk
+    # action must match the same rows the list showed.
+    search_text = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
     project_id = serializers.ListField(
         child=serializers.UUIDField(), required=False, default=list
     )
@@ -399,7 +403,7 @@ class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):
         default=list,
     )
     metric_type = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(trim_whitespace=False), required=False, default=list
     )
 
 

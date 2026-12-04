@@ -9,6 +9,7 @@ from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import serializers as drf_serializers
 from rest_framework import status as drf_status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -333,7 +334,12 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def delete(self, request, *args, **kwargs):
         try:
-            select_all = request.data.get("select_all", False)
+            try:
+                select_all = drf_serializers.BooleanField().to_internal_value(
+                    request.data.get("select_all", False)
+                )
+            except drf_serializers.ValidationError:
+                return self._gm.bad_request("'select_all' must be a boolean.")
             exclude_ids = request.data.get("exclude_ids", [])
             ids = request.data.get("ids", [])
 
@@ -476,8 +482,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def bulk_mute(self, request, *args, **kwargs):
         try:
             ids = request.data.get("ids", [])
-            is_mute = request.data.get("is_mute", True)
-            select_all = request.data.get("select_all", False)
+            is_mute = request.validated_data.get("is_mute", True)
+            select_all = request.validated_data.get("select_all", False)
             exclude_ids = request.data.get("exclude_ids", [])
 
             if select_all and ids:
