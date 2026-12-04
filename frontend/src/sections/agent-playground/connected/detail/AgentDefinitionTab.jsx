@@ -411,7 +411,7 @@ export default function AgentDefinitionTab() {
     ),
   };
   const links = [
-    observeRow,
+    ...(isPhone ? [] : [observeRow]),
     {
       label: "Environments",
       node: environments.isLoading ? (

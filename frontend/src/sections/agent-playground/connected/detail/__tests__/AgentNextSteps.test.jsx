@@ -196,10 +196,39 @@ describe("AgentNextSteps", () => {
     expect(screen.getByRole("button", { name: "Hide" })).toBeInTheDocument();
   });
 
-  it("uses phone-specific setup copy for endpoint/phone agents waiting for their first trace", () => {
-    renderCard(phoneAgent({ environment_count: 0, observe_project: WAITING }));
+  it("uses endpoint setup copy for an endpoint agent waiting for its first trace", () => {
+    renderCard(
+      phoneAgent({
+        source: "livekit",
+        provider: "livekit",
+        environment_count: 0,
+        observe_project: WAITING,
+      }),
+    );
     expect(traces()).toHaveTextContent("Add traceAI where it runs.");
   });
+
+  it.each([
+    ["unlinked", null],
+    ["linked", WAITING],
+  ])(
+    "shows a %s phone agent no tracing step and lets it build",
+    (_state, project) => {
+      renderCard(
+        phoneAgent({ environment_count: 0, observe_project: project }),
+        "?setup=tracing",
+      );
+      expect(screen.queryByTestId("next-step-traces")).toBeNull();
+      expect(screen.queryByTestId("next-steps-needed-gate")).toBeNull();
+      expect(screen.queryByText(/tracing project/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Link/ })).toBeNull();
+      expect(
+        within(environment()).getByRole("button", {
+          name: "Build environment",
+        }),
+      ).toBeEnabled();
+    },
+  );
 
   it("opens inline LinkTracingProjectPanel, creates a default tracing project, and transitions into 6-lang Set up tracing", async () => {
     axios.put.mockResolvedValue({

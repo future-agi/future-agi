@@ -548,6 +548,7 @@ describe("AgentDefinitionTab", () => {
       ).toBeInTheDocument();
       expect(screen.queryByTestId("agent-env-values")).toBeNull();
       expect(screen.queryByLabelText("Observability")).toBeNull();
+      expect(screen.queryByTestId("observe-project-link")).toBeNull();
     },
   );
 
@@ -563,6 +564,7 @@ describe("AgentDefinitionTab", () => {
       ).toBeInTheDocument();
       expect(screen.getByTestId("agent-env-values")).toBeInTheDocument();
       expect(screen.getByLabelText("Observability")).toBeInTheDocument();
+      expect(screen.getByTestId("observe-project-link")).toBeInTheDocument();
     },
   );
 

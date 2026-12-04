@@ -299,8 +299,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.observeProject !== undefined ||
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
+  const isPhone = resolvedAgent.source === "phone";
   const lacksTracingProject =
-    projectStateKnown && !waitingForDetail && !effectiveProject;
+    !isPhone && projectStateKnown && !waitingForDetail && !effectiveProject;
   const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
   const versions = useMemo(
     () =>
@@ -593,7 +594,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
 
           <PreflightCard preflight={preflight} warned={warned} />
 
-          {!waitingForDetail && projectStateKnown && (
+          {!isPhone && !waitingForDetail && projectStateKnown && (
             <AgentTracingProjectNote
               agent={effectiveAgent}
               canEdit={canEdit}

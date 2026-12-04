@@ -588,6 +588,14 @@ describe("BuildEnvironmentDialog", () => {
     expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
   });
 
+  it("asks a phone agent for no tracing project and lets it build", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog(vi.fn(), { ...AGENT, source: "phone", observeProject: null });
+
+    expect(screen.queryByTestId("agent-project-note")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
   it("checks the version it builds from", () => {
     preflight.current = { data: { ok: true, checks: [] } };
     renderDialog();

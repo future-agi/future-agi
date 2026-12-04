@@ -13,7 +13,9 @@ export default function BuildEnvironmentButton({
   primary = false,
 }) {
   const [open, setOpen] = useState(false);
-  const lacksTracingProject = Boolean(agent && !agent.observeProject);
+  const lacksTracingProject = Boolean(
+    agent && agent.source !== "phone" && !agent.observeProject,
+  );
   const reason =
     agent && !canEdit
       ? "You don't have permission to build an environment."
