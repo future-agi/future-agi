@@ -156,6 +156,7 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}versions/{OTHER}/retry/", "retry an agent version check"),
     ("post", f"{AGENT}versions/{OTHER}/discard/", "discard an agent version"),
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
+    ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
     (

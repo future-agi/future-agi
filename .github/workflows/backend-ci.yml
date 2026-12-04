@@ -91,6 +91,10 @@ jobs:
         run: python3 -I .github/scripts/test_registry_retry.py
       - name: EE branch resolution on a fake EE remote
         run: python3 -I .github/scripts/test_checkout_ee_action.py
+      - name: setup-buildx driver image checker on fixtures
+        run: python3 -I .github/scripts/test_check_buildx_driver_image.py
+      - name: Every setup-buildx driver image comes from the pinned pull
+        run: python3 -I .github/scripts/check_buildx_driver_image.py
 
   changes:
     runs-on: ubuntu-latest
@@ -1177,8 +1181,16 @@ jobs:
     runs-on: ubuntu-latest
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
-    # producer fails naming it rather than on this timeout.
-    timeout-minutes: 10
+    # producer fails naming it rather than on this timeout. A read is retried
+    # for up to 300 s (GitHub answered 502 for minutes on 4 Dec 2026), and no
+    # retry pause ends later than 540 s after the script starts
+    # (check_collected_ids.py API_RETRY_CUTOFF_SECONDS: 90 s settle + 300 s
+    # outage + 150 s margin). Worst case: 540 s + one 60 s try in flight +
+    # about 60 s of downloads and checks after recovery = 660 s, plus about
+    # 1 minute of checkout and upload: about 12 minutes, 3 short of this.
+    # Only gh hanging on every download left after the cutoff (one 60 s try
+    # each, 6 at a time) can run past it, and that still fails, here.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

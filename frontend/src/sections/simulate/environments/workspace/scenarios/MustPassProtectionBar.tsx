@@ -96,6 +96,7 @@ export default function MustPassProtectionBar({
             rowGap={0.5}
           >
             <ButtonBase
+              data-testid="scenarios-must-pass-banner"
               aria-pressed={mustPassFilterActive}
               onClick={onToggleMustPassFilter}
               sx={{

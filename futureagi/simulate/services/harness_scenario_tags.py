@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.http import QueryDict
+from django.utils import timezone
 
 from simulate.models import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.evidence_import import HarnessScenarioLabel
@@ -123,6 +124,13 @@ def hold_environment(environment: HostedHarnessJob) -> None:
     )
 
 
+def _drop_label_tags(environment: HostedHarnessJob, keys: list[str]) -> None:
+    if keys:
+        _labels(environment).filter(scenario_key__in=keys).update(
+            tags=[], updated_at=timezone.now()
+        )
+
+
 def _store(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
     if tags:
         HarnessScenarioTags.no_workspace_objects.update_or_create(
@@ -134,17 +142,13 @@ def _store(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
         _rows(environment).filter(scenario_key=key).delete()
 
 
-def _store_label_tags(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
-    _labels(environment).filter(scenario_key=key).update(tags=tags)
-
-
 def set_tags(environment: HostedHarnessJob, key: str, tags: Iterable[Any]) -> list[str]:
     cleaned = clean_tags(tags)
     require_known_scenarios(environment, [key])
     with transaction.atomic():
         hold_environment(environment)
-        _labels(environment).filter(scenario_key=key).exclude(tags=[]).update(tags=[])
         _store(environment, key, cleaned)
+        _drop_label_tags(environment, [key])
     return cleaned
 
 
@@ -171,34 +175,18 @@ def change_tags(
     changed: dict[str, list[str]] = {}
     with transaction.atomic():
         hold_environment(environment)
-        label_held = dict(
-            _labels(environment)
-            .filter(scenario_key__in=wanted)
-            .values_list("scenario_key", "tags")
-        )
-        row_held = dict(
-            _rows(environment)
-            .filter(scenario_key__in=wanted)
-            .values_list("scenario_key", "tags")
-        )
+        held = tags_by_key(environment, wanted)
+        stored: list[str] = []
         for key in wanted:
-            label_before = _normalized_stored_tags(label_held.get(key))
-            row_before = _normalized_stored_tags(row_held.get(key))
-            combined_before = list(dict.fromkeys([*label_before, *row_before]))
-            remaining = [one for one in combined_before if one not in dropping]
+            before = list(held.get(key) or [])
+            remaining = [one for one in before if one not in dropping]
             next_tags = remaining + [one for one in adding if one not in remaining]
-            if adding:
-                after = clean_tags(next_tags)
-            else:
-                after = next_tags
-            label_after = [one for one in label_before if one not in dropping]
-            if label_after != list(label_held.get(key) or []):
-                _store_label_tags(environment, key, label_after)
-            label_after_set = set(label_after)
-            row_after = [one for one in after if one not in label_after_set]
-            if row_after != list(row_held.get(key) or []):
-                _store(environment, key, row_after)
+            after = clean_tags(next_tags) if adding else next_tags
+            if after != before:
+                _store(environment, key, after)
+                stored.append(key)
             changed[key] = after
+        _drop_label_tags(environment, stored)
     return changed
 
 

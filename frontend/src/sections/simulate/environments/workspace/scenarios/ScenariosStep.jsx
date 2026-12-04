@@ -467,6 +467,10 @@ export default function ScenariosStep({
   // With every scenario archived the list is empty, but they can still be restored from it.
   const archivedCount = pageData.proofCounts?.archived ?? 0;
   const hasScenarios = suiteTotal > 0 || archivedCount > 0;
+  const mustPassCount =
+    typeof pageData.proofCounts?.must_pass === "number"
+      ? pageData.proofCounts.must_pass
+      : pageData.rows.filter((row) => row.lifecycle?.must_pass === true).length;
 
   // A change to the search, the filters or the grouping moves the matching set,
   // so the page position and the selection predicate are reset in each change
@@ -1681,7 +1685,12 @@ export default function ScenariosStep({
             <MustPassProtectionBar
               envId={env?.id}
               suiteTotal={suiteTotal || pageData.total}
-              mustPassSummary={pageData.mustPassSummary}
+              mustPassSummary={
+                pageData.mustPassSummary ??
+                (mustPassCount > 0
+                  ? { total: mustPassCount, not_protected: 0, failing_now: 0 }
+                  : null)
+              }
               countsText={countsText}
               archivedCount={archivedCount}
               showingArchived={showingArchived}

@@ -120,6 +120,7 @@ from .views.agent_connect import (
     ConnectedAgentView,
 )
 from .views.agent_setup import StoredAgentView
+from .views.agent_tracing_pr import AgentTracingPullRequestView
 from .views.agent_version import (
     ActivateAgentVersionView,
     AgentVersionCallExecutionView,
@@ -483,6 +484,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/found-check/",
         AgentFoundCheckView.as_view(),
         name="agent-found-check",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/tracing-pr/",
+        AgentTracingPullRequestView.as_view(),
+        name="agent-tracing-pr",
     ),
     path("agents/scan/", AgentScanView.as_view(), name="agents-scan"),
     path(
