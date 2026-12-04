@@ -68,6 +68,7 @@ from simulate.testing.fake_guest.schema import (
     TrialStep,
     TurnSpec,
     load_script,
+    parse_turn_payload,
 )
 from simulate.testing.fake_guest.transport import (
     DjangoClientTransport,
@@ -699,8 +700,11 @@ class FakeGuestReplayer:
         upload_transcript: bool,
         upload_tool_trace: bool,
         upload_recording: bool,
-    ) -> None:
+        check_cancel: bool = False,
+    ) -> bool:
         assert self._attempt is not None
+        if check_cancel and not self._in_post_cancel_phase and self._cancel_requested():
+            return False
         target = self._target(trial_ref)
         call_payload: dict[str, object] | None = None
 
@@ -716,6 +720,12 @@ class FakeGuestReplayer:
                 )
                 if uploaded is not None:
                     transcript_id = uploaded.artifact_id
+                if (
+                    check_cancel
+                    and not self._in_post_cancel_phase
+                    and self._cancel_requested()
+                ):
+                    return False
             if upload_tool_trace or any(turn.tool_calls for turn in turns):
                 trace_bytes = self._build_tool_trace_bytes(turns, call_started_at)
                 if trace_bytes is not None:
@@ -725,6 +735,12 @@ class FakeGuestReplayer:
                         content_type="application/x-ndjson",
                         scenario_key=target.scenario_key,
                     )
+                    if (
+                        check_cancel
+                        and not self._in_post_cancel_phase
+                        and self._cancel_requested()
+                    ):
+                        return False
             if upload_recording:
                 rec = self._upload_artifact(
                     kind=ArtifactKind.RECORDING_COMBINED,
@@ -734,6 +750,12 @@ class FakeGuestReplayer:
                 )
                 if rec is not None:
                     recording_ids.append(rec.artifact_id)
+                if (
+                    check_cancel
+                    and not self._in_post_cancel_phase
+                    and self._cancel_requested()
+                ):
+                    return False
 
             ended_at = self._now
             if ended_at <= call_started_at:
@@ -760,6 +782,9 @@ class FakeGuestReplayer:
                 call_payload["target_metrics"] = (
                     receipt_spec.target_metrics.to_payload()
                 )
+
+        if check_cancel and not self._in_post_cancel_phase and self._cancel_requested():
+            return False
 
         body: dict[str, object] = {
             "schema_version": RESULT_SCHEMA_VERSION,
@@ -788,6 +813,7 @@ class FakeGuestReplayer:
         self._completed_trials.add(trial_ref)
         self._active_trials.pop(trial_ref, None)
         self._receipt_counts[receipt_spec.status] += 1
+        return True
 
     def _send_manifest(self, *, complete: bool) -> None:
         assert self._attempt is not None
@@ -915,6 +941,9 @@ class FakeGuestReplayer:
             if step.event_type == EventType.TERMINAL and self._is_rerun:
                 payload["scenario_counts"] = self._projected_rerun_counts(step_index)
             self._emit_event(step.stage, step.event_type, payload)
+            self._record_standalone_trial_event(step, step_index=step_index)
+            if not self._in_post_cancel_phase and self._cancel_requested():
+                return _StepOutcome.CANCELLED_EXTERNALLY
             return _StepOutcome.CONTINUE
 
         if isinstance(step, TrialStep):
@@ -981,7 +1010,7 @@ class FakeGuestReplayer:
             turns = step.turns or (
                 tuple(active.emitted_turns) if active is not None else ()
             )
-            self._send_receipt(
+            sent = self._send_receipt(
                 trial_ref=step.trial_ref,
                 receipt_spec=step.receipt,
                 call_started_at=call_started_at,
@@ -989,8 +1018,9 @@ class FakeGuestReplayer:
                 upload_transcript=step.upload_transcript,
                 upload_tool_trace=step.upload_tool_trace,
                 upload_recording=False,
+                check_cancel=not self._in_post_cancel_phase,
             )
-            return _StepOutcome.CONTINUE
+            return _StepOutcome.CONTINUE if sent else _StepOutcome.CANCELLED_EXTERNALLY
 
         if isinstance(step, AwaitCancelStep):
             if self._is_rerun:
@@ -1171,9 +1201,7 @@ class FakeGuestReplayer:
             )
 
         if step.receipt is not None:
-            if self._cancel_requested():
-                return True
-            self._send_receipt(
+            sent = self._send_receipt(
                 trial_ref=step.trial_ref,
                 receipt_spec=step.receipt,
                 call_started_at=call_started_at,
@@ -1181,9 +1209,83 @@ class FakeGuestReplayer:
                 upload_transcript=step.upload_transcript,
                 upload_tool_trace=step.upload_tool_trace,
                 upload_recording=step.upload_recording,
+                check_cancel=True,
             )
+            if not sent:
+                return True
 
         return False
+
+    def _record_standalone_trial_event(
+        self, step: EventStep, *, step_index: int
+    ) -> None:
+        if step.trial_ref is None:
+            return
+        if step.event_type == EventType.SCENARIO_STARTED:
+            if step.trial_ref not in self._active_trials:
+                world_index_raw = step.payload.get("world_index", 0)
+                attempt_raw = step.payload.get("scenario_attempt", 1)
+                self._active_trials[step.trial_ref] = _ActiveTrialState(
+                    step=TrialStep(
+                        trial_ref=step.trial_ref,
+                        world_index=int(world_index_raw)
+                        if isinstance(world_index_raw, int)
+                        else 0,
+                        scenario_attempt=int(attempt_raw)
+                        if isinstance(attempt_raw, int)
+                        else 1,
+                        delay_before_s=0.0,
+                        provider_call_id=None,
+                        listen_url=None,
+                        listen_expires_in_s=None,
+                        emit_started=False,
+                        emit_heartbeat=False,
+                        queued_after_start=None,
+                        turns=(),
+                        emit_grading=False,
+                        grading_delay_s=0.0,
+                        upload_transcript=False,
+                        upload_tool_trace=False,
+                        upload_recording=False,
+                        receipt=None,
+                    ),
+                    started_at=self._now,
+                    emitted_turns=[],
+                )
+            return
+        if step.event_type == EventType.SCENARIO_TURN:
+            active_state = self._active_trials.get(step.trial_ref)
+            if active_state is None:
+                active_state = _ActiveTrialState(
+                    step=TrialStep(
+                        trial_ref=step.trial_ref,
+                        world_index=0,
+                        scenario_attempt=1,
+                        delay_before_s=0.0,
+                        provider_call_id=None,
+                        listen_url=None,
+                        listen_expires_in_s=None,
+                        emit_started=False,
+                        emit_heartbeat=False,
+                        queued_after_start=None,
+                        turns=(),
+                        emit_grading=False,
+                        grading_delay_s=0.0,
+                        upload_transcript=False,
+                        upload_tool_trace=False,
+                        upload_recording=False,
+                        receipt=None,
+                    ),
+                    started_at=self._now,
+                    emitted_turns=[],
+                )
+                self._active_trials[step.trial_ref] = active_state
+            turn = parse_turn_payload(
+                step.payload,
+                field=f"steps[{step_index}].payload",
+                default_start_ms=len(active_state.emitted_turns) * 2000,
+            )
+            active_state.emitted_turns.append(turn)
 
     def _build_resume_trial_step(self, trial_ref: int) -> TrialStep:
         is_voice = self._script.modality == Modality.VOICE

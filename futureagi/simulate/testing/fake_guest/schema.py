@@ -402,64 +402,65 @@ def _parse_handoff(raw: Any, *, field: str) -> HandoffSpec | None:
     )
 
 
+def parse_turn_payload(
+    raw: Any, *, field: str = "scenario_turn", default_start_ms: int = 0
+) -> TurnSpec:
+    data = _require_mapping(raw, field=field)
+    end_raw = data.get("end_ms")
+    end_ms = (
+        None
+        if end_raw is None
+        else _require_int(end_raw, field=f"{field}.end_ms", minimum=0)
+    )
+    text = data.get("text")
+    if not isinstance(text, str):
+        raise ScriptValidationError(f"{field}.text: expected string")
+    if len(text) > MAX_TURN_TEXT_CHARS:
+        raise ScriptValidationError(
+            f"{field}.text: exceeds {MAX_TURN_TEXT_CHARS} chars"
+        )
+    tool_calls_raw = data.get("tool_calls") or []
+    if not isinstance(tool_calls_raw, list):
+        raise ScriptValidationError(f"{field}.tool_calls: expected list")
+    tool_calls = tuple(
+        _parse_tool_call(tc, field=f"{field}.tool_calls[{tc_idx}]")
+        for tc_idx, tc in enumerate(tool_calls_raw)
+    )
+    return TurnSpec(
+        role=_enum_value(TurnRole, data.get("role"), field=f"{field}.role"),
+        participant=_require_nonempty_str(
+            data.get("participant"),
+            field=f"{field}.participant",
+            max_length=MAX_PARTICIPANT_CHARS,
+        ),
+        start_ms=_require_int(
+            data.get("start_ms", default_start_ms),
+            field=f"{field}.start_ms",
+            minimum=0,
+        ),
+        end_ms=end_ms,
+        text=text,
+        truncated=bool(data.get("truncated", False)),
+        interrupted=bool(data.get("interrupted", False)),
+        tool_calls=tool_calls,
+        handoff=_parse_handoff(data.get("handoff"), field=f"{field}.handoff"),
+        delay_s=_require_non_negative_float(
+            data.get("delay_s", 0.0), field=f"{field}.delay_s"
+        ),
+    )
+
+
 def _parse_turns(raw: Any, *, field: str) -> tuple[TurnSpec, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list):
         raise ScriptValidationError(f"{field}: expected list")
-    parsed: list[TurnSpec] = []
-    for index, item in enumerate(raw):
-        item_field = f"{field}[{index}]"
-        data = _require_mapping(item, field=item_field)
-        end_raw = data.get("end_ms")
-        end_ms = (
-            None
-            if end_raw is None
-            else _require_int(end_raw, field=f"{item_field}.end_ms", minimum=0)
+    return tuple(
+        parse_turn_payload(
+            item, field=f"{field}[{index}]", default_start_ms=index * 2000
         )
-        text = data.get("text")
-        if not isinstance(text, str):
-            raise ScriptValidationError(f"{item_field}.text: expected string")
-        if len(text) > MAX_TURN_TEXT_CHARS:
-            raise ScriptValidationError(
-                f"{item_field}.text: exceeds {MAX_TURN_TEXT_CHARS} chars"
-            )
-        tool_calls_raw = data.get("tool_calls") or []
-        if not isinstance(tool_calls_raw, list):
-            raise ScriptValidationError(f"{item_field}.tool_calls: expected list")
-        tool_calls = tuple(
-            _parse_tool_call(tc, field=f"{item_field}.tool_calls[{tc_idx}]")
-            for tc_idx, tc in enumerate(tool_calls_raw)
-        )
-        parsed.append(
-            TurnSpec(
-                role=_enum_value(
-                    TurnRole, data.get("role"), field=f"{item_field}.role"
-                ),
-                participant=_require_nonempty_str(
-                    data.get("participant"),
-                    field=f"{item_field}.participant",
-                    max_length=MAX_PARTICIPANT_CHARS,
-                ),
-                start_ms=_require_int(
-                    data.get("start_ms", index * 2000),
-                    field=f"{item_field}.start_ms",
-                    minimum=0,
-                ),
-                end_ms=end_ms,
-                text=text,
-                truncated=bool(data.get("truncated", False)),
-                interrupted=bool(data.get("interrupted", False)),
-                tool_calls=tool_calls,
-                handoff=_parse_handoff(
-                    data.get("handoff"), field=f"{item_field}.handoff"
-                ),
-                delay_s=_require_non_negative_float(
-                    data.get("delay_s", 0.0), field=f"{item_field}.delay_s"
-                ),
-            )
-        )
-    return tuple(parsed)
+        for index, item in enumerate(raw)
+    )
 
 
 def _parse_sub_goals(raw: Any, *, field: str) -> tuple[SubGoalSpec, ...]:

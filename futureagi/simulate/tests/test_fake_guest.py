@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -110,10 +111,19 @@ def _ordered_execution_keys(job: HostedHarnessJob) -> list[str]:
 
 
 class _RecordingDjangoTransport(DjangoClientTransport):
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        on_post_json: Callable[[str, dict[str, object]], None] | None = None,
+        on_put_bytes: Callable[[str, dict[str, str]], None] | None = None,
+    ) -> None:
         super().__init__()
         self.posted_events: list[dict[str, Any]] = []
+        self.posted_results: list[dict[str, Any]] = []
         self.uploaded_transcripts: list[dict[str, Any]] = []
+        self.uploaded_transcripts_by_key: dict[str, list[dict[str, Any]]] = {}
+        self._on_post_json = on_post_json
+        self._on_put_bytes = on_put_bytes
 
     def post_json(
         self,
@@ -127,7 +137,12 @@ class _RecordingDjangoTransport(DjangoClientTransport):
             events = payload.get("events")
             if isinstance(events, list):
                 self.posted_events.extend(events)
-        return super().post_json(path, payload, token=token, fence=fence)
+        elif path.endswith("/results/"):
+            self.posted_results.append(dict(payload))
+        response = super().post_json(path, payload, token=token, fence=fence)
+        if self._on_post_json is not None:
+            self._on_post_json(path, payload)
+        return response
 
     def put_bytes(
         self,
@@ -139,9 +154,16 @@ class _RecordingDjangoTransport(DjangoClientTransport):
         content_type: str,
         headers: dict[str, str] | None = None,
     ):
-        if (headers or {}).get("X-Artifact-Kind") == "transcript":
-            self.uploaded_transcripts.append(json.loads(raw_bytes.decode("utf-8")))
-        return super().put_bytes(
+        hdrs = dict(headers or {})
+        if hdrs.get("X-Artifact-Kind") == "transcript":
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            self.uploaded_transcripts.append(parsed)
+            scenario_key = hdrs.get("X-Scenario-Key")
+            if scenario_key:
+                self.uploaded_transcripts_by_key.setdefault(scenario_key, []).append(
+                    parsed
+                )
+        response = super().put_bytes(
             path,
             raw_bytes,
             token=token,
@@ -149,6 +171,9 @@ class _RecordingDjangoTransport(DjangoClientTransport):
             content_type=content_type,
             headers=headers,
         )
+        if self._on_put_bytes is not None:
+            self._on_put_bytes(path, hdrs)
+        return response
 
 
 def _forbid_sleep(seconds: float) -> None:
@@ -528,9 +553,11 @@ class TestAll13ScriptsEndToEnd:
             organization, workspace, script, key_prefix="stalled"
         )
         recorded_sleeps: list[float] = []
+        transport = _RecordingDjangoTransport()
         report = replay_fake_guest(
             run_job,
             script,
+            transport=transport,
             speed=10.0,
             sleep_fn=recorded_sleeps.append,
             start_time=datetime(2026, 12, 4, 12, 0, 0, tzinfo=UTC),
@@ -548,6 +575,160 @@ class TestAll13ScriptsEndToEnd:
             for i in range(1, len(events))
         )
         assert max_persisted_gap >= 30.0
+
+        trial1_key = _ordered_execution_keys(run_job)[1]
+        expected_turns = [
+            "Hello, let me check your reservation.",
+            "Thanks for checking, I can hear you again.",
+        ]
+        trial1_receipt = HostedHarnessReceipt.no_workspace_objects.get(
+            job=run_job, body__scenario_key=trial1_key
+        )
+        assert trial1_receipt.status == str(ReceiptStatus.PASSED)
+        assert trial1_receipt.body["call"]["turns"] == 2
+        uploaded_for_trial1 = transport.uploaded_transcripts_by_key[trial1_key]
+        assert [msg["content"] for msg in uploaded_for_trial1[-1]["messages"]] == (
+            expected_turns
+        )
+        persisted_messages = [
+            msg
+            for row in ChatMessageModel.objects.filter(
+                call_execution=trial1_receipt.execution.call_execution
+            ).order_by("created_at")
+            for msg in row.messages
+        ]
+        assert persisted_messages == expected_turns
+
+    def test_stalled_guest_cancel_after_resumed_turn_retains_both_turns(
+        self, organization, workspace, storage
+    ):
+        script = load_script("stalled_guest")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="stalled-cancel-resumed"
+        )
+        execution_keys = _ordered_execution_keys(run_job)
+        trial1_key = execution_keys[1]
+        cancel_event = threading.Event()
+
+        def _cancel_on_resumed_turn(path: str, payload: dict[str, object]) -> None:
+            if not path.endswith("/events/"):
+                return
+            events = payload.get("events")
+            if not isinstance(events, list):
+                return
+            for event in events:
+                if (
+                    isinstance(event, dict)
+                    and event.get("type") == str(EventType.SCENARIO_TURN)
+                    and (event.get("payload") or {}).get("scenario_key") == trial1_key
+                    and (event.get("payload") or {}).get("turn") == 1
+                ):
+                    cancel_event.set()
+
+        transport = _RecordingDjangoTransport(on_post_json=_cancel_on_resumed_turn)
+        report = replay_fake_guest(
+            run_job,
+            script,
+            transport=transport,
+            speed=0.0,
+            sleep_fn=_forbid_sleep,
+            cancel_event=cancel_event,
+        )
+        run_job.refresh_from_db()
+        assert report.stopped_externally is True
+        assert report.cancel_received is True
+        assert run_job.state == HostedHarnessJob.State.CANCELED
+        assert not any(
+            event["type"] == str(EventType.SCENARIO_GRADING)
+            and event["payload"].get("scenario_key") == trial1_key
+            for event in transport.posted_events
+        )
+        assert not any(
+            result["scenario_key"] == trial1_key
+            and result["status"] == str(ReceiptStatus.PASSED)
+            for result in transport.posted_results
+        )
+
+        trial1_receipt = HostedHarnessReceipt.no_workspace_objects.get(
+            job=run_job, body__scenario_key=trial1_key
+        )
+        assert trial1_receipt.status == str(ReceiptStatus.ERRORED)
+        assert (trial1_receipt.body.get("failure") or {}).get("code") == "user_canceled"
+        assert trial1_receipt.body["call"]["turns"] == 2
+        expected_turns = [
+            "Hello, let me check your reservation.",
+            "Thanks for checking, I can hear you again.",
+        ]
+        uploaded_for_trial1 = transport.uploaded_transcripts_by_key[trial1_key]
+        assert [msg["content"] for msg in uploaded_for_trial1[-1]["messages"]] == (
+            expected_turns
+        )
+        persisted_messages = [
+            msg
+            for row in ChatMessageModel.objects.filter(
+                call_execution=trial1_receipt.execution.call_execution
+            ).order_by("created_at")
+            for msg in row.messages
+        ]
+        assert persisted_messages == expected_turns
+        trial2_receipt = HostedHarnessReceipt.no_workspace_objects.get(
+            job=run_job, body__scenario_key=execution_keys[2]
+        )
+        assert trial2_receipt.status == str(ReceiptStatus.SKIPPED)
+
+    def test_cancel_during_artifact_upload_aborts_normal_receipt(
+        self, organization, workspace, storage
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cancel-during-put"
+        )
+        execution_keys = _ordered_execution_keys(run_job)
+        trial0_key = execution_keys[0]
+        cancel_event = threading.Event()
+        put_triggered = False
+
+        def _cancel_during_put(_path: str, headers: dict[str, str]) -> None:
+            nonlocal put_triggered
+            if (
+                headers.get("X-Artifact-Kind") == "transcript"
+                and headers.get("X-Scenario-Key") == trial0_key
+            ):
+                put_triggered = True
+                cancel_event.set()
+
+        transport = _RecordingDjangoTransport(on_put_bytes=_cancel_during_put)
+        report = replay_fake_guest(
+            run_job,
+            script,
+            transport=transport,
+            speed=0.0,
+            sleep_fn=_forbid_sleep,
+            cancel_event=cancel_event,
+        )
+        run_job.refresh_from_db()
+        assert put_triggered is True
+        assert report.stopped_externally is True
+        assert report.cancel_received is True
+        assert run_job.state == HostedHarnessJob.State.CANCELED
+        assert cancel_status(run_job) == "confirmed"
+        assert not any(
+            result["status"] in {str(ReceiptStatus.PASSED), str(ReceiptStatus.FAILED)}
+            for result in transport.posted_results
+        )
+
+        receipts_by_key = {
+            receipt.body["scenario_key"]: receipt
+            for receipt in HostedHarnessReceipt.no_workspace_objects.filter(job=run_job)
+        }
+        assert len(receipts_by_key) == 4
+        trial0_receipt = receipts_by_key[trial0_key]
+        assert trial0_receipt.status == str(ReceiptStatus.ERRORED)
+        assert (trial0_receipt.body.get("failure") or {}).get("code") == "user_canceled"
+        assert trial0_receipt.body["call"]["turns"] == 2
+        assert trial0_receipt.body["call"]["transcript_artifact"] is not None
+        for skipped_key in execution_keys[1:]:
+            assert receipts_by_key[skipped_key].status == str(ReceiptStatus.SKIPPED)
 
     def test_mid_trial_cancel_during_first_turn_stops_immediately(
         self, organization, workspace, storage
