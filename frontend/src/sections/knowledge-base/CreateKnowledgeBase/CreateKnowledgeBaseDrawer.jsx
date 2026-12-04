@@ -71,7 +71,7 @@ const CreateKnowledgeBaseDrawerChild = ({
 }) => {
   const navigate = useNavigate();
   const [currentTab, setCurrentTab] = useState("Upload");
-  const [datasetId, setDatasetId] = useState(null);
+  const [dataset, setDataset] = useState(null);
   const [columnIds, setColumnIds] = useState([]);
   const { refetch: refetchKnowledgeBaseList } = useKnowledgeBaseList();
 
@@ -199,7 +199,7 @@ const CreateKnowledgeBaseDrawerChild = ({
   const onCreateFromDataset = (data) => {
     const formData = new FormData();
     formData.append("name", data?.name);
-    formData.append("dataset_id", datasetId);
+    formData.append("dataset_id", dataset.value);
     columnIds.forEach((columnId) => formData.append("column_ids", columnId));
     //@ts-ignore
     createKnowledgeBase(formData);
@@ -342,18 +342,22 @@ const CreateKnowledgeBaseDrawerChild = ({
                   onChange={(e, value) => {
                     setCurrentTab(value);
                   }}
-                  sx={{ boxShadow: "none", borderBottom: "1px solid", borderColor: "divider" }}
+                  sx={{
+                    boxShadow: "none",
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
                   {tabItems
                     .filter((tab) => !(knowledgeId && tab.hideOnAddFiles))
                     .map((tab) => (
-                    <Tab
-                      disabled={tab.disabled}
-                      key={tab.value}
-                      label={tab.label}
-                      value={tab.value}
-                    />
-                  ))}
+                      <Tab
+                        disabled={tab.disabled}
+                        key={tab.value}
+                        label={tab.label}
+                        value={tab.value}
+                      />
+                    ))}
                 </Tabs>
               </Box>
             </Box>
@@ -368,8 +372,8 @@ const CreateKnowledgeBaseDrawerChild = ({
                 )}
                 {currentTab === "FromDataset" && (
                   <SelectDatasetSource
-                    datasetId={datasetId}
-                    setDatasetId={setDatasetId}
+                    dataset={dataset}
+                    setDataset={setDataset}
                     columnIds={columnIds}
                     setColumnIds={setColumnIds}
                     disabled={isPending}
@@ -467,7 +471,7 @@ const CreateKnowledgeBaseDrawerChild = ({
         {currentTab === "FromDataset" && (
           <Box marginTop={"auto"}>
             <LoadingButton
-              disabled={!datasetId || columnIds.length === 0}
+              disabled={!dataset || columnIds.length === 0}
               loading={isPending}
               fullWidth
               type="button"

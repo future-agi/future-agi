@@ -8,16 +8,29 @@ task's own row selection, per-row concatenation, and worker-pool reuse.
 import pytest
 
 from model_hub.models.choices import (
-    DataTypeChoices,
     DatasetSourceChoices,
+    DataTypeChoices,
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Cell, Column, Dataset, KnowledgeBaseFile, Row
-from model_hub.tasks.develop_dataset import ingest_dataset_rows_to_kb
+from model_hub.models.develop_dataset import (
+    Cell,
+    Column,
+    Dataset,
+    KnowledgeBaseFile,
+    Row,
+)
+from model_hub.tasks import develop_dataset
+from model_hub.utils.kb_indexer import (
+    KB_EMBEDDINGS_UNAVAILABLE_ERROR,
+    KnowledgeBaseIndexingError,
+)
 from tfc.middleware.workspace_context import clear_workspace_context
 
 MODULE = "model_hub.tasks.develop_dataset"
+
+# The activity wrapper closes the DB connection the test transaction runs on.
+ingest_dataset_rows_to_kb = develop_dataset.ingest_dataset_rows_to_kb._original_func
 
 
 @pytest.fixture(autouse=True)
@@ -132,3 +145,64 @@ class TestIngestDatasetRowsToKb:
 
         assert result == {"indexed": 1, "errors": 0}
         assert indexer.process_content.call_count == 1
+
+    def test_every_row_is_indexed_in_order_across_batches(
+        self, mocker, organization, kb
+    ):
+        mocker.patch(f"{MODULE}.DATASET_KB_ROW_BATCH", 2)
+        dataset, columns = _dataset_with_rows(
+            organization, [{"body": f"row {i}"} for i in range(5)]
+        )
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+
+        result = ingest_dataset_rows_to_kb(
+            str(dataset.id),
+            [str(columns["body"].id)],
+            str(kb.id),
+            str(organization.id),
+        )
+
+        assert result == {"indexed": 5, "errors": 0}
+        texts = [call.args[0] for call in indexer.process_content.call_args_list]
+        assert texts == [f"row {i}" for i in range(5)]
+
+    def test_all_rows_failing_reports_the_indexing_error(
+        self, mocker, organization, kb
+    ):
+        """With model serving down every row fails; the KB has to say so
+        instead of claiming the columns were empty."""
+        dataset, columns = _dataset_with_rows(organization, [{"body": "a"}])
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+        indexer.process_content.side_effect = KnowledgeBaseIndexingError(
+            KB_EMBEDDINGS_UNAVAILABLE_ERROR
+        )
+
+        ingest_dataset_rows_to_kb(
+            str(dataset.id),
+            [str(columns["body"].id)],
+            str(kb.id),
+            str(organization.id),
+        )
+
+        kb.refresh_from_db()
+        assert kb.status == StatusType.FAILED.value
+        assert KB_EMBEDDINGS_UNAVAILABLE_ERROR in kb.last_error
+
+    def test_some_rows_failing_is_partial(self, mocker, organization, kb):
+        dataset, columns = _dataset_with_rows(
+            organization, [{"body": "good"}, {"body": "bad"}]
+        )
+        indexer = mocker.patch(f"{MODULE}.KBIndexer").return_value
+        indexer.process_content.side_effect = [None, RuntimeError("boom")]
+
+        result = ingest_dataset_rows_to_kb(
+            str(dataset.id),
+            [str(columns["body"].id)],
+            str(kb.id),
+            str(organization.id),
+        )
+
+        assert result == {"indexed": 1, "errors": 1}
+        kb.refresh_from_db()
+        assert kb.status == StatusType.PARTIAL_COMPLETED.value
+        assert kb.last_error == "1 row(s) failed to index. boom"

@@ -13,8 +13,8 @@ from rest_framework import status
 
 from model_hub.constants import MAX_KB_SIZE
 from model_hub.models.choices import (
-    DataTypeChoices,
     DatasetSourceChoices,
+    DataTypeChoices,
     SourceChoices,
     StatusType,
 )
@@ -318,7 +318,10 @@ class TestLegacyKbCreateFromDataset:
     ):
         response = auth_client.post(
             KB_URL,
-            {"name": "ghost-dataset-kb", "dataset_id": "00000000-0000-0000-0000-000000000000"},
+            {
+                "name": "ghost-dataset-kb",
+                "dataset_id": "00000000-0000-0000-0000-000000000000",
+            },
             format="multipart",
         )
 
@@ -367,9 +370,7 @@ class TestLegacyKbCreateFromDataset:
         # (CreateKnowledgeBaseDrawer.jsx appends dataset_id/column_ids to a
         # FormData) — a JSON body would mask a QueryDict-only parsing bug.
         dataset, column = _dataset_with_column(organization)
-        schedule = mocker.patch(
-            f"{MODULE}.schedule_dataset_kb_ingestion_on_commit"
-        )
+        schedule = mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
 
         response = auth_client.post(
             KB_URL,
@@ -394,15 +395,15 @@ class TestLegacyKbCreateFromDataset:
 
         # column_ids is a ListField(UUIDField) — validated_data holds UUID
         # objects, not the strings that were posted.
-        schedule.assert_called_once_with(dataset.id, [column.id], kb.id, organization.id)
+        schedule.assert_called_once_with(
+            dataset.id, [column.id], kb.id, organization.id
+        )
 
     def test_duplicate_column_ids_are_deduped_before_scheduling(
         self, mocker, auth_client, allow_entitlements, organization
     ):
         dataset, column = _dataset_with_column(organization)
-        schedule = mocker.patch(
-            f"{MODULE}.schedule_dataset_kb_ingestion_on_commit"
-        )
+        schedule = mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
 
         response = auth_client.post(
             KB_URL,
@@ -459,12 +460,8 @@ class TestLegacyKbCreateFromDataset:
             is_default=False,
             created_by=user,
         )
-        dataset, column = _dataset_with_column(
-            organization, workspace=other_workspace
-        )
-        schedule = mocker.patch(
-            f"{MODULE}.schedule_dataset_kb_ingestion_on_commit"
-        )
+        dataset, column = _dataset_with_column(organization, workspace=other_workspace)
+        schedule = mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
 
         response = auth_client.post(
             KB_URL,

@@ -11,12 +11,13 @@ import HelperText from "src/sections/develop-detail/Common/HelperText";
 // Alternative source to file uploads: build the KB from an existing
 // dataset's rows, indexing only the chosen columns as content.
 const SelectDatasetSource = ({
-  datasetId,
-  setDatasetId,
+  dataset,
+  setDataset,
   columnIds,
   setColumnIds,
   disabled,
 }) => {
+  const datasetId = dataset?.value;
   const [datasetSearch, setDatasetSearch] = useState("");
   const debouncedDatasetSearch = useDebounce(datasetSearch, 300);
   const { data: datasetsData, isLoading: datasetsLoading } = useDatasetsList({
@@ -34,24 +35,33 @@ const SelectDatasetSource = ({
     select: (data) => data?.result?.columns ?? [],
   });
 
+  const datasetOptions = (datasetsData?.items ?? []).map((item) => ({
+    label: item.name,
+    value: item.id,
+  }));
+  // Keep the chosen dataset listed when the current results don't include it,
+  // otherwise the field has no name to show for it.
+  if (dataset && !datasetOptions.some(({ value }) => value === datasetId)) {
+    datasetOptions.unshift(dataset);
+  }
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Box>
         <FormSearchSelectFieldState
           fullWidth
           label="Dataset"
-          placeholder={datasetsLoading ? "Loading datasets..." : "Select dataset"}
-          disabled={disabled || datasetsLoading}
+          placeholder="Select dataset"
+          disabled={disabled}
+          noOptions={datasetsLoading ? "Loading datasets..." : undefined}
+          emptyMessage={datasetsLoading ? "Loading datasets..." : undefined}
           value={datasetId}
           onChange={(e) => {
-            setDatasetId(e.target.value);
+            setDataset(e.target.option ?? null);
             setColumnIds([]);
           }}
           onSearchChange={setDatasetSearch}
-          options={(datasetsData?.items ?? []).map((dataset) => ({
-            label: dataset.name,
-            value: dataset.id,
-          }))}
+          options={datasetOptions}
           size="small"
         />
         <HelperText text="Rows from this dataset will be indexed into the knowledge base." />
@@ -91,8 +101,11 @@ const SelectDatasetSource = ({
 export default SelectDatasetSource;
 
 SelectDatasetSource.propTypes = {
-  datasetId: PropTypes.string,
-  setDatasetId: PropTypes.func,
+  dataset: PropTypes.shape({
+    label: PropTypes.string,
+    value: PropTypes.string,
+  }),
+  setDataset: PropTypes.func,
   columnIds: PropTypes.array,
   setColumnIds: PropTypes.func,
   disabled: PropTypes.bool,

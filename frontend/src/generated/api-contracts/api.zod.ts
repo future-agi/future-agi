@@ -28088,6 +28088,7 @@ export const ModelHubKnowledgeBaseListResponse = zod.object({
 });
 
 export const modelHubKnowledgeBaseCreateBodyFilesDefault = [];
+export const modelHubKnowledgeBaseCreateBodyColumnIdsDefault = [];
 
 export const ModelHubKnowledgeBaseCreateBody = zod.object({
   name: zod.string().optional(),
@@ -28095,6 +28096,10 @@ export const ModelHubKnowledgeBaseCreateBody = zod.object({
   files: zod
     .array(zod.string().uuid())
     .default(modelHubKnowledgeBaseCreateBodyFilesDefault),
+  dataset_id: zod.string().uuid().optional(),
+  column_ids: zod
+    .array(zod.string().uuid())
+    .default(modelHubKnowledgeBaseCreateBodyColumnIdsDefault),
 });
 
 export const ModelHubKnowledgeBaseCreateResponse = zod.object({
@@ -28108,6 +28113,7 @@ export const ModelHubKnowledgeBaseCreateResponse = zod.object({
 });
 
 export const modelHubKnowledgeBasePartialUpdateBodyFilesDefault = [];
+export const modelHubKnowledgeBasePartialUpdateBodyColumnIdsDefault = [];
 
 export const ModelHubKnowledgeBasePartialUpdateBody = zod.object({
   name: zod.string().optional(),
@@ -28115,6 +28121,10 @@ export const ModelHubKnowledgeBasePartialUpdateBody = zod.object({
   files: zod
     .array(zod.string().uuid())
     .default(modelHubKnowledgeBasePartialUpdateBodyFilesDefault),
+  dataset_id: zod.string().uuid().optional(),
+  column_ids: zod
+    .array(zod.string().uuid())
+    .default(modelHubKnowledgeBasePartialUpdateBodyColumnIdsDefault),
 });
 
 export const ModelHubKnowledgeBasePartialUpdateResponse = zod.object({
