@@ -2146,15 +2146,8 @@ class TestHarnessImageWorldAPI:
         fake_ci.ContainerImageInspection = PassThroughInspection
         verify_cb = lambda ref: ref  # noqa: E731
 
-        def capture_prove(
-            insp,
-            world_dir,
-            *,
-            reference_steps=None,
-            refusal_step=None,
-            verify_digest=None,
-        ):
-            captured_calls.append(("prove", world_dir, verify_digest))
+        def capture_prove(insp, world_dir, *, suite_dir=None, verify_digest=None):
+            captured_calls.append(("prove", world_dir, suite_dir, verify_digest))
             return _passing_proof_report(probe_source=insp["probe_source"])
 
         fake_ci.prove_container_world = capture_prove
@@ -2172,9 +2165,17 @@ class TestHarnessImageWorldAPI:
             schema_sql="",
         )
         harness_image_worlds._alk_prove(
-            fixture_snapshot, authored_world, verify_digest=verify_cb
+            fixture_snapshot,
+            authored_world,
+            suite_dir=authored_suite,
+            verify_digest=verify_cb,
         )
-        assert captured_calls[-1] == ("prove", authored_world, verify_cb)
+        assert captured_calls[-1] == (
+            "prove",
+            authored_world,
+            authored_suite,
+            verify_cb,
+        )
         built = captured_payloads[-1]
         assert built["probe_source"] == "fixture"
         assert "tables" not in built
@@ -2644,17 +2645,10 @@ class TestRealALKContainerImageIntegration:
 
         verify_digest = lambda _ref: PINNED_IMAGE  # noqa: E731
 
-        # Call real ALK `prove_container_world(inspection, world_dir, verify_digest=...)`!
+        # Call real ALK `prove_container_world(inspection, world_dir, suite_dir=..., verify_digest=...)`!
         proved = prove_image_world(
             inspection,
             world_dir=world_dir,
-            reference_steps=[
-                {"tool": "get_order", "arguments": {"id": 101}},
-                {
-                    "tool": "update_order",
-                    "arguments": {"id": 101, "status": "refunded"},
-                },
-            ],
             verify_digest=verify_digest,
         )
         assert proved.status == HarnessImageWorldInspection.Status.PROVED, (
@@ -2663,18 +2657,11 @@ class TestRealALKContainerImageIntegration:
         )
         assert proved.checks == dict.fromkeys(CHECK_NAMES, "passed")
 
-        # Call real ALK `seal_container_world(inspection, world_dir, dest, name=..., verify_digest=...)`
+        # Call real ALK `seal_container_world(inspection, world_dir, dest, name=..., suite_dir=..., verify_digest=...)`
         # + real Platform `register_environment_release`!
         published = publish_image_world(
             proved,
             world_dir=world_dir,
-            reference_steps=[
-                {"tool": "get_order", "arguments": {"id": 101}},
-                {
-                    "tool": "update_order",
-                    "arguments": {"id": 101, "status": "refunded"},
-                },
-            ],
             verify_digest=verify_digest,
         )
         assert published.status == HarnessImageWorldInspection.Status.PUBLISHED

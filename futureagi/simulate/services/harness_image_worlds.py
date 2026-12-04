@@ -1233,8 +1233,7 @@ def _alk_prove(
     snapshot: _InspectionSnapshot,
     world_dir: Path | None = None,
     *,
-    reference_steps: Sequence[Any] | None = None,
-    refusal_step: Any | None = None,
+    suite_dir: Path | None = None,
     verify_digest: Callable[[str], str] | None = None,
 ) -> Any:
     try:
@@ -1264,8 +1263,7 @@ def _alk_prove(
         return prove_container_world(
             alk_inspection,
             Path(world_dir),
-            reference_steps=reference_steps,
-            refusal_step=refusal_step,
+            suite_dir=Path(suite_dir) if suite_dir is not None else None,
             verify_digest=verify_digest,
         )
     except ContainerImageError as exc:
@@ -1288,8 +1286,7 @@ def _alk_seal(
     destination: Path,
     *,
     name: str,
-    reference_steps: Sequence[Any] | None = None,
-    refusal_step: Any | None = None,
+    suite_dir: Path | None = None,
     verify_digest: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
     try:
@@ -1323,8 +1320,7 @@ def _alk_seal(
                 Path(world_dir),
                 destination,
                 name=name,
-                reference_steps=reference_steps,
-                refusal_step=refusal_step,
+                suite_dir=Path(suite_dir) if suite_dir is not None else None,
                 verify_digest=verify_digest,
             ),
         )
@@ -1688,8 +1684,7 @@ def prove_image_world(
     inspection: HarnessImageWorldInspection,
     *,
     world_dir: Path | None = None,
-    reference_steps: Sequence[Any] | None = None,
-    refusal_step: Any | None = None,
+    suite_dir: Path | None = None,
     verify_digest: Callable[[str], str] | None = None,
 ) -> HarnessImageWorldInspection:
     """Run the four container-world proof checks after all four review sections are ticked."""
@@ -1717,8 +1712,7 @@ def prove_image_world(
     report = _alk_prove(
         snapshot,
         world_dir=world_dir,
-        reference_steps=reference_steps,
-        refusal_step=refusal_step,
+        suite_dir=suite_dir,
         verify_digest=verify_digest,
     )
     normalized_checks, check_details = _extract_proof_verdicts(report)
@@ -1765,8 +1759,6 @@ def publish_image_world(
     name: str | None = None,
     world_dir: Path | None = None,
     suite_source_dir: Path | None = None,
-    reference_steps: Sequence[Any] | None = None,
-    refusal_step: Any | None = None,
     verify_digest: Callable[[str], str] | None = None,
 ) -> HarnessImageWorldInspection:
     """Seal and publish a proved container-image world as an org-private release.
@@ -1812,8 +1804,7 @@ def publish_image_world(
             world_dir,
             env_dest,
             name=release_name,
-            reference_steps=reference_steps,
-            refusal_step=refusal_step,
+            suite_dir=suite_source_dir,
             verify_digest=verify_digest,
         )
         if postgres_dsn:
