@@ -838,6 +838,79 @@ jobs:
           actual=$(docker buildx imagetools inspect "futureagi/omega-error-feed-worker:$VERSION" --format '{{json .Manifest}}' | jq -er '.digest')
           test "$actual" = "$EXPECTED_DIGEST"
 
+  # The Insights agent (private omega-insights-agent), released for each stable
+  # platform version from vars.INSIGHTS_AGENT_RELEASE_REF the way the worker is
+  # above, through scripts/release-insights-agent.py. Optional: it runs only
+  # once that variable is set, and continue-on-error keeps a failure here from
+  # failing the run by itself. bump-deployment reads only its outputs, never its
+  # result, and touches the agent pins only while the variable is set: it pins
+  # a verified image, warns for a region whose values disable the agent, and
+  # fails for a region that enables it when no verified image exists.
+  # A dispatch retry only verifies an existing receipt; when the tag run did not
+  # publish one, release the agent from its own repository first, then dispatch
+  # components=bump.
+  release-insights-agent:
+    needs: [guard, approve, build, backend, code-executor]
+    if: >-
+      always() && needs.approve.result == 'success' &&
+      contains(needs.guard.outputs.components, '"bump"') &&
+      vars.INSIGHTS_AGENT_RELEASE_REF != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (needs.build.result == 'success' && needs.backend.result == 'success' &&
+          needs.code-executor.result == 'success'))
+    runs-on: ubuntu-latest
+    # The agent's release job alone may take 35 minutes; the script waits
+    # 2400 s, as the worker's does. Its validate job and any queueing behind
+    # its per-version concurrency group come on top, so a slow but healthy
+    # agent build can time out here. Then bump-deployment fails for a region
+    # that enables the agent, and the fix is a manual agent release followed
+    # by a components=bump dispatch.
+    timeout-minutes: 45
+    continue-on-error: true
+    environment: production-auto
+    # Published only by the last step, after the registry check passed: a
+    # failure anywhere leaves both empty, so the bump never pins an unverified image.
+    outputs:
+      digest: ${{ steps.verified.outputs.digest }}
+      source_sha: ${{ steps.verified.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: future-agi
+          repositories: omega-insights-agent
+          permission-contents: write
+          permission-actions: read
+      - name: Build the Insights agent and verify its release receipt (retry only verifies)
+        id: agent
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ needs.guard.outputs.version }}
+          INSIGHTS_AGENT_RELEASE_REF: ${{ vars.INSIGHTS_AGENT_RELEASE_REF }}
+          RELEASE_REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -I scripts/release-insights-agent.py
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Verify the registry still serves the tested digest
+        id: verified
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          EXPECTED_DIGEST: ${{ steps.agent.outputs.digest }}
+          SOURCE_SHA: ${{ steps.agent.outputs.source_sha }}
+        run: |
+          set -eu
+          actual=$(docker buildx imagetools inspect "futureagi/omega-insights-agent:$VERSION" --format '{{json .Manifest}}' | jq -er '.digest')
+          test "$actual" = "$EXPECTED_DIGEST"
+          { echo "digest=$EXPECTED_DIGEST"; echo "source_sha=$SOURCE_SHA"; } >> "$GITHUB_OUTPUT"
+
   dispatch-docs:
     needs: [guard, approve, build, backend, code-executor]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"docs"') }}
@@ -1144,7 +1217,11 @@ jobs:
         run: python3 scripts/image_size_budget.py report --tag "$VERSION"
 
   bump-deployment:
-    needs: [guard, dispatch-ee, resolve-sdk, simulation-runner, release-worker]
+    # release-insights-agent is listed only for its outputs; its result is not in
+    # the condition below. Whether a missing agent image fails the bump is the
+    # "Pin the Insights agent per region" step's decision, and that step runs
+    # only while vars.INSIGHTS_AGENT_RELEASE_REF is set.
+    needs: [guard, dispatch-ee, resolve-sdk, simulation-runner, release-worker, release-insights-agent]
     if: >-
       always() &&
       needs.guard.result == 'success' &&
@@ -1160,6 +1237,10 @@ jobs:
       SDK_WHEEL_SHA256: ${{ needs.resolve-sdk.outputs.sdk_wheel_sha256 }}
       WORKER_DIGEST: ${{ needs.release-worker.outputs.digest }}
       WORKER_SOURCE_SHA: ${{ needs.release-worker.outputs.source_sha }}
+      # Empty unless release-insights-agent ran and its registry check passed.
+      # Read only by the pin step, which runs only while the gate is set.
+      INSIGHTS_DIGEST: ${{ needs.release-insights-agent.outputs.digest }}
+      INSIGHTS_SOURCE_SHA: ${{ needs.release-insights-agent.outputs.source_sha }}
       # yq paths of every platform-image tag per values file. If a path list
       # drifts from the values files, the sanity check below fails the job
       # rather than silently bumping a subset.
@@ -1301,6 +1382,52 @@ jobs:
             test "$(yq '.errorFeed.image.digest' "$file")" != 'null'
             yq -i '.errorFeed.image.digest = strenv(WORKER_DIGEST)' "$file"
           done
+      # Separate from the bump above, which refuses any missing path. Runs only
+      # while vars.INSIGHTS_AGENT_RELEASE_REF is set: with the gate off no values
+      # file is touched here and every region gets the plain platform bump, its
+      # agent pins unchanged. With the gate on, a region without an
+      # insightsAgent block is skipped; a verified image is pinned whether the
+      # region enables the agent or not; a region whose values disable the agent
+      # keeps its pins, with a warning, when no verified image exists; and a
+      # region that enables it fails this step (and so the bump) when no
+      # verified image exists, as does malformed input. The decision is
+      # region_action in scripts/release-insights-agent.py (unit-tested there).
+      - name: Pin the Insights agent per region
+        if: vars.INSIGHTS_AGENT_RELEASE_REF != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned=""
+          for region in eu us; do
+            file="$region/gcp/deployment/values.yaml"
+            enabled="$(yq '.insightsAgent.enabled' "$file")"
+            if ! action="$(python3 -I platform/scripts/release-insights-agent.py region \
+              "$(yq '.insightsAgent | tag' "$file")" \
+              "$(yq '.insightsAgent.image | tag' "$file")" \
+              "$enabled")"; then
+              echo "::error::$region: refusing to bump: its values enable the Insights agent and no verified agent image exists for ${VERSION} (release the agent, then dispatch components=bump), or its insightsAgent block or the agent release outputs are malformed; the reason is printed above"
+              exit 1
+            fi
+            case "$action" in
+              skip)
+                echo "$region: no insightsAgent block; skipped" ;;
+              warn)
+                echo "::warning::$region: no verified Insights agent image for ${VERSION}; its pins are unchanged (the agent is disabled there)" ;;
+              pin)
+                case "$(yq '.insightsAgent.image.repository' "$file")" in
+                  futureagi/omega-insights-agent|us-east5-docker.pkg.dev/futureagiprimary/dockerhub-mirror/futureagi/omega-insights-agent) ;;
+                  *) echo "::error::Unexpected Insights agent repository in $file"; exit 1 ;;
+                esac
+                yq -i '.insightsAgent.image.tag = strenv(VERSION) | .insightsAgent.image.digest = strenv(INSIGHTS_DIGEST)' "$file"
+                test "$(yq '.insightsAgent.image.tag' "$file")" = "$VERSION"
+                test "$(yq '.insightsAgent.image.digest' "$file")" = "$INSIGHTS_DIGEST"
+                pinned="$pinned $region"
+                echo "$region: Insights agent pinned to ${VERSION}@${INSIGHTS_DIGEST} (enabled=${enabled})" ;;
+              *)
+                echo "::error::Unknown Insights agent action for $region: $action"; exit 1 ;;
+            esac
+          done
+          echo "INSIGHTS_PINNED_REGIONS=${pinned# }" >> "$GITHUB_ENV"
       - name: Verify no platform image was left behind
         run: |
           set -eu
@@ -1338,7 +1465,7 @@ jobs:
             fi
             gh pr create --repo future-agi/deployment --base main --head "$branch" \
               --title "chore(release): bump platform to ${VERSION}" \
-              --body "Automated bump for [${VERSION}](https://github.com/future-agi/future-agi/releases/tag/${VERSION}). ${runner_line} Error Feed worker: ${VERSION}, commit ${WORKER_SOURCE_SHA}, digest ${WORKER_DIGEST}. Review release notes (check for the migrations callout) before deploying per the deployment guide."
+              --body "Automated bump for [${VERSION}](https://github.com/future-agi/future-agi/releases/tag/${VERSION}). ${runner_line} Error Feed worker: ${VERSION}, commit ${WORKER_SOURCE_SHA}, digest ${WORKER_DIGEST}. ${INSIGHTS_PINNED_REGIONS:+Insights agent (${INSIGHTS_PINNED_REGIONS}): ${VERSION}, commit ${INSIGHTS_SOURCE_SHA}, digest ${INSIGHTS_DIGEST}. }Review release notes (check for the migrations callout) before deploying per the deployment guide."
           else
             echo "bump PR already open"
           fi
