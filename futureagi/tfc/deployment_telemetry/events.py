@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -84,6 +85,10 @@ COOLDOWN_FILENAME = "events-cooldown.json"
 _GONE_PAUSE_SECONDS = 6 * 3600
 _CLIENT_BACKOFF = (60, 6 * 3600)
 _SERVER_BACKOFF = (30, 3600)
+PRUNE_WHILE_PAUSED_SECONDS = 600
+_COOLDOWN_CACHE_TTL = 30.0
+_cooldown_cache: tuple[str, float, datetime | None] | None = None
+_last_paused_flush: float | None = None
 _flush_lock = threading.Lock()
 _flush_thread_lock = threading.Lock()
 _flush_thread: threading.Thread | None = None
@@ -185,21 +190,36 @@ def _read_cooldown() -> dict | None:
     return state if isinstance(state, dict) else None
 
 
-def _events_paused() -> bool:
-    """Cheap, lock-free check; the file is replaced atomically."""
+def _cooldown_until() -> datetime | None:
+    """Cooldown end, cached ~30s per process and clamped against clock jumps."""
+    global _cooldown_cache
+    key = str(_cooldown_path())
+    cached = _cooldown_cache
+    fresh = cached and time.monotonic() - cached[1] < _COOLDOWN_CACHE_TTL
+    if cached and fresh and cached[0] == key:
+        return cached[2]
+    until = None
     state = _read_cooldown()
-    if state is None:
-        return False
-    try:
+    if state is not None:
         until = datetime.fromisoformat(state["until"])
-    except (KeyError, ValueError, TypeError):
-        return False
-    if until.tzinfo is None:
-        until = until.replace(tzinfo=UTC)
-    return _now() < until
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        status = state.get("last_status")
+        client_error = isinstance(status, int) and 400 <= status < 500
+        window = _GONE_PAUSE_SECONDS if client_error else _SERVER_BACKOFF[1]
+        until = min(until, _now() + timedelta(seconds=window))
+    _cooldown_cache = (key, time.monotonic(), until)
+    return until
+
+
+def _events_paused() -> bool:
+    until = _cooldown_until()
+    return until is not None and _now() < until
 
 
 def _clear_cooldown() -> None:
+    global _cooldown_cache
+    _cooldown_cache = None
     try:
         _cooldown_path().unlink(missing_ok=True)
     except OSError:
@@ -219,6 +239,7 @@ def _cooldown_seconds(status: int | None, retry_after: float | None, failures: i
 
 def _start_cooldown(response) -> None:
     """Persist a pause after a failed POST. Caller holds the flush lock."""
+    global _cooldown_cache
     previous = _read_cooldown() or {}
     try:
         failures = int(previous.get("failures", 0)) + 1
@@ -237,6 +258,7 @@ def _start_cooldown(response) -> None:
         os.replace(tmp, path)
     except OSError:
         logger.warning("deployment_telemetry_cooldown_write_failed", exc_info=True)
+    _cooldown_cache = None
 
 
 def _flush_events() -> int:
@@ -244,7 +266,7 @@ def _flush_events() -> int:
         return 0
     with _flush_lock:
         with event_flush_lock() as acquired:
-            if not acquired or _events_paused():
+            if not acquired:
                 return 0
             state = DeploymentTelemetryState.objects.values(
                 "instance_id", "instance_secret"
@@ -253,6 +275,8 @@ def _flush_events() -> int:
                 return 0
             instance_id = str(state["instance_id"])
             prune_events(instance_id=instance_id)
+            if _events_paused():
+                return 0
             events = []
             paths = []
             for path in pending_events(EVENT_BATCH_SIZE, instance_id=instance_id):
@@ -317,12 +341,18 @@ def _background_flush() -> None:
 
 
 def _schedule_flush() -> None:
-    global _flush_thread
-    if _events_paused():
-        return
+    global _flush_thread, _last_paused_flush
+    paused = _events_paused()
     with _flush_thread_lock:
         if _flush_thread and _flush_thread.is_alive():
             return
+        if paused:
+            # Still run a flush now and then so the outbox keeps being pruned.
+            now = time.monotonic()
+            last = _last_paused_flush
+            if last is not None and now - last < PRUNE_WHILE_PAUSED_SECONDS:
+                return
+            _last_paused_flush = now
         _flush_thread = threading.Thread(
             target=_background_flush,
             name="deployment-telemetry-events",

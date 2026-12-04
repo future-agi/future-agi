@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ from tfc.deployment_telemetry.config import get_telemetry_buffer_dir
 from tfc.deployment_telemetry.event_buffer import (
     load_event,
     pending_events,
+    prune_events,
     store_event,
 )
 from tfc.deployment_telemetry.events import (
@@ -429,7 +432,7 @@ def test_5xx_is_retried_in_request_then_backs_off_thirty_seconds(backoff_env):
 
 
 @pytest.mark.django_db
-def test_cooldown_file_is_honoured_by_a_fresh_flush(backoff_env):
+def test_cooldown_file_is_honoured_by_a_fresh_flush(backoff_env, monkeypatch):
     (get_telemetry_buffer_dir() / "events-cooldown.json").write_text(
         json.dumps(
             {
@@ -444,11 +447,95 @@ def test_cooldown_file_is_honoured_by_a_fresh_flush(backoff_env):
 
     assert flush_events() == 0
     assert backoff_env.calls == []
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events._last_paused_flush", time.monotonic()
+    )
     with patch("tfc.deployment_telemetry.events.threading.Thread") as thread:
         record_event_for_instance(
             uuid4(), "user_created", actor_type="system_worker", actor_id="x"
         )
     thread.assert_not_called()
+
+
+def _write_cooldown(env, seconds, status=404):
+    (get_telemetry_buffer_dir() / "events-cooldown.json").write_text(
+        json.dumps(
+            {
+                "until": (env.clock.now + timedelta(seconds=seconds)).isoformat(),
+                "failures": 1,
+                "last_status": status,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_event_outbox_count_cap_drops_the_oldest(monkeypatch):
+    monkeypatch.setattr("tfc.deployment_telemetry.event_buffer.MAX_PENDING_EVENTS", 3)
+    instance_id = uuid4()
+    base = datetime.now(UTC).timestamp() - 1000
+    paths = []
+    for index in range(5):
+        path = store_event(
+            build_event(
+                "user_logged_in",
+                instance_id=instance_id,
+                actor_type="human_user",
+                actor_id=f"user-{index}",
+            )
+        )
+        os.utime(path, (base + index, base + index))
+        paths.append(path)
+
+    assert prune_events(instance_id=instance_id) == 2
+
+    assert sorted(pending_events(instance_id=instance_id)) == sorted(paths[2:])
+
+
+@pytest.mark.django_db
+def test_prune_runs_while_paused_without_posting(backoff_env):
+    (path,) = pending_events()
+    old = backoff_env.clock.now.timestamp() - 40 * 86400
+    os.utime(path, (old, old))
+    _write_cooldown(backoff_env, 3600)
+    backoff_env.responses.append((202, {}))
+
+    assert flush_events() == 0
+
+    assert pending_events() == []
+    assert backoff_env.calls == []
+
+
+@pytest.mark.django_db
+def test_paused_schedule_starts_one_flush_per_ten_minutes(backoff_env, monkeypatch):
+    from tfc.deployment_telemetry import events
+
+    _write_cooldown(backoff_env, 3600)
+    monkeypatch.setattr(events, "_last_paused_flush", None)
+    ticks = iter([1000.0, 1100.0, 1599.0, 1601.0])
+    monkeypatch.setattr(events, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(events, "_events_paused", lambda: True)
+    monkeypatch.setattr(events, "_flush_thread", None)
+    with patch("tfc.deployment_telemetry.events.threading.Thread") as thread:
+        thread.return_value.is_alive.return_value = False
+        for _ in range(4):
+            events._schedule_flush()
+
+    assert thread.call_count == 2
+
+
+@pytest.mark.django_db
+def test_cooldown_far_in_the_future_is_clamped_to_the_window(backoff_env):
+    _write_cooldown(backoff_env, 100 * 86400)
+    backoff_env.responses.append((202, {}))
+
+    assert flush_events() == 0
+    assert backoff_env.calls == []
+    backoff_env.clock.advance(6 * 3600 - 1)
+    assert flush_events() == 0
+    assert backoff_env.calls == []
+    backoff_env.clock.advance(2)
+    assert flush_events() == 1
 
 
 def test_heartbeat_post_ignores_events_cooldown(backoff_env):
