@@ -409,9 +409,7 @@ class TestPinnedPoolTrust:
                 _upstream(200, {"data": []}),
                 _upstream(200, {"meta": {"totalItems": 0}}),
             ]
-            result = LangfuseService().validate_credentials(
-                HOST, CREDS, ca_certificate
-            )
+            result = LangfuseService().validate_credentials(HOST, CREDS, ca_certificate)
         plain.assert_not_called()
         assert result["valid"] is True
         assert pool_cls.call_args_list
