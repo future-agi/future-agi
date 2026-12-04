@@ -1,6 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render as baseRender, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import {
+  act,
+  render as baseRender,
+  screen,
+  fireEvent,
+  waitFor,
+} from "src/utils/test-utils";
 
 const navigate = vi.fn();
 let keySeq = 0;
@@ -26,7 +32,9 @@ const { preflightHarnessJob, createHarnessJob } = await import(
   "src/api/harness/harness"
 );
 const { enqueueSnackbar } = await import("notistack");
-const { default: PanelHostedPlatform } = await import("../panels/PanelHostedPlatform");
+const { default: PanelHostedPlatform } = await import(
+  "../panels/PanelHostedPlatform"
+);
 const { useEnvironmentsStore, resetEnvironmentsStore } = await import(
   "../store/useEnvironmentsStore"
 );
@@ -36,24 +44,49 @@ const PASS = {
   credentials: {
     scanned_files: 0,
     detected_connectors: ["vapi"],
-    requirements: [{ environment_name: "VAPI_API_KEY", purpose: "target_provider", required: true, status: "configured" }],
+    requirements: [
+      {
+        environment_name: "VAPI_API_KEY",
+        purpose: "target_provider",
+        required: true,
+        status: "configured",
+      },
+    ],
     credential_choices: [],
-    probe: [{ provider: "vapi_target", label: "Vapi agent", aliases: ["VAPI_API_KEY"], ok: true, message: "Agent found" }],
+    probe: [
+      {
+        provider: "vapi_target",
+        label: "Vapi agent",
+        aliases: ["VAPI_API_KEY"],
+        ok: true,
+        message: "Agent found",
+      },
+    ],
   },
 };
 
 const render = (ui) => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return baseRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return baseRender(
+    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+  );
 };
 
 const fillCreds = () => {
-  fireEvent.change(screen.getByPlaceholderText("asst_9f2c…"), { target: { value: "asst_x" } });
-  fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "sk-x" } });
+  fireEvent.change(screen.getByPlaceholderText("asst_9f2c…"), {
+    target: { value: "asst_x" },
+  });
+  fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+    target: { value: "sk-x" },
+  });
 };
 
-const runPreflight = () => fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
-const buildBtn = () => screen.getByRole("button", { name: /Build environment/ });
+const runPreflight = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+const buildBtn = () =>
+  screen.getByRole("button", { name: /Build environment/ });
 
 beforeEach(() => {
   resetEnvironmentsStore();
@@ -99,8 +132,12 @@ describe("PanelHostedPlatform", () => {
 
   it("switches to the chat roster and clears the id/key fields", () => {
     render(<PanelHostedPlatform />);
-    fireEvent.change(screen.getByPlaceholderText("asst_9f2c…"), { target: { value: "asst_x" } });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "sk-x" } });
+    fireEvent.change(screen.getByPlaceholderText("asst_9f2c…"), {
+      target: { value: "asst_x" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+      target: { value: "sk-x" },
+    });
     fireEvent.click(screen.getByText("Chat"));
 
     // Chat defaults to Retell (the only chat connector); OpenAI Assistants is a
@@ -129,40 +166,72 @@ describe("PanelHostedPlatform", () => {
     expect(screen.getByText("Inbound Calls")).toBeInTheDocument();
   });
 
-  it.each(["vapi", "retell"])("%s locks Phone to calls from the platform to the agent", (platform) => {
-    render(<PanelHostedPlatform platformByType={{ voice: platform }} />);
-    fireEvent.click(screen.getByRole("tab", { name: "Phone" }));
-    const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
-    expect(inbound).toBeChecked();
-    expect(inbound).toBeDisabled();
-    expect(screen.getByText(/The platform calls your agent's number/)).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Agent speaks first" })).toBeEnabled();
-  });
+  it.each(["vapi", "retell"])(
+    "%s locks Phone to calls from the platform to the agent",
+    (platform) => {
+      render(<PanelHostedPlatform platformByType={{ voice: platform }} />);
+      fireEvent.click(screen.getByRole("tab", { name: "Phone" }));
+      const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
+      expect(inbound).toBeChecked();
+      expect(inbound).toBeDisabled();
+      expect(
+        screen.getByText(/The platform calls your agent's number/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("checkbox", { name: "Agent speaks first" }),
+      ).toBeEnabled();
+    },
+  );
 
-  it.each(["vapi", "retell"])("%s refuses a restored outbound phone draft until the user chooses inbound", async (platform) => {
-    const draftKey = `outbound-${platform}`;
-    sessionStorage.setItem(draftKey, JSON.stringify({
-      platform, simMode: "phone", id: "agent_x", contactNumber: "4155550100", inboundCalls: false,
-    }));
-    render(<PanelHostedPlatform platformByType={{ voice: platform }} draftKey={draftKey} />);
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "test-key" } });
-    const saved = JSON.parse(sessionStorage.getItem(draftKey));
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
-    runPreflight();
-    expect(await screen.findByText(/Outbound phone tests aren't supported/)).toBeInTheDocument();
-    expect(preflightHarnessJob).not.toHaveBeenCalled();
-    expect(buildBtn()).toBeDisabled();
-    expect(saved.inboundCalls).toBe(false);
-    expect(JSON.parse(sessionStorage.getItem(draftKey))).toEqual(saved);
+  it.each(["vapi", "retell"])(
+    "%s refuses a restored outbound phone draft until the user chooses inbound",
+    async (platform) => {
+      const draftKey = `outbound-${platform}`;
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          platform,
+          simMode: "phone",
+          id: "agent_x",
+          contactNumber: "4155550100",
+          inboundCalls: false,
+        }),
+      );
+      render(
+        <PanelHostedPlatform
+          platformByType={{ voice: platform }}
+          draftKey={draftKey}
+        />,
+      );
+      fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+        target: { value: "test-key" },
+      });
+      const saved = JSON.parse(sessionStorage.getItem(draftKey));
+      expect(
+        screen.getByRole("button", { name: "Run preflight" }),
+      ).toBeDisabled();
+      runPreflight();
+      expect(
+        await screen.findByText(/Outbound phone tests aren't supported/),
+      ).toBeInTheDocument();
+      expect(preflightHarnessJob).not.toHaveBeenCalled();
+      expect(buildBtn()).toBeDisabled();
+      expect(saved.inboundCalls).toBe(false);
+      expect(JSON.parse(sessionStorage.getItem(draftKey))).toEqual(saved);
 
-    const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
-    expect(inbound).not.toBeChecked();
-    fireEvent.click(inbound);
-    expect(inbound).toBeChecked();
-    expect(inbound).toBeDisabled();
-    expect(JSON.parse(sessionStorage.getItem(draftKey)).inboundCalls).toBe(true);
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
-  });
+      const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
+      expect(inbound).not.toBeChecked();
+      fireEvent.click(inbound);
+      expect(inbound).toBeChecked();
+      expect(inbound).toBeDisabled();
+      expect(JSON.parse(sessionStorage.getItem(draftKey)).inboundCalls).toBe(
+        true,
+      );
+      expect(
+        screen.getByRole("button", { name: "Run preflight" }),
+      ).toBeEnabled();
+    },
+  );
 
   it("selects Others → System prompt instead of ID/key, phone-only contact, gated on the prompt", () => {
     render(<PanelHostedPlatform />);
@@ -173,20 +242,29 @@ describe("PanelHostedPlatform", () => {
     // is required.
     expect(screen.queryByText("Web simulation (WebRTC)")).toBeNull();
     expect(screen.getByText("Contact Number")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
   });
 
   it("Others: a letters-only contact number never unlocks preflight", () => {
     render(<PanelHostedPlatform />);
     fireEvent.click(screen.getByText("Others"));
-    fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
-      target: { value: "You are a returns agent." },
-    });
-    const number = screen.getByPlaceholderText("Number to call for the simulation");
+    fireEvent.change(
+      screen.getByPlaceholderText("You are a friendly returns agent for Acme…"),
+      {
+        target: { value: "You are a returns agent." },
+      },
+    );
+    const number = screen.getByPlaceholderText(
+      "Number to call for the simulation",
+    );
 
     fireEvent.change(number, { target: { value: "abc e" } });
     expect(number).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
 
     fireEvent.change(number, { target: { value: "9258565747" } });
     expect(number).toHaveValue("9258565747");
@@ -209,8 +287,12 @@ describe("PanelHostedPlatform", () => {
       ["You are a friendly returns agent for Acme…", "You handle returns."],
     ];
     fields.forEach(([placeholder, value]) => {
-      expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
-      fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
+      expect(
+        screen.getByRole("button", { name: "Run preflight" }),
+      ).toBeDisabled();
+      fireEvent.change(screen.getByPlaceholderText(placeholder), {
+        target: { value },
+      });
     });
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
   });
@@ -223,14 +305,24 @@ describe("PanelHostedPlatform", () => {
     fireEvent.change(screen.getByPlaceholderText("returns-line-agent"), {
       target: { value: "returns-agent" },
     });
-    fireEvent.change(screen.getByPlaceholderText("wss://your-project.livekit.cloud"), {
-      target: { value: "wss://demo.livekit.cloud" },
+    fireEvent.change(
+      screen.getByPlaceholderText("wss://your-project.livekit.cloud"),
+      {
+        target: { value: "wss://demo.livekit.cloud" },
+      },
+    );
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+      target: { value: "lk-key" },
     });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "lk-key" } });
-    fireEvent.change(screen.getByPlaceholderText("secret…"), { target: { value: "lk-secret" } });
-    fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
-      target: { value: "You handle returns." },
+    fireEvent.change(screen.getByPlaceholderText("secret…"), {
+      target: { value: "lk-secret" },
     });
+    fireEvent.change(
+      screen.getByPlaceholderText("You are a friendly returns agent for Acme…"),
+      {
+        target: { value: "You handle returns." },
+      },
+    );
     runPreflight();
 
     await waitFor(() =>
@@ -248,7 +340,10 @@ describe("PanelHostedPlatform", () => {
             },
             secret_refs: {},
           }),
-          credential_values: { LIVEKIT_API_KEY: "lk-key", LIVEKIT_API_SECRET: "lk-secret" },
+          credential_values: {
+            LIVEKIT_API_KEY: "lk-key",
+            LIVEKIT_API_SECRET: "lk-secret",
+          },
         }),
       ),
     );
@@ -256,17 +351,24 @@ describe("PanelHostedPlatform", () => {
     await waitFor(() => expect(buildBtn()).toBeEnabled());
     fireEvent.click(buildBtn());
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith("/dashboard/simulate/environments/job-lk"),
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/job-lk",
+      ),
     );
     expect(createdBody().credential_values).toEqual({
       LIVEKIT_API_KEY: "lk-key",
       LIVEKIT_API_SECRET: "lk-secret",
     });
     const staged = useEnvironmentsStore.getState().draft;
-    expect(staged).toMatchObject({ provider: "livekit", agentId: "returns-agent" });
+    expect(staged).toMatchObject({
+      provider: "livekit",
+      agentId: "returns-agent",
+    });
     expect(staged.apiKey).toBeUndefined();
     expect(staged.apiSecret).toBeUndefined();
-    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain("lk-secret");
+    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain(
+      "lk-secret",
+    );
   });
 
   it("LiveKit on Phone requires only the prompt and number, with Inbound Calls locked on", () => {
@@ -275,19 +377,31 @@ describe("PanelHostedPlatform", () => {
     fireEvent.click(screen.getByText("Phone"));
 
     expect(screen.getByText("Telephony simulation (PSTN)")).toBeInTheDocument();
-    expect(screen.getByText("Check the number reaches your agent (optional)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Check the number reaches your agent (optional)"),
+    ).toBeInTheDocument();
     const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
     expect(inbound).toBeChecked();
     expect(inbound).toBeDisabled();
 
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
-    fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
-      target: { value: "You handle returns." },
-    });
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
-    fireEvent.change(screen.getByPlaceholderText("Number to call for the simulation"), {
-      target: { value: "4155551234" },
-    });
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
+    fireEvent.change(
+      screen.getByPlaceholderText("You are a friendly returns agent for Acme…"),
+      {
+        target: { value: "You handle returns." },
+      },
+    );
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
+    fireEvent.change(
+      screen.getByPlaceholderText("Number to call for the simulation"),
+      {
+        target: { value: "4155551234" },
+      },
+    );
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
   });
 
@@ -297,12 +411,18 @@ describe("PanelHostedPlatform", () => {
     render(<PanelHostedPlatform />);
     fireEvent.click(screen.getByText("LiveKit"));
     fireEvent.click(screen.getByText("Phone"));
-    fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
-      target: { value: "You handle returns." },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Number to call for the simulation"), {
-      target: { value: "4155551234" },
-    });
+    fireEvent.change(
+      screen.getByPlaceholderText("You are a friendly returns agent for Acme…"),
+      {
+        target: { value: "You handle returns." },
+      },
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("Number to call for the simulation"),
+      {
+        target: { value: "4155551234" },
+      },
+    );
     runPreflight();
 
     await waitFor(() =>
@@ -323,12 +443,16 @@ describe("PanelHostedPlatform", () => {
         }),
       ),
     );
-    expect(preflightHarnessJob.mock.calls[0][0].credential_values ?? {}).toEqual({});
+    expect(
+      preflightHarnessJob.mock.calls[0][0].credential_values ?? {},
+    ).toEqual({});
 
     await waitFor(() => expect(buildBtn()).toBeEnabled());
     fireEvent.click(buildBtn());
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith("/dashboard/simulate/environments/job-lk-phone"),
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/job-lk-phone",
+      ),
     );
     expect(createdBody().credential_values ?? {}).toEqual({});
   });
@@ -339,26 +463,45 @@ describe("PanelHostedPlatform", () => {
     render(<PanelHostedPlatform />);
     fireEvent.click(screen.getByText("LiveKit"));
     fireEvent.click(screen.getByText("Phone"));
-    fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
-      target: { value: "You handle returns." },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Number to call for the simulation"), {
-      target: { value: "4155551234" },
-    });
-    expect(screen.getByText("Check the number reaches your agent (optional)")).toBeInTheDocument();
+    fireEvent.change(
+      screen.getByPlaceholderText("You are a friendly returns agent for Acme…"),
+      {
+        target: { value: "You handle returns." },
+      },
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("Number to call for the simulation"),
+      {
+        target: { value: "4155551234" },
+      },
+    );
+    expect(
+      screen.getByText("Check the number reaches your agent (optional)"),
+    ).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("returns-line-agent"), {
       target: { value: "returns-agent" },
     });
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
     expect(
-      screen.getByText("Fill all four fields to run the check, or clear them to skip it"),
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Fill all four fields to run the check, or clear them to skip it",
+      ),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText("wss://your-project.livekit.cloud"), {
-      target: { value: "wss://demo.livekit.cloud" },
+    fireEvent.change(
+      screen.getByPlaceholderText("wss://your-project.livekit.cloud"),
+      {
+        target: { value: "wss://demo.livekit.cloud" },
+      },
+    );
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+      target: { value: "lk-key" },
     });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "lk-key" } });
-    fireEvent.change(screen.getByPlaceholderText("secret…"), { target: { value: "lk-secret" } });
+    fireEvent.change(screen.getByPlaceholderText("secret…"), {
+      target: { value: "lk-secret" },
+    });
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     runPreflight();
 
@@ -390,17 +533,25 @@ describe("PanelHostedPlatform", () => {
     await waitFor(() => expect(buildBtn()).toBeEnabled());
     fireEvent.click(buildBtn());
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith("/dashboard/simulate/environments/job-lk-route"),
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/job-lk-route",
+      ),
     );
     expect(createdBody().credential_values ?? {}).toEqual({});
-    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain("lk-secret");
+    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain(
+      "lk-secret",
+    );
   });
 
   it("gates both actions until both credential fields are filled", () => {
     render(<PanelHostedPlatform />);
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
     expect(buildBtn()).toBeDisabled();
-    expect(screen.getByText("Run preflight to check your setup before building")).toBeInTheDocument();
+    expect(
+      screen.getByText("Run preflight to check your setup before building"),
+    ).toBeInTheDocument();
 
     fillCreds();
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
@@ -427,7 +578,9 @@ describe("PanelHostedPlatform", () => {
     fireEvent.click(buildBtn());
 
     await waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith("/dashboard/simulate/environments/job-plat"),
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/job-plat",
+      ),
     );
     expect(createdBody().credential_values).toEqual({ VAPI_API_KEY: "sk-x" });
     const staged = useEnvironmentsStore.getState().draft;
@@ -440,7 +593,9 @@ describe("PanelHostedPlatform", () => {
     // The raw key is redacted out of the staged draft and the persisted store.
     expect(staged.apiKey).toBeUndefined();
     expect("secret_refs" in staged).toBe(false);
-    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain("sk-x");
+    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain(
+      "sk-x",
+    );
   });
 
   it("builds with the value checked by the latest preflight after an edit", async () => {
@@ -451,7 +606,9 @@ describe("PanelHostedPlatform", () => {
     runPreflight();
     await waitFor(() => expect(buildBtn()).toBeEnabled());
 
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "sk-new" } });
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+      target: { value: "sk-new" },
+    });
     runPreflight();
     await waitFor(() => expect(buildBtn()).toBeEnabled());
     fireEvent.click(buildBtn());
@@ -511,7 +668,9 @@ describe("PanelHostedPlatform", () => {
     // A new preflight is a new build, so it gets a new key.
     createHarnessJob.mockResolvedValue({ job: { job_id: "job-plat" } });
     await waitFor(() => expect(buildBtn()).toBeEnabled());
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "sk-y" } });
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+      target: { value: "sk-y" },
+    });
     runPreflight();
     await waitFor(() => expect(buildBtn()).toBeEnabled());
     fireEvent.click(buildBtn());
@@ -526,8 +685,12 @@ describe("PanelHostedPlatform", () => {
     runPreflight();
     await waitFor(() => expect(buildBtn()).toBeEnabled());
 
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "sk-y" } });
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), {
+      target: { value: "sk-y" },
+    });
     expect(buildBtn()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeInTheDocument();
   });
 });

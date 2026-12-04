@@ -1885,6 +1885,7 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     from django.core.exceptions import ValidationError
 
     from simulate.models import AgentDefinition
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata")
     agent_id = (
@@ -1898,9 +1899,9 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     try:
         # The id may have come from the request, so it must belong to this job's tenant.
         agent = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(job.workspace, job.organization_id),
             id=agent_id,
             organization=job.organization,
-            workspace=job.workspace,
             deleted=False,
         ).first()
     except (ValueError, ValidationError):
@@ -3332,6 +3333,18 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        from simulate.services.phone_telephony import (
+            refuse_while_platform_telephony_paused,
+        )
+
+        # A run or rerun that would call over the platform LiveKit project stops while
+        # it is paused, before source, attempt or sandbox. Its credential names resolve
+        # `auto` as the egress policy does; resolve_authored_connector below only ever
+        # turns `auto` into LiveKit, which needs no platform telephony.
+        credential_names = (job.payload.get("agent") or {}).get("secret_refs") or {}
+        refuse_while_platform_telephony_paused(
+            job.payload, _effective_connector(job.payload, credential_names)
+        )
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))

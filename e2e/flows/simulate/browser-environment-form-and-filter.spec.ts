@@ -36,15 +36,16 @@ interface ListPage { count: number; results: { id: string; name: string; agent_t
 // suite is listed, not while it runs, so the standalone shards and their listing agree.
 const distributedOnly = process.env.E2E_STACK === 'standalone' ? test.skip : test;
 
-distributedOnly('SIM-E2E-057: a wrong browser site is refused by its position at preflight, before anything is built', {
+distributedOnly('SIM-E2E-072: a wrong browser site is refused by its position at preflight, before anything is built', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-057', area: 'simulate',
+    id: 'SIM-E2E-072', area: 'simulate',
     userGoal: 'A user building an environment for a browser agent names the sites its browser may open, and a '
       + 'wrong site is refused by its position, before anything is built',
-    steps: ['open Environments with the Build environment drawer on folder upload', 'choose the agent folder and '
-              + 'find its agent', 'pick the agent found and go on to its form', 'in Browser sites, type a good host '
-              + 'in capitals and a URL after it', 'run preflight', 'read the preflight row'],
+    steps: ['open Environments with the Build environment drawer on folder upload', 'choose the agent folder, '
+              + 'which starts the scan for its agent', 'pick the agent found and continue to its form',
+            'in Browser sites, type a good host in capitals and a URL after it', 'run preflight',
+            'read the preflight row'],
     backendChecks: ['the preflight request carries browser.allowed_sites as the two typed entries, trimmed and '
                       + 'lower-cased, in order',
                     'the server answers 400 browser_sites_invalid with positions [2]'],
@@ -64,9 +65,9 @@ distributedOnly('SIM-E2E-057: a wrong browser site is refused by its position at
       (r) => r.url().endsWith(SOURCES_PATH) && r.request().method() === 'POST', { timeout: UI_READY });
     await page.locator('input[type="file"][webkitdirectory]').setInputFiles(AGENT_SOURCE_DIR);
     expect((await uploaded).status()).toBe(201);
-    await page.getByRole('button', { name: 'Find agents' }).click();
+    // UploadConnectFlow.jsx starts the scan on upload: there is no Find agents button to press.
     await page.getByText(FOUND_AGENT, { exact: true }).click({ timeout: UI_READY + POLL.ASYNC_JOB.timeout });
-    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
   });
 
   await test.step('ui: type the browser sites', async () => {
@@ -112,9 +113,9 @@ test('SIM-E2E-046: environments built for browser agents read Browser and are wh
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   // Every wait: 2 seeds (container execs, about 20 s each) + step 1's search and row count for each name
-  // (4 x UI_READY) + step 2's row count, filtered answer, row count, filtered answer and row count (5 x UI_READY)
-  // = 40 + 540 s, + 60 s headroom.
-  test.setTimeout(640_000);
+  // (4 x UI_READY) + step 2's two row counts, filtered answer, row count, filtered answer and row count
+  // (6 x UI_READY) = 40 + 600 s, + 60 s headroom.
+  test.setTimeout(700_000);
   const browserSeed = seedHarnessEnvironment({ organizationId: actor.organizationId, workspaceId: actor.workspaceId,
     environmentNeeds: ['browser'] });
   const chatSeed = seedHarnessEnvironment({ organizationId: actor.organizationId, workspaceId: actor.workspaceId });
@@ -148,6 +149,10 @@ test('SIM-E2E-046: environments built for browser agents read Browser and are wh
         && url.searchParams.get('search') === name;
     }, { timeout: UI_READY });
     await search.fill(browserEnv);
+    // The search is debounced (EnvironmentFilters.jsx, 300 ms), and the chat row from step 1 stays listed
+    // until it fires. Opening Agent type before then lets the debounce's re-render swallow the Browser click,
+    // so agent_type=browser is never sent. The chat row gone is the search applied.
+    await expect(rowsNamed(chatEnv)).toHaveCount(0, { timeout: UI_READY });
     await expect(rowsNamed(browserEnv)).toHaveCount(1, { timeout: UI_READY });
     const forBrowser = filtered(browserEnv);
     // The Agent type select's display carries the aria-label (EnvironmentFilters.jsx FilterSelect).
