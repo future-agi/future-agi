@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 import numpy as np
+import structlog
 from channels.db import database_sync_to_async
 from dateutil.relativedelta import relativedelta
 from django.db import connection
@@ -13,8 +14,18 @@ from sockets.consumer import DataConsumer
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.utils.filters import FilterEngine
+from tracer.utils.workspace_scope import project_for_member
 
 # from tracer.models.observation_span import ObservationSpan
+
+logger = structlog.get_logger(__name__)
+
+
+def _as_uuid(value):
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 class GraphDataConsumer(DataConsumer):
@@ -36,11 +47,61 @@ class GraphDataConsumer(DataConsumer):
             await self.close()
             return
 
+        eval_ids = self._requested_eval_ids(content)
+        if _as_uuid(self.project_id) is None:
+            await self._refuse_frame("project")
+            return
+        if any(_as_uuid(eval_id) is None for eval_id in eval_ids):
+            await self._refuse_frame("evaluation")
+            return
+
         if self.scope.get("auth_scope") is not None:
             if not await self._authorize_saml_frame():
                 return
 
+        # Every session, SAML or not, reads only a project it may open.
+        if not await self._authorize_frame(eval_ids):
+            return
+
         await self.send_metrics_data()
+
+    def _requested_eval_ids(self, content):
+        requested = content.get("evalIds")
+        values = requested if isinstance(requested, list) else [self.eval_id]
+        return [value for value in values if value]
+
+    async def _authorize_frame(self, eval_ids):
+        project = await self._member_project(_as_uuid(self.project_id))
+        if project is None:
+            await self._refuse_frame("project")
+            return False
+        wanted = {_as_uuid(eval_id) for eval_id in eval_ids}
+        if wanted and not await self._project_evals(project.id, wanted):
+            await self._refuse_frame("evaluation")
+            return False
+        self.project_id = str(project.id)
+        if self.eval_id:
+            self.eval_id = str(_as_uuid(self.eval_id))
+        return True
+
+    @database_sync_to_async
+    def _member_project(self, project_id):
+        return project_for_member(self.user, self.organization_id, project_id)
+
+    @database_sync_to_async
+    def _project_evals(self, project_id, eval_ids):
+        found = CustomEvalConfig.no_workspace_objects.filter(
+            id__in=eval_ids, project_id=project_id, deleted=False
+        ).values_list("id", flat=True)
+        return set(found) == set(eval_ids)
+
+    async def _refuse_frame(self, requested_resource):
+        logger.warning(
+            "graph_frame_refused",
+            requested_resource=requested_resource,
+            transport="websocket",
+        )
+        await self.close(code=4003)
 
     async def _authorize_saml_frame(self):
         bound_org = self.scope["auth_scope"].org_id
@@ -390,11 +451,18 @@ class GraphDataConsumer(DataConsumer):
         if self.eval_id:
             # Use parameterized query to prevent SQL injection.
             # The eval_id comes from the WebSocket message and must not be
-            # interpolated directly into the SQL string.
+            # interpolated directly into the SQL string. The name is read
+            # only from this project, within the socket's organization.
             name_q = """SELECT tcec.name
                         FROM tracer_custom_eval_config tcec
-                        WHERE tcec.id = %s;"""
-            selected_name = await self.fetch_raw_data(name_q, [self.eval_id])
+                        JOIN tracer_project tp ON tp.id = tcec.project_id
+                        WHERE tcec.id = %s
+                        AND tcec.project_id = %s
+                        AND tp.organization_id = %s
+                        AND tcec.deleted = FALSE;"""
+            selected_name = await self.fetch_raw_data(
+                name_q, [self.eval_id, self.project_id, self.organization_id]
+            )
 
         evaluations = {}
 

@@ -1,10 +1,24 @@
+import asyncio
 import json
 from datetime import datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from saml2_auth.tests.ws_helpers import WebsocketCommunicator
+from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
+from tracer.models.project import Project
 from tracer.socket import GraphDataConsumer
+from tracer.tests.eval_task_factories import make_config, make_template
 
 
 def _ordered_series(data):
@@ -276,3 +290,284 @@ async def test_evaluation_query_without_filters_binds_only_project_ids():
     assert "%" not in sql.replace("%s", "")
     assert sql.rstrip().endswith(";")
     assert "having" not in sql
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_selected_evaluation_name_is_read_from_the_project():
+    consumer = _charts_consumer([])
+    consumer.eval_id = "config-1"
+    consumer.organization_id = "org-1"
+    consumer.fetch_raw_data = AsyncMock(side_effect=[[], [("Quality",)]])
+
+    await consumer.send_evaluation_data()
+
+    sql, params = consumer.fetch_raw_data.await_args_list[1].args
+    assert params == ["config-1", "project-1", "org-1"]
+    assert sql.count("%s") == 3
+    assert "tcec.project_id = %s" in sql
+    assert "tp.organization_id = %s" in sql
+
+
+# Socket frames: the project and evaluations named in a frame must be ones the
+# signed-in member may open.
+
+PASSWORD = "Synthetic-graph-socket-password"
+REFUSED_CLOSE_CODE = 4003
+
+
+@pytest.fixture
+def graph_channel_layer(settings):
+    settings.CHANNEL_LAYERS = {
+        "default": {"BACKEND": "tfc.channel_layers.ThreadSafeInMemoryChannelLayer"}
+    }
+
+
+def _join(user, org, workspace, *, level):
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=org,
+        role="Owner" if level >= Level.OWNER else "Member",
+        level=level,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        organization_membership=membership,
+        role="Workspace Admin" if level >= Level.OWNER else "Workspace Member",
+        level=Level.WORKSPACE_ADMIN if level >= Level.OWNER else Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+
+
+def _user(org, role):
+    suffix = uuid4().hex
+    return User.objects.create_user(
+        email=f"{role.lower()}-{suffix}@example.invalid",
+        password=PASSWORD,
+        name=f"Synthetic {role}",
+        organization=org,
+        organization_role=role,
+    )
+
+
+def _tenant():
+    """Return ``(org, owner, member, workspace)``; both users join the
+    organization's default workspace."""
+
+    org = Organization.objects.create(name=f"Synthetic graph tenant {uuid4().hex}")
+    set_workspace_context(organization=org)
+    try:
+        owner = _user(org, "Owner")
+        workspace = Workspace.no_workspace_objects.create(
+            name="Synthetic Workspace",
+            organization=org,
+            created_by=owner,
+            is_active=True,
+            is_default=True,
+        )
+        _join(owner, org, workspace, level=Level.OWNER)
+        member = _user(org, "Member")
+        _join(member, org, workspace, level=Level.MEMBER)
+        return org, owner, member, workspace
+    finally:
+        clear_workspace_context()
+
+
+def _project(org, workspace, owner):
+    return Project.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        name=f"Synthetic graph project {uuid4().hex}",
+        trace_type="observe",
+        user=owner,
+    )
+
+
+def _eval_config(project, workspace):
+    template = make_template(
+        organization=project.organization,
+        workspace=workspace,
+        name=f"Synthetic template {uuid4().hex}",
+    )
+    return make_config(
+        project=project, template=template, name=f"Synthetic eval {uuid4().hex}"
+    )
+
+
+def _send_frame(user, org, frame):
+    """Send one frame as ``user``; return the socket's events and the two
+    chart query methods, which only record their calls."""
+
+    fetch_data = AsyncMock(return_value=[])
+    fetch_raw_data = AsyncMock(return_value=[])
+
+    async def run():
+        socket = WebsocketCommunicator(
+            GraphDataConsumer.as_asgi(), f"/ws/graphs/?organization_id={org.pk}"
+        )
+        socket.scope["user"] = user
+        connected, code = await socket.connect(timeout=10)
+        assert connected, code
+        try:
+            await socket.send_json_to(frame)
+            events = []
+            while not await socket.receive_nothing(timeout=0.5):
+                events.append(await socket.receive_output(timeout=5))
+            return events
+        finally:
+            await socket.disconnect()
+
+    with (
+        patch.object(GraphDataConsumer, "fetch_data", fetch_data),
+        patch.object(GraphDataConsumer, "fetch_raw_data", fetch_raw_data),
+    ):
+        events = asyncio.run(run())
+    return events, fetch_data, fetch_raw_data
+
+
+def _frames(events):
+    return [json.loads(e["text"]) for e in events if e["type"] == "websocket.send"]
+
+
+def _closed(events):
+    return [e.get("code") for e in events if e["type"] == "websocket.close"]
+
+
+def _assert_refused(events, fetch_data, fetch_raw_data):
+    assert (_frames(events), _closed(events)) == ([], [REFUSED_CLOSE_CODE])
+    assert fetch_data.await_count == 0
+    assert fetch_raw_data.await_count == 0
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("graph_channel_layer")
+def test_graph_frame_for_own_project_is_answered():
+    org, owner, member, workspace = _tenant()
+    project = _project(org, workspace, owner)
+
+    events, fetch_data, fetch_raw_data = _send_frame(
+        member, org, {"projectId": str(project.id), "graph": "charts"}
+    )
+
+    frames = _frames(events)
+    assert _closed(events) == []
+    assert len(frames) == 5
+    assert {frame["project_id"] for frame in frames} == {str(project.id)}
+    assert fetch_data.await_count == 4
+    assert {call.args[2]["project_id"] for call in fetch_data.await_args_list} == {
+        str(project.id)
+    }
+    assert fetch_raw_data.await_count == 1
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("graph_channel_layer")
+def test_graph_frame_for_another_organizations_project_is_refused():
+    org, _, member, _ = _tenant()
+    other_org, other_owner, _, other_workspace = _tenant()
+    project = _project(other_org, other_workspace, other_owner)
+
+    events, fetch_data, fetch_raw_data = _send_frame(
+        member, org, {"projectId": str(project.id), "graph": "charts"}
+    )
+
+    _assert_refused(events, fetch_data, fetch_raw_data)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("graph_channel_layer")
+def test_graph_frame_for_a_workspace_the_member_cannot_open_is_refused():
+    org, owner, member, _ = _tenant()
+    restricted = Workspace.no_workspace_objects.create(
+        name="Synthetic Restricted Workspace",
+        organization=org,
+        created_by=owner,
+        is_active=True,
+        is_default=False,
+    )
+    project = _project(org, restricted, owner)
+
+    events, fetch_data, fetch_raw_data = _send_frame(
+        member, org, {"projectId": str(project.id), "graph": "charts"}
+    )
+
+    _assert_refused(events, fetch_data, fetch_raw_data)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("graph_channel_layer")
+def test_graph_frame_for_a_deleted_project_is_refused():
+    org, owner, member, workspace = _tenant()
+    project = _project(org, workspace, owner)
+    Project.no_workspace_objects.filter(id=project.id).update(deleted=True)
+
+    events, fetch_data, fetch_raw_data = _send_frame(
+        member, org, {"projectId": str(project.id), "graph": "charts"}
+    )
+
+    _assert_refused(events, fetch_data, fetch_raw_data)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("graph_channel_layer")
+def test_graph_frame_with_own_evaluation_is_answered():
+    org, owner, member, workspace = _tenant()
+    project = _project(org, workspace, owner)
+    config = _eval_config(project, workspace)
+
+    events, _, fetch_raw_data = _send_frame(
+        member,
+        org,
+        {
+            "projectId": str(project.id),
+            "graph": "charts",
+            "evalIds": [str(config.id)],
+        },
+    )
+
+    assert _closed(events) == []
+    evaluations = [f for f in _frames(events) if f.get("type") == "evaluations"]
+    assert [list(frame["data"]) for frame in evaluations] == [[str(config.id)]]
+    name_params = fetch_raw_data.await_args_list[1].args[1]
+    assert name_params == [str(config.id), str(project.id), str(org.pk)]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("graph_channel_layer")
+@pytest.mark.parametrize("position", ["only", "after-own"])
+@pytest.mark.parametrize(
+    "owner_of_eval", ["other-project", "other-organization", "malformed"]
+)
+def test_graph_frame_with_an_evaluation_outside_the_project_is_refused(
+    owner_of_eval, position
+):
+    org, owner, member, workspace = _tenant()
+    project = _project(org, workspace, owner)
+    own_config = _eval_config(project, workspace)
+    if owner_of_eval == "other-project":
+        sibling = _project(org, workspace, owner)
+        eval_id = str(_eval_config(sibling, workspace).id)
+    elif owner_of_eval == "other-organization":
+        other_org, other_owner, _, other_workspace = _tenant()
+        foreign = _project(other_org, other_workspace, other_owner)
+        eval_id = str(_eval_config(foreign, other_workspace).id)
+    else:
+        eval_id = "not-an-evaluation-id"
+    eval_ids = [eval_id] if position == "only" else [str(own_config.id), eval_id]
+
+    events, fetch_data, fetch_raw_data = _send_frame(
+        member,
+        org,
+        {"projectId": str(project.id), "graph": "charts", "evalIds": eval_ids},
+    )
+
+    _assert_refused(events, fetch_data, fetch_raw_data)
