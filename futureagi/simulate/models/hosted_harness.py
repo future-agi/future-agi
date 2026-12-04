@@ -229,6 +229,16 @@ class HostedHarnessJob(BaseModel):
     # Monotonic platform-assigned counter across attempts for contiguous live-view event cursors.
     # db_default too: older containers during rolling deploys insert jobs without this column.
     live_event_seq = models.PositiveBigIntegerField(default=0, db_default=0)
+    run_group = models.ForeignKey(
+        "simulate.SimulationRunGroup",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="jobs",
+        db_constraint=False,
+        db_index=False,
+    )
+    run_group_position = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_hosted_harness_job"
@@ -262,6 +272,11 @@ class HostedHarnessJob(BaseModel):
                 fields=["state", "deadline_at"], name="idx_hjob_state_deadline"
             ),
             models.Index(fields=["locked_version"], name="idx_hjob_locked_version"),
+            models.Index(
+                fields=["run_group"],
+                condition=models.Q(run_group__isnull=False),
+                name="idx_hjob_run_group",
+            ),
         ]
 
 
