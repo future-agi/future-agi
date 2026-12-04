@@ -1,4 +1,4 @@
-"""Actual run cost read model for Simulation Live View (provisional -> final)."""
+"""Read-only actuals-only run cost selector for Simulation Live View (provisional -> final)."""
 
 from __future__ import annotations
 
@@ -23,10 +23,13 @@ from simulate.constants.live_view import (
 )
 from simulate.models import (
     CallExecution,
+    CallExecutionSnapshot,
     HostedHarnessAttempt,
     HostedHarnessBuilderTurnUsage,
     HostedHarnessCleanupReceipt,
+    HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessScenario,
     TestExecution,
 )
 from simulate.services.harness_usage import (
@@ -140,7 +143,7 @@ class RunCostNotInTotalRow(TypedDict):
 
 
 class RunCostHistoryRow(TypedDict):
-    at: datetime
+    at: str
     event: str
     credits: float
 
@@ -148,7 +151,7 @@ class RunCostHistoryRow(TypedDict):
 class RunCostPayload(TypedDict):
     credits_total: float
     state: str
-    final_reason: str | None
+    final_reason: str
     by_action: list[RunCostActionRow]
     not_in_total: list[RunCostNotInTotalRow]
     history: list[RunCostHistoryRow]
@@ -160,15 +163,46 @@ class _ActionAccumulator:
     unit: str
     quantity: Decimal = _ZERO
     credits: Decimal = _ZERO
-    configured_rate: Decimal = _ZERO
 
 
-@dataclass
+@dataclass(frozen=True)
 class _HistoryItem:
     at: datetime
     priority: int
     event: str
     credits: Decimal
+
+
+@dataclass(frozen=True)
+class _ReceiptFact:
+    attempt_id: UUID
+    attempt_number: int
+    execution_key: str
+    is_current: bool
+    status: str
+    linked_call_id: UUID | None
+    provider_call_id: str | None
+    target_cost_cents: int | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class _MeteredItem:
+    occurred_at: datetime
+    sort_order: int
+    action: str
+    unit: str
+    dimension: str
+    period: str
+    quantity_native: Decimal
+    quantity_display: Decimal | None
+    bucket_quantity: Decimal
+    persisted_cost_usd: Decimal | None
+    ledger_row_id: int | None
+    event_id: str | None
+    history_group: tuple[str, str, int]
+    trial_key: str | None = None
+    unpriced_authoring: bool = False
 
 
 @dataclass
@@ -177,13 +211,70 @@ class _HostedUsageContext:
     cleanup_receipts: dict[UUID, HostedHarnessCleanupReceipt] = field(
         default_factory=dict
     )
-    billable_call_keys: dict[str, UUID | None] = field(default_factory=dict)
-    receipt_target_costs_cents: dict[str, int] = field(default_factory=dict)
-    infra_excluded_keys: dict[str, datetime] = field(default_factory=dict)
-    infra_excluded_call_ids: set[UUID] = field(default_factory=set)
-    skipped_keys: set[str] = field(default_factory=set)
-    total_sandbox_seconds: Decimal = _ZERO
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    billable_receipts: dict[tuple[UUID, str], _ReceiptFact] = field(
+        default_factory=dict
+    )
+    infra_excluded_receipts: dict[tuple[UUID, str], datetime] = field(
+        default_factory=dict
+    )
+    infra_excluded_call_ids: set[UUID] = field(default_factory=set)
+    skipped_receipts: set[tuple[UUID, str]] = field(default_factory=set)
+    total_sandbox_seconds: Decimal = _ZERO
+
+
+class _TieredPricingCursor:
+    """Prices chronological metered items using authoritative persisted charges or tiered schedules."""
+
+    def __init__(
+        self,
+        *,
+        schedules: Mapping[str, ee_boundary.DimensionPricingSchedule],
+        prior_usage: Mapping[tuple[str, str], Decimal],
+        ee_billing_available: bool,
+    ) -> None:
+        self._schedules = schedules
+        self._running_usage: dict[tuple[str, str], Decimal] = dict(prior_usage)
+        self._ee_billing_available = ee_billing_available
+        self.unresolved_cost = False
+
+    def price_item(self, item: _MeteredItem) -> Decimal:
+        if item.unpriced_authoring:
+            if self._ee_billing_available:
+                self.unresolved_cost = True
+            return _ZERO
+
+        schedule = self._schedules.get(item.dimension)
+        if item.quantity_display is not None:
+            display_quantity = max(_ZERO, item.quantity_display)
+        elif schedule is not None and schedule.native_to_display_divisor > _ZERO:
+            display_quantity = max(
+                _ZERO, item.quantity_native / schedule.native_to_display_divisor
+            )
+        else:
+            display_quantity = max(_ZERO, item.quantity_native)
+
+        period_key = (item.period, item.dimension)
+        prior_display = self._running_usage.get(period_key, _ZERO)
+        self._running_usage[period_key] = prior_display + display_quantity
+
+        if item.persisted_cost_usd is not None:
+            return max(_ZERO, item.persisted_cost_usd / ee_boundary.CREDIT_USD)
+
+        if schedule is not None and schedule.pricing_configured:
+            usd = ee_boundary.price_usage_usd(
+                schedule,
+                prior_usage_display=prior_display,
+                quantity_display=display_quantity,
+            )
+            return max(_ZERO, usd / ee_boundary.CREDIT_USD)
+
+        if not self._ee_billing_available:
+            return _ZERO
+
+        if display_quantity > _ZERO:
+            self.unresolved_cost = True
+        return _ZERO
 
 
 def _quantize_4(value: Decimal) -> Decimal:
@@ -194,71 +285,66 @@ def _quantize_6(value: Decimal) -> Decimal:
     return value.quantize(_QUANT_6, rounding=ROUND_HALF_UP)
 
 
-def _ensure_aware(timestamp: datetime | None, fallback: datetime) -> datetime:
-    resolved = timestamp or fallback
+def _ensure_aware(value: datetime | None, fallback: datetime) -> datetime:
+    resolved = value or fallback
     if timezone.is_naive(resolved):
         return timezone.make_aware(resolved, UTC)
     return resolved
 
 
-def _parse_iso_timestamp(value: Any, fallback: datetime) -> datetime:
-    if isinstance(value, datetime):
-        return _ensure_aware(value, fallback)
-    if isinstance(value, str) and value.strip():
-        parsed = parse_datetime(value.strip())
+def _parse_iso_timestamp(raw: Any, fallback: datetime) -> datetime:
+    if isinstance(raw, datetime):
+        return _ensure_aware(raw, fallback)
+    if isinstance(raw, str) and raw.strip():
+        parsed = parse_datetime(raw.strip())
         if parsed is not None:
             return _ensure_aware(parsed, fallback)
-    return _ensure_aware(fallback, timezone.now())
+    return _ensure_aware(fallback, fallback)
+
+
+def _period_for_timestamp(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m")
+
+
+def _iso_utc(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _plural(count: int, singular: str, plural: str | None = None) -> str:
-    return singular if count == 1 else (plural or f"{singular}s")
+    if count == 1:
+        return singular
+    return plural or f"{singular}s"
 
 
-def _cost_usd_from_breakdown(breakdown: Any) -> Decimal | None:
-    if not isinstance(breakdown, Mapping) or not breakdown:
-        return None
-    total = breakdown.get("total")
-    if isinstance(total, (int, float, Decimal)) and not isinstance(total, bool):
-        return max(_ZERO, Decimal(str(total)))
-    parts: list[Decimal] = []
-    for value in breakdown.values():
-        if isinstance(value, Mapping):
-            part_cost = value.get("cost")
-            if isinstance(part_cost, (int, float, Decimal)) and not isinstance(
-                part_cost, bool
-            ):
-                parts.append(max(_ZERO, Decimal(str(part_cost))))
-    if parts:
-        return sum(parts, _ZERO)
-    return None
-
-
-def _ledger_entry_credits(
-    entry: ee_boundary.RunUsageLedgerEntry,
-    rates: Mapping[str, Decimal],
-) -> Decimal:
-    if entry.dimension == "ai_credits":
-        return max(_ZERO, entry.amount_display)
-    if entry.cost_estimate_usd is not None:
-        return max(_ZERO, entry.cost_estimate_usd / ee_boundary.CREDIT_USD)
-    return max(_ZERO, entry.amount_raw * rates.get(entry.dimension, _ZERO))
+def _schedule_depends_on_prior_usage(
+    schedule: ee_boundary.DimensionPricingSchedule | None,
+) -> bool:
+    if schedule is None or not schedule.pricing_configured or schedule.unlimited_free:
+        return False
+    if schedule.free_allowance_display > _ZERO:
+        return True
+    if len(schedule.tiers) > 1:
+        return True
+    if len(schedule.tiers) == 1:
+        only = schedule.tiers[0]
+        return only.tier_start > _ZERO or only.tier_end is not None
+    return False
 
 
 def _reconcile_actions(
     accumulators: Sequence[_ActionAccumulator],
 ) -> tuple[Decimal, list[RunCostActionRow]]:
+    """Round action credits and shares cleanly so by_action sums exactly to credits_total and 1.0."""
     active = [
         item for item in accumulators if item.quantity > _ZERO or item.credits > _ZERO
     ]
     if not active:
-        return _ZERO, []
+        return _QUANT_4 * 0, []
 
     active.sort(key=lambda item: (-item.credits, item.action))
     raw_total = sum((item.credits for item in active), _ZERO)
     credits_total = _quantize_4(raw_total)
     rounded_credits = [_quantize_4(item.credits) for item in active]
-
     residual = credits_total - sum(rounded_credits, _ZERO)
     if residual > _ZERO:
         rounded_credits[0] += residual
@@ -305,7 +391,7 @@ def _reconcile_actions(
                 else _ZERO
             )
         else:
-            rate = _quantize_6(item.configured_rate)
+            rate = _ZERO
         rows.append(
             {
                 "action": item.action,
@@ -368,15 +454,10 @@ def _bucket_for(
     buckets: dict[str, _ActionAccumulator],
     action: str,
     unit: str,
-    configured_rate: Decimal = _ZERO,
 ) -> _ActionAccumulator:
     bucket = buckets.get(action)
     if bucket is None:
-        bucket = _ActionAccumulator(
-            action=action,
-            unit=unit,
-            configured_rate=configured_rate,
-        )
+        bucket = _ActionAccumulator(action=action, unit=unit)
         buckets[action] = bucket
     return bucket
 
@@ -404,25 +485,122 @@ def _ledger_action_spec(
     return event_type[:128], unit, quantity
 
 
+def _extract_target_metrics(
+    call_body: Any,
+) -> tuple[str | None, int | None]:
+    if not isinstance(call_body, Mapping):
+        return None, None
+    target_metrics = call_body.get("target_metrics")
+    if not isinstance(target_metrics, Mapping):
+        return None, None
+    raw_provider_id = target_metrics.get("provider_call_id")
+    provider_call_id = (
+        str(raw_provider_id).strip()
+        if raw_provider_id is not None and str(raw_provider_id).strip()
+        else None
+    )
+    raw_cost = target_metrics.get("cost_cents")
+    cost_cents = int(raw_cost) if raw_cost is not None else None
+    return provider_call_id, cost_cents
+
+
+def _record_receipt_fact(
+    context: _HostedUsageContext,
+    *,
+    attempt: HostedHarnessAttempt,
+    execution_key: str,
+    is_current: bool,
+    status: str,
+    body: Any,
+    linked_call_id: UUID | None,
+    created_at: datetime,
+) -> None:
+    receipt_key = (attempt.id, execution_key)
+    body_map: Mapping[str, Any] = body if isinstance(body, Mapping) else {}
+    failure = body_map.get("failure")
+    failure_domain = failure.get("domain") if isinstance(failure, Mapping) else None
+    call_body = body_map.get("call")
+
+    if failure_domain in PLATFORM_FAILURE_DOMAINS:
+        context.infra_excluded_receipts[receipt_key] = created_at
+        if is_current and linked_call_id is not None:
+            context.infra_excluded_call_ids.add(linked_call_id)
+        return
+
+    if is_billable_receipt(status, call_body, failure_domain):
+        provider_call_id, target_cost_cents = _extract_target_metrics(call_body)
+        context.billable_receipts[receipt_key] = _ReceiptFact(
+            attempt_id=attempt.id,
+            attempt_number=attempt.attempt_number,
+            execution_key=execution_key,
+            is_current=is_current,
+            status=status,
+            linked_call_id=linked_call_id,
+            provider_call_id=provider_call_id,
+            target_cost_cents=target_cost_cents,
+            created_at=created_at,
+        )
+        context.infra_excluded_receipts.pop(receipt_key, None)
+        if is_current and linked_call_id is not None:
+            context.infra_excluded_call_ids.discard(linked_call_id)
+        context.skipped_receipts.discard(receipt_key)
+        return
+
+    context.skipped_receipts.add(receipt_key)
+
+
+def _load_execution_key_to_call_id(
+    job: HostedHarnessJob,
+    attempts: Sequence[HostedHarnessAttempt],
+) -> dict[str, UUID]:
+    mapping: dict[str, UUID] = {}
+    has_history = False
+    for attempt in attempts:
+        if attempt.receipt_history:
+            has_history = True
+        for receipt in attempt.result_receipts.all():
+            if receipt.execution_id and receipt.execution.call_execution_id:
+                mapping[receipt.execution.execution_key] = (
+                    receipt.execution.call_execution_id
+                )
+            elif getattr(receipt.scenario, "call_execution_id", None):
+                mapping[receipt.scenario.scenario_key] = (
+                    receipt.scenario.call_execution_id
+                )
+    if not has_history:
+        return mapping
+
+    for exec_key, call_id in HostedHarnessExecution.no_workspace_objects.filter(
+        job_id=job.id,
+        call_execution_id__isnull=False,
+    ).values_list("execution_key", "call_execution_id"):
+        mapping.setdefault(str(exec_key), call_id)
+    for scenario_key, call_id in HostedHarnessScenario.no_workspace_objects.filter(
+        job_id=job.id,
+        call_execution_id__isnull=False,
+    ).values_list("scenario_key", "call_execution_id"):
+        mapping.setdefault(str(scenario_key), call_id)
+    return mapping
+
+
 def _collect_hosted_usage(
     job: HostedHarnessJob,
     *,
     ledger_by_id: Mapping[str, ee_boundary.RunUsageLedgerEntry],
-    rates: Mapping[str, Decimal],
-    buckets: dict[str, _ActionAccumulator],
-    history_items: list[_HistoryItem],
+    metered_items: list[_MeteredItem],
     consumed_ledger_ids: set[str],
     fallback_timestamp: datetime,
+    sort_counter: list[int],
 ) -> _HostedUsageContext:
     payload = job.payload if isinstance(job.payload, Mapping) else {}
     raw_metadata = payload.get("metadata")
     metadata: Mapping[str, Any] = (
         raw_metadata if isinstance(raw_metadata, Mapping) else {}
     )
-    context = _HostedUsageContext(
-        attempts=list(job.attempts.all()),
-        metadata=metadata,
-    )
+    attempts = list(job.attempts.all())
+    context = _HostedUsageContext(attempts=attempts, metadata=metadata)
+    execution_key_to_call_id = _load_execution_key_to_call_id(job, attempts)
+
     legacy_reports = metadata.get(_REPORT_KEY) or {}
     legacy_authoring_reports = metadata.get(_AUTHORING_REPORT_KEY) or {}
     legacy_runtimes = metadata.get("sandbox_runtime") or {}
@@ -432,9 +610,9 @@ def _collect_hosted_usage(
         if simulation_only
         else (metadata.get("harness_spend") or {}).get("attempts") or {}
     )
-    multiple_attempts = len(context.attempts) > 1
+    has_attempt_authoring = False
 
-    for attempt in context.attempts:
+    for attempt in attempts:
         try:
             cleanup_receipt = attempt.cleanup_receipt
         except HostedHarnessCleanupReceipt.DoesNotExist:
@@ -442,51 +620,60 @@ def _collect_hosted_usage(
         if cleanup_receipt is not None:
             context.cleanup_receipts[attempt.id] = cleanup_receipt
 
+        current_keys_for_attempt: set[str] = set()
         for receipt in attempt.result_receipts.all():
             key = (
                 receipt.execution.execution_key
                 if receipt.execution_id
                 else receipt.scenario.scenario_key
             )
-            body = receipt.body if isinstance(receipt.body, Mapping) else {}
-            failure = body.get("failure")
-            failure_domain = (
-                failure.get("domain") if isinstance(failure, Mapping) else None
-            )
-            call_body = body.get("call")
+            current_keys_for_attempt.add(key)
             linked_call_id = (
                 receipt.execution.call_execution_id
                 if receipt.execution_id
                 else getattr(receipt.scenario, "call_execution_id", None)
             )
-            if failure_domain in PLATFORM_FAILURE_DOMAINS:
-                if key not in context.billable_call_keys:
-                    context.infra_excluded_keys[key] = _ensure_aware(
-                        receipt.created_at, fallback_timestamp
-                    )
-                    if linked_call_id is not None:
-                        context.infra_excluded_call_ids.add(linked_call_id)
-                continue
-            if is_billable_receipt(receipt.status, call_body, failure_domain):
-                context.billable_call_keys[key] = linked_call_id
-                context.infra_excluded_keys.pop(key, None)
-                if linked_call_id is not None:
-                    context.infra_excluded_call_ids.discard(linked_call_id)
-                context.skipped_keys.discard(key)
-                if isinstance(call_body, Mapping):
-                    target_metrics = call_body.get("target_metrics")
-                    if (
-                        isinstance(target_metrics, Mapping)
-                        and target_metrics.get("cost_cents") is not None
-                    ):
-                        context.receipt_target_costs_cents[key] = int(
-                            target_metrics["cost_cents"]
-                        )
-            elif (
-                key not in context.billable_call_keys
-                and key not in context.infra_excluded_keys
-            ):
-                context.skipped_keys.add(key)
+            _record_receipt_fact(
+                context,
+                attempt=attempt,
+                execution_key=key,
+                is_current=True,
+                status=receipt.status,
+                body=receipt.body,
+                linked_call_id=linked_call_id,
+                created_at=_ensure_aware(receipt.created_at, fallback_timestamp),
+            )
+
+        raw_history = attempt.receipt_history or {}
+        if isinstance(raw_history, Mapping):
+            for hist_key_raw, hist_entry in raw_history.items():
+                hist_key = str(hist_key_raw)
+                if hist_key in current_keys_for_attempt or not isinstance(
+                    hist_entry, Mapping
+                ):
+                    continue
+                hist_body = hist_entry.get("body")
+                hist_call_body = (
+                    hist_body.get("call") if isinstance(hist_body, Mapping) else None
+                )
+                hist_ts = _parse_iso_timestamp(
+                    hist_call_body.get("ended_at")
+                    if isinstance(hist_call_body, Mapping)
+                    else None,
+                    attempt.cleanup_verified_at
+                    or attempt.updated_at
+                    or attempt.created_at,
+                )
+                _record_receipt_fact(
+                    context,
+                    attempt=attempt,
+                    execution_key=hist_key,
+                    is_current=False,
+                    status=str(hist_entry.get("status") or ""),
+                    body=hist_body,
+                    linked_call_id=execution_key_to_call_id.get(hist_key),
+                    created_at=hist_ts,
+                )
 
         attempt_key = str(attempt.id)
         report = (
@@ -501,18 +688,16 @@ def _collect_hosted_usage(
                     and raw_item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS
                 ):
                     record_key = str(raw_item.get("scenario_key") or "")
-                    if record_key and record_key not in context.billable_call_keys:
-                        context.infra_excluded_keys.setdefault(
-                            record_key,
+                    receipt_key = (attempt.id, record_key)
+                    if record_key and receipt_key not in context.billable_receipts:
+                        context.infra_excluded_receipts.setdefault(
+                            receipt_key,
                             _parse_iso_timestamp(
                                 raw_item.get("occurred_at"),
                                 attempt.created_at,
                             ),
                         )
 
-            attempt_trial_keys: set[str] = set()
-            attempt_call_credits = _ZERO
-            attempt_latest_at: datetime | None = None
             for item in _billable_records(attempt, dict(report)):
                 action = item["action"]
                 dimension = (
@@ -523,44 +708,65 @@ def _collect_hosted_usage(
                 unit = "tokens" if action == _TEXT_CALL_ACTION else "minutes"
                 event_id = str(uuid5(UUID(str(attempt.id)), str(item["id"])))
                 ledger_entry = ledger_by_id.get(event_id)
+                sort_counter[0] += 1
                 if ledger_entry is not None:
                     consumed_ledger_ids.add(event_id)
-                    quantity = max(_ZERO, ledger_entry.amount_raw)
-                    credits = _ledger_entry_credits(ledger_entry, rates)
                     occurred_at = _ensure_aware(
                         ledger_entry.timestamp, attempt.created_at
                     )
+                    metered_items.append(
+                        _MeteredItem(
+                            occurred_at=occurred_at,
+                            sort_order=sort_counter[0],
+                            action=action,
+                            unit=unit,
+                            dimension=ledger_entry.dimension,
+                            period=ledger_entry.period,
+                            quantity_native=max(_ZERO, ledger_entry.amount_raw),
+                            quantity_display=max(_ZERO, ledger_entry.amount_display),
+                            bucket_quantity=max(_ZERO, ledger_entry.amount_raw),
+                            persisted_cost_usd=ledger_entry.cost_estimate_usd,
+                            ledger_row_id=ledger_entry.row_id,
+                            event_id=event_id,
+                            history_group=(
+                                "attempt_calls",
+                                attempt_key,
+                                attempt.attempt_number,
+                            ),
+                            trial_key=str(item["scenario_key"]),
+                        )
+                    )
                 else:
-                    quantity = max(_ZERO, Decimal(str(item["amount"])))
-                    credits = quantity * rates.get(dimension, _ZERO)
                     occurred_at = _ensure_aware(
                         _bounded_usage_timestamp(attempt, item["occurred_at"]),
                         attempt.created_at,
                     )
-                bucket = _bucket_for(buckets, action, unit, rates.get(dimension, _ZERO))
-                bucket.quantity += quantity
-                bucket.credits += credits
-                attempt_trial_keys.add(str(item["scenario_key"]))
-                attempt_call_credits += credits
-                if attempt_latest_at is None or occurred_at > attempt_latest_at:
-                    attempt_latest_at = occurred_at
-
-            if attempt_trial_keys:
-                trial_count = len(attempt_trial_keys)
-                prefix = (
-                    f"Attempt {attempt.attempt_number}: " if multiple_attempts else ""
-                )
-                history_items.append(
-                    _HistoryItem(
-                        at=attempt_latest_at or fallback_timestamp,
-                        priority=0,
-                        event=f"{prefix}{trial_count} {_plural(trial_count, 'trial')} metered",
-                        credits=attempt_call_credits,
+                    quantity = max(_ZERO, Decimal(str(item["amount"])))
+                    metered_items.append(
+                        _MeteredItem(
+                            occurred_at=occurred_at,
+                            sort_order=sort_counter[0],
+                            action=action,
+                            unit=unit,
+                            dimension=dimension,
+                            period=_period_for_timestamp(occurred_at),
+                            quantity_native=quantity,
+                            quantity_display=None,
+                            bucket_quantity=quantity,
+                            persisted_cost_usd=None,
+                            ledger_row_id=None,
+                            event_id=event_id,
+                            history_group=(
+                                "attempt_calls",
+                                attempt_key,
+                                attempt.attempt_number,
+                            ),
+                            trial_key=str(item["scenario_key"]),
+                        )
                     )
-                )
 
         if not simulation_only:
-            _collect_attempt_authoring(
+            added_authoring = _collect_attempt_authoring(
                 attempt,
                 authoring_report=(
                     attempt.authoring_usage_report
@@ -569,12 +775,12 @@ def _collect_hosted_usage(
                 ),
                 live_spend=authoring_spend.get(str(attempt.attempt_number)),
                 ledger_by_id=ledger_by_id,
-                rates=rates,
-                buckets=buckets,
-                history_items=history_items,
+                metered_items=metered_items,
                 consumed_ledger_ids=consumed_ledger_ids,
                 fallback_timestamp=fallback_timestamp,
+                sort_counter=sort_counter,
             )
+            has_attempt_authoring = has_attempt_authoring or added_authoring
 
         runtime = (
             attempt.sandbox_runtime
@@ -586,15 +792,14 @@ def _collect_hosted_usage(
                 _ZERO, Decimal(str(runtime["seconds"]))
             )
 
-    if not simulation_only:
+    if not simulation_only and not has_attempt_authoring:
         _collect_builder_turn_usage(
             job,
             ledger_by_id=ledger_by_id,
-            rates=rates,
-            buckets=buckets,
-            history_items=history_items,
+            metered_items=metered_items,
             consumed_ledger_ids=consumed_ledger_ids,
             fallback_timestamp=fallback_timestamp,
+            sort_counter=sort_counter,
         )
 
     return context
@@ -606,15 +811,13 @@ def _collect_attempt_authoring(
     authoring_report: Any,
     live_spend: Any,
     ledger_by_id: Mapping[str, ee_boundary.RunUsageLedgerEntry],
-    rates: Mapping[str, Decimal],
-    buckets: dict[str, _ActionAccumulator],
-    history_items: list[_HistoryItem],
+    metered_items: list[_MeteredItem],
     consumed_ledger_ids: set[str],
     fallback_timestamp: datetime,
-) -> None:
-    authoring_stages = 0
-    authoring_credits = _ZERO
-    authoring_at: datetime | None = None
+    sort_counter: list[int],
+) -> bool:
+    added = False
+    attempt_key = str(attempt.id)
     if isinstance(authoring_report, Mapping):
         for record in authoring_report.get("records") or []:
             if not isinstance(record, Mapping):
@@ -622,152 +825,262 @@ def _collect_attempt_authoring(
             stage_name = str(record.get("stage") or "")
             event_id = str(uuid5(UUID(str(attempt.id)), f"authoring:{stage_name}"))
             ledger_entry = ledger_by_id.get(event_id)
+            sort_counter[0] += 1
             if ledger_entry is not None:
                 consumed_ledger_ids.add(event_id)
-                stage_credits = _ledger_entry_credits(ledger_entry, rates)
                 stage_at = _ensure_aware(ledger_entry.timestamp, attempt.created_at)
+                if ledger_entry.amount_display <= _ZERO and (
+                    ledger_entry.cost_estimate_usd is None
+                    or ledger_entry.cost_estimate_usd <= _ZERO
+                ):
+                    continue
+                metered_items.append(
+                    _MeteredItem(
+                        occurred_at=stage_at,
+                        sort_order=sort_counter[0],
+                        action=_AUTHORING_ACTION,
+                        unit="stages",
+                        dimension=ledger_entry.dimension,
+                        period=ledger_entry.period,
+                        quantity_native=max(_ZERO, ledger_entry.amount_raw),
+                        quantity_display=max(_ZERO, ledger_entry.amount_display),
+                        bucket_quantity=Decimal("1"),
+                        persisted_cost_usd=ledger_entry.cost_estimate_usd,
+                        ledger_row_id=ledger_entry.row_id,
+                        event_id=event_id,
+                        history_group=(
+                            "attempt_authoring",
+                            attempt_key,
+                            attempt.attempt_number,
+                        ),
+                    )
+                )
+                added = True
             else:
-                stage_credits = max(_ZERO, Decimal(str(record.get("credits") or 0)))
+                raw_credits = max(_ZERO, Decimal(str(record.get("credits") or 0)))
+                if raw_credits <= _ZERO:
+                    continue
                 stage_at = _ensure_aware(
                     attempt.cleanup_verified_at or attempt.created_at,
                     fallback_timestamp,
                 )
-            if stage_credits <= _ZERO:
-                continue
-            bucket = _bucket_for(buckets, _AUTHORING_ACTION, "stages", Decimal("1"))
-            bucket.quantity += Decimal("1")
-            bucket.credits += stage_credits
-            authoring_stages += 1
-            authoring_credits += stage_credits
-            if authoring_at is None or stage_at > authoring_at:
-                authoring_at = stage_at
+                metered_items.append(
+                    _MeteredItem(
+                        occurred_at=stage_at,
+                        sort_order=sort_counter[0],
+                        action=_AUTHORING_ACTION,
+                        unit="stages",
+                        dimension="ai_credits",
+                        period=_period_for_timestamp(stage_at),
+                        quantity_native=raw_credits,
+                        quantity_display=raw_credits,
+                        bucket_quantity=Decimal("1"),
+                        persisted_cost_usd=None,
+                        ledger_row_id=None,
+                        event_id=event_id,
+                        history_group=(
+                            "attempt_authoring",
+                            attempt_key,
+                            attempt.attempt_number,
+                        ),
+                    )
+                )
+                added = True
     elif isinstance(live_spend, Mapping):
         for stage in live_spend.get("stages") or []:
             if not isinstance(stage, Mapping):
                 continue
+            has_tokens = bool(stage.get("tokens_in") or stage.get("tokens_out"))
             priced_credits = ee_boundary.price_authoring_stage_credits(stage)
-            if priced_credits is None or priced_credits <= _ZERO:
-                continue
-            bucket = _bucket_for(buckets, _AUTHORING_ACTION, "stages", Decimal("1"))
-            bucket.quantity += Decimal("1")
-            bucket.credits += priced_credits
-            authoring_stages += 1
-            authoring_credits += priced_credits
-            authoring_at = _ensure_aware(
+            stage_at = _ensure_aware(
                 attempt.updated_at or attempt.created_at,
                 fallback_timestamp,
             )
-    if authoring_stages > 0:
-        history_items.append(
-            _HistoryItem(
-                at=authoring_at or fallback_timestamp,
-                priority=0,
-                event=f"Authoring ({authoring_stages} {_plural(authoring_stages, 'stage')}) metered",
-                credits=authoring_credits,
+            if priced_credits is None:
+                if has_tokens:
+                    sort_counter[0] += 1
+                    metered_items.append(
+                        _MeteredItem(
+                            occurred_at=stage_at,
+                            sort_order=sort_counter[0],
+                            action=_AUTHORING_ACTION,
+                            unit="stages",
+                            dimension="ai_credits",
+                            period=_period_for_timestamp(stage_at),
+                            quantity_native=_ZERO,
+                            quantity_display=_ZERO,
+                            bucket_quantity=Decimal("1"),
+                            persisted_cost_usd=None,
+                            ledger_row_id=None,
+                            event_id=None,
+                            history_group=(
+                                "attempt_authoring",
+                                attempt_key,
+                                attempt.attempt_number,
+                            ),
+                            unpriced_authoring=True,
+                        )
+                    )
+                    added = True
+                continue
+            if priced_credits <= _ZERO:
+                continue
+            sort_counter[0] += 1
+            metered_items.append(
+                _MeteredItem(
+                    occurred_at=stage_at,
+                    sort_order=sort_counter[0],
+                    action=_AUTHORING_ACTION,
+                    unit="stages",
+                    dimension="ai_credits",
+                    period=_period_for_timestamp(stage_at),
+                    quantity_native=priced_credits,
+                    quantity_display=priced_credits,
+                    bucket_quantity=Decimal("1"),
+                    persisted_cost_usd=None,
+                    ledger_row_id=None,
+                    event_id=None,
+                    history_group=(
+                        "attempt_authoring",
+                        attempt_key,
+                        attempt.attempt_number,
+                    ),
+                )
             )
-        )
+            added = True
+    return added
 
 
 def _collect_builder_turn_usage(
     job: HostedHarnessJob,
     *,
     ledger_by_id: Mapping[str, ee_boundary.RunUsageLedgerEntry],
-    rates: Mapping[str, Decimal],
-    buckets: dict[str, _ActionAccumulator],
-    history_items: list[_HistoryItem],
+    metered_items: list[_MeteredItem],
     consumed_ledger_ids: set[str],
     fallback_timestamp: datetime,
+    sort_counter: list[int],
 ) -> None:
-    builder_turns = list(
-        HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(
-            job_id=job.id, report__isnull=False
-        ).only("command_message_id", "report", "created_at")
+    turn_rows = list(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(job_id=job.id)
+        .order_by("created_at")
+        .values("id", "credits", "created_at")
     )
-    turn_stages = 0
-    turn_credits = _ZERO
-    turn_at: datetime | None = None
-    for turn in builder_turns:
-        for record in (turn.report or {}).get("records") or []:
-            if not isinstance(record, Mapping):
-                continue
-            stage_name = str(record.get("stage") or "")
-            event_id = str(
-                uuid5(
-                    UUID(str(turn.command_message_id)),
-                    f"authoring:{stage_name}",
+    if not turn_rows:
+        return
+    for row in turn_rows:
+        event_id = str(row["id"])
+        ledger_entry = ledger_by_id.get(event_id)
+        sort_counter[0] += 1
+        if ledger_entry is not None:
+            consumed_ledger_ids.add(event_id)
+            turn_at = _ensure_aware(ledger_entry.timestamp, fallback_timestamp)
+            metered_items.append(
+                _MeteredItem(
+                    occurred_at=turn_at,
+                    sort_order=sort_counter[0],
+                    action=_AUTHORING_ACTION,
+                    unit="stages",
+                    dimension=ledger_entry.dimension,
+                    period=ledger_entry.period,
+                    quantity_native=max(_ZERO, ledger_entry.amount_raw),
+                    quantity_display=max(_ZERO, ledger_entry.amount_display),
+                    bucket_quantity=Decimal("1"),
+                    persisted_cost_usd=ledger_entry.cost_estimate_usd,
+                    ledger_row_id=ledger_entry.row_id,
+                    event_id=event_id,
+                    history_group=("builder_authoring", str(job.id), 0),
                 )
             )
-            ledger_entry = ledger_by_id.get(event_id)
-            if ledger_entry is not None:
-                consumed_ledger_ids.add(event_id)
-                stage_credits = _ledger_entry_credits(ledger_entry, rates)
-                stage_at = _ensure_aware(ledger_entry.timestamp, turn.created_at)
-            else:
-                stage_credits = max(_ZERO, Decimal(str(record.get("credits") or 0)))
-                stage_at = _ensure_aware(turn.created_at, fallback_timestamp)
-            if stage_credits <= _ZERO:
+        else:
+            raw_credits = max(_ZERO, Decimal(str(row["credits"] or 0)))
+            if raw_credits <= _ZERO:
                 continue
-            bucket = _bucket_for(buckets, _AUTHORING_ACTION, "stages", Decimal("1"))
-            bucket.quantity += Decimal("1")
-            bucket.credits += stage_credits
-            turn_stages += 1
-            turn_credits += stage_credits
-            if turn_at is None or stage_at > turn_at:
-                turn_at = stage_at
-    if turn_stages > 0:
-        history_items.append(
-            _HistoryItem(
-                at=turn_at or fallback_timestamp,
-                priority=0,
-                event=f"Builder turns ({turn_stages} {_plural(turn_stages, 'turn')}) metered",
-                credits=turn_credits,
+            turn_at = _ensure_aware(row["created_at"], fallback_timestamp)
+            metered_items.append(
+                _MeteredItem(
+                    occurred_at=turn_at,
+                    sort_order=sort_counter[0],
+                    action=_AUTHORING_ACTION,
+                    unit="stages",
+                    dimension="ai_credits",
+                    period=_period_for_timestamp(turn_at),
+                    quantity_native=raw_credits,
+                    quantity_display=raw_credits,
+                    bucket_quantity=Decimal("1"),
+                    persisted_cost_usd=None,
+                    ledger_row_id=None,
+                    event_id=event_id,
+                    history_group=("builder_authoring", str(job.id), 0),
+                )
             )
-        )
 
 
 def _collect_remaining_ledger_usage(
     ledger_entries: Sequence[ee_boundary.RunUsageLedgerEntry],
     *,
     consumed_ledger_ids: set[str],
-    rates: Mapping[str, Decimal],
-    buckets: dict[str, _ActionAccumulator],
-    history_items: list[_HistoryItem],
+    metered_items: list[_MeteredItem],
     fallback_timestamp: datetime,
+    sort_counter: list[int],
 ) -> None:
-    grouped: dict[str, tuple[int, Decimal, datetime]] = {}
     for entry in ledger_entries:
         if entry.event_id in consumed_ledger_ids:
             continue
-        if entry.properties.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
-            continue
         action, unit, quantity = _ledger_action_spec(entry)
-        credits = _ledger_entry_credits(entry, rates)
-        bucket = _bucket_for(buckets, action, unit, rates.get(entry.dimension, _ZERO))
-        bucket.quantity += quantity
-        bucket.credits += credits
-
         entry_at = _ensure_aware(entry.timestamp, fallback_timestamp)
-        prev_count, prev_credits, prev_at = grouped.get(action, (0, _ZERO, entry_at))
-        grouped[action] = (
-            prev_count + 1,
-            prev_credits + credits,
-            max(prev_at, entry_at),
+        sort_counter[0] += 1
+        metered_items.append(
+            _MeteredItem(
+                occurred_at=entry_at,
+                sort_order=sort_counter[0],
+                action=action,
+                unit=unit,
+                dimension=entry.dimension,
+                period=entry.period,
+                quantity_native=max(_ZERO, entry.amount_raw),
+                quantity_display=max(_ZERO, entry.amount_display),
+                bucket_quantity=quantity,
+                persisted_cost_usd=entry.cost_estimate_usd,
+                ledger_row_id=entry.row_id,
+                event_id=entry.event_id,
+                history_group=("ledger", action, 0),
+            )
         )
 
-    for action, (count, credits, latest_at) in sorted(grouped.items()):
-        if action == _GRADING_ACTION:
-            event_label = (
-                f"Evaluations ({count} {_plural(count, 'evaluation')}) metered"
-            )
-        elif action == _ANALYSIS_ACTION:
-            event_label = "Failure analysis metered"
-        elif action in (_VOICE_CALL_ACTION, _TEXT_CALL_ACTION):
-            event_label = f"{count} {_plural(count, 'call')} metered"
-        else:
-            event_label = f"{action.replace('_', ' ').capitalize()} ({count} {_plural(count, 'event')}) metered"
-        history_items.append(
-            _HistoryItem(at=latest_at, priority=0, event=event_label, credits=credits)
-        )
+
+def _snapshot_provider_call_id(snapshot: CallExecutionSnapshot) -> str | None:
+    if snapshot.service_provider_call_id:
+        return str(snapshot.service_provider_call_id).strip()
+    provider_data = snapshot.provider_call_data
+    if isinstance(provider_data, Mapping):
+        for key in ("id", "call_id", "provider_call_id"):
+            value = provider_data.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()
+    return None
+
+
+def _resolve_historical_snapshot_cost_usd(
+    fact: _ReceiptFact,
+    snapshots_by_call_id: Mapping[UUID, list[CallExecutionSnapshot]],
+    used_snapshot_ids: set[UUID],
+) -> Decimal | None:
+    if fact.linked_call_id is None:
+        return None
+    candidates = snapshots_by_call_id.get(fact.linked_call_id, [])
+    if not candidates or not fact.provider_call_id:
+        return None
+    for snapshot in candidates:
+        if snapshot.id in used_snapshot_ids:
+            continue
+        if _snapshot_provider_call_id(snapshot) == fact.provider_call_id:
+            used_snapshot_ids.add(snapshot.id)
+            if snapshot.customer_cost_cents is not None:
+                return max(
+                    _ZERO, Decimal(snapshot.customer_cost_cents) / _CENTS_PER_USD
+                )
+            return None
+    return None
 
 
 def _resolve_cost_state(
@@ -779,6 +1092,7 @@ def _resolve_cost_state(
     provider_tracks_cost: bool,
     provider_reported_count: int,
     provider_usage_pending: bool,
+    unresolved_cost: bool,
     missing_cleanup: bool,
     missing_seal: bool,
 ) -> tuple[str, str]:
@@ -814,6 +1128,11 @@ def _resolve_cost_state(
         return (
             RunCostState.PROVISIONAL.value,
             f"Waiting for {provider_label} usage to settle.",
+        )
+    if unresolved_cost:
+        return (
+            RunCostState.PROVISIONAL.value,
+            "Waiting for billing pricing or charge settlement before finalizing cost.",
         )
     if job is not None and not context.attempts:
         return (
@@ -904,6 +1223,7 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     )
     call_by_id = {call.id: call for call in calls}
 
+    ee_billing_available = ee_boundary.has_usage_billing()
     ledger_entries = ee_boundary.usage_ledger_entries_for_run(
         organization_id,
         test_execution_id=execution.id,
@@ -912,29 +1232,18 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     )
     ledger_by_id = {entry.event_id: entry for entry in ledger_entries}
 
-    needed_dimensions = [
-        "voice_sim_minutes",
-        "text_sim_tokens",
-        "ai_credits",
-        *(entry.dimension for entry in ledger_entries),
-    ]
-    rates = ee_boundary.billing_dimension_credit_rates(
-        organization_id, needed_dimensions
-    )
-
-    buckets: dict[str, _ActionAccumulator] = {}
-    history_items: list[_HistoryItem] = []
+    metered_items: list[_MeteredItem] = []
     consumed_ledger_ids: set[str] = set()
+    sort_counter = [0]
 
     context = (
         _collect_hosted_usage(
             job,
             ledger_by_id=ledger_by_id,
-            rates=rates,
-            buckets=buckets,
-            history_items=history_items,
+            metered_items=metered_items,
             consumed_ledger_ids=consumed_ledger_ids,
             fallback_timestamp=fallback_timestamp,
+            sort_counter=sort_counter,
         )
         if job is not None
         else _HostedUsageContext()
@@ -943,11 +1252,182 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     _collect_remaining_ledger_usage(
         ledger_entries,
         consumed_ledger_ids=consumed_ledger_ids,
-        rates=rates,
-        buckets=buckets,
-        history_items=history_items,
+        metered_items=metered_items,
         fallback_timestamp=fallback_timestamp,
+        sort_counter=sort_counter,
     )
+
+    metered_items.sort(
+        key=lambda item: (item.occurred_at, item.ledger_row_id or 0, item.sort_order)
+    )
+
+    needed_dimensions = list(dict.fromkeys(item.dimension for item in metered_items))
+    schedules = (
+        ee_boundary.billing_dimension_pricing_schedules(
+            organization_id, needed_dimensions
+        )
+        if needed_dimensions
+        else {}
+    )
+
+    period_cutoffs: dict[tuple[str, str], tuple[datetime, int | None]] = {}
+    for item in metered_items:
+        if item.persisted_cost_usd is not None or item.unpriced_authoring:
+            continue
+        schedule = schedules.get(item.dimension)
+        if not _schedule_depends_on_prior_usage(schedule):
+            continue
+        pair = (item.period, item.dimension)
+        existing_cutoff = period_cutoffs.get(pair)
+        if existing_cutoff is None:
+            period_cutoffs[pair] = (item.occurred_at, item.ledger_row_id)
+        else:
+            prev_ts, prev_row_id = existing_cutoff
+            if item.occurred_at < prev_ts:
+                period_cutoffs[pair] = (item.occurred_at, item.ledger_row_id)
+            elif item.occurred_at == prev_ts and (
+                item.ledger_row_id is not None
+                and (prev_row_id is None or item.ledger_row_id < prev_row_id)
+            ):
+                period_cutoffs[pair] = (prev_ts, item.ledger_row_id)
+
+    exclude_event_ids = [
+        item.event_id for item in metered_items if item.event_id is not None
+    ]
+    prior_usage = (
+        ee_boundary.prior_period_usage_by_dimension(
+            organization_id,
+            period_cutoffs=period_cutoffs,
+            exclude_event_ids=exclude_event_ids,
+        )
+        if period_cutoffs
+        else {}
+    )
+
+    pricing_cursor = _TieredPricingCursor(
+        schedules=schedules,
+        prior_usage=prior_usage,
+        ee_billing_available=ee_billing_available,
+    )
+
+    buckets: dict[str, _ActionAccumulator] = {}
+    history_items: list[_HistoryItem] = []
+    multiple_attempts = len(context.attempts) > 1
+    attempt_call_groups: dict[tuple[str, int], tuple[set[str], Decimal, datetime]] = {}
+    attempt_authoring_groups: dict[tuple[str, int], tuple[int, Decimal, datetime]] = {}
+    builder_authoring_total = _ZERO
+    builder_authoring_count = 0
+    builder_authoring_at: datetime | None = None
+    ledger_groups: dict[str, tuple[int, Decimal, datetime]] = {}
+
+    for item in metered_items:
+        credits = pricing_cursor.price_item(item)
+        bucket = _bucket_for(buckets, item.action, item.unit)
+        bucket.quantity += item.bucket_quantity
+        bucket.credits += credits
+
+        kind, group_key, attempt_number = item.history_group
+        if kind == "attempt_calls":
+            key = (group_key, attempt_number)
+            prev_keys, prev_credits, prev_at = attempt_call_groups.get(
+                key, (set(), _ZERO, item.occurred_at)
+            )
+            if item.trial_key:
+                prev_keys.add(item.trial_key)
+            attempt_call_groups[key] = (
+                prev_keys,
+                prev_credits + credits,
+                max(prev_at, item.occurred_at),
+            )
+        elif kind == "attempt_authoring":
+            key = (group_key, attempt_number)
+            prev_count, prev_credits, prev_at = attempt_authoring_groups.get(
+                key, (0, _ZERO, item.occurred_at)
+            )
+            attempt_authoring_groups[key] = (
+                prev_count + 1,
+                prev_credits + credits,
+                max(prev_at, item.occurred_at),
+            )
+        elif kind == "builder_authoring":
+            builder_authoring_count += 1
+            builder_authoring_total += credits
+            builder_authoring_at = (
+                item.occurred_at
+                if builder_authoring_at is None
+                else max(builder_authoring_at, item.occurred_at)
+            )
+        else:
+            prev_count, prev_credits, prev_at = ledger_groups.get(
+                item.action, (0, _ZERO, item.occurred_at)
+            )
+            ledger_groups[item.action] = (
+                prev_count + 1,
+                prev_credits + credits,
+                max(prev_at, item.occurred_at),
+            )
+
+    for (_, attempt_number), (trial_keys, group_credits, latest_at) in sorted(
+        attempt_call_groups.items(), key=lambda entry: entry[0][1]
+    ):
+        trial_count = len(trial_keys)
+        if trial_count <= 0:
+            continue
+        prefix = f"Attempt {attempt_number}: " if multiple_attempts else ""
+        history_items.append(
+            _HistoryItem(
+                at=latest_at,
+                priority=0,
+                event=f"{prefix}{trial_count} {_plural(trial_count, 'trial')} metered",
+                credits=group_credits,
+            )
+        )
+
+    for (_, attempt_number), (stage_count, group_credits, latest_at) in sorted(
+        attempt_authoring_groups.items(), key=lambda entry: entry[0][1]
+    ):
+        prefix = f"Attempt {attempt_number}: " if multiple_attempts else ""
+        history_items.append(
+            _HistoryItem(
+                at=latest_at,
+                priority=0,
+                event=(
+                    f"{prefix}Harness authoring "
+                    f"({stage_count} {_plural(stage_count, 'stage')}) metered"
+                ),
+                credits=group_credits,
+            )
+        )
+
+    if builder_authoring_count > 0:
+        history_items.append(
+            _HistoryItem(
+                at=builder_authoring_at or fallback_timestamp,
+                priority=0,
+                event=(
+                    f"Harness authoring "
+                    f"({builder_authoring_count} {_plural(builder_authoring_count, 'turn')}) metered"
+                ),
+                credits=builder_authoring_total,
+            )
+        )
+
+    for action, (count, group_credits, latest_at) in sorted(ledger_groups.items()):
+        if action == _GRADING_ACTION:
+            event_label = (
+                f"Evaluations ({count} {_plural(count, 'evaluation')}) metered"
+            )
+        elif action == _ANALYSIS_ACTION:
+            event_label = "Failure analysis metered"
+        elif action in (_VOICE_CALL_ACTION, _TEXT_CALL_ACTION):
+            event_label = f"{count} {_plural(count, 'call')} metered"
+        else:
+            event_label = f"{action.replace('_', ' ').capitalize()} ({count} {_plural(count, 'event')}) metered"
+        history_items.append(
+            _HistoryItem(
+                at=latest_at, priority=0, event=event_label, credits=group_credits
+            )
+        )
 
     if (
         job is not None
@@ -956,8 +1436,8 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
         and job.fix_eval_cost_usd > _ZERO
     ):
         eval_credits = Decimal(str(job.fix_eval_cost_usd)) / ee_boundary.CREDIT_USD
-        eval_count = max(1, len(context.billable_call_keys))
-        bucket = _bucket_for(buckets, _GRADING_ACTION, "evaluations", Decimal("1"))
+        eval_count = max(1, len(context.billable_receipts))
+        bucket = _bucket_for(buckets, _GRADING_ACTION, "evaluations")
         bucket.quantity += Decimal(str(eval_count))
         bucket.credits += eval_credits
         history_items.append(
@@ -974,65 +1454,121 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     external_provider, connector, source_kind = _detect_connector_and_source(job, calls)
     provider_tracks_cost = external_provider in _PROVIDER_COST_REPORTING_CONNECTORS
 
+    historical_missing_cost_call_ids = {
+        fact.linked_call_id
+        for fact in context.billable_receipts.values()
+        if not fact.is_current
+        and fact.target_cost_cents is None
+        and fact.linked_call_id is not None
+    }
+    snapshots_by_call_id: dict[UUID, list[CallExecutionSnapshot]] = {}
+    snapshot_lookup_call_ids: set[UUID] = set()
+    if provider_tracks_cost:
+        if job is not None:
+            snapshot_lookup_call_ids = historical_missing_cost_call_ids
+        else:
+            snapshot_lookup_call_ids = {call.id for call in calls}
+    if snapshot_lookup_call_ids:
+        for snapshot in (
+            CallExecutionSnapshot.no_workspace_objects.filter(
+                call_execution_id__in=snapshot_lookup_call_ids,
+                rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+                deleted=False,
+            )
+            .only(
+                "id",
+                "call_execution_id",
+                "service_provider_call_id",
+                "customer_cost_cents",
+                "provider_call_data",
+                "status",
+                "snapshot_timestamp",
+            )
+            .order_by("snapshot_timestamp", "id")
+        ):
+            snapshots_by_call_id.setdefault(snapshot.call_execution_id, []).append(
+                snapshot
+            )
+
     evaluated_call_ids: set[UUID] = set()
+    used_snapshot_ids: set[UUID] = set()
     billable_provider_costs: list[Decimal | None] = []
     if job is not None:
-        for key, linked_call_id in context.billable_call_keys.items():
-            call = (
-                call_by_id.get(linked_call_id) if linked_call_id is not None else None
-            )
-            if call is not None:
-                evaluated_call_ids.add(call.id)
+        for fact in context.billable_receipts.values():
+            if fact.is_current and fact.linked_call_id is not None:
+                evaluated_call_ids.add(fact.linked_call_id)
             cost_usd: Decimal | None = None
-            if call is not None and call.customer_cost_cents is not None:
-                cost_usd = max(
-                    _ZERO, Decimal(call.customer_cost_cents) / _CENTS_PER_USD
+            if fact.target_cost_cents is not None:
+                cost_usd = max(_ZERO, Decimal(fact.target_cost_cents) / _CENTS_PER_USD)
+            elif fact.is_current:
+                call = (
+                    call_by_id.get(fact.linked_call_id)
+                    if fact.linked_call_id is not None
+                    else None
                 )
-            elif key in context.receipt_target_costs_cents:
-                cost_usd = max(
-                    _ZERO,
-                    Decimal(context.receipt_target_costs_cents[key]) / _CENTS_PER_USD,
+                if call is not None and call.customer_cost_cents is not None:
+                    cost_usd = max(
+                        _ZERO, Decimal(call.customer_cost_cents) / _CENTS_PER_USD
+                    )
+            else:
+                cost_usd = _resolve_historical_snapshot_cost_usd(
+                    fact, snapshots_by_call_id, used_snapshot_ids
                 )
-            elif call is not None:
-                cost_usd = _cost_usd_from_breakdown(call.customer_cost_breakdown)
-            billable_provider_costs.append(cost_usd)
-    else:
-        for call in calls:
-            if call.status != CallExecution.CallStatus.COMPLETED:
-                continue
-            evaluated_call_ids.add(call.id)
-            cost_usd = (
-                max(_ZERO, Decimal(call.customer_cost_cents) / _CENTS_PER_USD)
-                if call.customer_cost_cents is not None
-                else _cost_usd_from_breakdown(call.customer_cost_breakdown)
-            )
             billable_provider_costs.append(cost_usd)
 
-    reported_costs = [usd for usd in billable_provider_costs if usd is not None]
-    provider_billable_count = len(billable_provider_costs)
-    provider_reported_count = len(reported_costs)
-    provider_reported_usd = sum(reported_costs, _ZERO)
+    for call in calls:
+        if call.id in evaluated_call_ids or call.id in context.infra_excluded_call_ids:
+            continue
+        if call.status in (
+            CallExecution.CallStatus.COMPLETED,
+            CallExecution.CallStatus.ONGOING,
+            CallExecution.CallStatus.ANALYZING,
+        ):
+            if call.customer_cost_cents is not None:
+                billable_provider_costs.append(
+                    max(_ZERO, Decimal(call.customer_cost_cents) / _CENTS_PER_USD)
+                )
+            elif call.status == CallExecution.CallStatus.COMPLETED and (
+                call.customer_call_id or call.duration_seconds
+            ):
+                billable_provider_costs.append(None)
+        if job is None:
+            for snapshot in snapshots_by_call_id.get(call.id, []):
+                if snapshot.customer_cost_cents is not None:
+                    billable_provider_costs.append(
+                        max(
+                            _ZERO,
+                            Decimal(snapshot.customer_cost_cents) / _CENTS_PER_USD,
+                        )
+                    )
+                elif snapshot.status == CallExecution.CallStatus.COMPLETED:
+                    billable_provider_costs.append(None)
 
-    explicit_provider_pending = bool(
-        context.metadata.get("provider_usage_pending")
-    ) or any(
-        bool((receipt.details or {}).get("provider_usage_pending"))
-        for receipt in context.cleanup_receipts.values()
+    provider_reported_usd = sum(
+        (amount for amount in billable_provider_costs if amount is not None), _ZERO
     )
-    provider_usage_pending = explicit_provider_pending or (
-        provider_tracks_cost
-        and provider_billable_count > 0
-        and provider_reported_count < provider_billable_count
+    provider_reported_count = sum(
+        1 for amount in billable_provider_costs if amount is not None
     )
-
-    job_terminal = job is None or job.state in _TERMINAL_JOB_STATES
-    execution_settled = execution.status in _SETTLED_EXECUTION_STATUSES
-    run_active = not (job_terminal and execution_settled)
+    provider_pending_count = sum(
+        1 for amount in billable_provider_costs if amount is None
+    )
+    provider_usage_pending = provider_tracks_cost and provider_pending_count > 0
 
     not_in_total: list[RunCostNotInTotalRow] = []
+    job_terminal = job is None or job.state in _TERMINAL_JOB_STATES
+    execution_settled = execution.status in _SETTLED_EXECUTION_STATUSES
+    run_active = (
+        not job_terminal
+        or not execution_settled
+        or execution.status == TestExecution.ExecutionStatus.EVALUATING
+    )
+
     if external_provider is not None:
-        is_pending_row = provider_usage_pending or (
-            run_active and provider_tracks_cost and provider_reported_count == 0
+        is_pending_row = provider_tracks_cost and (
+            provider_usage_pending
+            or (run_active and provider_reported_count == 0)
+            or (len(billable_provider_costs) > 0 and provider_reported_count == 0)
         )
         has_amount = provider_reported_count > 0
         not_in_total.append(
@@ -1082,7 +1618,7 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
             }
         )
 
-    infra_count = len(context.infra_excluded_keys)
+    infra_count = len(context.infra_excluded_receipts)
     if infra_count > 0:
         not_in_total.append(
             {
@@ -1094,13 +1630,22 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
         )
         history_items.append(
             _HistoryItem(
-                at=max(context.infra_excluded_keys.values()),
+                at=max(context.infra_excluded_receipts.values()),
                 priority=1,
                 event=f"{infra_count} {_plural(infra_count, 'trial')} excluded (infrastructure failure)",
                 credits=_ZERO,
             )
         )
 
+    billable_execution_keys = {
+        fact.execution_key for fact in context.billable_receipts.values()
+    }
+    infra_execution_keys = {key for _, key in context.infra_excluded_receipts}
+    unstarted_skipped = {
+        key
+        for _, key in context.skipped_receipts
+        if key not in billable_execution_keys and key not in infra_execution_keys
+    }
     cancelled_unstarted = (
         sum(
             1
@@ -1112,7 +1657,7 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
         if not run_active
         else 0
     )
-    unstarted_count = max(len(context.skipped_keys), cancelled_unstarted)
+    unstarted_count = max(len(unstarted_skipped), cancelled_unstarted)
     if unstarted_count > 0:
         not_in_total.append(
             {
@@ -1154,6 +1699,7 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
         provider_tracks_cost=provider_tracks_cost,
         provider_reported_count=provider_reported_count,
         provider_usage_pending=provider_usage_pending,
+        unresolved_cost=pricing_cursor.unresolved_cost,
         missing_cleanup=missing_cleanup,
         missing_seal=missing_seal,
     )
@@ -1161,9 +1707,9 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     history_items.sort(key=lambda item: (item.at, item.priority, item.event))
     history: list[RunCostHistoryRow] = [
         {
-            "at": item.at,
-            "event": item.event[:255],
-            "credits": float(_quantize_4(max(_ZERO, item.credits))),
+            "at": _iso_utc(item.at),
+            "event": item.event,
+            "credits": float(_quantize_4(item.credits)),
         }
         for item in history_items
     ]

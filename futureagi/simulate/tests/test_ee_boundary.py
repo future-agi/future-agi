@@ -148,7 +148,10 @@ def test_run_cost_code_imports_no_ee_module_but_through_the_boundary(module):
 
 
 def test_without_billing_run_cost_ledger_and_rates_degrade_cleanly():
+    from datetime import UTC, datetime
+
     with _absent("ee.usage.models.usage", "ee.usage.services.config"):
+        assert ee_boundary.has_usage_billing() is False
         assert (
             ee_boundary.usage_ledger_entries_for_run(
                 "org-1",
@@ -158,13 +161,27 @@ def test_without_billing_run_cost_ledger_and_rates_degrade_cleanly():
             )
             == []
         )
-        assert ee_boundary.billing_dimension_credit_rates(
+        schedules = ee_boundary.billing_dimension_pricing_schedules(
             "org-1", ("voice_sim_minutes", "text_sim_tokens", "ai_credits")
-        ) == {
-            "voice_sim_minutes": Decimal("0"),
-            "text_sim_tokens": Decimal("0"),
-            "ai_credits": Decimal("1"),
+        )
+        assert set(schedules.keys()) == {
+            "voice_sim_minutes",
+            "text_sim_tokens",
+            "ai_credits",
         }
+        assert all(
+            not schedule.pricing_configured and schedule.tiers == ()
+            for schedule in schedules.values()
+        )
+        assert ee_boundary.prior_period_usage_by_dimension(
+            "org-1",
+            period_cutoffs={
+                ("2026-12", "voice_sim_minutes"): (
+                    datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC),
+                    None,
+                )
+            },
+        ) == {("2026-12", "voice_sim_minutes"): Decimal("0")}
         assert (
             ee_boundary.price_authoring_stage_credits(
                 {

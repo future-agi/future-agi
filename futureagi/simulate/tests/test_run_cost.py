@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -23,6 +24,7 @@ from simulate.constants.live_view import (
 )
 from simulate.models import (
     CallExecution,
+    CallExecutionSnapshot,
     HostedHarnessAttempt,
     HostedHarnessCleanupReceipt,
     HostedHarnessExecution,
@@ -236,7 +238,7 @@ def _seed_pricing(
     )
 
 
-def _assert_contract_and_invariants(payload: dict) -> None:
+def _assert_contract_and_invariants(payload: Mapping[str, Any]) -> None:
     serializer = RunCostResponseSerializer(data=payload)
     assert serializer.is_valid(), serializer.errors
     assert set(payload.keys()) == {
@@ -1051,4 +1053,861 @@ def test_get_run_cost_executes_bounded_constant_queries_without_n_plus_one(
     small_queries = _run_with_trials(2)
     large_queries = _run_with_trials(10)
     assert small_queries == large_queries
-    assert large_queries <= 8
+    assert large_queries <= 12
+
+
+@pytest.mark.django_db
+def test_real_evaluation_emitter_grading_charges_appear_in_run_cost(
+    auth_client, organization, workspace, monkeypatch
+):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import model_hub.views.utils.evals as evals_module
+    from ee.usage.models.usage import UsageEventLog
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import SimulateEvalConfig
+    from simulate.services.test_executor import TestExecutor
+    from simulate.temporal.activities.xl import _run_single_evaluation
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    _seed_pricing(voice_usd_per_min="0.05")
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    t0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    exec_one, call_one, _ = _add_trial(execution, job, attempt, scenario_key="eval-1")
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=2.0,
+                occurred_at=t0,
+            ),
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-real-eval",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=2)).isoformat()},
+    )
+
+    template = EvalTemplate.objects.create(
+        name="Real Emitter Score Eval",
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "rule_prompt": "Score the call",
+            "output": "Pass/Fail",
+            "config": {},
+        },
+        organization=organization,
+    )
+    eval_cfg_one = SimulateEvalConfig.objects.create(
+        name="Executor Eval",
+        eval_template=template,
+        run_test=execution.run_test,
+        mapping={"transcript": "call.transcript"},
+        config={},
+        model="turing_large",
+    )
+    eval_cfg_two = SimulateEvalConfig.objects.create(
+        name="Temporal Eval",
+        eval_template=template,
+        run_test=execution.run_test,
+        mapping={"transcript": "call.transcript"},
+        config={},
+        model="turing_large",
+    )
+
+    class FakeEvaluator:
+        cost = {"total_cost": 0.12}  # 12 AI credits at $0.01/credit
+        token_usage = {"prompt_tokens": 100, "completion_tokens": 20}
+
+        def __init__(self, **_kwargs):
+            pass
+
+        def run(self, **_kwargs):
+            return SimpleNamespace(
+                eval_results=[
+                    {
+                        "data": {"input": "hello"},
+                        "failure": None,
+                        "reason": "good",
+                        "runtime": 0.01,
+                        "model": "turing_large",
+                        "metrics": None,
+                        "metadata": None,
+                    }
+                ]
+            )
+
+    def _fake_log_and_deduct(organization, api_call_type, config=None, **_kw):
+        return SimpleNamespace(
+            log_id=str(uuid.uuid4()),
+            config=json.dumps(config or {}, default=str),
+            status=APICallStatusChoices.PROCESSING.value,
+            input_token_count=0,
+            save=MagicMock(),
+        )
+
+    emitted_events = []
+
+    def _capture_emit(event):
+        emitted_events.append(event)
+
+    monkeypatch.setattr(evals_module, "CustomPromptEvaluator", FakeEvaluator)
+    monkeypatch.setattr(
+        "evaluations.engine.registry.get_eval_class",
+        lambda *_args, **_kwargs: FakeEvaluator,
+    )
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.EvaluationRunner.map_fields",
+        lambda *_args, **_kwargs: {"transcript": "Customer asked for a refund."},
+    )
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.EvaluationRunner.format_output",
+        lambda *_args, **_kwargs: 0.9,
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.eval_input_validation.validate_eval_inputs",
+        lambda _template, run_kwargs, **_kw: (None, run_kwargs),
+    )
+    monkeypatch.setattr(evals_module, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        "model_hub.views.eval_runner.close_old_connections", lambda: None
+    )
+    monkeypatch.setattr(
+        evals_module, "log_and_deduct_cost_for_api_request", _fake_log_and_deduct
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_args, **_kwargs: SimpleNamespace(allowed=True),
+    )
+    monkeypatch.setattr("ee.usage.services.emitter.emit", _capture_emit)
+    monkeypatch.setattr(
+        "simulate.services.test_executor.close_old_connections", lambda: None
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.activities.xl.close_old_connections", lambda: None
+    )
+
+    transcript = {"transcript": "Customer asked for a refund."}
+    TestExecutor()._run_single_simulate_evaluation(eval_cfg_one, call_one, transcript)
+    _run_single_evaluation(eval_cfg_two, call_one, transcript)
+
+    # Also exercise the Jev evaluator emitter via _emit_jev_usage_billed with attribution properties.
+    from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+    from sdk.utils.helpers import _emit_jev_usage_billed
+
+    jev_client = MagicMock()
+    jev_client.evaluate.return_value = {
+        "model": "jev-1.13.0",
+        "answers": {"q1": {"type": "noul", "noul": 0.9}},
+        "usage": {"input_tokens": 50, "output_tokens": 10},
+    }
+    jev_client.attempts = [
+        {
+            "attempt": 1,
+            "outcome": "success",
+            "usage": {"input_tokens": 50, "output_tokens": 10},
+        }
+    ]
+    jev_client.attempt = 1
+    jev_client.gateway_request_id = None
+    jev_eval = JevEvaluator(rule_prompt="Judge", model="jev-latest", client=jev_client)
+    jev_eval._evaluate()
+    monkeypatch.setattr("ee.jev.metering.credits_per_answer", lambda: 4.0)
+    jev_billed = _emit_jev_usage_billed(
+        jev_eval,
+        org_id=str(organization.id),
+        run_id=str(uuid.uuid4()),
+        extra_properties={
+            "test_execution_id": str(execution.id),
+            "call_execution_id": str(call_one.id),
+        },
+    )
+    assert jev_billed == 4.0
+
+    assert len(emitted_events) == 3
+    # Verify real run_eval_func kept source_id=template.id while attaching run/call ids.
+    for non_jev_event in emitted_events[:2]:
+        assert non_jev_event.properties["source_id"] == str(template.id)
+        assert non_jev_event.properties["test_execution_id"] == str(execution.id)
+        assert non_jev_event.properties["call_execution_id"] == str(call_one.id)
+        assert non_jev_event.amount > 0
+
+    # Persist each emitted UsageEvent verbatim without manual property edits.
+    expected_grading_credits = Decimal("0")
+    for idx, event in enumerate(emitted_events):
+        amount_dec = Decimal(str(event.amount))
+        expected_grading_credits += amount_dec
+        event_ts = t0 + timedelta(seconds=30 + idx)
+        UsageEventLog.objects.create(
+            event_id=uuid.UUID(str(event.event_id)),
+            organization=organization,
+            workspace=workspace,
+            event_type=str(event.event_type),
+            dimension="ai_credits",
+            amount_raw=amount_dec,
+            amount_display=amount_dec,
+            period="2026-12",
+            timestamp=event_ts,
+            properties=dict(event.properties),
+            status="success",
+            cost_estimate=(amount_dec * Decimal("0.01")).quantize(Decimal("0.0001")),
+        )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp = auth_client.get(_cost_url(execution.id))
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        _assert_contract_and_invariants(data)
+        assert data["state"] == RunCostState.FINAL.value
+        actions = {row["action"]: row for row in data["by_action"]}
+        assert "grading" in actions
+        assert actions["grading"]["quantity"] == 3.0
+        assert actions["grading"]["credits"] == pytest.approx(
+            float(expected_grading_credits)
+        )
+        # 2 voice min @ 5 credits/min = 10 credits + real emitted grading credits.
+        assert data["credits_total"] == pytest.approx(
+            float(Decimal("10") + expected_grading_credits)
+        )
+
+
+@pytest.mark.django_db
+def test_free_tier_usage_displays_zero_credits_and_finalizes_cleanly(
+    auth_client, organization, workspace
+):
+    from ee.usage.models.usage import PlanPricing
+
+    PlanPricing.no_workspace_objects.filter(
+        dimension="voice_sim_minutes",
+        organization__isnull=True,
+    ).delete()
+    PlanPricing.no_workspace_objects.create(
+        dimension="voice_sim_minutes",
+        tier_start=Decimal("0"),
+        tier_end=Decimal("60"),
+        price_per_unit=Decimal("0"),
+        display_unit="minutes",
+        organization=None,
+    )
+    PlanPricing.no_workspace_objects.create(
+        dimension="voice_sim_minutes",
+        tier_start=Decimal("60"),
+        tier_end=None,
+        price_per_unit=Decimal("0.08"),
+        display_unit="minutes",
+        organization=None,
+    )
+
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    t0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="free-voice")
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+            )
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-free-tier",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=1)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp = auth_client.get(_cost_url(execution.id))
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        _assert_contract_and_invariants(data)
+        assert data["state"] == RunCostState.FINAL.value
+        assert data["credits_total"] == 0.0
+        assert len(data["by_action"]) == 1
+        assert data["by_action"][0]["action"] == "voice_call"
+        assert data["by_action"][0]["quantity"] == 10.0
+        assert data["by_action"][0]["rate"] == 0.0
+        assert data["by_action"][0]["credits"] == 0.0
+
+
+@pytest.mark.django_db
+def test_zero_price_org_override_beats_paid_default_pricing(
+    auth_client, organization, workspace
+):
+    from ee.usage.models.usage import PlanPricing, UsageEventLog
+
+    _seed_pricing(voice_usd_per_min="0.08")
+    PlanPricing.no_workspace_objects.filter(
+        dimension="voice_sim_minutes",
+        organization=organization,
+    ).delete()
+    PlanPricing.no_workspace_objects.create(
+        dimension="voice_sim_minutes",
+        tier_start=Decimal("0"),
+        tier_end=None,
+        price_per_unit=Decimal("0"),
+        display_unit="minutes",
+        organization=organization,
+    )
+
+    t0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    # Even with 100 prior minutes consumed earlier in the month, org override is $0.
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=organization,
+        workspace=workspace,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("100"),
+        amount_display=Decimal("100"),
+        period="2026-12",
+        timestamp=t0 - timedelta(hours=2),
+        properties={"source": "rl_environment", "test_execution_id": str(uuid.uuid4())},
+        status="success",
+        cost_estimate=Decimal("0"),
+    )
+
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="org-zero")
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+            )
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-zero-override",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=1)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp = auth_client.get(_cost_url(execution.id))
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        _assert_contract_and_invariants(data)
+        assert data["state"] == RunCostState.FINAL.value
+        assert data["credits_total"] == 0.0
+        assert data["by_action"][0]["quantity"] == 10.0
+        assert data["by_action"][0]["rate"] == 0.0
+        assert data["by_action"][0]["credits"] == 0.0
+
+
+@pytest.mark.django_db
+def test_crossing_free_and_paid_tier_boundaries_uses_prior_period_usage(
+    auth_client, organization, workspace
+):
+    from ee.usage.models.usage import (
+        PlanEntitlement,
+        PlanPricing,
+        UsageEventLog,
+        UsageSummary,
+    )
+
+    PlanPricing.no_workspace_objects.filter(
+        dimension="voice_sim_minutes",
+        organization__isnull=True,
+    ).delete()
+    PlanPricing.no_workspace_objects.create(
+        dimension="voice_sim_minutes",
+        tier_start=Decimal("0"),
+        tier_end=Decimal("60"),
+        price_per_unit=Decimal("0"),
+        display_unit="minutes",
+        organization=None,
+    )
+    PlanPricing.no_workspace_objects.create(
+        dimension="voice_sim_minutes",
+        tier_start=Decimal("60"),
+        tier_end=Decimal("100"),
+        price_per_unit=Decimal("0.08"),
+        display_unit="minutes",
+        organization=None,
+    )
+    PlanPricing.no_workspace_objects.create(
+        dimension="voice_sim_minutes",
+        tier_start=Decimal("100"),
+        tier_end=None,
+        price_per_unit=Decimal("0.05"),
+        display_unit="minutes",
+        organization=None,
+    )
+
+    t0 = datetime(2026, 12, 4, 12, 0, 0, tzinfo=UTC)
+    # 55 prior minutes in the same billing period before this run.
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=organization,
+        workspace=workspace,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("55"),
+        amount_display=Decimal("55"),
+        period="2026-12",
+        timestamp=t0 - timedelta(hours=1),
+        properties={"source": "rl_environment", "test_execution_id": str(uuid.uuid4())},
+        status="success",
+        cost_estimate=Decimal("0"),
+    )
+    # Later unrelated run after t0 must NOT distort this run's tier allocation.
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=organization,
+        workspace=workspace,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("200"),
+        amount_display=Decimal("200"),
+        period="2026-12",
+        timestamp=t0 + timedelta(hours=3),
+        properties={"source": "rl_environment", "test_execution_id": str(uuid.uuid4())},
+        status="success",
+        cost_estimate=Decimal("10.0000"),
+    )
+
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="cross-1")
+    exec_two, _, _ = _add_trial(execution, job, attempt, scenario_key="cross-2")
+    # 20 min (55 -> 75: 5 free + 15 @ $0.08 = 120 cr) + 30 min (75 -> 105: 25 @ $0.08 + 5 @ $0.05 = 225 cr) = 345 cr.
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=20.0,
+                occurred_at=t0,
+            ),
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_two.execution_key,
+                amount=30.0,
+                occurred_at=t0 + timedelta(minutes=1),
+            ),
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-tier-cross",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=2)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp = auth_client.get(_cost_url(execution.id))
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        _assert_contract_and_invariants(data)
+        assert data["state"] == RunCostState.FINAL.value
+        assert data["credits_total"] == 345.0
+        assert data["by_action"][0]["quantity"] == 50.0
+        assert data["by_action"][0]["credits"] == 345.0
+        assert data["by_action"][0]["rate"] == pytest.approx(6.9)
+
+    # Also verify PlanEntitlement free allowance + UsageSummary prior usage on a fresh org.
+    other_org = Organization.objects.create(
+        name="Entitlement Tier Org",
+        display_name="Entitlement Tier Org",
+    )
+    other_user = User.objects.create_user(
+        email=f"ent-{uuid.uuid4().hex[:6]}@example.com",
+        password="testpassword",
+        organization=other_org,
+    )
+    other_ws = Workspace.objects.create(
+        name="Ent WS", organization=other_org, created_by=other_user
+    )
+    PlanPricing.no_workspace_objects.create(
+        dimension="text_sim_tokens",
+        tier_start=Decimal("0"),
+        tier_end=None,
+        price_per_unit=Decimal("0.001"),  # 0.1 credits / token
+        display_unit="tokens",
+        organization=None,
+    )
+    PlanEntitlement.no_workspace_objects.create(
+        feature="free_text_sim_tokens",
+        plan="free",
+        value_int=100,
+        organization=None,
+    )
+    UsageSummary.no_workspace_objects.create(
+        organization=other_org,
+        dimension="text_sim_tokens",
+        period="2026-12",
+        total_usage=Decimal("90"),
+        total_usage_raw=Decimal("90"),
+        last_flushed_at=t0,
+    )
+    exec_ent, job_ent, attempt_ent = _create_hosted_run(
+        other_org,
+        other_ws,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt_ent is not None
+    he_ent, _, _ = _add_trial(exec_ent, job_ent, attempt_ent, scenario_key="ent-1")
+    attempt_ent.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="text_call",
+                execution_key=he_ent.execution_key,
+                amount=25,
+                occurred_at=t0,
+            )
+        ],
+    }
+    attempt_ent.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt_ent,
+        provider_ref="sbx-ent",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=1)).isoformat()},
+    )
+    # 90 prior + 25 = 115 -> 10 free + 15 paid @ 0.1 credits/token = 1.5 credits.
+    ent_payload = get_run_cost(exec_ent)
+    _assert_contract_and_invariants(ent_payload)
+    assert ent_payload["state"] == RunCostState.FINAL.value
+    assert ent_payload["credits_total"] == 1.5
+
+
+@pytest.mark.django_db
+def test_unresolved_pricing_keeps_sealed_run_provisional_until_charge_settles(
+    auth_client, organization, workspace
+):
+    from ee.usage.models.usage import PlanPricing, UsageEventLog
+
+    PlanPricing.no_workspace_objects.filter(dimension="voice_sim_minutes").delete()
+
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    t0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="unpriced-1")
+    record_id = "unpriced-rec-1"
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=5.0,
+                occurred_at=t0,
+                record_id=record_id,
+            )
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-unpriced",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=1)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        provisional_resp = auth_client.get(_cost_url(execution.id))
+        assert provisional_resp.status_code == status.HTTP_200_OK
+        provisional_data = provisional_resp.json()
+        _assert_contract_and_invariants(provisional_data)
+        assert provisional_data["state"] == RunCostState.PROVISIONAL.value
+        assert "pricing" in provisional_data["final_reason"].lower()
+
+        # Once the billing consumer persists the authoritative charge amount, cost finalizes.
+        UsageEventLog.objects.create(
+            event_id=uuid.uuid5(attempt.id, record_id),
+            organization=organization,
+            workspace=workspace,
+            event_type="voice_call",
+            dimension="voice_sim_minutes",
+            amount_raw=Decimal("5"),
+            amount_display=Decimal("5"),
+            period="2026-12",
+            timestamp=t0,
+            properties={
+                "test_execution_id": str(execution.id),
+                "harness_job_id": str(job.id),
+            },
+            status="success",
+            cost_estimate=Decimal("0.5000"),
+        )
+        final_resp = auth_client.get(_cost_url(execution.id))
+        assert final_resp.status_code == status.HTTP_200_OK
+        final_data = final_resp.json()
+        _assert_contract_and_invariants(final_data)
+        assert final_data["state"] == RunCostState.FINAL.value
+        assert final_data["credits_total"] == 50.0
+
+
+@pytest.mark.django_db
+def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_state(
+    auth_client, organization, workspace
+):
+    _seed_pricing(voice_usd_per_min="0.05")
+    execution, job, attempt_one = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        source_kind="provider",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt_one is not None
+    t0 = datetime(2026, 12, 4, 14, 0, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(minutes=5)
+
+    # Attempt 1 ran scenario "retry-1" on Vapi (call "vapi-call-1") with NO cost_cents yet (pending).
+    harness_exec, call_row, current_receipt = _add_trial(
+        execution,
+        job,
+        attempt_one,
+        scenario_key="retry-1",
+        customer_cost_cents=None,
+        target_cost_cents=None,
+    )
+    attempt_one_body = {
+        "scenario_key": harness_exec.execution_key,
+        "status": "passed",
+        "call": {
+            "started": True,
+            "ended_at": (t0 + timedelta(minutes=1)).isoformat(),
+            "target_metrics": {"provider_call_id": "vapi-call-1"},
+        },
+    }
+    attempt_one.receipt_history = {
+        harness_exec.execution_key: {
+            "status": "passed",
+            "body": attempt_one_body,
+            "attempt_number": 1,
+            "digest": "sha256:" + "1" * 64,
+        }
+    }
+    attempt_one.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=harness_exec.execution_key,
+                amount=2.0,
+                occurred_at=t0,
+            )
+        ],
+    }
+    attempt_one.save(update_fields=["receipt_history", "usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt_one,
+        provider_ref="sbx-retry-1",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=2)).isoformat()},
+    )
+
+    # Attempt 2 retries "retry-1" and replaces the current HostedHarnessReceipt in place
+    # with Vapi call "vapi-call-2" reporting 80 cents ($0.80).
+    attempt_two = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash="5" * 64,
+        fence_hash="6" * 64,
+        expires_at=timezone.now() + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.COMPLETED,
+        usage_report={
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [
+                _usage_record(
+                    action="voice_call",
+                    execution_key=harness_exec.execution_key,
+                    amount=3.0,
+                    occurred_at=t1,
+                )
+            ],
+        },
+    )
+    job.current_attempt_number = 2
+    job.save(update_fields=["current_attempt_number", "updated_at"])
+    current_receipt.attempt = attempt_two
+    current_receipt.attempt_number = 2
+    current_receipt.body = {
+        "scenario_key": harness_exec.execution_key,
+        "status": "passed",
+        "call": {
+            "started": True,
+            "ended_at": (t1 + timedelta(minutes=1)).isoformat(),
+            "target_metrics": {
+                "provider_call_id": "vapi-call-2",
+                "cost_cents": 80,
+            },
+        },
+    }
+    current_receipt.save(
+        update_fields=["attempt", "attempt_number", "body", "updated_at"]
+    )
+    call_row.customer_call_id = "vapi-call-2"
+    call_row.customer_cost_cents = 80
+    call_row.save(
+        update_fields=["customer_call_id", "customer_cost_cents", "updated_at"]
+    )
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt_two,
+        provider_ref="sbx-retry-2",
+        verified_absent=True,
+        details={"usage_sealed_at": (t1 + timedelta(minutes=2)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        # 1. Both attempts are sealed and Attempt 2 reported $0.80, but Attempt 1's
+        #    historical Vapi call has no reported cost yet -> MUST stay provisional!
+        pending_resp = auth_client.get(_cost_url(execution.id))
+        assert pending_resp.status_code == status.HTTP_200_OK
+        pending_data = pending_resp.json()
+        _assert_contract_and_invariants(pending_data)
+        assert pending_data["state"] == RunCostState.PROVISIONAL.value
+        assert "Vapi" in pending_data["final_reason"]
+        # Simulator credits still include both attempts: (2 + 3) * 5 = 25 credits.
+        assert pending_data["credits_total"] == 25.0
+        vapi_pending = next(
+            row for row in pending_data["not_in_total"] if "Vapi" in row["item"]
+        )
+        assert vapi_pending["status"] == RunCostNotInTotalStatus.PENDING.value
+        assert vapi_pending["amount"] == 0.8
+        assert vapi_pending["currency"] == "USD"
+
+        # 2. Once Attempt 1's earlier provider charge ($0.45) is recorded via
+        #    CallExecutionSnapshot, run finalizes with combined $1.25 provider spend!
+        snapshot = CallExecutionSnapshot.no_workspace_objects.create(
+            call_execution=call_row,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            service_provider_call_id="vapi-call-1",
+            status=CallExecution.CallStatus.COMPLETED,
+            customer_cost_cents=45,
+        )
+        settled_snapshot_resp = auth_client.get(_cost_url(execution.id))
+        assert settled_snapshot_resp.status_code == status.HTTP_200_OK
+        settled_snapshot_data = settled_snapshot_resp.json()
+        _assert_contract_and_invariants(settled_snapshot_data)
+        assert settled_snapshot_data["state"] == RunCostState.FINAL.value
+        vapi_settled = next(
+            row
+            for row in settled_snapshot_data["not_in_total"]
+            if "Vapi" in row["item"]
+        )
+        assert (
+            vapi_settled["status"] == RunCostNotInTotalStatus.BILLED_BY_PROVIDER.value
+        )
+        assert vapi_settled["amount"] == 1.25
+        assert vapi_settled["currency"] == "USD"
+
+        # 3. Also verify historical receipt's own target_metrics.cost_cents works without
+        #    a snapshot, AND an infrastructure failure on Attempt 2 never drops Attempt 1's charge.
+        snapshot.delete()
+        attempt_one.receipt_history = {
+            harness_exec.execution_key: {
+                "status": "passed",
+                "body": {
+                    "scenario_key": harness_exec.execution_key,
+                    "status": "passed",
+                    "call": {
+                        "started": True,
+                        "ended_at": (t0 + timedelta(minutes=1)).isoformat(),
+                        "target_metrics": {
+                            "provider_call_id": "vapi-call-1",
+                            "cost_cents": 45,
+                        },
+                    },
+                },
+                "attempt_number": 1,
+                "digest": "sha256:" + "1" * 64,
+            }
+        }
+        attempt_one.save(update_fields=["receipt_history", "updated_at"])
+        current_receipt.status = "error"
+        current_receipt.body = {
+            "scenario_key": harness_exec.execution_key,
+            "status": "error",
+            "failure": {"domain": "infrastructure", "code": "sandbox_timeout"},
+            "call": {"started": False},
+        }
+        current_receipt.save(update_fields=["status", "body", "updated_at"])
+        attempt_two.usage_report = {
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [],
+        }
+        attempt_two.save(update_fields=["usage_report", "updated_at"])
+
+        preserved_resp = auth_client.get(_cost_url(execution.id))
+        assert preserved_resp.status_code == status.HTTP_200_OK
+        preserved_data = preserved_resp.json()
+        _assert_contract_and_invariants(preserved_data)
+        assert preserved_data["state"] == RunCostState.FINAL.value
+        vapi_preserved = next(
+            row for row in preserved_data["not_in_total"] if "Vapi" in row["item"]
+        )
+        assert (
+            vapi_preserved["status"] == RunCostNotInTotalStatus.BILLED_BY_PROVIDER.value
+        )
+        assert vapi_preserved["amount"] == 0.45
+        assert vapi_preserved["currency"] == "USD"
+        assert any(
+            "excluded due to infrastructure failure" in row["item"]
+            for row in preserved_data["not_in_total"]
+        )

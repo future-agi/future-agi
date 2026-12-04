@@ -23,6 +23,7 @@ from datetime import datetime
 from decimal import Decimal
 from types import ModuleType
 from typing import Any
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +34,38 @@ CREDIT_USD = Decimal("0.01")
 class RunUsageLedgerEntry:
     """One succeeded billing ledger row attributed to a simulation run."""
 
+    row_id: int
     event_id: str
     event_type: str
     dimension: str
+    period: str
     amount_raw: Decimal
     amount_display: Decimal
     timestamp: datetime
     cost_estimate_usd: Decimal | None
     properties: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class PricingTierBand:
+    """One graduated pricing band in display units."""
+
+    tier_start: Decimal
+    tier_end: Decimal | None
+    price_per_unit_usd: Decimal
+
+
+@dataclass(frozen=True)
+class DimensionPricingSchedule:
+    """Authoritative pricing tiers and free allowance for one org + billing dimension."""
+
+    dimension: str
+    tiers: tuple[PricingTierBand, ...]
+    native_to_display_divisor: Decimal = Decimal("1")
+    free_allowance_display: Decimal = Decimal("0")
+    unlimited_free: bool = False
+    has_org_override: bool = False
+    pricing_configured: bool = False
 
 
 def _ee(module: str) -> ModuleType | None:
@@ -217,6 +242,40 @@ def decision_input_too_large(
 # --- run cost & usage ledger ------------------------------------------------------------
 
 
+def has_usage_billing() -> bool:
+    """Whether ``ee.usage`` billing models or config are present in this build."""
+    return (
+        _ee("ee.usage.models.usage") is not None
+        or _ee("ee.usage.services.config") is not None
+    )
+
+
+def price_usage_usd(
+    schedule: DimensionPricingSchedule,
+    *,
+    prior_usage_display: Decimal,
+    quantity_display: Decimal,
+) -> Decimal:
+    """Charge in USD for ``quantity_display`` starting after ``prior_usage_display``."""
+    zero = Decimal("0")
+    if quantity_display <= zero or schedule.unlimited_free or not schedule.tiers:
+        return zero
+    interval_start = max(zero, prior_usage_display)
+    interval_end = interval_start + quantity_display
+    free_floor = max(zero, schedule.free_allowance_display)
+    total_usd = zero
+    for tier in schedule.tiers:
+        band_start = max(interval_start, tier.tier_start)
+        if tier.price_per_unit_usd > zero and free_floor > band_start:
+            band_start = free_floor
+        band_end = (
+            interval_end if tier.tier_end is None else min(interval_end, tier.tier_end)
+        )
+        if band_end > band_start:
+            total_usd += (band_end - band_start) * tier.price_per_unit_usd
+    return total_usd
+
+
 def usage_ledger_entries_for_run(
     organization_id: Any,
     *,
@@ -241,8 +300,11 @@ def usage_ledger_entries_for_run(
             properties__source_id=job_id_text
         )
     if call_execution_ids:
-        call_id_texts = [str(call_id) for call_id in call_execution_ids]
-        run_filter |= Q(properties__source_id__in=call_id_texts)
+        call_id_texts = [str(call_id) for call_id in call_execution_ids if call_id]
+        if call_id_texts:
+            run_filter |= Q(properties__call_execution_id__in=call_id_texts) | Q(
+                properties__source_id__in=call_id_texts
+            )
 
     rows = (
         usage_models.UsageEventLog.objects.filter(
@@ -252,9 +314,11 @@ def usage_ledger_entries_for_run(
         )
         .order_by("timestamp", "id")
         .values(
+            "id",
             "event_id",
             "event_type",
             "dimension",
+            "period",
             "amount_raw",
             "amount_display",
             "timestamp",
@@ -264,9 +328,11 @@ def usage_ledger_entries_for_run(
     )
     return [
         RunUsageLedgerEntry(
+            row_id=int(row["id"]),
             event_id=str(row["event_id"]),
             event_type=str(row["event_type"]),
             dimension=str(row["dimension"]),
+            period=str(row["period"]),
             amount_raw=Decimal(str(row["amount_raw"])),
             amount_display=Decimal(str(row["amount_display"])),
             timestamp=row["timestamp"],
@@ -285,49 +351,47 @@ def usage_ledger_entries_for_run(
     ]
 
 
-def billing_dimension_credit_rates(
+def _config_tiers_to_bands(tiers: Sequence[Any]) -> tuple[PricingTierBand, ...]:
+    bands: list[PricingTierBand] = []
+    tier_start = Decimal("0")
+    for tier in tiers:
+        tier_end = (
+            Decimal(str(tier.up_to))
+            if getattr(tier, "up_to", None) is not None
+            else None
+        )
+        bands.append(
+            PricingTierBand(
+                tier_start=tier_start,
+                tier_end=tier_end,
+                price_per_unit_usd=Decimal(str(tier.price_per_unit)),
+            )
+        )
+        if tier_end is not None:
+            tier_start = tier_end
+    return tuple(bands)
+
+
+def billing_dimension_pricing_schedules(
     organization_id: Any, dimensions: Sequence[str]
-) -> dict[str, Decimal]:
-    """Credits charged per native unit for each billing dimension, or 0 where billing is absent."""
+) -> dict[str, DimensionPricingSchedule]:
+    """Authoritative tiered pricing schedules per dimension, preserving free tiers and zero-price org overrides."""
     requested = list(dict.fromkeys(dimensions))
-    rates: dict[str, Decimal] = {
-        dimension: (Decimal("1") if dimension == "ai_credits" else Decimal("0"))
-        for dimension in requested
-    }
-    lookup_dimensions = [
-        dimension for dimension in requested if dimension != "ai_credits"
-    ]
-    if not lookup_dimensions:
-        return rates
+    if not requested:
+        return {}
 
     usage_models = _ee("ee.usage.models.usage")
     config_module = _ee("ee.usage.services.config")
     if usage_models is None and config_module is None:
-        return rates
-
-    paid_usd_by_dimension: dict[str, Decimal] = {}
-    if usage_models is not None:
-        from django.db.models import Q
-
-        pricing_rows = (
-            usage_models.PlanPricing.no_workspace_objects.filter(
-                Q(organization_id=organization_id) | Q(organization__isnull=True),
-                dimension__in=lookup_dimensions,
-                price_per_unit__gt=0,
+        return {
+            dimension: DimensionPricingSchedule(
+                dimension=dimension,
+                tiers=(),
+                native_to_display_divisor=Decimal("1"),
+                pricing_configured=False,
             )
-            .order_by("tier_start")
-            .values_list("dimension", "organization_id", "price_per_unit")
-        )
-        org_prices: dict[str, Decimal] = {}
-        default_prices: dict[str, Decimal] = {}
-        for dimension, tier_org_id, price_per_unit in pricing_rows:
-            target = org_prices if tier_org_id is not None else default_prices
-            target.setdefault(dimension, Decimal(str(price_per_unit)))
-        for dimension in lookup_dimensions:
-            if dimension in org_prices:
-                paid_usd_by_dimension[dimension] = org_prices[dimension]
-            elif dimension in default_prices:
-                paid_usd_by_dimension[dimension] = default_prices[dimension]
+            for dimension in requested
+        }
 
     billing_config = None
     if config_module is not None:
@@ -336,32 +400,262 @@ def billing_dimension_credit_rates(
         except config_module.BillingConfigError:
             logger.warning(
                 "billing_config_unavailable_for_run_cost dimensions=%s",
-                lookup_dimensions,
+                requested,
                 exc_info=True,
             )
 
-    for dimension in lookup_dimensions:
-        paid_unit_usd = paid_usd_by_dimension.get(dimension, Decimal("0"))
+    org_tiers: dict[str, list[PricingTierBand]] = {}
+    default_tiers: dict[str, list[PricingTierBand]] = {}
+    display_units: dict[str, str] = {}
+    if usage_models is not None:
+        from django.db.models import Q
+
+        pricing_rows = (
+            usage_models.PlanPricing.no_workspace_objects.filter(
+                Q(organization_id=organization_id) | Q(organization__isnull=True),
+                dimension__in=requested,
+                deleted=False,
+            )
+            .order_by("tier_start", "id")
+            .values_list(
+                "dimension",
+                "organization_id",
+                "tier_start",
+                "tier_end",
+                "price_per_unit",
+                "display_unit",
+            )
+        )
+        for (
+            dimension,
+            tier_org_id,
+            tier_start,
+            tier_end,
+            price_per_unit,
+            display_unit,
+        ) in pricing_rows:
+            band = PricingTierBand(
+                tier_start=Decimal(str(tier_start)),
+                tier_end=Decimal(str(tier_end)) if tier_end is not None else None,
+                price_per_unit_usd=Decimal(str(price_per_unit)),
+            )
+            target = org_tiers if tier_org_id is not None else default_tiers
+            target.setdefault(dimension, []).append(band)
+            if display_unit and dimension not in display_units:
+                display_units[dimension] = str(display_unit)
+
+    divisors: dict[str, Decimal] = {}
+    for dimension in requested:
         divisor = Decimal("1")
         if billing_config is not None:
-            if paid_unit_usd <= 0:
-                paid_unit_usd = next(
-                    (
-                        Decimal(str(tier.price_per_unit))
-                        for tier in billing_config.get_pricing_tiers(dimension)
-                        if Decimal(str(tier.price_per_unit)) > 0
-                    ),
-                    Decimal("0"),
-                )
             try:
-                dimension_config = billing_config.get_dimension(dimension)
-                divisor = Decimal(str(dimension_config.native_to_display_divisor))
+                dim_cfg = billing_config.get_dimension(dimension)
+                divisor = Decimal(str(dim_cfg.native_to_display_divisor))
+                if dim_cfg.display_unit and dimension not in display_units:
+                    display_units[dimension] = str(dim_cfg.display_unit)
             except KeyError:
                 divisor = Decimal("1")
-        if paid_unit_usd > 0 and divisor > 0:
-            rates[dimension] = (paid_unit_usd / divisor) / CREDIT_USD
+        divisors[dimension] = divisor if divisor > 0 else Decimal("1")
 
-    return rates
+    org_plan = "free"
+    org_entitlements: dict[str, int] = {}
+    plan_entitlements: dict[str, int] = {}
+    if usage_models is not None:
+        from django.db.models import Q
+
+        sub_plan = (
+            usage_models.OrganizationSubscription.no_workspace_objects.filter(
+                organization_id=organization_id,
+                deleted=False,
+            )
+            .values_list("plan", flat=True)
+            .first()
+        )
+        if sub_plan:
+            org_plan = str(sub_plan)
+
+        feature_keys: list[str] = []
+        for dimension in requested:
+            feature_keys.append(f"free_{dimension}")
+            unit_label = display_units.get(dimension)
+            if unit_label:
+                feature_keys.append(f"free_{dimension}_{unit_label.lower()}")
+        unique_features = list(dict.fromkeys(feature_keys))
+        if unique_features:
+            ent_rows = usage_models.PlanEntitlement.no_workspace_objects.filter(
+                Q(organization_id=organization_id)
+                | Q(organization__isnull=True, plan=org_plan),
+                feature__in=unique_features,
+                deleted=False,
+                value_int__isnull=False,
+            ).values_list("feature", "organization_id", "value_int")
+            for feature, ent_org_id, value_int in ent_rows:
+                if ent_org_id is not None:
+                    org_entitlements[str(feature)] = int(value_int)
+                else:
+                    plan_entitlements[str(feature)] = int(value_int)
+
+    schedules: dict[str, DimensionPricingSchedule] = {}
+    for dimension in requested:
+        has_org_override = dimension in org_tiers
+        if has_org_override:
+            tiers = tuple(org_tiers[dimension])
+            pricing_configured = True
+        elif dimension in default_tiers:
+            tiers = tuple(default_tiers[dimension])
+            pricing_configured = True
+        elif billing_config is not None and billing_config.get_pricing_tiers(dimension):
+            tiers = _config_tiers_to_bands(billing_config.get_pricing_tiers(dimension))
+            pricing_configured = True
+        elif dimension == "ai_credits":
+            tiers = (
+                PricingTierBand(
+                    tier_start=Decimal("0"),
+                    tier_end=None,
+                    price_per_unit_usd=CREDIT_USD,
+                ),
+            )
+            pricing_configured = True
+        else:
+            tiers = ()
+            pricing_configured = False
+
+        candidate_keys = []
+        unit_label = display_units.get(dimension)
+        if unit_label:
+            candidate_keys.append(f"free_{dimension}_{unit_label.lower()}")
+        candidate_keys.append(f"free_{dimension}")
+
+        free_value_int: int | None = None
+        for key in candidate_keys:
+            if key in org_entitlements:
+                free_value_int = org_entitlements[key]
+                break
+        if free_value_int is None and not has_org_override:
+            for key in candidate_keys:
+                if key in plan_entitlements:
+                    free_value_int = plan_entitlements[key]
+                    break
+
+        unlimited_free = False
+        free_allowance = Decimal("0")
+        if free_value_int is not None:
+            if free_value_int < 0:
+                unlimited_free = True
+            else:
+                free_allowance = Decimal(free_value_int)
+        elif not has_org_override and billing_config is not None:
+            cfg_free = billing_config.get_free_allowance(dimension, org_plan)
+            if cfg_free < 0:
+                unlimited_free = True
+            elif cfg_free > 0:
+                free_allowance = Decimal(str(cfg_free))
+
+        schedules[dimension] = DimensionPricingSchedule(
+            dimension=dimension,
+            tiers=tiers,
+            native_to_display_divisor=divisors[dimension],
+            free_allowance_display=free_allowance,
+            unlimited_free=unlimited_free,
+            has_org_override=has_org_override,
+            pricing_configured=pricing_configured,
+        )
+
+    return schedules
+
+
+def prior_period_usage_by_dimension(
+    organization_id: Any,
+    *,
+    period_cutoffs: Mapping[tuple[str, str], tuple[datetime, int | None]],
+    exclude_event_ids: Sequence[str] = (),
+) -> dict[tuple[str, str], Decimal]:
+    """Cumulative org usage in display units already consumed before a run's events per (period, dimension)."""
+    zero = Decimal("0")
+    if not period_cutoffs:
+        return {}
+
+    usage_models = _ee("ee.usage.models.usage")
+    if usage_models is None:
+        return dict.fromkeys(period_cutoffs, zero)
+
+    from django.db.models import Q, Sum
+
+    periods = sorted({period for period, _ in period_cutoffs})
+    dimensions = sorted({dimension for _, dimension in period_cutoffs})
+
+    excluded_uuids: list[UUID] = []
+    for raw_id in exclude_event_ids:
+        try:
+            excluded_uuids.append(UUID(str(raw_id)))
+        except (TypeError, ValueError):
+            continue
+
+    prior_q = Q()
+    for (period, dimension), (cutoff_ts, min_row_id) in period_cutoffs.items():
+        if min_row_id is not None:
+            pair_q = Q(period=period, dimension=dimension) & (
+                Q(timestamp__lt=cutoff_ts) | Q(timestamp=cutoff_ts, id__lt=min_row_id)
+            )
+        else:
+            pair_q = Q(
+                period=period,
+                dimension=dimension,
+                timestamp__lte=cutoff_ts,
+            )
+        prior_q |= pair_q
+
+    prior_filter = prior_q
+    if excluded_uuids:
+        prior_filter = prior_filter & ~Q(event_id__in=excluded_uuids)
+
+    log_rows = (
+        usage_models.UsageEventLog.objects.filter(
+            organization_id=organization_id,
+            period__in=periods,
+            dimension__in=dimensions,
+            status="success",
+        )
+        .values("period", "dimension")
+        .annotate(
+            total_logged=Sum("amount_display"),
+            prior_logged=Sum("amount_display", filter=prior_filter),
+        )
+    )
+    total_logged_map: dict[tuple[str, str], Decimal] = {}
+    prior_logged_map: dict[tuple[str, str], Decimal] = {}
+    for row in log_rows:
+        key = (str(row["period"]), str(row["dimension"]))
+        total_logged_map[key] = (
+            Decimal(str(row["total_logged"]))
+            if row["total_logged"] is not None
+            else zero
+        )
+        prior_logged_map[key] = (
+            Decimal(str(row["prior_logged"]))
+            if row["prior_logged"] is not None
+            else zero
+        )
+
+    summary_rows = usage_models.UsageSummary.no_workspace_objects.filter(
+        organization_id=organization_id,
+        period__in=periods,
+        dimension__in=dimensions,
+        deleted=False,
+    ).values_list("period", "dimension", "total_usage")
+    summary_map: dict[tuple[str, str], Decimal] = {
+        (str(period), str(dimension)): Decimal(str(total_usage))
+        for period, dimension, total_usage in summary_rows
+    }
+
+    result: dict[tuple[str, str], Decimal] = {}
+    for key in period_cutoffs:
+        total_logged = total_logged_map.get(key, zero)
+        prior_logged = prior_logged_map.get(key, zero)
+        summary_total = summary_map.get(key, zero)
+        unlogged_prior = max(zero, summary_total - total_logged)
+        result[key] = prior_logged + unlogged_prior
+    return result
 
 
 def price_authoring_stage_credits(stage: Mapping[str, Any]) -> Decimal | None:
