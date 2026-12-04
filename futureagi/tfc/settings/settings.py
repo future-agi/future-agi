@@ -1727,6 +1727,12 @@ SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
 
+# Lets an organization turn back on an account turned off before deactivation
+# sources were recorded, when it holds the account's only membership.
+ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
+    "ACCOUNT_REACTIVATE_UNSOURCED", "false"
+).lower() in ("true", "1", "yes")
+
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
 if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
