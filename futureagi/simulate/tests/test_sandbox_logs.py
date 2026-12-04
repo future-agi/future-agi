@@ -2311,7 +2311,7 @@ class TestPR5700ReviewAndCIRegressions:
         assert refused_body["status"] is False
         assert refused_body["type"] == "permission_error"
         assert refused_body["code"] == "coding_agent_route_refused"
-        assert "Coding agents" in refused_body["message"]
+        assert "coding agent" in refused_body["message"].lower()
 
     def test_queued_and_pending_not_started_stays_live_across_all_scopes(
         self, organization, workspace, fake_storage
