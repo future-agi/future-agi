@@ -826,7 +826,7 @@ def _resolve_refs(
                 "credential_missing",
                 f"A stored value for {alias} is missing; enter it again",
                 status_code=422,
-                details={"name": alias},
+                details=_missing_details(alias, ref),
             ) from None
         if alias in hashing.PROVIDER_CREDENTIAL_ALIASES:
             provider_secrets[alias] = secret_value
@@ -3649,6 +3649,10 @@ def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | Non
     return _version_values(job.organization_id, version_id)
 
 
+def _missing_details(alias: str, ref: Any) -> dict[str, str]:
+    return {"name": alias, **({"kind": "file"} if is_credential_file_ref(ref) else {})}
+
+
 def submitted_credentials(
     organization: Any,
     secret_refs: Mapping[str, Mapping[str, Any]],
@@ -3663,7 +3667,7 @@ def submitted_credentials(
                 "credential_missing",
                 f"A stored value for {alias} is missing; enter it again",
                 status_code=422,
-                details={"name": alias},
+                details=_missing_details(alias, ref),
             )
     stored = {
         alias: ref for alias, ref in secret_refs.items() if not is_names_only_ref(ref)
