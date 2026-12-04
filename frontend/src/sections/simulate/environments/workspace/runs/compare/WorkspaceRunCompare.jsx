@@ -228,6 +228,7 @@ export function RunCompare({ env, envState }) {
     task: taskFacet,
   } = data?.facets ?? {};
   const levelLabels = data?.levelLabels;
+  const hasScenarioChips = !!data?.scenarioStatusCounts;
   const filterFields = useMemo(
     () =>
       buildTraceFilterFields(
@@ -240,8 +241,10 @@ export function RunCompare({ env, envState }) {
           task: taskFacet,
         },
         levelLabels,
+        { scenarioResult: hasScenarioChips },
       ),
     [
+      hasScenarioChips,
       goalFacet,
       subGoalFacet,
       personaFacet,
@@ -251,9 +254,7 @@ export function RunCompare({ env, envState }) {
       levelLabels,
     ],
   );
-  // The scenario chips aren't a panel field: the panel and its count leave them out.
-  const { scenario_result: _scenarioChip, ...panelFilters } = filters;
-  const filterCount = countFilterValues(panelFilters);
+  const filterCount = countFilterValues(filters);
   // Counted under every filter but status: scenarios by result once the
   // server counts them, every run's calls before that.
   const scenarioStatusCounts = data?.scenarioStatusCounts ?? null;
@@ -653,15 +654,9 @@ export function RunCompare({ env, envState }) {
         open={!!filterAnchor}
         onClose={() => setFilterAnchor(null)}
         filterFields={filterFields}
-        currentFilters={panelFilters}
+        currentFilters={filters}
         onApply={(result) => {
-          // The scenario chips aren't a panel field: keep what they picked.
-          setFilters((current) => ({
-            ...panelResultToFilters(result),
-            ...(current.scenario_result && {
-              scenario_result: current.scenario_result,
-            }),
-          }));
+          setFilters(panelResultToFilters(result));
           setPage(1);
         }}
         showAiFilter={false}

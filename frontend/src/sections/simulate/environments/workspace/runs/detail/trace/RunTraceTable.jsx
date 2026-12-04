@@ -743,6 +743,10 @@ export default function RunTraceTable({
         : GROUPINGS,
     [actorFacet],
   );
+  // Counted under every filter but status, so the chips don't empty each other.
+  // The table asks for scenario rows, so their chips show from the first load;
+  // a server that answers with calls gets the call chips.
+  const scenarioChips = !!scenarioStatusCounts || isFirstLoad;
   const filterFields = useMemo(
     () =>
       buildTraceFilterFields(
@@ -756,8 +760,10 @@ export default function RunTraceTable({
           actor: actorFacet,
         },
         levelLabels,
+        { scenarioResult: scenarioChips },
       ),
     [
+      scenarioChips,
       goalFacet,
       subGoalFacet,
       personaFacet,
@@ -772,19 +778,11 @@ export default function RunTraceTable({
   // a Filter-panel field, since the panel cannot express an id list.
   const affectedCalls = filters.callExecutionId?.length || 0;
   const filterCount = countFilterValues(filters);
-  // The panel edits its own fields; the affected-calls scope and the scenario
-  // chips show on their own, so the Filter button counts only the panel's.
-  const {
-    callExecutionId,
-    scenario_result: _scenarioChip,
-    ...panelFilters
-  } = filters;
+  // The panel edits its own fields; the affected-calls scope shows as its own
+  // chip, so the Filter button counts only the panel's.
+  const { callExecutionId, ...panelFilters } = filters;
   const panelCount = countFilterValues(panelFilters);
 
-  // Counted under every filter but status, so the chips don't empty each other.
-  // The table asks for scenario rows, so their chips show from the first load;
-  // a server that answers with calls gets the call chips.
-  const scenarioChips = !!scenarioStatusCounts || isFirstLoad;
   const chipCounts = scenarioStatusCounts ?? serverStatusCounts;
   const chipKey = scenarioChips ? "scenario_result" : "status";
   const statusCounts = useMemo(
@@ -794,17 +792,14 @@ export default function RunTraceTable({
     }),
     [chipCounts],
   );
-  // The chips and the panel's Status field edit the same filter; a chip lights
-  // up only when it alone describes it.
+  // The chips and the panel's Status or Scenario result field edit the same
+  // filter; a chip lights up only when it alone describes it.
   const statusChip = statusChipOf(filters, chipKey);
 
-  // A call link's scope and the scenario chips aren't panel fields: keep them.
+  // A call link's scope isn't a panel field: keep it.
   const keepScope = (next) => ({
     ...next,
     ...(callExecutionId && { callExecutionId }),
-    ...(filters.scenario_result && {
-      scenario_result: filters.scenario_result,
-    }),
   });
   const applyFilters = (result) =>
     setFilters(keepScope(panelResultToFilters(result)));
