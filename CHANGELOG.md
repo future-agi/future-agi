@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **simulate:** Reuse an organisation workspace's existing `instant-eval` template when a typed run question grades identically to it, instead of creating a duplicate library copy on every ask.
+
 ### Bug Fixes
 
 - **simulate:** Asking a question over a run's calls using one of the run's evaluations now grades with the same model, knowledge-base, and supported runtime settings as the run, refuses unsupported settings with distinct codes, checks size and usage against the resolved model, and includes the config ID with its applied settings in the ask summary.
