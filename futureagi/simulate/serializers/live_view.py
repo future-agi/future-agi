@@ -9,6 +9,7 @@ from drf_yasg.inspectors import NotHandled, ReferencingSerializerInspector
 from rest_framework import serializers
 
 from simulate.constants.live_view import (
+    MAX_LIVE_VIEW_TRIALS,
     CallMonitorProvider,
     LiveAgentConnector,
     LiveEpochStep,
@@ -353,15 +354,22 @@ class LiveRunCountsSerializer(serializers.Serializer):
     )
     not_scored = serializers.IntegerField(
         min_value=0,
-        help_text="Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).",
+        help_text=(
+            "Completed trials excluded from agent scoring (verdict='unmeasured' for "
+            "unmeasured/inconclusive/no_score or post-call grading/artifact errors); "
+            "counted in done and not resumable."
+        ),
     )
     interrupted = serializers.IntegerField(
         min_value=0,
-        help_text="Trials started but interrupted by cancellation or non-agent failure.",
+        help_text=(
+            "Trials that did not complete due to stop, connectivity/infra/env/simulator "
+            "failure, or unrecovered provider_rate_limited (verdict=null, outside done, resumable)."
+        ),
     )
     not_started = serializers.IntegerField(
         min_value=0,
-        help_text="Trials that never started because the run ended early.",
+        help_text="Trials that never started because the run ended early (verdict=null, outside done, resumable).",
     )
 
     def validate(self, attrs):
@@ -549,7 +557,10 @@ class LiveTrialRowSerializer(serializers.Serializer):
     verdict = serializers.ChoiceField(
         choices=LiveTrialVerdict.choices,
         allow_null=True,
-        help_text="Agent verdict once done (passed, failed, unmeasured), or null while unfinished.",
+        help_text=(
+            "Agent verdict once state=='done' (passed, failed, or unmeasured for "
+            "completed-but-unscorable trials); must be null for every non-done state."
+        ),
     )
     ended_reason = LiveTrialEndedReasonSerializer(
         allow_null=True,
@@ -567,6 +578,27 @@ class LiveTrialRowSerializer(serializers.Serializer):
         min_value=0,
         help_text="Number of turns observed for this trial so far.",
     )
+
+    def validate(self, attrs):
+        state = attrs["state"]
+        verdict = attrs["verdict"]
+        if state == LiveTrialState.DONE.value and verdict is None:
+            raise serializers.ValidationError(
+                {
+                    "verdict": (
+                        "verdict must be passed, failed, or unmeasured when state is 'done'."
+                    )
+                }
+            )
+        if state != LiveTrialState.DONE.value and verdict is not None:
+            raise serializers.ValidationError(
+                {
+                    "verdict": (
+                        f"verdict must be null when state is '{state}' (only 'done' carries a verdict)."
+                    )
+                }
+            )
+        return attrs
 
 
 class LiveRunSummarySerializer(serializers.Serializer):
@@ -648,7 +680,10 @@ class LiveRunSnapshotSerializer(serializers.Serializer):
     cursor = serializers.CharField(
         allow_blank=True,
         max_length=128,
-        help_text="Opaque monotonic cursor for subsequent /live/events/?after= catch-up.",
+        help_text=(
+            "Opaque cursor for subsequent /live/events/?after= catch-up "
+            "(str(seq) of the highest platform-assigned live-view seq, or '' when empty)."
+        ),
     )
     server_now = serializers.DateTimeField(
         help_text="Authoritative server clock used to compute stalled-heartbeat elapsed time.",
@@ -658,7 +693,11 @@ class LiveRunSnapshotSerializer(serializers.Serializer):
     )
     trials = LiveTrialRowSerializer(
         many=True,
-        help_text="Per-trial live state and verdict rows in suite/trial order.",
+        max_length=MAX_LIVE_VIEW_TRIALS,  # type: ignore[call-arg]
+        help_text=(
+            "Per-trial live state and verdict rows in suite/trial order "
+            f"(bounded to at most {MAX_LIVE_VIEW_TRIALS} trials per run in v1)."
+        ),
     )
 
 
@@ -672,7 +711,10 @@ class LiveRunEventsQuerySerializer(StrictInputSerializer):
         required=False,
         allow_blank=True,
         max_length=128,
-        help_text="Opaque monotonic cursor; returns events strictly after this position.",
+        help_text=(
+            "Opaque cursor from /live/ or a prior /live/events/ response (str(seq)); "
+            "returns events strictly after this platform-assigned sequence number."
+        ),
     )
     limit = serializers.IntegerField(
         required=False,
@@ -694,7 +736,10 @@ class LiveRunEventSerializer(serializers.Serializer):
 
     seq = serializers.IntegerField(
         min_value=1,
-        help_text="Monotonic sequence number within the run's live event stream.",
+        help_text=(
+            "Platform-assigned 1-based per-run sequence counter, strictly contiguous across "
+            "LiveViewEventType events (assigned inside the ingest transaction via select_for_update)."
+        ),
     )
     type = serializers.ChoiceField(
         choices=LiveViewEventType.choices,
@@ -719,12 +764,12 @@ class LiveRunEventsResponseSerializer(serializers.Serializer):
 
     events = LiveRunEventSerializer(
         many=True,
-        help_text="Live events in ascending seq order.",
+        help_text="Live events in ascending contiguous seq order.",
     )
     cursor = serializers.CharField(
         allow_blank=True,
         max_length=128,
-        help_text="Opaque monotonic cursor after the last returned event.",
+        help_text="Opaque cursor after the last returned event (str(seq), or '' when empty).",
     )
     has_more = serializers.BooleanField(
         help_text="True when additional events exist beyond this page.",
@@ -740,7 +785,10 @@ class LiveWsEventFrameSerializer(serializers.Serializer):
     )
     seq = serializers.IntegerField(
         min_value=1,
-        help_text="Monotonic sequence number matching event.seq.",
+        help_text=(
+            "Platform-assigned contiguous per-run live-view sequence number matching event.seq; "
+            "clients trigger REST catch-up when frame.seq > last_seq + 1."
+        ),
     )
     event = LiveRunEventSerializer(
         help_text="Live-view event payload identical to /live/events/ items.",
@@ -931,7 +979,8 @@ class HarnessRunSubmitResponseSerializer(serializers.Serializer):
             "type": "object",
             "description": (
                 "Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed "
-                "outcome when workflow dispatch timed out."
+                "outcome when workflow dispatch timed out. Both return HTTP 202; clients "
+                "discriminate by checking body.code === 'run_submit_unconfirmed'."
             ),
             "properties": {
                 "code": {
@@ -1422,7 +1471,11 @@ class SharedRunReportResponseSerializer(serializers.Serializer):
     )
     trials = LiveTrialRowSerializer(
         many=True,
-        help_text="Read-only finished trial summary rows (no live listen URLs).",
+        max_length=MAX_LIVE_VIEW_TRIALS,  # type: ignore[call-arg]
+        help_text=(
+            "Read-only finished trial summary rows (no live listen URLs; "
+            f"bounded to at most {MAX_LIVE_VIEW_TRIALS} trials per run in v1)."
+        ),
     )
     shared_at = serializers.DateTimeField(
         help_text="Timestamp when this share link was created.",

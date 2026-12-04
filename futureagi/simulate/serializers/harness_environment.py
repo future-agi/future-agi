@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import get_args
+from typing import Any, get_args
 
 from drf_yasg import openapi
 from drf_yasg.inspectors import FieldInspector, NotHandled
@@ -24,6 +24,7 @@ from simulate.constants.harness_environment import (
 )
 from simulate.constants.live_view import ReadinessLineStatus
 from simulate.constants.run_outcome import OUTCOME_STATUSES
+from simulate.constants.run_plan import RunPlanEditableField
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_versioning import TaskSplit
@@ -116,17 +117,47 @@ class HarnessEnvironmentDetailQuerySerializer(serializers.Serializer):
         return super().to_internal_value(dict(data.items()))
 
 
-class HarnessEnvironmentRenameSerializer(serializers.Serializer):
-    """The only field an environment exposes for editing.
+class HarnessEnvironmentRenameSerializer(StrictInputSerializer):
+    """Editable environment display name and single-field blocker settings for PATCH.
 
-    Blank is rejected rather than treated as a reset: clearing the name would
-    silently fall back to the derived one, which reads as the rename having been
-    ignored.
+    Provide at least one of ``name``, ``start_command``, or ``session_id``.
+    Blank values are rejected rather than treated as a reset, and omitted
+    agent/environment settings remain untouched.
     """
 
     name = serializers.CharField(
-        max_length=255, allow_blank=False, trim_whitespace=True
+        required=False,
+        max_length=255,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Updated display name for the environment.",
     )
+    start_command = serializers.CharField(
+        required=False,
+        max_length=1000,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Command that starts the agent server (fixes runtime_native_command_missing).",
+    )
+    session_id = serializers.CharField(
+        required=False,
+        max_length=255,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Session ID field name used to keep conversation context across turns.",
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        editable_fields = (
+            "name",
+            RunPlanEditableField.START_COMMAND.value,
+            RunPlanEditableField.SESSION_ID.value,
+        )
+        if not any(field_name in attrs for field_name in editable_fields):
+            raise serializers.ValidationError(
+                "Provide at least one of name, start_command, or session_id."
+            )
+        return attrs
 
 
 class AgentVersionRefSerializer(serializers.Serializer):

@@ -4,7 +4,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
-from tfc.middleware.jwt_auth import _AUTH_UNAVAILABLE, JWTAuthMiddleware
+from tfc.middleware.jwt_auth import (
+    _AUTH_UNAVAILABLE,
+    LIVE_RUN_INVALID_TOKEN_CLOSE_CODE,
+    JWTAuthMiddleware,
+)
 
 
 @pytest.mark.asyncio
@@ -108,3 +112,52 @@ async def test_subprotocol_auth_distinguishes_refused_and_unavailable(
         assert message_types == ["websocket.accept", "websocket.close"]
     else:
         assert message_types == ["websocket.close"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("root_path", ["", "/api", "/api/"])
+@pytest.mark.parametrize("query", ["", "token=invalid"], ids=["missing", "rejected"])
+async def test_live_run_route_maps_missing_or_invalid_jwt_to_browser_visible_4401(
+    root_path, query, monkeypatch
+):
+    inner = AsyncMock()
+    middleware = JWTAuthMiddleware(inner)
+    validate = AsyncMock(return_value=None)
+    monkeypatch.setattr(middleware, "get_user_from_token", validate)
+    suffix = f"?{query}" if query else ""
+    socket = WebsocketCommunicator(
+        middleware,
+        f"{root_path.rstrip('/')}/ws/simulate/runs/11111111-1111-4111-8111-111111111111/{suffix}",
+    )
+    socket.scope["root_path"] = root_path
+
+    assert await socket.connect() == (True, None)
+    closed = await socket.receive_output()
+    assert closed["type"] == "websocket.close"
+    assert closed["code"] == LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
+    await socket.wait()
+    inner.assert_not_awaited()
+    if query:
+        validate.assert_awaited_once_with("invalid")
+    else:
+        validate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_live_run_route_keeps_auth_unavailable_unaccepted_1011():
+    send = AsyncMock()
+    middleware = JWTAuthMiddleware(AsyncMock())
+    middleware.get_user_from_token = AsyncMock(return_value=_AUTH_UNAVAILABLE)
+    scope = {
+        "type": "websocket",
+        "path": "/ws/simulate/runs/11111111-1111-4111-8111-111111111111/",
+        "root_path": "",
+        "query_string": b"token=valid-looking",
+        "subprotocols": [],
+    }
+
+    await middleware(scope, AsyncMock(), send)
+
+    messages = [call.args[0] for call in send.await_args_list]
+    assert [message["type"] for message in messages] == ["websocket.close"]
+    assert messages[-1]["code"] == 1011

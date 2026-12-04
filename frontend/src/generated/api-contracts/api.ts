@@ -83894,10 +83894,7 @@ export const getSimulateApiHarnessEnvironmentsPartialUpdateUrl = (
 };
 
 /**
- * The name is the only editable field: everything else on an environment
-records how it was built, and editing that would make the provenance the
-contract tab shows a claim rather than a record.
- * @summary Rename an environment.
+ * Rename an environment or patch a single inline blocker setting (start_command / session_id).
  */
 export const simulateApiHarnessEnvironmentsPartialUpdate = async (
   id: string,

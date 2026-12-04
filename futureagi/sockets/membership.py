@@ -88,8 +88,9 @@ class MembershipSocketGuard:
     and nothing is delivered until a check succeeds.
     """
 
-    def __init__(self, consumer):
+    def __init__(self, consumer, *, close_code: int = MEMBERSHIP_CLOSE_CODE):
         self.consumer = consumer
+        self._close_code = close_code
         self.closed = False
         self.template_id: UUID | None = None
         self._subscription_revision = 0
@@ -215,4 +216,4 @@ class MembershipSocketGuard:
             organization_id=str(self.consumer.organization_id),
             user_id=str(self.consumer.user.id),
         )
-        await self.consumer.close(code=MEMBERSHIP_CLOSE_CODE)
+        await self.consumer.close(code=self._close_code)

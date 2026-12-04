@@ -1,0 +1,340 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import PropTypes from "prop-types";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+import {
+  LIVE_RUN_STATUS,
+  LIVE_TRIAL_STATE,
+  LIVE_TRIAL_VERDICT,
+} from "src/api/simulate-environments/liveRun";
+import {
+  LIVE_VIEW_FIXTURES,
+  LIVE_VIEW_IDS,
+} from "src/api/simulate-environments/__mocks__/liveView";
+import { RUN_COST_STATE } from "src/api/simulate-environments/runCost";
+import RunResultsHeader from "../RunResultsHeader";
+
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      get: vi.fn(),
+    },
+  };
+});
+
+const axios = (await import("src/utils/axios")).default;
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const theme = createTheme({ palette: palette("light"), typography });
+
+function renderHeader(props, queryClient) {
+  function Wrapper({ children }) {
+    return createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(ThemeProvider, { theme }, children),
+    );
+  }
+  Wrapper.propTypes = { children: PropTypes.node };
+
+  return render(createElement(RunResultsHeader, props), { wrapper: Wrapper });
+}
+
+function buildRun(overrides = {}) {
+  return {
+    ...clone(LIVE_VIEW_FIXTURES.snapshotRunning.run),
+    status: LIVE_RUN_STATUS.COMPLETED,
+    ended_at: "2026-12-04T10:17:15.000Z",
+    counts: {
+      total: 52,
+      queued: 0,
+      running: 0,
+      grading: 0,
+      done: 52,
+      passed: 33,
+      failed: 18,
+      not_scored: 1,
+      interrupted: 0,
+      not_started: 0,
+    },
+    ...overrides,
+  };
+}
+
+describe("RunResultsHeader (F18, D5, T20, T22)", () => {
+  let queryClient;
+
+  beforeEach(() => {
+    axios.get.mockReset();
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+  });
+
+  afterEach(() => {
+    queryClient.clear();
+  });
+
+  it.each([
+    [LIVE_RUN_STATUS.COMPLETED, "Completed"],
+    [LIVE_RUN_STATUS.STOPPED, "Stopped"],
+    [LIVE_RUN_STATUS.STOP_UNCONFIRMED, "Stop not confirmed"],
+    [LIVE_RUN_STATUS.CLEANUP_FAILED, "Cleanup failed"],
+    [LIVE_RUN_STATUS.FAILED, "Failed"],
+    [LIVE_RUN_STATUS.INTERRUPTED, "Interrupted"],
+  ])(
+    "renders derived terminal status chip for %s as %s",
+    (status, expectedLabel) => {
+      renderHeader(
+        {
+          run: buildRun({ status }),
+          cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        },
+        queryClient,
+      );
+
+      const statusChip = screen.getByTestId("run-results-status-chip");
+      expect(statusChip).toHaveTextContent(expectedLabel);
+      if (
+        status === LIVE_RUN_STATUS.STOP_UNCONFIRMED ||
+        status === LIVE_RUN_STATUS.CLEANUP_FAILED
+      ) {
+        expect(statusChip.textContent).not.toBe("Stopped");
+      }
+    },
+  );
+
+  it("renders pass rate, evaluated of requested, and provisional credits button that opens RunCostDrawer", () => {
+    const cost = clone(LIVE_VIEW_FIXTURES.costProvisional);
+    renderHeader(
+      {
+        run: buildRun(),
+        cost,
+        envName: "Customer Support Line",
+      },
+      queryClient,
+    );
+
+    expect(screen.getByText("Run 3")).toBeInTheDocument();
+    expect(screen.getByTestId("run-results-status-chip")).toHaveTextContent(
+      "Completed",
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "65% passed",
+    );
+    expect(
+      screen.getByTestId("run-results-evaluated-requested"),
+    ).toHaveTextContent("52 evaluated of 52 requested");
+
+    const costButton = screen.getByTestId("run-results-cost-button");
+    expect(costButton).toHaveTextContent("14.5 credits · provisional");
+
+    fireEvent.click(costButton);
+
+    expect(screen.getByTestId("run-cost-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("run-cost-drawer-total")).toHaveTextContent(
+      "14.5 credits",
+    );
+    expect(screen.getByTestId("run-cost-state-badge")).toHaveTextContent(
+      "Provisional",
+    );
+  });
+
+  it("T20: stopped run shows only finished trials in pass rate and evaluated count while unfinished stay interrupted/not started", () => {
+    const stoppedRun = buildRun({
+      status: LIVE_RUN_STATUS.STOPPED,
+      counts: {
+        total: 43,
+        queued: 0,
+        running: 0,
+        grading: 0,
+        done: 16,
+        passed: 12,
+        failed: 2,
+        not_scored: 2,
+        interrupted: 12,
+        not_started: 15,
+      },
+      stop: {
+        status: "confirmed",
+        kind: "sandbox",
+        provider: null,
+        requested_at: "2026-12-04T10:16:00.000Z",
+        confirmed_at: "2026-12-04T10:16:20.000Z",
+        confirmed_by: "sandbox_deleted",
+        reason: null,
+        check_window_minutes: 5,
+        cleanup_grace_minutes: 10,
+      },
+    });
+    const finalCost = {
+      ...clone(LIVE_VIEW_FIXTURES.costProvisional),
+      credits_total: 314,
+      state: RUN_COST_STATE.FINAL,
+      final_reason: "Usage sealed.",
+    };
+
+    renderHeader({ run: stoppedRun, cost: finalCost }, queryClient);
+
+    expect(screen.getByTestId("run-results-status-chip")).toHaveTextContent(
+      "Stopped",
+    );
+    // 12 / (12 + 2) = 86% — unfinished 27 trials are NOT counted as failed
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "86% passed",
+    );
+    expect(
+      screen.getByTestId("run-results-evaluated-requested"),
+    ).toHaveTextContent("16 evaluated of 43 requested");
+    expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+      "314 credits · final",
+    );
+    expect(screen.getByTestId("run-results-subline")).toHaveTextContent(
+      "12 interrupted · 15 not started",
+    );
+  });
+
+  it("does not render cost button or fetch cost while the run is still active (non-terminal)", () => {
+    renderHeader(
+      {
+        executionId: LIVE_VIEW_IDS.testExecutionId,
+        run: buildRun({ status: LIVE_RUN_STATUS.RUNNING }),
+      },
+      queryClient,
+    );
+
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("run-results-cost-button")).toBeNull();
+  });
+
+  it("fetches cost via useRunCost when terminal and no cost prop is passed", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: clone(LIVE_VIEW_FIXTURES.costProvisional),
+    });
+
+    renderHeader(
+      {
+        executionId: LIVE_VIEW_IDS.testExecutionId,
+        run: buildRun({ status: LIVE_RUN_STATUS.COMPLETED }),
+      },
+      queryClient,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+        "14.5 credits · provisional",
+      ),
+    );
+  });
+
+  it("supports custom shareSlot for LV-F14 and default onShare button", () => {
+    const onShare = vi.fn();
+    const { rerender } = renderHeader(
+      {
+        run: buildRun(),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        onShare,
+      },
+      queryClient,
+    );
+
+    fireEvent.click(screen.getByTestId("run-results-header-share-button"));
+    expect(onShare).toHaveBeenCalledTimes(1);
+
+    rerender(
+      createElement(RunResultsHeader, {
+        run: buildRun(),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        shareSlot: createElement(
+          "button",
+          { type: "button" },
+          "Custom Share LV-F14",
+        ),
+      }),
+    );
+
+    expect(
+      screen.getByTestId("run-results-header-share-slot"),
+    ).toHaveTextContent("Custom Share LV-F14");
+  });
+
+  it("renders Cost unavailable when cost fails and delegates drawer control when renderCostDrawer is false", () => {
+    const onOpenCost = vi.fn();
+    const { rerender } = renderHeader(
+      {
+        run: buildRun(),
+        cost: null,
+        costError: true,
+      },
+      queryClient,
+    );
+    expect(
+      screen.getByTestId("run-results-cost-unavailable"),
+    ).toHaveTextContent("Cost unavailable");
+
+    rerender(
+      createElement(RunResultsHeader, {
+        run: buildRun(),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        onOpenCost,
+        renderCostDrawer: false,
+      }),
+    );
+    fireEvent.click(screen.getByTestId("run-results-cost-button"));
+    expect(onOpenCost).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("run-cost-drawer")).toBeNull();
+  });
+
+  it("uses neutral Run title fallback when ordinal is missing on failed or stopped runs and renders stopHistorySlot", () => {
+    renderHeader(
+      {
+        run: buildRun({ ordinal: null, status: LIVE_RUN_STATUS.FAILED }),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        stopHistorySlot: createElement("div", null, "Stopped by user at 10:16"),
+      },
+      queryClient,
+    );
+
+    expect(screen.getByText("Run")).toBeInTheDocument();
+    expect(screen.queryByText("Run complete")).toBeNull();
+    expect(
+      screen.getByTestId("run-results-stop-history-slot"),
+    ).toHaveTextContent("Stopped by user at 10:16");
+  });
+
+  it("shows No scored trials instead of 0% passed when all evaluated trials are unmeasured", () => {
+    const trials = [
+      {
+        call_execution_id: "c1",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.UNMEASURED,
+      },
+      {
+        call_execution_id: "c2",
+        state: LIVE_TRIAL_STATE.INTERRUPTED,
+        verdict: null,
+      },
+    ];
+
+    renderHeader(
+      {
+        run: buildRun({ status: LIVE_RUN_STATUS.INTERRUPTED, counts: null }),
+        trials,
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+      },
+      queryClient,
+    );
+
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "No scored trials",
+    );
+    expect(
+      screen.getByTestId("run-results-evaluated-requested"),
+    ).toHaveTextContent("1 evaluated of 2 requested");
+  });
+});

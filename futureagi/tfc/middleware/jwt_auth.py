@@ -15,11 +15,13 @@ User = get_user_model()
 # refused, so the client must not retry it. 1011 means authentication could
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
+LIVE_RUN_INVALID_TOKEN_CLOSE_CODE = 4401
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
 _AUTH_UNAVAILABLE = object()
 
 AUTH_PROTOCOL = "fi.auth.v1"
 AUTH_PATHS = {"/ws/connect/", "/ws/falcon-ai/"}
+LIVE_RUN_WS_PATH_PREFIX = "/ws/simulate/runs/"
 
 
 class JWTAuthMiddleware:
@@ -32,7 +34,7 @@ class JWTAuthMiddleware:
         # A browser can only see our application-specific token rejection code
         # after acceptance. An unavailable auth check must not open a socket;
         # browsers surface that handshake failure as an ordinary network drop.
-        if code == INVALID_TOKEN_CLOSE_CODE:
+        if code in (INVALID_TOKEN_CLOSE_CODE, LIVE_RUN_INVALID_TOKEN_CLOSE_CODE):
             await send({"type": "websocket.accept"})
 
         await send(
@@ -67,6 +69,11 @@ class JWTAuthMiddleware:
             # Older clients and routes not yet migrated use the original handshake.
             token = parse_qs(scope["query_string"].decode()).get("token", [""])[0]
 
+        invalid_token_close_code = (
+            LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
+            if path.startswith(LIVE_RUN_WS_PATH_PREFIX)
+            else INVALID_TOKEN_CLOSE_CODE
+        )
         if token:
             auth_result = await self.get_user_from_token(token)
             if auth_result is _AUTH_UNAVAILABLE:
@@ -78,12 +85,12 @@ class JWTAuthMiddleware:
                 return
             if auth_result is None:
                 await self.close_connection(
-                    reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                    reply, invalid_token_close_code, "Invalid token provided"
                 )
                 return
         else:
             await self.close_connection(
-                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                reply, invalid_token_close_code, "Invalid token provided"
             )
             return
 

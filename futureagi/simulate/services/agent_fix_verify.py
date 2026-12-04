@@ -650,6 +650,9 @@ def _score_and_finish(
                 "updated_at",
             ]
         )
+        from simulate.selectors.live_epoch import invalidate_live_snapshots_for_fix_run
+
+        invalidate_live_snapshots_for_fix_run(locked.id)
     logger.info(
         "agent_fix_verify_finished",
         fix_run=str(fix_run.id),
