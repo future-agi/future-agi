@@ -2306,6 +2306,179 @@ class TestLiveTrialEvidenceReceiptAuthority:
             "legacy_attempt3_tool"
         ]
 
+    def test_fenced_upload_never_deletes_replacement_attempts_same_digest_object(
+        self, auth_client, organization, workspace, monkeypatch, storage
+    ):
+        from simulate.temporal import client as temporal_client
+
+        monkeypatch.setattr(
+            temporal_client,
+            "hosted_harness_gateway_workflow_running",
+            lambda _job_id: False,
+        )
+        monkeypatch.setattr(
+            temporal_client,
+            "start_hosted_harness_gateway_workflow",
+            lambda *args, **kwargs: None,
+        )
+
+        removed_keys: list[str] = []
+
+        def _remove_object(_bucket_name, object_name):
+            removed_keys.append(object_name)
+            storage.objects.pop(object_name, None)
+
+        monkeypatch.setattr(storage, "remove_object", _remove_object, raising=False)
+
+        job, attempt_1, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="fenced-same-digest"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+        base_time = timezone.now()
+        base_ts = base_time.timestamp()
+
+        shared_trace_bytes = (
+            json.dumps(
+                {
+                    "id": "tc-shared-digest",
+                    "name": "shared_digest_tool",
+                    "status": "ok",
+                    "latency_ms": 42,
+                    "arguments": {"shared": True},
+                    "result": {"ok": True},
+                    "at": base_ts + 1.0,
+                }
+            )
+            + "\n"
+        ).encode("utf-8")
+        shared_trace_sha = hashlib.sha256(shared_trace_bytes).hexdigest()
+        replacement_holder: dict[str, HostedHarnessAttempt] = {}
+        original_put_object = storage.put_object
+
+        def _race_replacement_same_digest_upload(
+            bucket_name, object_name, data, length, content_type=None, metadata=None
+        ):
+            original_put_object(
+                bucket_name,
+                object_name,
+                data,
+                length,
+                content_type=content_type,
+                metadata=metadata,
+            )
+            if (
+                shared_trace_sha in object_name
+                and "attempt_2" not in replacement_holder
+            ):
+                # Register Attempt 2 (superseding Attempt 1) and upload the identical digest
+                # while Attempt 1 is between put_object and its final atomic block.
+                HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                    state=HostedHarnessJob.State.COMPLETED,
+                    current_stage="completed",
+                    terminal_at=timezone.now(),
+                )
+                TestExecutionModel.no_workspace_objects.filter(
+                    id=job.test_execution_id
+                ).update(
+                    status=TestExecutionModel.ExecutionStatus.COMPLETED,
+                    completed_at=timezone.now(),
+                )
+                job.refresh_from_db()
+                job.test_execution.refresh_from_db()
+                with override_settings(HARNESS_PUBLIC_BASE_URL=BASE_URL):
+                    rerun_calls_in_run(job.test_execution, [call_execution.id])
+                attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+                replacement_holder["attempt_2"] = attempt_2
+                ingest_artifact(
+                    attempt_2,
+                    digest=shared_trace_sha,
+                    kind="tool_trace",
+                    size=len(shared_trace_bytes),
+                    content_type="application/x-ndjson",
+                    scenario_key=target.execution_key,
+                    stream=io.BytesIO(shared_trace_bytes),
+                )
+
+        monkeypatch.setattr(storage, "put_object", _race_replacement_same_digest_upload)
+        with pytest.raises(HostedHarnessError) as exc_info:
+            ingest_artifact(
+                attempt_1,
+                digest=shared_trace_sha,
+                kind="tool_trace",
+                size=len(shared_trace_bytes),
+                content_type="application/x-ndjson",
+                scenario_key=target.execution_key,
+                stream=io.BytesIO(shared_trace_bytes),
+            )
+        monkeypatch.setattr(storage, "put_object", original_put_object)
+
+        assert exc_info.value.code == "attempt_superseded"
+        assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+        assert removed_keys == []
+
+        attempt_2 = replacement_holder["attempt_2"]
+        artifact = HostedHarnessArtifact.no_workspace_objects.get(
+            job=job, sha256=shared_trace_sha
+        )
+        assert (
+            storage.get_object("bucket", artifact.object_key).read()
+            == shared_trace_bytes
+        )
+
+        transcript_sha = _upload_hosted_artifact(
+            storage,
+            attempt=attempt_2,
+            scenario_key=target.execution_key,
+            kind="transcript",
+            payload=json.dumps(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "Attempt 2 caller turn.",
+                            "at": base_ts,
+                        },
+                        {
+                            "role": "assistant",
+                            "content": "Attempt 2 agent turn.",
+                            "at": base_ts + 1.0,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        )
+        receipt_2 = _make_signed_receipt(
+            attempt_2,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{transcript_sha}",
+                "recording_artifacts": [],
+            },
+        )
+        receipt_2["modality"] = "text"
+        receipt_2["digest"] = canonical_digest(
+            {key: value for key, value in receipt_2.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt_2, receipt_2, replay_usage=False)
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(payload)
+        assert payload["final"] is True
+        assert [tc["name"] for tc in payload["turns"][1]["tool_calls"]] == [
+            "shared_digest_tool"
+        ]
+
     def test_recorded_tool_error_merges_into_existing_pending_inline_tool_call(
         self, auth_client, organization, workspace, storage
     ):

@@ -616,8 +616,6 @@ def ingest_artifact(
         temporary.close()
 
     budget_exceeded = False
-    fenced_error: HostedHarnessError | None = None
-    cleanup_fenced_object = False
     with transaction.atomic():
         attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=attempt.id
@@ -626,64 +624,47 @@ def ingest_artifact(
             id=attempt.job_id
         )
         attempt.job = job
+        # Revalidate attempt currency under locks; never delete the content-addressed
+        # storage object on fence because a replacement attempt may share the digest.
+        _assert_current_attempt(attempt)
         try:
-            _assert_current_attempt(attempt)
-        except HostedHarnessError as exc:
-            fenced_error = exc
-            cleanup_fenced_object = (
-                not HostedHarnessArtifact.no_workspace_objects.filter(
-                    job=job, sha256=digest
-                ).exists()
+            with transaction.atomic():
+                artifact = HostedHarnessArtifact.no_workspace_objects.create(
+                    job=job,
+                    sha256=digest,
+                    kind=kind,
+                    size=size,
+                    content_type=content_type,
+                    object_key=object_key,
+                    scenario_key=scenario_key,
+                )
+        except IntegrityError:
+            artifact = HostedHarnessArtifact.no_workspace_objects.get(
+                job=job, sha256=digest
             )
-        if fenced_error is None:
-            try:
-                with transaction.atomic():
-                    artifact = HostedHarnessArtifact.no_workspace_objects.create(
-                        job=job,
-                        sha256=digest,
-                        kind=kind,
-                        size=size,
-                        content_type=content_type,
-                        object_key=object_key,
-                        scenario_key=scenario_key,
-                    )
-            except IntegrityError:
-                artifact = HostedHarnessArtifact.no_workspace_objects.get(
-                    job=job, sha256=digest
-                )
-                _record_attempt_tool_trace(
-                    attempt,
-                    kind=kind,
-                    scenario_key=scenario_key,
-                    digest=artifact.sha256,
-                )
-                return artifact, False
-            # The first budget check is only an early rejection. Other scenario uploads can finish
-            # while this artifact is being streamed to object storage, so repeat the decision while
-            # holding the job row lock immediately before accounting bytes.
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                budget_exceeded = True
-            else:
-                job.uploaded_artifact_bytes += size
-                job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-                _record_attempt_tool_trace(
-                    attempt,
-                    kind=kind,
-                    scenario_key=scenario_key,
-                    digest=artifact.sha256,
-                )
-                return artifact, True
-
-    if fenced_error is not None:
-        if cleanup_fenced_object:
-            try:
-                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
-            except Exception:  # noqa: BLE001
-                logger.warning(
-                    "failed to remove fenced harness artifact", exc_info=True
-                )
-        raise fenced_error
+            _record_attempt_tool_trace(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=artifact.sha256,
+            )
+            return artifact, False
+        # The first budget check is only an early rejection. Other scenario uploads can finish
+        # while this artifact is being streamed to object storage, so repeat the decision while
+        # holding the job row lock immediately before accounting bytes.
+        absolute_budget = int(job.max_artifact_bytes * 1.1)
+        if job.uploaded_artifact_bytes + size > absolute_budget:
+            budget_exceeded = True
+        else:
+            job.uploaded_artifact_bytes += size
+            job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            _record_attempt_tool_trace(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=artifact.sha256,
+            )
+            return artifact, True
 
     # The object was uploaded before the final accounting lock. Remove a rejected unique object
     # so a losing concurrent upload does not leave untracked storage behind. Cleanup is best effort
