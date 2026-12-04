@@ -7,7 +7,12 @@ from django.db import DatabaseError
 from django.db.models import F, Q
 
 from tfc.temporal.drop_in.decorator import temporal_activity
-from tracer.utils.langfuse_upsert import upsert_langfuse_trace
+from tracer.utils.langfuse_upsert import (
+    langfuse_pii_redaction_enabled,
+    redact_langfuse_traces,
+    upsert_langfuse_trace,
+)
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
@@ -149,6 +154,12 @@ def sync_integration_connection(connection_id: str):
     total_spans = 0
     total_scores = 0
     failed_trace_ids: list = []  # Track rate-limited traces for retry
+    # Traces not stored because a value in them could not be redacted. They are
+    # not retried: a value that cannot be scrubbed fails again on every attempt.
+    redaction_failed = 0
+    # The same for traces the backfill pass fetched again. Such a trace stays
+    # without spans and is fetched on every run, so it does not decide the status.
+    backfill_redaction_failed = 0
 
     try:
         # Decrypt credentials
@@ -158,6 +169,35 @@ def sync_integration_connection(connection_id: str):
         # Get service and transformer
         service = get_integration_service(connection.platform)
         transformer = get_transformer(connection.platform)
+
+        # Read once per run. With redaction on, every trace is stored only as its
+        # redacted copy; a settings lookup that fails turns redaction on.
+        redact_pii = langfuse_pii_redaction_enabled(connection.project)
+        if redact_pii:
+            try:
+                # With no traces this only checks that the engines are ready.
+                redact_langfuse_traces([])
+            except PIIScrubError as e:
+                # Nothing is fetched or stored. The connection stays active and
+                # keeps its last sync time, so the next run pulls this window.
+                logger.warning(
+                    "langfuse_sync_pii_engines_unavailable",
+                    connection_id=connection_id,
+                    error_type=type(e).__name__,
+                )
+                connection.status = ConnectionStatus.ACTIVE
+                connection.status_message = (
+                    "PII redaction is on, but its engines are unavailable; "
+                    "nothing was synced. The next sync retries this time range."
+                )
+                connection.save(
+                    update_fields=["status", "status_message", "updated_at"]
+                )
+                sync_log.status = SyncStatus.FAILED
+                sync_log.error_message = str(e)[:1000]
+                sync_log.completed_at = datetime.now(UTC)
+                sync_log.save()
+                return
 
         page = 1
         has_more = True
@@ -224,6 +264,7 @@ def sync_integration_connection(connection_id: str):
                         ca_certificate=ca_cert,
                         label=f"trace_detail_{trace_summary['id'][:8]}",
                     )
+                    full_trace = _trace_to_store(full_trace, redact_pii)
 
                     # Transform and upsert
                     created, spans_count, scores_count = upsert_langfuse_trace(
@@ -245,6 +286,12 @@ def sync_integration_connection(connection_id: str):
                     total_spans += spans_count
                     total_scores += scores_count
 
+                except PIIScrubError as e:
+                    # Not stored and not queued for the rate-limit retry below.
+                    redaction_failed += 1
+                    _log_redaction_failure(
+                        connection_id, trace_summary.get("id"), e, stage="sync"
+                    )
                 except Exception as e:
                     failed_trace_ids.append(trace_summary["id"])
                     logger.warning(
@@ -280,6 +327,7 @@ def sync_integration_connection(connection_id: str):
                         label=f"retry_{trace_id[:8]}",
                         max_retries=5,
                     )
+                    full_trace = _trace_to_store(full_trace, redact_pii)
                     created, spans_count, scores_count = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -297,6 +345,9 @@ def sync_integration_connection(connection_id: str):
                         total_traces_updated += 1
                     total_spans += spans_count
                     total_scores += scores_count
+                except PIIScrubError as e:
+                    redaction_failed += 1
+                    _log_redaction_failure(connection_id, trace_id, e, stage="retry")
                 except Exception as e:
                     logger.warning(
                         "retry_also_failed",
@@ -343,6 +394,7 @@ def sync_integration_connection(connection_id: str):
                         max_retries=5,
                     )
                     if full_trace.get("observations"):
+                        full_trace = _trace_to_store(full_trace, redact_pii)
                         _, spans_count, scores_count = upsert_langfuse_trace(
                             assembled_trace=full_trace,
                             transformer=transformer,
@@ -361,6 +413,11 @@ def sync_integration_connection(connection_id: str):
                             trace_id=inc_trace.external_id,
                         )
                     time.sleep(1)
+                except PIIScrubError as e:
+                    backfill_redaction_failed += 1
+                    _log_redaction_failure(
+                        connection_id, inc_trace.external_id, e, stage="backfill"
+                    )
                 except Exception as e:
                     logger.warning(
                         "Failed to backfill incomplete trace",
@@ -368,11 +425,21 @@ def sync_integration_connection(connection_id: str):
                         error=str(e),
                     )
 
+        # Traces that could not be redacted were not stored. The sync time moves
+        # past a new one, so it is skipped for good. Say so on the connection.
+        redaction_failed_total = redaction_failed + backfill_redaction_failed
+        redaction_message = (
+            f"PII redaction failed for {redaction_failed_total} trace(s); "
+            "they were not stored."
+            if redaction_failed_total
+            else ""
+        )
+
         # Success: update connection state
         update_fields = ["status", "last_synced_at", "status_message", "updated_at"]
         connection.status = ConnectionStatus.ACTIVE
         connection.last_synced_at = sync_to
-        connection.status_message = ""
+        connection.status_message = redaction_message
         # Mark backfill complete if this was a backfill run
         if not connection.backfill_completed:
             connection.backfill_completed = True
@@ -392,6 +459,14 @@ def sync_integration_connection(connection_id: str):
         sync_log.status = (
             SyncStatus.SUCCESS if total_traces_fetched > 0 else SyncStatus.NO_NEW_DATA
         )
+        if redaction_failed:
+            # A new trace that could not be redacted was not stored: the run is
+            # not complete, and with nothing stored it failed.
+            sync_log.status = (
+                SyncStatus.PARTIAL if total_traces_fetched > 0 else SyncStatus.FAILED
+            )
+        if redaction_message:
+            sync_log.error_message = redaction_message
         sync_log.completed_at = datetime.now(UTC)
         sync_log.traces_fetched = total_traces_fetched
         sync_log.traces_created = total_traces_created
@@ -406,6 +481,8 @@ def sync_integration_connection(connection_id: str):
             traces=total_traces_fetched,
             spans=total_spans,
             scores=total_scores,
+            redaction_failed=redaction_failed,
+            backfill_redaction_failed=backfill_redaction_failed,
         )
 
     except Exception as e:
@@ -485,6 +562,29 @@ def sync_integration_connection(connection_id: str):
         sync_log.spans_synced = total_spans
         sync_log.scores_synced = total_scores
         sync_log.save()
+
+
+def _trace_to_store(full_trace: dict, redact: bool) -> dict:
+    """The fetched trace as it is stored: its redacted copy when *redact* is on.
+
+    Raises ``PIIScrubError``, which never carries a value, when the engines are
+    unavailable or a value cannot be scrubbed; the caller then stores nothing of
+    the trace.
+    """
+    if not redact:
+        return full_trace
+    return redact_langfuse_traces([full_trace])[0]
+
+
+def _log_redaction_failure(connection_id, trace_id, exc, *, stage):
+    # The error type only, without a traceback: nothing of the trace is logged.
+    logger.warning(
+        "langfuse_sync_trace_redaction_failed",
+        connection_id=connection_id,
+        trace_id=trace_id,
+        stage=stage,
+        error_type=type(exc).__name__,
+    )
 
 
 def _sync_export_integration(connection):
