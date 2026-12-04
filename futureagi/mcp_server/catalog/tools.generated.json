@@ -13143,6 +13143,7 @@
                 "title": "Max credits",
                 "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
                 "type": "integer",
+                "maximum": 2147483647,
                 "minimum": 1
               },
               {

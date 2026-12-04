@@ -98840,7 +98840,7 @@ export type simulateTestExecutionsRerunCallsCreateResponse404 = {
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponse409 = {
-  data: ErrorResponseApi;
+  data: RunLimitRefusalApi;
   status: 409;
 };
 

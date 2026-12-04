@@ -88212,7 +88212,7 @@
                     "409": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
+                            "$ref": "#/definitions/RunLimitRefusal"
                         }
                     },
                     "422": {
@@ -194980,6 +194980,7 @@
                 "max_credits": {
                     "title": "Max credits",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 },
@@ -204739,6 +204740,7 @@
                 "max_credits": {
                     "title": "Max credits",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 },
@@ -211046,6 +211048,7 @@
                     "title": "Max credits",
                     "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 }
@@ -219183,6 +219186,7 @@
                     "title": "Max run credits",
                     "description": "Workspace maximum credits per simulation run at list rates; null means no ceiling.",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 },
@@ -219214,6 +219218,7 @@
                     "title": "Max run credits",
                     "description": "Maximum credits per run at list rates; null removes the ceiling.",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 }
@@ -222386,6 +222391,7 @@
                     "title": "Max credits",
                     "description": "Per-run credit limit at list rates; defaults to the workspace maximum when omitted.",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 }
@@ -225570,6 +225576,7 @@
                     "title": "Max credits",
                     "description": "Raise this run's credit limit before resuming; allowed only with unfinished_only.",
                     "type": "integer",
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "x-nullable": true
                 },

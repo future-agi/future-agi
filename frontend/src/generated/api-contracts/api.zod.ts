@@ -73877,6 +73877,8 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionR
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneCreditsOneMin = 0;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneMaxCreditsOneMax = 2147483647;
+
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneNotStartedMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneFinalCreditsOneMin = 0;
@@ -74706,7 +74708,15 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                 ]),
                 basis: zod.enum(["list_rate"]),
                 state: zod.enum(["running", "provisional", "final"]),
-                max_credits: zod.union([zod.number().min(1), zod.null()]),
+                max_credits: zod.union([
+                  zod
+                    .number()
+                    .min(1)
+                    .max(
+                      simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneMaxCreditsOneMax,
+                    ),
+                  zod.null(),
+                ]),
                 limit_reached_at: zod.union([
                   zod.string().datetime({ offset: true }),
                   zod.null(),
@@ -84865,6 +84875,8 @@ export const simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsMax = 1000;
 export const simulateApiHarnessEnvironmentsRunBodyTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsRunBodyTrialsMax = 20;
 
+export const simulateApiHarnessEnvironmentsRunBodyMaxCreditsOneMax = 2147483647;
+
 export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
   scenario_ids: zod
     .array(
@@ -84916,6 +84928,7 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
       zod
         .number()
         .min(1)
+        .max(simulateApiHarnessEnvironmentsRunBodyMaxCreditsOneMax)
         .describe(
           "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
         ),
@@ -88504,6 +88517,8 @@ export const simulateApiHarnessJobsListResponseConsumptionSandboxSecondsMin = 0;
 
 export const simulateApiHarnessJobsListResponseCostOneCreditsOneMin = 0;
 
+export const simulateApiHarnessJobsListResponseCostOneMaxCreditsOneMax = 2147483647;
+
 export const simulateApiHarnessJobsListResponseCostOneNotStartedMin = 0;
 
 export const simulateApiHarnessJobsListResponseCostOneFinalCreditsOneMin = 0;
@@ -88775,7 +88790,13 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
         ]),
         basis: zod.enum(["list_rate"]),
         state: zod.enum(["running", "provisional", "final"]),
-        max_credits: zod.union([zod.number().min(1), zod.null()]),
+        max_credits: zod.union([
+          zod
+            .number()
+            .min(1)
+            .max(simulateApiHarnessJobsListResponseCostOneMaxCreditsOneMax),
+          zod.null(),
+        ]),
         limit_reached_at: zod.union([
           zod.string().datetime({ offset: true }),
           zod.null(),
@@ -89884,6 +89905,8 @@ export const simulateApiHarnessJobsReadResponseConsumptionSandboxSecondsMin = 0;
 
 export const simulateApiHarnessJobsReadResponseCostOneCreditsOneMin = 0;
 
+export const simulateApiHarnessJobsReadResponseCostOneMaxCreditsOneMax = 2147483647;
+
 export const simulateApiHarnessJobsReadResponseCostOneNotStartedMin = 0;
 
 export const simulateApiHarnessJobsReadResponseCostOneFinalCreditsOneMin = 0;
@@ -90155,7 +90178,13 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
         ]),
         basis: zod.enum(["list_rate"]),
         state: zod.enum(["running", "provisional", "final"]),
-        max_credits: zod.union([zod.number().min(1), zod.null()]),
+        max_credits: zod.union([
+          zod
+            .number()
+            .min(1)
+            .max(simulateApiHarnessJobsReadResponseCostOneMaxCreditsOneMax),
+          zod.null(),
+        ]),
         limit_reached_at: zod.union([
           zod.string().datetime({ offset: true }),
           zod.null(),
@@ -90308,6 +90337,8 @@ export const simulateApiHarnessJobsCancelResponseConsumptionAiCreditsMin = 0;
 export const simulateApiHarnessJobsCancelResponseConsumptionSandboxSecondsMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseCostOneCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneMaxCreditsOneMax = 2147483647;
 
 export const simulateApiHarnessJobsCancelResponseCostOneNotStartedMin = 0;
 
@@ -90580,7 +90611,13 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
         ]),
         basis: zod.enum(["list_rate"]),
         state: zod.enum(["running", "provisional", "final"]),
-        max_credits: zod.union([zod.number().min(1), zod.null()]),
+        max_credits: zod.union([
+          zod
+            .number()
+            .min(1)
+            .max(simulateApiHarnessJobsCancelResponseCostOneMaxCreditsOneMax),
+          zod.null(),
+        ]),
         limit_reached_at: zod.union([
           zod.string().datetime({ offset: true }),
           zod.null(),
@@ -90863,6 +90900,8 @@ export const simulateApiHarnessJobsRunsBodyExcludeScenarioIdsMax = 1000;
 export const simulateApiHarnessJobsRunsBodyTrialsDefault = 1;
 export const simulateApiHarnessJobsRunsBodyTrialsMax = 20;
 
+export const simulateApiHarnessJobsRunsBodyMaxCreditsOneMax = 2147483647;
+
 export const SimulateApiHarnessJobsRunsBody = zod.object({
   scenario_ids: zod
     .array(
@@ -90911,6 +90950,7 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
       zod
         .number()
         .min(1)
+        .max(simulateApiHarnessJobsRunsBodyMaxCreditsOneMax)
         .describe(
           "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
         ),
@@ -95269,12 +95309,14 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
 /**
  * Return the current workspace's per-run simulation credit ceiling.
  */
+export const simulateApiRunPolicyListResponseMaxRunCreditsOneMax = 2147483647;
 
 export const SimulateApiRunPolicyListResponse = zod.object({
   max_run_credits: zod.union([
     zod
       .number()
       .min(1)
+      .max(simulateApiRunPolicyListResponseMaxRunCreditsOneMax)
       .describe(
         "Workspace maximum credits per simulation run at list rates; null means no ceiling.",
       ),
@@ -95294,12 +95336,14 @@ export const SimulateApiRunPolicyListResponse = zod.object({
 /**
  * Set or clear the current workspace's per-run simulation credit ceiling.
  */
+export const simulateApiRunPolicyUpdateBodyMaxRunCreditsOneMax = 2147483647;
 
 export const SimulateApiRunPolicyUpdateBody = zod.object({
   max_run_credits: zod.union([
     zod
       .number()
       .min(1)
+      .max(simulateApiRunPolicyUpdateBodyMaxRunCreditsOneMax)
       .describe(
         "Maximum credits per run at list rates; null removes the ceiling.",
       ),
@@ -95307,11 +95351,14 @@ export const SimulateApiRunPolicyUpdateBody = zod.object({
   ]),
 });
 
+export const simulateApiRunPolicyUpdateResponseMaxRunCreditsOneMax = 2147483647;
+
 export const SimulateApiRunPolicyUpdateResponse = zod.object({
   max_run_credits: zod.union([
     zod
       .number()
       .min(1)
+      .max(simulateApiRunPolicyUpdateResponseMaxRunCreditsOneMax)
       .describe(
         "Workspace maximum credits per simulation run at list rates; null means no ceiling.",
       ),
@@ -100079,6 +100126,7 @@ export const SimulateRunTestsExecuteCreateParams = zod.object({
 
 export const simulateRunTestsExecuteCreateBodyScenarioIdsDefault = [];
 export const simulateRunTestsExecuteCreateBodySelectAllDefault = false;
+export const simulateRunTestsExecuteCreateBodyMaxCreditsOneMax = 2147483647;
 
 export const SimulateRunTestsExecuteCreateBody = zod.object({
   scenario_ids: zod
@@ -100093,6 +100141,7 @@ export const SimulateRunTestsExecuteCreateBody = zod.object({
       zod
         .number()
         .min(1)
+        .max(simulateRunTestsExecuteCreateBodyMaxCreditsOneMax)
         .describe(
           "Per-run credit limit at list rates; defaults to the workspace maximum when omitted.",
         ),
@@ -102304,6 +102353,8 @@ export const SimulateTestExecutionsRerunCallsCreateParams = zod.object({
 export const simulateTestExecutionsRerunCallsCreateBodySelectAllDefault = false;
 export const simulateTestExecutionsRerunCallsCreateBodyUnfinishedOnlyDefault =
   false;
+export const simulateTestExecutionsRerunCallsCreateBodyMaxCreditsOneMax = 2147483647;
+
 export const simulateTestExecutionsRerunCallsCreateBodyEnvironmentValuesMaxOne = 65536;
 
 export const simulateTestExecutionsRerunCallsCreateBodyEnvironmentValuesDefault =
@@ -102332,6 +102383,7 @@ export const SimulateTestExecutionsRerunCallsCreateBody = zod.object({
       zod
         .number()
         .min(1)
+        .max(simulateTestExecutionsRerunCallsCreateBodyMaxCreditsOneMax)
         .describe(
           "Raise this run's credit limit before resuming; allowed only with unfinished_only.",
         ),
@@ -105756,6 +105808,8 @@ export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenar
 
 export const simulateV3TestExecutionCallsResponseExecutionCostOneCreditsOneMin = 0;
 
+export const simulateV3TestExecutionCallsResponseExecutionCostOneMaxCreditsOneMax = 2147483647;
+
 export const simulateV3TestExecutionCallsResponseExecutionCostOneNotStartedMin = 0;
 
 export const simulateV3TestExecutionCallsResponseExecutionCostOneFinalCreditsOneMin = 0;
@@ -106570,7 +106624,15 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             ]),
             basis: zod.enum(["list_rate"]),
             state: zod.enum(["running", "provisional", "final"]),
-            max_credits: zod.union([zod.number().min(1), zod.null()]),
+            max_credits: zod.union([
+              zod
+                .number()
+                .min(1)
+                .max(
+                  simulateV3TestExecutionCallsResponseExecutionCostOneMaxCreditsOneMax,
+                ),
+              zod.null(),
+            ]),
             limit_reached_at: zod.union([
               zod.string().datetime({ offset: true }),
               zod.null(),
