@@ -33,6 +33,7 @@ export const LIVE_SCENARIO_FILTER = Object.freeze({
   FAILED: "failed",
   NOT_SCORED: "not_scored",
   INTERRUPTED: "interrupted",
+  NOT_STARTED: "not_started",
   CRITICAL: "critical",
 });
 
@@ -40,37 +41,42 @@ export const LIVE_SCENARIO_FILTER_OPTIONS = Object.freeze([
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.ALL,
     label: "All",
-    role: null,
+    chipColor: "default",
   }),
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.RUNNING,
     label: "Running",
-    role: "info",
+    chipColor: "info",
   }),
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.PASSED,
     label: "Passed",
-    role: "success",
+    chipColor: "success",
   }),
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.FAILED,
     label: "Failed",
-    role: "danger",
+    chipColor: "error",
   }),
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.NOT_SCORED,
     label: "Not scored",
-    role: "neutral",
+    chipColor: "default",
   }),
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.INTERRUPTED,
     label: "Interrupted",
-    role: "warning",
+    chipColor: "warning",
+  }),
+  Object.freeze({
+    id: LIVE_SCENARIO_FILTER.NOT_STARTED,
+    label: "Not started",
+    chipColor: "default",
   }),
   Object.freeze({
     id: LIVE_SCENARIO_FILTER.CRITICAL,
     label: "Critical",
-    role: "warning",
+    chipColor: "warning",
   }),
 ]);
 
@@ -144,6 +150,9 @@ export const LIVE_SCENARIO_COPY = Object.freeze({
     "Critical scenario (must pass) — tracked separately in every run.",
   backToRunningLabel: "Back to the running call",
   backToRunningDetail: (scenarioName) => `Running now: ${scenarioName}`,
+  trialNotFoundNotice: "Trial not found in this run",
+  selectedTrialHiddenHint: "Selected trial hidden by filters",
+  showHiddenTrialLabel: "Show",
   nonAgentReasonTooltip:
     "Infrastructure or environment issue — not counted against the agent.",
   emptyRunTitle: "No scenarios in this run",
@@ -153,6 +162,11 @@ export const LIVE_SCENARIO_COPY = Object.freeze({
 });
 
 export const LIVE_SCENARIO_SKELETON_COUNT = 5;
+export const LIVE_SCENARIO_VIRTUAL_OVERSCAN = 6;
+export const LIVE_SCENARIO_ESTIMATED_ROW_HEIGHT = 86;
+export const LIVE_SCENARIO_ESTIMATED_REASON_ROW_HEIGHT = 122;
+export const LIVE_SCENARIO_INITIAL_VIEWPORT_WIDTH = 340;
+export const LIVE_SCENARIO_INITIAL_VIEWPORT_HEIGHT = 720;
 
 export function isNonAgentEndedReason(endedReason) {
   if (!endedReason || !endedReason.domain) {
@@ -162,9 +176,10 @@ export function isNonAgentEndedReason(endedReason) {
 }
 
 /**
- * Resolves the display verdict for a live trial while keeping execution state
- * strictly separate from verdict. Unfinished trials always return null;
- * non-agent failure domains never display as an agent failure.
+ * Resolves the display verdict directly from the server payload while keeping
+ * execution state strictly separate from verdict. Unfinished trials always
+ * return null; finished trials trust the server verdict verbatim so list
+ * counts stay in exact agreement with run header counts.
  *
  * @param {Object | null | undefined} trial
  * @returns {string | null}
@@ -173,14 +188,12 @@ export function resolveLiveTrialVerdict(trial) {
   if (!trial || trial.state !== LIVE_TRIAL_STATE.DONE) {
     return null;
   }
-  if (trial.verdict === LIVE_TRIAL_VERDICT.PASSED) {
-    return LIVE_TRIAL_VERDICT.PASSED;
-  }
-  if (trial.verdict === LIVE_TRIAL_VERDICT.FAILED) {
-    if (isNonAgentEndedReason(trial.ended_reason)) {
-      return LIVE_TRIAL_VERDICT.UNMEASURED;
-    }
-    return LIVE_TRIAL_VERDICT.FAILED;
+  if (
+    trial.verdict === LIVE_TRIAL_VERDICT.PASSED ||
+    trial.verdict === LIVE_TRIAL_VERDICT.FAILED ||
+    trial.verdict === LIVE_TRIAL_VERDICT.UNMEASURED
+  ) {
+    return trial.verdict;
   }
   return LIVE_TRIAL_VERDICT.UNMEASURED;
 }
@@ -204,10 +217,9 @@ export function matchesLiveScenarioFilter(trial, filterId) {
     case LIVE_SCENARIO_FILTER.NOT_SCORED:
       return resolveLiveTrialVerdict(trial) === LIVE_TRIAL_VERDICT.UNMEASURED;
     case LIVE_SCENARIO_FILTER.INTERRUPTED:
-      return (
-        trial.state === LIVE_TRIAL_STATE.INTERRUPTED ||
-        trial.state === LIVE_TRIAL_STATE.NOT_STARTED
-      );
+      return trial.state === LIVE_TRIAL_STATE.INTERRUPTED;
+    case LIVE_SCENARIO_FILTER.NOT_STARTED:
+      return trial.state === LIVE_TRIAL_STATE.NOT_STARTED;
     case LIVE_SCENARIO_FILTER.CRITICAL:
       return Boolean(trial.critical);
     default:
@@ -242,6 +254,7 @@ export function countLiveScenarioFilters(trials) {
     [LIVE_SCENARIO_FILTER.FAILED]: 0,
     [LIVE_SCENARIO_FILTER.NOT_SCORED]: 0,
     [LIVE_SCENARIO_FILTER.INTERRUPTED]: 0,
+    [LIVE_SCENARIO_FILTER.NOT_STARTED]: 0,
     [LIVE_SCENARIO_FILTER.CRITICAL]: 0,
   };
 
@@ -261,6 +274,9 @@ export function countLiveScenarioFilters(trials) {
     }
     if (matchesLiveScenarioFilter(trial, LIVE_SCENARIO_FILTER.INTERRUPTED)) {
       counts[LIVE_SCENARIO_FILTER.INTERRUPTED] += 1;
+    }
+    if (matchesLiveScenarioFilter(trial, LIVE_SCENARIO_FILTER.NOT_STARTED)) {
+      counts[LIVE_SCENARIO_FILTER.NOT_STARTED] += 1;
     }
     if (matchesLiveScenarioFilter(trial, LIVE_SCENARIO_FILTER.CRITICAL)) {
       counts[LIVE_SCENARIO_FILTER.CRITICAL] += 1;

@@ -8,7 +8,10 @@ import {
   LIVE_TRIAL_VERDICT,
 } from "src/api/simulate-environments/liveRun.constants";
 
-import { LIVE_TRIAL_QUERY_PARAM } from "../liveScenarioList.constants";
+import {
+  LIVE_SCENARIO_COPY,
+  LIVE_TRIAL_QUERY_PARAM,
+} from "../liveScenarioList.constants";
 import useLiveTrialSelection, {
   findAutoFollowTrial,
   findRunningTrial,
@@ -43,8 +46,8 @@ function createRouterWrapper(initialEntry = "/runs/1") {
   return Wrapper;
 }
 
-function useSelectionWithLocation(trials) {
-  const selection = useLiveTrialSelection({ trials });
+function useSelectionWithLocation(trials, options = {}) {
+  const selection = useLiveTrialSelection({ trials, ...options });
   const location = useLocation();
   return { selection, search: location.search };
 }
@@ -293,7 +296,41 @@ describe("useLiveTrialSelection", () => {
     );
   });
 
-  it("does not show returnToRunning when no trial is running and falls back safely for unknown ?trial=", () => {
+  it("preserves ?trial= while loading, then shows a notice and drops the invalid param once trials load", () => {
+    const { result, rerender } = renderHook(
+      ({ trials, loading }) => useSelectionWithLocation(trials, { loading }),
+      {
+        initialProps: { trials: [], loading: true },
+        wrapper: createRouterWrapper(
+          `/runs/1?tab=live&${LIVE_TRIAL_QUERY_PARAM}=unknown-trial-id`,
+        ),
+      },
+    );
+
+    expect(
+      new URLSearchParams(result.current.search).get(LIVE_TRIAL_QUERY_PARAM),
+    ).toBe("unknown-trial-id");
+    expect(result.current.selection.trialNotFoundNotice).toBeNull();
+
+    rerender({ trials: [passedTrial, runningTrial], loading: false });
+
+    expect(result.current.selection.isPinned).toBe(false);
+    expect(result.current.selection.selectedTrialId).toBe("call-running");
+    expect(result.current.selection.trialNotFoundNotice).toBe(
+      LIVE_SCENARIO_COPY.trialNotFoundNotice,
+    );
+    expect(
+      new URLSearchParams(result.current.search).get(LIVE_TRIAL_QUERY_PARAM),
+    ).toBeNull();
+    expect(new URLSearchParams(result.current.search).get("tab")).toBe("live");
+
+    act(() => {
+      result.current.selection.dismissTrialNotFoundNotice();
+    });
+    expect(result.current.selection.trialNotFoundNotice).toBeNull();
+  });
+
+  it("does not show returnToRunning when no trial is running", () => {
     const { result } = renderHook(
       () =>
         useSelectionWithLocation([
@@ -310,18 +347,5 @@ describe("useLiveTrialSelection", () => {
       },
     );
     expect(result.current.selection.canReturnToRunning).toBe(false);
-
-    const unknownResult = renderHook(
-      () => useSelectionWithLocation([passedTrial, runningTrial]),
-      {
-        wrapper: createRouterWrapper(
-          `/runs/1?${LIVE_TRIAL_QUERY_PARAM}=unknown-trial-id`,
-        ),
-      },
-    );
-    expect(unknownResult.result.current.selection.isPinned).toBe(false);
-    expect(unknownResult.result.current.selection.selectedTrialId).toBe(
-      "call-running",
-    );
   });
 });

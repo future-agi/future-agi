@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import {
@@ -6,7 +6,10 @@ import {
   LIVE_TRIAL_STATE,
 } from "src/api/simulate-environments/liveRun.constants";
 
-import { LIVE_TRIAL_QUERY_PARAM } from "./liveScenarioList.constants";
+import {
+  LIVE_SCENARIO_COPY,
+  LIVE_TRIAL_QUERY_PARAM,
+} from "./liveScenarioList.constants";
 
 function getFinishedTimestampMs(trial) {
   const timestamp = trial?.ended_at || trial?.started_at;
@@ -113,14 +116,18 @@ export function findAutoFollowTrial(trials, preferredTrialId = null) {
  * trial. Clicking any trial pins it in the URL; when viewing a non-running
  * trial while another trial is running, exposes `canReturnToRunning` and
  * `returnToRunning` to clear the pin and snap back to auto-following.
+ * If `?trial=` points to a trial that does not exist after trials load, sets
+ * `trialNotFoundNotice` and drops the invalid parameter via replace.
  *
- * @param {{ trials?: Array<Object>, syncUrl?: boolean }} [options]
+ * @param {{ trials?: Array<Object>, loading?: boolean, syncUrl?: boolean }} [options]
  */
 export default function useLiveTrialSelection({
   trials = [],
+  loading = false,
   syncUrl = true,
 } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const [trialNotFoundNotice, setTrialNotFoundNotice] = useState(null);
   const lastFollowedIdRef = useRef(null);
 
   const pinnedTrialId = syncUrl
@@ -135,6 +142,31 @@ export default function useLiveTrialSelection({
       trials.find((trial) => trial.call_execution_id === pinnedTrialId) ?? null
     );
   }, [pinnedTrialId, trials]);
+
+  useEffect(() => {
+    if (
+      !syncUrl ||
+      loading ||
+      !Array.isArray(trials) ||
+      trials.length === 0 ||
+      !pinnedTrialId ||
+      pinnedTrial
+    ) {
+      return;
+    }
+    setTrialNotFoundNotice(LIVE_SCENARIO_COPY.trialNotFoundNotice);
+    setSearchParams(
+      (previousParams) => {
+        if (!previousParams.has(LIVE_TRIAL_QUERY_PARAM)) {
+          return previousParams;
+        }
+        const nextParams = new URLSearchParams(previousParams);
+        nextParams.delete(LIVE_TRIAL_QUERY_PARAM);
+        return nextParams;
+      },
+      { replace: true },
+    );
+  }, [loading, pinnedTrial, pinnedTrialId, setSearchParams, syncUrl, trials]);
 
   const runningTrial = useMemo(
     () => findRunningTrial(trials, lastFollowedIdRef.current),
@@ -175,8 +207,13 @@ export default function useLiveTrialSelection({
       selectedTrial.call_execution_id !== runningTrial.call_execution_id,
   );
 
+  const dismissTrialNotFoundNotice = useCallback(() => {
+    setTrialNotFoundNotice(null);
+  }, []);
+
   const selectTrial = useCallback(
     (callExecutionId) => {
+      setTrialNotFoundNotice(null);
       if (!syncUrl) {
         return;
       }
@@ -197,6 +234,7 @@ export default function useLiveTrialSelection({
   );
 
   const returnToRunning = useCallback(() => {
+    setTrialNotFoundNotice(null);
     if (!syncUrl) {
       return;
     }
@@ -219,6 +257,8 @@ export default function useLiveTrialSelection({
     runningTrial,
     autoFollowTrial,
     canReturnToRunning,
+    trialNotFoundNotice,
+    dismissTrialNotFoundNotice,
     selectTrial,
     returnToRunning,
   };

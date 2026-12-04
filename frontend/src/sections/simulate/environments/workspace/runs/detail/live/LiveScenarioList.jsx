@@ -1,26 +1,36 @@
 import PropTypes from "prop-types";
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  Alert,
   Box,
   Button,
+  Chip,
   IconButton,
-  InputBase,
+  InputAdornment,
   Skeleton,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
+import ListToolbar from "src/components/list-toolbar";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import EmptyState from "src/sections/simulate/environments/components/EmptyState";
 import { LIVE_TRIAL_STATE } from "src/api/simulate-environments/liveRun.constants";
 
 import {
   LIVE_SCENARIO_COPY,
+  LIVE_SCENARIO_ESTIMATED_REASON_ROW_HEIGHT,
+  LIVE_SCENARIO_ESTIMATED_ROW_HEIGHT,
   LIVE_SCENARIO_FILTER,
   LIVE_SCENARIO_FILTER_OPTIONS,
+  LIVE_SCENARIO_INITIAL_VIEWPORT_HEIGHT,
+  LIVE_SCENARIO_INITIAL_VIEWPORT_WIDTH,
   LIVE_SCENARIO_SKELETON_COUNT,
+  LIVE_SCENARIO_VIRTUAL_OVERSCAN,
   LIVE_TRIAL_STATE_META,
   LIVE_TRIAL_VERDICT_META,
   countLiveScenarioFilters,
@@ -31,7 +41,11 @@ import {
 } from "./liveScenarioList.constants";
 import useLiveTrialSelection from "./useLiveTrialSelection";
 
-function LiveScenarioRow({ trial, isSelected, onSelect }) {
+const LiveScenarioRow = memo(function LiveScenarioRow({
+  trial,
+  isSelected,
+  onSelect,
+}) {
   const stateMeta =
     LIVE_TRIAL_STATE_META[trial.state] ??
     LIVE_TRIAL_STATE_META[LIVE_TRIAL_STATE.QUEUED];
@@ -50,6 +64,10 @@ function LiveScenarioRow({ trial, isSelected, onSelect }) {
       : null,
   ].filter(Boolean);
 
+  const handleClick = useCallback(() => {
+    onSelect(trial);
+  }, [onSelect, trial]);
+
   const endedReasonBlock = endedReasonText ? (
     <Box
       data-testid="trial-ended-reason-container"
@@ -58,14 +76,14 @@ function LiveScenarioRow({ trial, isSelected, onSelect }) {
       sx={{
         mt: 0.75,
         px: 1,
-        py: 0.625,
-        borderRadius: 0.75,
+        py: 0.75,
+        borderRadius: 1,
         bgcolor: nonAgentReason ? "background.neutral" : "status.danger.bg",
-        border: "1px solid",
+        border: 1,
         borderColor: nonAgentReason ? "divider" : "status.danger.border",
       }}
     >
-      <Stack direction="row" alignItems="flex-start" spacing={0.625}>
+      <Stack direction="row" alignItems="flex-start" spacing={0.75}>
         <Iconify
           icon={
             nonAgentReason
@@ -96,171 +114,139 @@ function LiveScenarioRow({ trial, isSelected, onSelect }) {
 
   return (
     <Box
-      role="listitem"
+      component="button"
+      type="button"
+      onClick={handleClick}
+      aria-current={isSelected ? "true" : undefined}
+      data-testid={`live-scenario-row-${trial.call_execution_id}`}
+      data-trial-state={trial.state}
+      data-trial-verdict={verdict ?? ""}
       sx={{
-        borderBottom: "1px solid",
-        borderColor: "divider",
+        display: "block",
+        width: "100%",
+        textAlign: "left",
+        border: 0,
+        borderLeftWidth: 3,
+        borderLeftStyle: "solid",
+        borderLeftColor: isSelected
+          ? trial.state === LIVE_TRIAL_STATE.RUNNING
+            ? "status.info.solid"
+            : "text.primary"
+          : "transparent",
+        m: 0,
+        pl: 1.75,
+        pr: 2,
+        py: 1.25,
+        cursor: "pointer",
+        font: "inherit",
+        bgcolor: isSelected ? "action.selected" : "transparent",
+        transition: "background-color 120ms",
+        "&:hover": {
+          bgcolor: isSelected ? "action.selected" : "action.hover",
+        },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+          outlineOffset: -2,
+        },
       }}
     >
-      <Box
-        component="button"
-        type="button"
-        onClick={() => onSelect(trial)}
-        aria-current={isSelected ? "true" : undefined}
-        data-testid={`live-scenario-row-${trial.call_execution_id}`}
-        data-trial-state={trial.state}
-        data-trial-verdict={verdict ?? ""}
-        sx={{
-          display: "block",
-          width: "100%",
-          textAlign: "left",
-          border: 0,
-          m: 0,
-          px: 2,
-          py: 1.25,
-          position: "relative",
-          cursor: "pointer",
-          font: "inherit",
-          bgcolor: isSelected ? "action.selected" : "transparent",
-          transition: "background-color 120ms",
-          "&:hover": {
-            bgcolor: isSelected ? "action.selected" : "action.hover",
-          },
-          "&:focus-visible": {
-            outline: "2px solid",
-            outlineColor: "border.focus",
-            outlineOffset: -2,
-          },
-        }}
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={0.75}
       >
-        {isSelected && (
-          <Box
-            aria-hidden="true"
-            sx={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: 3,
-              bgcolor:
-                trial.state === LIVE_TRIAL_STATE.RUNNING
-                  ? "status.info.solid"
-                  : "text.primary",
-            }}
+        <Typography
+          component="span"
+          noWrap
+          sx={{
+            typography: "s1",
+            fontWeight: isSelected ? 600 : 500,
+            color: "text.primary",
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          {trial.scenario_name}
+        </Typography>
+        {trial.critical && (
+          <Tooltip arrow title={LIVE_SCENARIO_COPY.criticalTooltip}>
+            <Chip
+              component="span"
+              size="small"
+              color="warning"
+              data-testid="trial-critical-marker"
+              icon={<Iconify icon="solar:danger-triangle-linear" width={12} />}
+              label={LIVE_SCENARIO_COPY.criticalLabel}
+              sx={{ flexShrink: 0 }}
+            />
+          </Tooltip>
+        )}
+      </Stack>
+
+      {metadataParts.length > 0 && (
+        <Typography
+          component="div"
+          noWrap
+          sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}
+        >
+          {metadataParts.join(" · ")}
+        </Typography>
+      )}
+
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ mt: 0.75 }}
+      >
+        <Box
+          component="span"
+          data-testid="trial-execution-state"
+          sx={{ display: "inline-flex", alignItems: "center", minWidth: 0 }}
+        >
+          <StatusBadge
+            status={stateMeta.statusKey}
+            label={stateMeta.label}
+            role={stateMeta.role}
+            variant="dot"
+            size="sm"
           />
-        )}
-
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={0.75}
-        >
-          <Typography
-            component="span"
-            noWrap
-            sx={{
-              typography: "s1",
-              fontWeight: isSelected ? 600 : 500,
-              color: "text.primary",
-              flex: 1,
-              minWidth: 0,
-            }}
-          >
-            {trial.scenario_name}
-          </Typography>
-          {trial.critical && (
-            <Tooltip arrow title={LIVE_SCENARIO_COPY.criticalTooltip}>
-              <Box
-                component="span"
-                data-testid="trial-critical-marker"
-                sx={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 0.375,
-                  px: 0.625,
-                  py: 0.125,
-                  borderRadius: 0.5,
-                  bgcolor: "status.warning.bg",
-                  color: "status.warning.fg",
-                  flexShrink: 0,
-                }}
-              >
-                <Iconify icon="solar:danger-triangle-linear" width={12} />
-                <Typography
-                  component="span"
-                  sx={{ typography: "s3", fontWeight: 500, color: "inherit" }}
-                >
-                  {LIVE_SCENARIO_COPY.criticalLabel}
-                </Typography>
-              </Box>
-            </Tooltip>
-          )}
-        </Stack>
-
-        {metadataParts.length > 0 && (
-          <Typography
-            component="div"
-            noWrap
-            sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}
-          >
-            {metadataParts.join(" · ")}
-          </Typography>
-        )}
-
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={1}
-          sx={{ mt: 0.75 }}
-        >
+        </Box>
+        {verdictMeta && (
           <Box
             component="span"
-            data-testid="trial-execution-state"
-            sx={{ display: "inline-flex", alignItems: "center", minWidth: 0 }}
+            data-testid="trial-verdict"
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              flexShrink: 0,
+            }}
           >
             <StatusBadge
-              status={stateMeta.statusKey}
-              label={stateMeta.label}
-              role={stateMeta.role}
-              variant="dot"
+              status={verdictMeta.statusKey}
+              label={verdictMeta.label}
+              role={verdictMeta.role}
+              variant="badge"
               size="sm"
             />
           </Box>
-          {verdictMeta && (
-            <Box
-              component="span"
-              data-testid="trial-verdict"
-              sx={{
-                display: "inline-flex",
-                alignItems: "center",
-                flexShrink: 0,
-              }}
-            >
-              <StatusBadge
-                status={verdictMeta.statusKey}
-                label={verdictMeta.label}
-                role={verdictMeta.role}
-                variant="badge"
-                size="sm"
-              />
-            </Box>
-          )}
-        </Stack>
+        )}
+      </Stack>
 
-        {endedReasonBlock &&
-          (nonAgentReason ? (
-            <Tooltip arrow title={LIVE_SCENARIO_COPY.nonAgentReasonTooltip}>
-              {endedReasonBlock}
-            </Tooltip>
-          ) : (
-            endedReasonBlock
-          ))}
-      </Box>
+      {endedReasonBlock &&
+        (nonAgentReason ? (
+          <Tooltip arrow title={LIVE_SCENARIO_COPY.nonAgentReasonTooltip}>
+            {endedReasonBlock}
+          </Tooltip>
+        ) : (
+          endedReasonBlock
+        ))}
     </Box>
   );
-}
+});
 
 LiveScenarioRow.propTypes = {
   trial: PropTypes.shape({
@@ -287,21 +273,19 @@ function LoadingRows() {
   return (
     <Stack
       data-testid="live-scenario-list-loading"
-      divider={
-        <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
-      }
+      divider={<Box sx={{ borderBottom: 1, borderColor: "divider" }} />}
     >
       {Array.from({ length: LIVE_SCENARIO_SKELETON_COUNT }, (_, index) => (
         <Box key={index} sx={{ px: 2, py: 1.5 }}>
-          <Skeleton variant="text" width="72%" height={18} />
-          <Skeleton variant="text" width="54%" height={14} sx={{ mt: 0.25 }} />
+          <Skeleton variant="text" width="72%" />
+          <Skeleton variant="text" width="54%" sx={{ mt: 0.25 }} />
           <Stack
             direction="row"
             justifyContent="space-between"
             sx={{ mt: 0.75 }}
           >
-            <Skeleton variant="rounded" width={64} height={16} />
-            <Skeleton variant="rounded" width={54} height={18} />
+            <Skeleton variant="rounded" width="24%" height={16} />
+            <Skeleton variant="rounded" width="20%" height={18} />
           </Stack>
         </Box>
       ))}
@@ -312,8 +296,9 @@ function LoadingRows() {
 /**
  * Left-column live scenario list for an active simulation run.
  * Keeps execution state strictly separated from verdict, displays plain-English
- * ended-reason text for non-agent/infra failures, supports filter pills +
- * search, and wires URL `?trial=` selection with auto-follow and a
+ * ended-reason text for non-agent/infra failures, supports DS search + filter
+ * chips, virtualizes large trial lists with `@tanstack/react-virtual` and
+ * memoized rows, and wires URL `?trial=` selection with auto-follow and a
  * "Back to the running call" return control.
  */
 export default function LiveScenarioList({
@@ -326,23 +311,36 @@ export default function LiveScenarioList({
   isFollowing,
   runningTrial,
   canReturnToRunning,
+  trialNotFoundNotice,
+  onDismissTrialNotFound,
   loading = false,
   sx,
 }) {
   const isControlled = selectedTrialId !== undefined;
-  const internalSelection = useLiveTrialSelection({
+  const {
+    selectedTrialId: internalSelectedTrialId,
+    runningTrial: internalRunningTrial,
+    isPinned: internalIsPinned,
+    trialNotFoundNotice: internalTrialNotFoundNotice,
+    dismissTrialNotFoundNotice: internalDismissTrialNotFoundNotice,
+    selectTrial: internalSelectTrial,
+    returnToRunning: internalReturnToRunning,
+  } = useLiveTrialSelection({
     trials,
+    loading,
     syncUrl: !isControlled,
   });
 
   const [activeFilter, setActiveFilter] = useState(LIVE_SCENARIO_FILTER.ALL);
   const [searchQuery, setSearchQuery] = useState("");
+  const [pendingScrollTrialId, setPendingScrollTrialId] = useState(null);
+  const scrollContainerRef = useRef(null);
 
   const activeSelectedTrialId = isControlled
     ? selectedTrialId
-    : internalSelection.selectedTrialId;
+    : internalSelectedTrialId;
   const activeRunningTrial =
-    runningTrial !== undefined ? runningTrial : internalSelection.runningTrial;
+    runningTrial !== undefined ? runningTrial : internalRunningTrial;
 
   const activeSelectedTrial = useMemo(
     () =>
@@ -352,8 +350,7 @@ export default function LiveScenarioList({
     [trials, activeSelectedTrialId],
   );
 
-  const activeIsPinned =
-    isPinned !== undefined ? isPinned : internalSelection.isPinned;
+  const activeIsPinned = isPinned !== undefined ? isPinned : internalIsPinned;
 
   const activeIsFollowing =
     isFollowing !== undefined
@@ -377,6 +374,19 @@ export default function LiveScenarioList({
             (isControlled ? Boolean(onReturnToRunning) : activeIsPinned),
         );
 
+  const activeTrialNotFoundNotice =
+    trialNotFoundNotice !== undefined
+      ? trialNotFoundNotice
+      : internalTrialNotFoundNotice;
+
+  const handleDismissTrialNotFound = useCallback(() => {
+    if (onDismissTrialNotFound) {
+      onDismissTrialNotFound();
+    } else {
+      internalDismissTrialNotFoundNotice();
+    }
+  }, [internalDismissTrialNotFoundNotice, onDismissTrialNotFound]);
+
   const searchMatchedTrials = useMemo(
     () =>
       trials.filter((trial) => matchesLiveScenarioSearch(trial, searchQuery)),
@@ -396,16 +406,103 @@ export default function LiveScenarioList({
     [searchMatchedTrials, activeFilter],
   );
 
+  const hasActiveFilterOrSearch =
+    activeFilter !== LIVE_SCENARIO_FILTER.ALL || searchQuery.trim().length > 0;
+
+  const isSelectedTrialHidden = Boolean(
+    activeSelectedTrial &&
+      hasActiveFilterOrSearch &&
+      !visibleTrials.some(
+        (trial) =>
+          trial.call_execution_id === activeSelectedTrial.call_execution_id,
+      ),
+  );
+
+  const estimateRowSize = useCallback(
+    (index) =>
+      visibleTrials[index]?.ended_reason?.text
+        ? LIVE_SCENARIO_ESTIMATED_REASON_ROW_HEIGHT
+        : LIVE_SCENARIO_ESTIMATED_ROW_HEIGHT,
+    [visibleTrials],
+  );
+
+  const measureRowElement = useCallback(
+    (element) => {
+      const measuredHeight = element.getBoundingClientRect().height;
+      if (measuredHeight > 0) {
+        return measuredHeight;
+      }
+      const index = Number(element.getAttribute("data-index"));
+      return estimateRowSize(index);
+    },
+    [estimateRowSize],
+  );
+
+  const getVirtualItemKey = useCallback(
+    (index) => visibleTrials[index]?.call_execution_id ?? index,
+    [visibleTrials],
+  );
+
+  const observeScrollElementRect = useCallback((instance, callback) => {
+    const element = instance.scrollElement;
+    if (!element) {
+      return undefined;
+    }
+    const notifyRect = () => {
+      const rect = element.getBoundingClientRect();
+      callback({
+        width:
+          rect.width > 0 ? rect.width : LIVE_SCENARIO_INITIAL_VIEWPORT_WIDTH,
+        height:
+          rect.height > 0 ? rect.height : LIVE_SCENARIO_INITIAL_VIEWPORT_HEIGHT,
+      });
+    };
+    notifyRect();
+    if (typeof ResizeObserver === "undefined") {
+      return undefined;
+    }
+    const resizeObserver = new ResizeObserver(notifyRect);
+    resizeObserver.observe(element);
+    return () => resizeObserver.disconnect();
+  }, []);
+
+  const virtualizer = useVirtualizer({
+    count: visibleTrials.length,
+    getScrollElement: () => scrollContainerRef.current,
+    getItemKey: getVirtualItemKey,
+    estimateSize: estimateRowSize,
+    measureElement: measureRowElement,
+    observeElementRect: observeScrollElementRect,
+    overscan: LIVE_SCENARIO_VIRTUAL_OVERSCAN,
+    initialRect: {
+      width: LIVE_SCENARIO_INITIAL_VIEWPORT_WIDTH,
+      height: LIVE_SCENARIO_INITIAL_VIEWPORT_HEIGHT,
+    },
+  });
+
+  useEffect(() => {
+    if (!pendingScrollTrialId) {
+      return;
+    }
+    const targetIndex = visibleTrials.findIndex(
+      (trial) => trial.call_execution_id === pendingScrollTrialId,
+    );
+    if (targetIndex >= 0) {
+      virtualizer.scrollToIndex(targetIndex, { align: "center" });
+    }
+    setPendingScrollTrialId(null);
+  }, [pendingScrollTrialId, virtualizer, visibleTrials]);
+
   const handleSelectTrial = useCallback(
     (trial) => {
       if (!isControlled) {
-        internalSelection.selectTrial(trial.call_execution_id);
+        internalSelectTrial(trial.call_execution_id);
       }
       if (onSelectTrial) {
         onSelectTrial(trial.call_execution_id, trial);
       }
     },
-    [internalSelection, isControlled, onSelectTrial],
+    [internalSelectTrial, isControlled, onSelectTrial],
   );
 
   const handleReturnToRunning = useCallback(() => {
@@ -417,8 +514,11 @@ export default function LiveScenarioList({
       setActiveFilter(LIVE_SCENARIO_FILTER.ALL);
       setSearchQuery("");
     }
+    if (activeRunningTrial) {
+      setPendingScrollTrialId(activeRunningTrial.call_execution_id);
+    }
     if (!isControlled) {
-      internalSelection.returnToRunning();
+      internalReturnToRunning();
     }
     if (onReturnToRunning) {
       onReturnToRunning();
@@ -426,7 +526,7 @@ export default function LiveScenarioList({
   }, [
     activeFilter,
     activeRunningTrial,
-    internalSelection,
+    internalReturnToRunning,
     isControlled,
     onReturnToRunning,
     searchQuery,
@@ -437,9 +537,46 @@ export default function LiveScenarioList({
     setSearchQuery("");
   }, []);
 
+  const handleShowSelectedTrial = useCallback(() => {
+    setActiveFilter(LIVE_SCENARIO_FILTER.ALL);
+    setSearchQuery("");
+    if (activeSelectedTrial) {
+      setPendingScrollTrialId(activeSelectedTrial.call_execution_id);
+    }
+  }, [activeSelectedTrial]);
+
+  const handleSearchChange = useCallback((event) => {
+    setSearchQuery(event.target.value);
+  }, []);
+
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery("");
+  }, []);
+
+  const searchInputProps = useMemo(
+    () =>
+      searchQuery.length > 0
+        ? {
+            endAdornment: (
+              <InputAdornment position="end">
+                <Tooltip arrow title={LIVE_SCENARIO_COPY.clearSearchAriaLabel}>
+                  <IconButton
+                    size="small"
+                    edge="end"
+                    aria-label={LIVE_SCENARIO_COPY.clearSearchAriaLabel}
+                    onClick={handleClearSearch}
+                  >
+                    <Iconify icon="solar:close-circle-linear" width={15} />
+                  </IconButton>
+                </Tooltip>
+              </InputAdornment>
+            ),
+          }
+        : undefined,
+    [handleClearSearch, searchQuery.length],
+  );
+
   const displayedTotal = totalCount ?? trials.length;
-  const hasActiveFilterOrSearch =
-    activeFilter !== LIVE_SCENARIO_FILTER.ALL || searchQuery.trim().length > 0;
   const searchPlaceholder =
     visibleTrials.length === trials.length
       ? LIVE_SCENARIO_COPY.searchPlaceholder
@@ -447,6 +584,7 @@ export default function LiveScenarioList({
           visibleTrials.length,
           trials.length,
         );
+  const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <Box
@@ -458,7 +596,7 @@ export default function LiveScenarioList({
           height: "100%",
           minHeight: 0,
           bgcolor: "background.paper",
-          borderRight: "1px solid",
+          borderRight: 1,
           borderColor: "divider",
         },
         ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
@@ -468,7 +606,7 @@ export default function LiveScenarioList({
         sx={{
           flexShrink: 0,
           bgcolor: "background.paper",
-          borderBottom: "1px solid",
+          borderBottom: 1,
           borderColor: "divider",
         }}
       >
@@ -480,7 +618,7 @@ export default function LiveScenarioList({
           sx={{
             px: 2,
             py: 1.25,
-            borderBottom: "1px solid",
+            borderBottom: 1,
             borderColor: "divider",
           }}
         >
@@ -513,6 +651,22 @@ export default function LiveScenarioList({
           )}
         </Stack>
 
+        {activeTrialNotFoundNotice && (
+          <Box
+            data-testid="trial-not-found-notice"
+            sx={{
+              px: 1.5,
+              py: 1,
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
+            <Alert severity="warning" onClose={handleDismissTrialNotFound}>
+              {activeTrialNotFoundNotice}
+            </Alert>
+          </Box>
+        )}
+
         {activeCanReturnToRunning && activeRunningTrial && (
           <Box
             data-testid="back-to-running-banner"
@@ -520,7 +674,7 @@ export default function LiveScenarioList({
               px: 1.5,
               py: 1.25,
               bgcolor: "status.info.bg",
-              borderBottom: "1px solid",
+              borderBottom: 1,
               borderColor: "status.info.border",
             }}
           >
@@ -550,41 +704,24 @@ export default function LiveScenarioList({
           </Box>
         )}
 
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={0.75}
+        <ListToolbar
           sx={{
             px: 1.5,
-            py: 0.75,
-            borderBottom: "1px solid",
+            pt: 1,
+            pb: 1,
+            borderBottom: 1,
             borderColor: "divider",
           }}
         >
-          <Iconify
-            icon="solar:magnifer-linear"
-            width={15}
-            sx={{ color: "text.disabled", flexShrink: 0 }}
-          />
-          <InputBase
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
+          <FormSearchField
+            fullWidth
+            searchQuery={searchQuery}
+            onChange={handleSearchChange}
             placeholder={searchPlaceholder}
             inputProps={{ "aria-label": LIVE_SCENARIO_COPY.searchAriaLabel }}
-            sx={{ typography: "s1", flex: 1, minWidth: 0 }}
+            InputProps={searchInputProps}
           />
-          {searchQuery.length > 0 && (
-            <Tooltip arrow title={LIVE_SCENARIO_COPY.clearSearchAriaLabel}>
-              <IconButton
-                size="small"
-                aria-label={LIVE_SCENARIO_COPY.clearSearchAriaLabel}
-                onClick={() => setSearchQuery("")}
-              >
-                <Iconify icon="solar:close-circle-linear" width={15} />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Stack>
+        </ListToolbar>
 
         <Box
           role="group"
@@ -592,7 +729,7 @@ export default function LiveScenarioList({
           sx={{
             display: "flex",
             flexWrap: "wrap",
-            gap: 0.5,
+            gap: 0.75,
             px: 1.5,
             py: 1,
           }}
@@ -601,73 +738,81 @@ export default function LiveScenarioList({
             const isFilterActive = activeFilter === option.id;
             const optionCount = filterCounts[option.id] ?? 0;
             return (
-              <Box
+              <Chip
                 key={option.id}
-                component="button"
-                type="button"
+                size="small"
+                clickable
+                variant={isFilterActive ? "filled" : "outlined"}
+                color={isFilterActive ? option.chipColor : "default"}
                 aria-pressed={isFilterActive}
                 data-testid={`live-scenario-filter-${option.id}`}
                 onClick={() => setActiveFilter(option.id)}
+                label={
+                  <Stack direction="row" alignItems="center" spacing={0.5}>
+                    <Box component="span">{option.label}</Box>
+                    <Box
+                      component="span"
+                      sx={{
+                        fontVariantNumeric: "tabular-nums",
+                        opacity: 0.75,
+                      }}
+                    >
+                      {optionCount}
+                    </Box>
+                  </Stack>
+                }
                 sx={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 0.5,
-                  px: 1,
-                  py: 0.375,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: isFilterActive ? "border.strong" : "divider",
-                  bgcolor: isFilterActive
-                    ? "action.selected"
-                    : "background.paper",
-                  cursor: "pointer",
-                  font: "inherit",
-                  transition: "background-color 120ms, border-color 120ms",
-                  "&:hover": {
-                    bgcolor: isFilterActive
-                      ? "action.selected"
-                      : "action.hover",
-                  },
-                  "&:focus-visible": {
-                    outline: "2px solid",
-                    outlineColor: "border.focus",
-                    outlineOffset: 1,
-                  },
-                }}
-              >
-                <Typography
-                  component="span"
-                  sx={{
-                    typography: "s3",
-                    fontWeight: isFilterActive ? 600 : 500,
-                    whiteSpace: "nowrap",
-                    color: isFilterActive
+                  borderColor:
+                    isFilterActive && option.chipColor === "default"
+                      ? "border.strong"
+                      : undefined,
+                  color:
+                    isFilterActive && option.chipColor === "default"
                       ? "text.primary"
-                      : option.role
-                        ? `status.${option.role}.fg`
-                        : "text.secondary",
-                  }}
-                >
-                  {option.label}
-                </Typography>
-                <Typography
-                  component="span"
-                  sx={{
-                    typography: "s3",
-                    fontWeight: 500,
-                    fontVariantNumeric: "tabular-nums",
-                    color: "text.tertiary",
-                  }}
-                >
-                  {optionCount}
-                </Typography>
-              </Box>
+                      : undefined,
+                }}
+              />
             );
           })}
         </Box>
+
+        {isSelectedTrialHidden && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1}
+            data-testid="selected-trial-hidden-hint"
+            sx={{
+              px: 1.5,
+              py: 0.75,
+              bgcolor: "background.neutral",
+              borderTop: 1,
+              borderColor: "divider",
+            }}
+          >
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.secondary", minWidth: 0 }}
+            >
+              {LIVE_SCENARIO_COPY.selectedTrialHiddenHint}
+            </Typography>
+            <Button
+              size="small"
+              variant="text"
+              onClick={handleShowSelectedTrial}
+            >
+              {LIVE_SCENARIO_COPY.showHiddenTrialLabel}
+            </Button>
+          </Stack>
+        )}
       </Box>
 
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+      <Box
+        ref={scrollContainerRef}
+        data-testid="live-scenario-scroll-container"
+        sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}
+      >
         {loading && trials.length === 0 ? (
           <LoadingRows />
         ) : trials.length === 0 ? (
@@ -698,15 +843,46 @@ export default function LiveScenarioList({
             )}
           </Stack>
         ) : (
-          <Box role="list" aria-label={LIVE_SCENARIO_COPY.listAriaLabel}>
-            {visibleTrials.map((trial) => (
-              <LiveScenarioRow
-                key={trial.call_execution_id}
-                trial={trial}
-                isSelected={trial.call_execution_id === activeSelectedTrialId}
-                onSelect={handleSelectTrial}
-              />
-            ))}
+          <Box
+            role="list"
+            aria-label={LIVE_SCENARIO_COPY.listAriaLabel}
+            sx={{
+              position: "relative",
+              width: "100%",
+              height: virtualizer.getTotalSize(),
+            }}
+          >
+            {virtualItems.map((virtualItem) => {
+              const trial = visibleTrials[virtualItem.index];
+              if (!trial) {
+                return null;
+              }
+              return (
+                <Box
+                  key={virtualItem.key}
+                  data-index={virtualItem.index}
+                  ref={virtualizer.measureElement}
+                  role="listitem"
+                  sx={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualItem.start}px)`,
+                    borderBottom: 1,
+                    borderColor: "divider",
+                  }}
+                >
+                  <LiveScenarioRow
+                    trial={trial}
+                    isSelected={
+                      trial.call_execution_id === activeSelectedTrialId
+                    }
+                    onSelect={handleSelectTrial}
+                  />
+                </Box>
+              );
+            })}
           </Box>
         )}
       </Box>
@@ -744,6 +920,8 @@ LiveScenarioList.propTypes = {
   isFollowing: PropTypes.bool,
   runningTrial: PropTypes.object,
   canReturnToRunning: PropTypes.bool,
+  trialNotFoundNotice: PropTypes.string,
+  onDismissTrialNotFound: PropTypes.func,
   loading: PropTypes.bool,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
 };

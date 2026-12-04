@@ -13,6 +13,7 @@ import {
 import { LIVE_VIEW_FIXTURES } from "src/api/simulate-environments/__mocks__/liveView";
 
 import LiveScenarioList from "../LiveScenarioList";
+import * as scenarioListConstants from "../liveScenarioList.constants";
 import {
   LIVE_FAILURE_DOMAIN,
   LIVE_SCENARIO_COPY,
@@ -187,6 +188,29 @@ const MIXED_TRIALS = [
   },
 ];
 
+function buildLargeTrialList(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    call_execution_id: `large-trial-${index}`,
+    scenario_id: `large-scen-${index}`,
+    scenario_key: `scenario-${index}__t1`,
+    scenario_name: `Scenario ${index + 1}`,
+    persona_label: `Persona ${index + 1}`,
+    trial_index: 1,
+    critical: index % 10 === 0,
+    state:
+      index === 0
+        ? LIVE_TRIAL_STATE.RUNNING
+        : index % 2 === 0
+          ? LIVE_TRIAL_STATE.DONE
+          : LIVE_TRIAL_STATE.QUEUED,
+    verdict: index > 0 && index % 2 === 0 ? LIVE_TRIAL_VERDICT.PASSED : null,
+    ended_reason: null,
+    started_at: "2026-12-04T10:12:00.000Z",
+    ended_at: index > 0 && index % 2 === 0 ? "2026-12-04T10:13:00.000Z" : null,
+    turn_count: index === 0 ? 2 : 4,
+  }));
+}
+
 describe("LiveScenarioList", () => {
   describe("state vs verdict separation and row metadata", () => {
     it("renders scenario name, persona, trial index, critical marker, execution state, and separate verdict", () => {
@@ -316,22 +340,34 @@ describe("LiveScenarioList", () => {
 
       fireEvent.click(
         screen.getByTestId(
-          `live-scenario-filter-${LIVE_SCENARIO_FILTER.INTERRUPTED}`,
+          `live-scenario-filter-${LIVE_SCENARIO_FILTER.NOT_STARTED}`,
         ),
       );
       expect(
         screen.getByTestId("live-scenario-row-trial-infra-not-started"),
       ).toBeInTheDocument();
       expect(
+        screen.queryByTestId("live-scenario-row-trial-interrupted"),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByTestId(
+          `live-scenario-filter-${LIVE_SCENARIO_FILTER.INTERRUPTED}`,
+        ),
+      );
+      expect(
         screen.getByTestId("live-scenario-row-trial-interrupted"),
       ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("live-scenario-row-trial-infra-not-started"),
+      ).not.toBeInTheDocument();
     });
 
-    it("never classifies a finished trial with a non-agent failure domain as an agent failure", () => {
-      const doneInfraTrial = {
-        call_execution_id: "trial-done-infra",
-        scenario_key: "env-crash__t1",
-        scenario_name: "Order lookup during sandbox crash",
+    it("trusts the server verdict verbatim so list counts stay aligned with run header counts while keeping non-agent styling on ended_reason", () => {
+      const serverDecidedTrial = {
+        call_execution_id: "trial-server-verdict",
+        scenario_key: "server-verdict__t1",
+        scenario_name: "Order lookup during transient warning",
         persona_label: "Regular caller",
         trial_index: 1,
         critical: false,
@@ -342,27 +378,26 @@ describe("LiveScenarioList", () => {
           domain: LIVE_FAILURE_DOMAIN.ENVIRONMENT,
           text: "Didnt start — the environment wasnt ready",
         },
-        turn_count: 0,
+        turn_count: 1,
       };
 
-      expect(resolveLiveTrialVerdict(doneInfraTrial)).toBe(
-        LIVE_TRIAL_VERDICT.UNMEASURED,
+      expect(resolveLiveTrialVerdict(serverDecidedTrial)).toBe(
+        LIVE_TRIAL_VERDICT.FAILED,
       );
 
-      renderList({ trials: [doneInfraTrial] });
-      const row = screen.getByTestId("live-scenario-row-trial-done-infra");
+      renderList({ trials: [serverDecidedTrial] });
+      const row = screen.getByTestId("live-scenario-row-trial-server-verdict");
       expect(within(row).getByTestId("trial-verdict")).toHaveTextContent(
-        "Not scored",
+        "Failed",
       );
-      expect(within(row).queryByText("Failed")).not.toBeInTheDocument();
-      expect(within(row).getByTestId("trial-ended-reason")).toHaveTextContent(
-        "Didnt start — the environment wasnt ready",
-      );
+      expect(
+        within(row).getByTestId("trial-ended-reason-container"),
+      ).toHaveAttribute("data-non-agent-reason", "true");
     });
   });
 
-  describe("filters and search", () => {
-    it("displays accurate counts for all seven filters and filters rows cleanly", () => {
+  describe("filters, search, and hidden selected trial hint", () => {
+    it("displays accurate counts for all eight filters including separate Interrupted and Not started chips", () => {
       renderList({ trials: MIXED_TRIALS });
 
       expect(
@@ -392,7 +427,12 @@ describe("LiveScenarioList", () => {
         screen.getByTestId(
           `live-scenario-filter-${LIVE_SCENARIO_FILTER.INTERRUPTED}`,
         ),
-      ).toHaveTextContent("Interrupted2");
+      ).toHaveTextContent("Interrupted1");
+      expect(
+        screen.getByTestId(
+          `live-scenario-filter-${LIVE_SCENARIO_FILTER.NOT_STARTED}`,
+        ),
+      ).toHaveTextContent("Not started1");
       expect(
         screen.getByTestId(
           `live-scenario-filter-${LIVE_SCENARIO_FILTER.CRITICAL}`,
@@ -418,15 +458,39 @@ describe("LiveScenarioList", () => {
         ),
       );
       expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    });
+
+    it("shows a hint when filters hide the selected trial and restores it on Show click", () => {
+      renderList({ trials: MIXED_TRIALS });
+
       expect(
-        screen.getByTestId("live-scenario-row-trial-passed"),
-      ).toBeInTheDocument();
+        screen.queryByTestId("selected-trial-hidden-hint"),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByTestId(
+          `live-scenario-filter-${LIVE_SCENARIO_FILTER.FAILED}`,
+        ),
+      );
+
+      const hint = screen.getByTestId("selected-trial-hidden-hint");
+      expect(hint).toHaveTextContent(
+        LIVE_SCENARIO_COPY.selectedTrialHiddenHint,
+      );
+
+      fireEvent.click(
+        within(hint).getByRole("button", {
+          name: LIVE_SCENARIO_COPY.showHiddenTrialLabel,
+        }),
+      );
+
+      expect(
+        screen.queryByTestId("selected-trial-hidden-hint"),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByRole("listitem")).toHaveLength(8);
       expect(
         screen.getByTestId("live-scenario-row-trial-running"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByTestId("live-scenario-row-trial-infra-not-started"),
-      ).toBeInTheDocument();
+      ).toHaveAttribute("aria-current", "true");
     });
 
     it("searches by scenario name, persona label, and ended_reason text, with reset on empty match", () => {
@@ -462,7 +526,7 @@ describe("LiveScenarioList", () => {
     });
   });
 
-  describe("URL ?trial= pinning, auto-follow, and Back to the running call", () => {
+  describe("URL ?trial= pinning, auto-follow, missing-trial notice, and Back to the running call", () => {
     it("auto-follows the running trial by default, pins clicked trials in ?trial=, and snaps back via Back to the running call", () => {
       renderList({ trials: MIXED_TRIALS });
 
@@ -509,6 +573,29 @@ describe("LiveScenarioList", () => {
       expect(
         screen.getByTestId("live-scenario-row-trial-running"),
       ).toHaveAttribute("aria-current", "true");
+    });
+
+    it("shows Trial not found in this run and drops an invalid ?trial= param once trials load", () => {
+      renderList(
+        { trials: MIXED_TRIALS },
+        {
+          initialEntry: `/runs/live?tab=live&${LIVE_TRIAL_QUERY_PARAM}=does-not-exist`,
+        },
+      );
+
+      const notice = screen.getByTestId("trial-not-found-notice");
+      expect(notice).toHaveTextContent(LIVE_SCENARIO_COPY.trialNotFoundNotice);
+      expect(screen.getByTestId("router-search")).toHaveTextContent(
+        "?tab=live",
+      );
+      expect(
+        screen.getByTestId("live-scenario-row-trial-running"),
+      ).toHaveAttribute("aria-current", "true");
+
+      fireEvent.click(within(notice).getByRole("button", { name: /close/i }));
+      expect(
+        screen.queryByTestId("trial-not-found-notice"),
+      ).not.toBeInTheDocument();
     });
 
     it("clears hiding filters when returning to the running call so the active row is visible", () => {
@@ -624,6 +711,41 @@ describe("LiveScenarioList", () => {
       expect(
         screen.getByText(LIVE_SCENARIO_COPY.emptyRunTitle),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("virtualization and memoization at 500-trial scale", () => {
+    it("virtualizes a 500-trial run and avoids re-rendering unaffected memoized rows on live turn updates", () => {
+      const largeTrials = buildLargeTrialList(500);
+      const rowRenderSpy = vi.spyOn(
+        scenarioListConstants,
+        "isNonAgentEndedReason",
+      );
+
+      const { rerender } = renderList({ trials: largeTrials });
+
+      expect(screen.getByText("Scenarios (500)")).toBeInTheDocument();
+      const renderedRows = screen.getAllByRole("listitem");
+      expect(renderedRows.length).toBeGreaterThan(0);
+      expect(renderedRows.length).toBeLessThan(40);
+      expect(
+        screen.getByTestId("live-scenario-row-large-trial-0"),
+      ).toHaveTextContent("2 turns");
+      expect(rowRenderSpy.mock.calls.length).toBeGreaterThan(0);
+
+      rowRenderSpy.mockClear();
+
+      const updatedTrials = [
+        { ...largeTrials[0], turn_count: 3 },
+        ...largeTrials.slice(1),
+      ];
+      rerender(<LiveScenarioList trials={updatedTrials} />);
+
+      expect(
+        screen.getByTestId("live-scenario-row-large-trial-0"),
+      ).toHaveTextContent("3 turns");
+      expect(rowRenderSpy).toHaveBeenCalledTimes(1);
+      rowRenderSpy.mockRestore();
     });
   });
 });
