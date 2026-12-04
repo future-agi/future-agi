@@ -127,14 +127,23 @@ export default function ChangeDiffTable({
                       color: OP_COLOR[c.op],
                       fontWeight: 500,
                       whiteSpace: "nowrap",
+                      verticalAlign: "top",
                     }}
                   >
                     {OP_LABEL[c.op]}
                   </TableCell>
-                  <TableCell sx={{ fontFamily: "monospace" }}>
+                  <TableCell
+                    sx={{
+                      fontFamily: "monospace",
+                      whiteSpace: "nowrap",
+                      verticalAlign: "top",
+                    }}
+                  >
                     {settingPath}
                   </TableCell>
-                  <TableCell sx={{ color: "text.secondary" }}>
+                  <TableCell
+                    sx={{ color: "text.secondary", verticalAlign: "top" }}
+                  >
                     <Stack spacing={0.5}>
                       <Typography
                         component="span"
@@ -175,10 +184,11 @@ export default function ChangeDiffTable({
                         ? "status.danger.fg"
                         : "text.secondary",
                       whiteSpace: "nowrap",
+                      verticalAlign: "top",
                     }}
                   >
                     <Tooltip title={c.undo_note || ""} placement="top">
-                      <span>
+                      <span tabIndex={0}>
                         {isIrreversible ? "Irreversible" : "Reversible"}
                       </span>
                     </Tooltip>

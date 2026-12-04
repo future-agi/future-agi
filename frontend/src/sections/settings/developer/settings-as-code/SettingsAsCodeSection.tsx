@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -490,20 +491,16 @@ export default function SettingsAsCodeSection() {
                     sx={{ height: ROW_HEIGHT.default }}
                   >
                     <TableCell sx={{ fontFamily: "monospace" }}>
-                      <Button
-                        size="small"
-                        variant="text"
+                      <Link
+                        component="button"
+                        type="button"
+                        underline="hover"
                         color="inherit"
                         onClick={() => openPlan(plan.ref)}
-                        sx={{
-                          fontFamily: "monospace",
-                          p: 0,
-                          minWidth: 0,
-                          textTransform: "none",
-                        }}
+                        sx={{ fontFamily: "monospace" }}
                       >
                         {plan.ref}
-                      </Button>
+                      </Link>
                     </TableCell>
                     <TableCell>
                       <Typography

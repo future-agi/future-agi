@@ -64,7 +64,7 @@ def _make_user(
     org_role: str = OrganizationRoles.MEMBER,
     name: str = "Alex Rivera",
 ) -> User:
-    user = User.objects.create_user(
+    user: User = User.objects.create_user(
         email=email,
         name=name,
         organization=org,
@@ -202,7 +202,7 @@ def org_setup():
         org,
         email=f"viewer-{uuid.uuid4().hex[:6]}@example.com",
         org_level=Level.VIEWER,
-        org_role=OrganizationRoles.VIEWER,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
     )
     _add_ws_member(
         staging,
@@ -274,6 +274,7 @@ class TestNormalizeAndRoundTrip:
             original_template__workspace=staging,
             is_default=True,
         )
+        assert isinstance(version.prompt_config_snapshot, dict)
         assert "model_detail" in version.prompt_config_snapshot["configuration"]
 
         # Re-plan with identical document -> zero changes (AC 2).
