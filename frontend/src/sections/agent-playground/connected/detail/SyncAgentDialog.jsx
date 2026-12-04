@@ -3,7 +3,6 @@ import React, { useState } from "react";
 import { useSnackbar } from "notistack";
 import { Box, Stack, Switch, TextField, Typography } from "@mui/material";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
-import { isLiveKitProvider } from "src/sections/agents/constants";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { LabeledField } from "./bits";
@@ -205,7 +204,7 @@ export default function SyncAgentDialog({ agent, onClose }) {
     <SyncForm
       key={agent.activeVersionId}
       agent={agent}
-      kind={isLiveKitProvider(agent.source) ? "livekit" : agent.source}
+      kind={agent.source}
       start={initialValues(version.data?.config)}
       onClose={onClose}
     />
