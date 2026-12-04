@@ -837,7 +837,12 @@ def _normalize_single_tool_call(
     index: int,
     id_prefix: str = "tool",
 ) -> tuple[LiveTurnToolCall, bool]:
-    raw_id = raw_call.get("id") or raw_call.get("call_id") or f"{id_prefix}-{index}"
+    raw_id = (
+        raw_call.get("id")
+        or raw_call.get("call_id")
+        or raw_call.get("action_id")
+        or f"{id_prefix}-{index}"
+    )
     tool_id = str(raw_id).strip()[:_MAX_TOOL_CALL_ID_LENGTH] or f"{id_prefix}-{index}"
     raw_name = (
         raw_call.get("name")
@@ -906,6 +911,7 @@ def _normalize_tool_call_status(raw_call: Mapping[str, Any]) -> str:
             return LiveToolCallStatus.OK.value
     if (
         raw_call.get("error")
+        or raw_call.get("ok") is False
         or raw_call.get("refused") is True
         or raw_call.get("refusal_code")
     ):
@@ -945,6 +951,44 @@ def _normalize_handoff(raw_handoff: Any) -> LiveTurnHandoff | None:
     return {"from": from_participant, "to": to_participant}
 
 
+def _receipt_transcript_hashes(
+    call_payload: Mapping[str, Any],
+    call_metadata: Mapping[str, Any],
+) -> set[str]:
+    hashes: set[str] = set()
+    raw_transcript = call_payload.get("transcript_artifact")
+    if isinstance(raw_transcript, str) and raw_transcript.strip():
+        hashes.add(raw_transcript.strip().removeprefix("sha256:"))
+    raw_recovered = call_metadata.get("hosted_harness_recovered_artifact_ids")
+    if isinstance(raw_recovered, list):
+        for artifact_id in raw_recovered:
+            if isinstance(artifact_id, str) and artifact_id.strip():
+                hashes.add(artifact_id.strip().removeprefix("sha256:"))
+    return hashes
+
+
+def _receipt_has_transcript_provenance(
+    *,
+    call_payload: Mapping[str, Any],
+    call_metadata: Mapping[str, Any],
+    receipt: HostedHarnessReceipt,
+) -> bool:
+    """Verify persisted transcript/chat rows were ingested for this receipt or its recovered spool."""
+    if not _metadata_matches_receipt(call_metadata, receipt):
+        return False
+    allowed_hashes = _receipt_transcript_hashes(call_payload, call_metadata)
+    if not allowed_hashes:
+        return False
+    hosted_artifacts = _as_mapping(call_metadata.get("hosted_harness_artifacts"))
+    transcript_artifact = hosted_artifacts.get("transcript")
+    if not isinstance(transcript_artifact, Mapping):
+        return False
+    raw_sha = transcript_artifact.get("sha256")
+    if not isinstance(raw_sha, str) or not raw_sha.strip():
+        return False
+    return raw_sha.strip().removeprefix("sha256:") in allowed_hashes
+
+
 def _project_final_turns(
     *,
     execution: TestExecution,
@@ -954,23 +998,43 @@ def _project_final_turns(
     scenario_key: str,
     persona_label: str | None,
 ) -> list[LiveScenarioTurn]:
+    has_transcript_provenance = True
     if receipt is not None:
         receipt_body = _as_mapping(receipt.body)
-        if not isinstance(receipt_body.get("call"), Mapping):
+        call_payload = receipt_body.get("call")
+        if not isinstance(call_payload, Mapping):
             return []
+        if not _metadata_matches_receipt(call_metadata, receipt):
+            return []
+        has_transcript_provenance = _receipt_has_transcript_provenance(
+            call_payload=call_payload,
+            call_metadata=call_metadata,
+            receipt=receipt,
+        )
 
     agent_label = _agent_participant_label(execution)
     caller_label = (persona_label or "Caller")[:_MAX_PARTICIPANT_LENGTH]
     is_hosted_call = receipt is not None or "hosted_harness_receipt" in call_metadata
 
-    if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
-        turns, turn_actor_ids = _turns_from_chat_messages(
-            call_execution=call_execution,
-            scenario_key=scenario_key,
-            caller_label=caller_label,
-            agent_label=agent_label,
-        )
-        if not turns:
+    turns: list[LiveScenarioTurn] = []
+    turn_actor_ids: list[str | None] = []
+    if has_transcript_provenance:
+        if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+            turns, turn_actor_ids = _turns_from_chat_messages(
+                call_execution=call_execution,
+                scenario_key=scenario_key,
+                caller_label=caller_label,
+                agent_label=agent_label,
+            )
+            if not turns:
+                turns, turn_actor_ids = _turns_from_call_transcripts(
+                    call_execution=call_execution,
+                    scenario_key=scenario_key,
+                    caller_label=caller_label,
+                    agent_label=agent_label,
+                    is_hosted_call=is_hosted_call,
+                )
+        else:
             turns, turn_actor_ids = _turns_from_call_transcripts(
                 call_execution=call_execution,
                 scenario_key=scenario_key,
@@ -978,21 +1042,13 @@ def _project_final_turns(
                 agent_label=agent_label,
                 is_hosted_call=is_hosted_call,
             )
-    else:
-        turns, turn_actor_ids = _turns_from_call_transcripts(
-            call_execution=call_execution,
-            scenario_key=scenario_key,
-            caller_label=caller_label,
-            agent_label=agent_label,
-            is_hosted_call=is_hosted_call,
-        )
-        if not turns:
-            turns, turn_actor_ids = _turns_from_chat_messages(
-                call_execution=call_execution,
-                scenario_key=scenario_key,
-                caller_label=caller_label,
-                agent_label=agent_label,
-            )
+            if not turns and receipt is None:
+                turns, turn_actor_ids = _turns_from_chat_messages(
+                    call_execution=call_execution,
+                    scenario_key=scenario_key,
+                    caller_label=caller_label,
+                    agent_label=agent_label,
+                )
 
     _attach_recorded_tool_calls_and_world_actions(
         turns=turns,
@@ -1001,6 +1057,7 @@ def _project_final_turns(
         call_metadata=call_metadata,
         scenario_key=scenario_key,
         agent_label=agent_label,
+        include_world_actions=has_transcript_provenance,
     )
     return turns
 
@@ -1279,6 +1336,8 @@ def _resolve_chat_row_speaker(
 def _split_recorded_agent_and_world_calls(
     provider_data: Any,
     call_metadata: Mapping[str, Any],
+    *,
+    include_world_actions: bool = True,
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     agent_calls: list[Mapping[str, Any]] = []
     world_actions: list[Mapping[str, Any]] = []
@@ -1298,11 +1357,12 @@ def _split_recorded_agent_and_world_calls(
                 else:
                     agent_calls.append(item)
 
-    raw_world_actions = call_metadata.get(WORLD_ACTIONS_KEY)
-    if isinstance(raw_world_actions, list):
-        for item in raw_world_actions:
-            if isinstance(item, Mapping):
-                world_actions.append(item)
+    if include_world_actions:
+        raw_world_actions = call_metadata.get(WORLD_ACTIONS_KEY)
+        if isinstance(raw_world_actions, list):
+            for item in raw_world_actions:
+                if isinstance(item, Mapping):
+                    world_actions.append(item)
 
     return agent_calls, world_actions
 
@@ -1319,16 +1379,25 @@ def _is_world_actor_entry(entry: Mapping[str, Any]) -> bool:
 def _actor_names_from_metadata(call_metadata: Mapping[str, Any]) -> dict[str, str]:
     names: dict[str, str] = {}
     call_actors = call_metadata.get("harness_call_actors")
-    if isinstance(call_actors, Mapping):
-        raw_actors = call_actors.get("actors")
-        if isinstance(raw_actors, list):
-            for actor in raw_actors:
-                if not isinstance(actor, Mapping):
-                    continue
-                actor_id = str(actor.get("id") or "").strip()
-                actor_name = str(actor.get("name") or "").strip()
-                if actor_id and actor_name:
-                    names[actor_id] = actor_name
+    if not isinstance(call_actors, Mapping):
+        return names
+    for list_key, id_key in (
+        ("resolved", "id"),
+        ("summary", "actor"),
+        ("events", "actor"),
+    ):
+        entries = call_actors.get(list_key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            raw_id = entry.get(id_key)
+            raw_name = entry.get("name")
+            actor_id = raw_id.strip() if isinstance(raw_id, str) else ""
+            actor_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            if actor_id and actor_name:
+                names.setdefault(actor_id, actor_name)
     return names
 
 
@@ -1340,10 +1409,12 @@ def _attach_recorded_tool_calls_and_world_actions(
     call_metadata: Mapping[str, Any],
     scenario_key: str,
     agent_label: str,
+    include_world_actions: bool = True,
 ) -> None:
     agent_calls, world_actions = _split_recorded_agent_and_world_calls(
         call_execution.provider_call_data,
         call_metadata,
+        include_world_actions=include_world_actions,
     )
     if not agent_calls and not world_actions:
         return
