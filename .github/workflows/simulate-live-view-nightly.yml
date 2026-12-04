@@ -1,0 +1,112 @@
+name: Simulation Live View nightly live-provider E2E
+
+# Opt-in nightly live-provider E2E lane (LV-Q3 / TH-12600).
+# Runs a 3-scenario voice simulation per configured provider (Vapi / Retell)
+# against a real sandbox and asserts live turns while running, mid-run stop
+# confirmation with finished-only results, Listen Live (Vapi WS / LiveKit),
+# and T17 secret non-leak across events, logs, and public share payloads.
+# Strictly opt-in: never triggers on pull_request or push, and scheduled runs
+# execute only when repository variable LIVE_VIEW_LIVE_ENABLED == 'true'.
+
+on:
+  schedule:
+    # 05:15 UTC daily.
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: "Provider subset to execute (all configured, vapi, or retell)"
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - vapi
+          - retell
+      require_livekit_listen:
+        description: "Require universal LiveKit Listen Live token for Retell"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel an active real-provider run mid-flight.
+  group: simulate-live-view-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-providers:
+    name: Live provider E2E (Vapi / Retell)
+    if: >-
+      github.repository == 'future-agi/future-agi' &&
+      (github.event_name == 'workflow_dispatch' || vars.LIVE_VIEW_LIVE_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: futureagi
+    env:
+      UV_PYTHON: "3.12.3"
+      UV_LINK_MODE: hardlink
+      LITELLM_MODE: PRODUCTION
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.9"
+          enable-cache: false
+
+      - name: Install locked backend and dev dependencies
+        run: |
+          set -euo pipefail
+          uv sync --frozen --group dev --no-install-package en-core-web-sm
+
+      - name: Verify offline contract suite and skip gate
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -v -rs \
+            simulate/tests/test_live_view_live_providers.py \
+            --junitxml="$RUNNER_TEMP/live-view-offline.xml"
+
+      - name: Run opt-in live-provider 3-scenario E2E lane
+        env:
+          LIVE_VIEW_LIVE: "1"
+          LIVE_VIEW_SCENARIO_COUNT: "3"
+          LIVE_VIEW_BASE_URL: ${{ vars.LIVE_VIEW_BASE_URL }}
+          LIVE_VIEW_WORKSPACE_ID: ${{ vars.LIVE_VIEW_WORKSPACE_ID }}
+          LIVE_VIEW_AUTH_TOKEN: ${{ secrets.LIVE_VIEW_AUTH_TOKEN }}
+          LIVE_VIEW_VAPI_ENVIRONMENT_ID: ${{ vars.LIVE_VIEW_VAPI_ENVIRONMENT_ID }}
+          LIVE_VIEW_VAPI_ASSISTANT_ID: ${{ vars.LIVE_VIEW_VAPI_ASSISTANT_ID }}
+          LIVE_VIEW_VAPI_SCENARIO_IDS: ${{ vars.LIVE_VIEW_VAPI_SCENARIO_IDS }}
+          LIVE_VIEW_VAPI_API_KEY: ${{ secrets.LIVE_VIEW_VAPI_API_KEY }}
+          LIVE_VIEW_RETELL_ENVIRONMENT_ID: ${{ vars.LIVE_VIEW_RETELL_ENVIRONMENT_ID }}
+          LIVE_VIEW_RETELL_AGENT_ID: ${{ vars.LIVE_VIEW_RETELL_AGENT_ID }}
+          LIVE_VIEW_RETELL_SCENARIO_IDS: ${{ vars.LIVE_VIEW_RETELL_SCENARIO_IDS }}
+          LIVE_VIEW_RETELL_API_KEY: ${{ secrets.LIVE_VIEW_RETELL_API_KEY }}
+          LIVE_VIEW_PROVIDERS: ${{ inputs.providers == 'all' && '' || inputs.providers }}
+          LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN: ${{ inputs.require_livekit_listen && '1' || vars.LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -v -rs \
+            simulate/tests/test_live_view_live_providers.py \
+            -k "TestLiveProviderE2ELane" \
+            --junitxml="$RUNNER_TEMP/live-view-live-providers.xml"
+
+      - name: Upload JUnit results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: simulate-live-view-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/live-view-offline.xml
+            ${{ runner.temp }}/live-view-live-providers.xml
+          retention-days: 7
+          if-no-files-found: warn
