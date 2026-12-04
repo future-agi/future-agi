@@ -824,11 +824,16 @@ send nothing. The installer shows what telemetry sends before it asks for the
 first account's email.
 
 If Future AGI's event endpoint rejects delivery, the install pauses event
-delivery instead of retrying on every request: six hours after a 404 or 410,
-the `Retry-After` interval after a 429, and an increasing delay (up to six
-hours for other 4xx responses, one hour for 5xx and network errors) otherwise.
-Events stay in the local outbox within its size limits, a successful delivery
-clears the pause, and the scheduled usage counts are not affected.
+delivery instead of retrying on every request. After a 401, 403, 404, 410, 429,
+5xx response or a network error the events stay in the local outbox (within its
+size limits) and delivery backs off: six hours after a 404 or 410, the
+`Retry-After` interval after a 429, and an increasing delay otherwise (up to
+six hours for other 4xx responses, one hour for 5xx and network errors). A
+400, 413 or 422 response means the endpoint called that batch invalid, so the
+rejected batch is dropped (one warning in the log) instead of retried. Drops
+are bounded to 3 batches per six-hour window: if a fourth batch is rejected,
+it is kept and delivery pauses for six hours. A successful delivery clears the
+pause and the drop count, and the scheduled usage counts are not affected.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the

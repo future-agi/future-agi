@@ -492,7 +492,10 @@ def test_rejected_batch_is_dropped_without_a_pause(backoff_env, monkeypatch, sta
     assert len(remaining) == 1
     assert remaining[0] in both
     assert len(backoff_env.calls) == 1
-    assert not _cooldown_file(instance_id).exists()
+    # The file only counts the drop; it is not a pause.
+    assert _cooldown(backoff_env)["drops"] == 1
+    assert _cooldown(backoff_env)["failures"] == 0
+    assert _seconds_paused(backoff_env) == 0
     assert len(warnings) == 1
     args, kwargs = warnings[0]
     assert args == ("deployment_telemetry_events_dropped",)
@@ -551,9 +554,13 @@ def test_cooldown_file_is_honoured_by_a_fresh_flush(backoff_env, monkeypatch):
         "tfc.deployment_telemetry.events._last_paused_flush",
         backoff_env.clock.now.timestamp(),
     )
+    monkeypatch.setattr(events_module, "_flush_thread", None)
     with patch("tfc.deployment_telemetry.events.threading.Thread") as thread:
         record_event_for_instance(
-            uuid4(), "user_created", actor_type="system_worker", actor_id="x"
+            backoff_env.instance_id,
+            "user_created",
+            actor_type="system_worker",
+            actor_id="x",
         )
     thread.assert_not_called()
 
@@ -660,7 +667,7 @@ def test_cooldown_beyond_its_window_is_expired_not_reclamped(backoff_env, writte
 @pytest.mark.parametrize("garbage", ['{"until": "x"}', "[1]", ""])
 def test_corrupt_cooldown_file_is_replaced_by_the_next_failure(backoff_env, garbage):
     _cooldown_file(backoff_env.instance_id).write_text(garbage, "utf-8")
-    backoff_env.responses.append((400, {}))
+    backoff_env.responses.append((403, {}))
 
     flush_events()
 
@@ -672,12 +679,122 @@ def test_corrupt_cooldown_file_is_replaced_by_the_next_failure(backoff_env, garb
 def test_infinite_failure_count_does_not_abort_the_flush(backoff_env):
     _write_cooldown(backoff_env, 1, failures=float("inf"))
     backoff_env.clock.advance(5)
-    backoff_env.responses.append((400, {}))
+    backoff_env.responses.append((403, {}))
 
     flush_events()
 
     assert _cooldown(backoff_env)["failures"] == 1
     assert _seconds_paused(backoff_env) == 60
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bad", ["corrupt", "infinite"])
+def test_drop_replaces_a_bad_cooldown_file_and_returns_cleanly(backoff_env, bad):
+    if bad == "corrupt":
+        _cooldown_file(backoff_env.instance_id).write_text("{not json", "utf-8")
+    else:
+        _write_cooldown(backoff_env, 1, failures=float("inf"), drops=float("inf"))
+        backoff_env.clock.advance(5)
+    backoff_env.responses.append((400, {}))
+
+    assert flush_events() == 0
+
+    # The bad file is gone: a valid record of one drop took its place, with the
+    # failure count reset and no pause.
+    state = _cooldown(backoff_env)
+    assert state["drops"] == 1
+    assert state["failures"] == 0
+    assert _seconds_paused(backoff_env) == 0
+    assert pending_events() == []
+
+
+def _queue_events(env, count):
+    for number in range(count):
+        store_event(
+            build_event(
+                "user_created",
+                instance_id=env.instance_id,
+                actor_type="human_user",
+                actor_id=f"bulk-{number}",
+                source="web",
+            )
+        )
+
+
+@pytest.mark.django_db
+def test_consecutive_drops_are_bounded_then_the_batch_is_kept_and_paused(
+    backoff_env, monkeypatch
+):
+    warnings = []
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events.logger",
+        SimpleNamespace(warning=lambda *a, **kw: warnings.append((a, kw))),
+    )
+    monkeypatch.setattr(events_module, "EVENT_BATCH_SIZE", 1)
+    _queue_events(backoff_env, 4)  # five events in all
+    backoff_env.responses.append((400, {}))
+
+    for dropped in range(1, events_module.MAX_CONSECUTIVE_DROPS + 1):
+        assert flush_events() == 0
+        assert len(pending_events()) == 5 - dropped
+        assert _seconds_paused(backoff_env) == 0
+    assert len(backoff_env.calls) == 3
+
+    assert flush_events() == 0
+    assert len(backoff_env.calls) == 4
+    assert len(pending_events()) == 2  # the fourth batch is kept
+    assert _seconds_paused(backoff_env) == 6 * 3600
+    assert _cooldown(backoff_env)["last_status"] == 400
+    limit = [
+        w
+        for w in warnings
+        if w[0] == ("deployment_telemetry_events_drop_limit_reached",)
+    ]
+    assert len(limit) == 1
+    assert limit[0][1] == {"status_code": 400, "count": 1}
+
+    # Paused: nothing more is posted or deleted.
+    assert flush_events() == 0
+    assert len(backoff_env.calls) == 4
+    assert len(pending_events()) == 2
+
+
+@pytest.mark.django_db
+def test_a_successful_delivery_resets_the_drop_count(backoff_env, monkeypatch):
+    monkeypatch.setattr(events_module, "EVENT_BATCH_SIZE", 1)
+    _queue_events(backoff_env, 3)  # four events in all
+    backoff_env.responses[:] = [(400, {}), (400, {}), (202, {}), (400, {})]
+
+    assert flush_events() == 0
+    assert flush_events() == 0
+    assert _cooldown(backoff_env)["drops"] == 2
+    assert flush_events() == 1
+    assert not _cooldown_file(backoff_env.instance_id).exists()
+    assert flush_events() == 0
+
+    # Without the reset this would be the fourth drop and would pause instead.
+    assert _cooldown(backoff_env)["drops"] == 1
+    assert _seconds_paused(backoff_env) == 0
+    assert pending_events() == []
+
+
+@pytest.mark.django_db
+def test_each_pause_window_allows_at_most_three_more_drops(backoff_env, monkeypatch):
+    monkeypatch.setattr(events_module, "EVENT_BATCH_SIZE", 1)
+    _queue_events(backoff_env, 8)  # nine events in all
+    backoff_env.responses.append((422, {}))
+
+    for _ in range(4):  # three drops, then the pause
+        flush_events()
+    assert len(pending_events()) == 6
+    assert _seconds_paused(backoff_env) == 6 * 3600
+
+    backoff_env.clock.advance(6 * 3600 + 1)
+    for _ in range(4):  # three more drops, then the next pause
+        flush_events()
+    assert len(backoff_env.calls) == 8
+    assert len(pending_events()) == 3
+    assert _seconds_paused(backoff_env) == 6 * 3600
 
 
 @pytest.mark.django_db

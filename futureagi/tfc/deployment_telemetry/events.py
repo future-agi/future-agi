@@ -89,6 +89,11 @@ _SERVER_BACKOFF = (30, 3600)
 # The receiver answered and called the batch itself invalid; resending the same
 # bytes can never succeed, so the batch is dropped instead of retried.
 _DROP_STATUSES = frozenset({400, 413, 422})
+# An endpoint or proxy that rejects every batch must not empty the outbox: after
+# this many consecutive drops the next rejected batch is kept and delivery
+# pauses for _GONE_PAUSE_SECONDS, which allows at most this many drops per pause
+# window. Any 2xx resets the count.
+MAX_CONSECUTIVE_DROPS = 3
 PRUNE_WHILE_PAUSED_SECONDS = 600
 _COOLDOWN_CACHE_TTL = 30.0
 _cooldown_cache: tuple[str, float, datetime | None] | None = None
@@ -290,24 +295,28 @@ def _cooldown_seconds(status: int | None, retry_after: float | None, failures: i
     return min(base * 2 ** min(failures - 1, 20), cap)
 
 
-def _start_cooldown(instance_id, response) -> None:
-    """Persist a pause after a failed POST. Caller holds the flush lock."""
+def _drop_count(state: dict) -> int:
+    try:
+        return min(max(int(state.get("drops", 0)), 0), MAX_CONSECUTIVE_DROPS)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _write_cooldown(
+    instance_id, *, seconds: float, failures: int, drops: int, status
+) -> None:
+    """Persist the per-install delivery state. Caller holds the flush lock."""
     global _cooldown_cache
     directory = _cooldown_dir()
     if directory is None:
         _cooldown_cache = None
         return
-    previous = _read_cooldown(instance_id) or {}
-    try:
-        failures = min(max(int(previous.get("failures", 0)), 0), 32) + 1
-    except (TypeError, ValueError, OverflowError):
-        failures = 1
-    seconds = _cooldown_seconds(response.status_code, response.retry_after, failures)
     state = {
         "written_at": _now().isoformat(),
         "until": (_now() + timedelta(seconds=seconds)).isoformat(),
         "failures": failures,
-        "last_status": response.status_code,
+        "drops": drops,
+        "last_status": status,
     }
     path = directory / _cooldown_name(instance_id)
     tmp = directory / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
@@ -320,6 +329,61 @@ def _start_cooldown(instance_id, response) -> None:
         tmp.unlink(missing_ok=True)
         logger.warning("deployment_telemetry_cooldown_write_failed", exc_info=True)
     _cooldown_cache = None
+
+
+def _start_cooldown(instance_id, response) -> None:
+    """Persist a pause after a failed POST. Caller holds the flush lock."""
+    previous = _read_cooldown(instance_id) or {}
+    try:
+        failures = min(max(int(previous.get("failures", 0)), 0), 32) + 1
+    except (TypeError, ValueError, OverflowError):
+        failures = 1
+    seconds = _cooldown_seconds(response.status_code, response.retry_after, failures)
+    _write_cooldown(
+        instance_id,
+        seconds=seconds,
+        failures=failures,
+        drops=_drop_count(previous),
+        status=response.status_code,
+    )
+
+
+def _handle_rejected_batch(instance_id, response, paths) -> None:
+    """The receiver called the batch invalid: drop it, but only a bounded number
+    of times in a row. Caller holds the flush lock."""
+    drops = _drop_count(_read_cooldown(instance_id) or {})
+    if drops >= MAX_CONSECUTIVE_DROPS:
+        # Keep the batch. The count restarts, so the next window drops at most
+        # MAX_CONSECUTIVE_DROPS batches before pausing again.
+        _write_cooldown(
+            instance_id,
+            seconds=_GONE_PAUSE_SECONDS,
+            failures=0,
+            drops=0,
+            status=response.status_code,
+        )
+        logger.warning(
+            "deployment_telemetry_events_drop_limit_reached",
+            status_code=response.status_code,
+            count=len(paths),
+        )
+        return
+    for path in paths:
+        delete_event(path)
+    # Not a pause (until is now): only the failure count resets and the drop
+    # count advances.
+    _write_cooldown(
+        instance_id,
+        seconds=0,
+        failures=0,
+        drops=drops + 1,
+        status=response.status_code,
+    )
+    logger.warning(
+        "deployment_telemetry_events_dropped",
+        status_code=response.status_code,
+        count=len(paths),
+    )
 
 
 def _flush_events() -> int:
@@ -371,15 +435,7 @@ def _flush_events() -> int:
                 EVENT_ENDPOINT, payload
             )
             if not response.ok and response.status_code in _DROP_STATUSES:
-                # Only the files in this batch; no pause, the receiver is up.
-                for path in paths:
-                    delete_event(path)
-                _clear_cooldown(instance_id)
-                logger.warning(
-                    "deployment_telemetry_events_dropped",
-                    status_code=response.status_code,
-                    count=len(paths),
-                )
+                _handle_rejected_batch(instance_id, response, paths)
                 return 0
             if not response.ok:
                 _start_cooldown(instance_id, response)
