@@ -33,6 +33,7 @@ from simulate.selectors.agent_fix import (
     verdict_tiers,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs, live_issue
+from simulate.selectors.agent_fix_verify import is_verify_change
 from simulate.selectors.agent_fix_wording import (
     CandidateWording,
     FixNames,
@@ -76,10 +77,17 @@ def open_pull_request(
     """Open the candidate's pull request once and return its URL. Refused when the ref the
     agent runs from (its branch or tag) moved since the fix's commit, whatever the reason
     given: the fix proved its change on that commit alone."""
+    fix_run = candidate.fix_run
+    if is_verify_change(fix_run):
+        raise HostedHarnessError(
+            "fix_verify_no_pull_request",
+            "Verified versions are shipped by making them the environment default,"
+            " not as a pull request.",
+            status_code=422,
+        )
     require_shippable(candidate, override_reason=override_reason)
     if candidate.pull_request_url:
         return candidate.pull_request_url
-    fix_run = candidate.fix_run
     installation_id, repository, ref, commit = github_ship_source(
         fix_run.base_agent_version_id, fix_run.source_run
     )

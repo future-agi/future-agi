@@ -77,6 +77,8 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
         required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
 
+    source_version_id = serializers.UUIDField(required=False)
+
     # Version-specific fields
     commit_message = serializers.CharField(required=False, allow_blank=True, default="")
     observability_enabled = serializers.BooleanField(required=False)

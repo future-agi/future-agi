@@ -43,6 +43,7 @@ export default function FixMyAgentDrawer({
   executionId,
   stats,
   blockedReason,
+  diagnosisOnly = false,
   onLaunch,
   onViewCalls,
 }) {
@@ -114,12 +115,17 @@ export default function FixMyAgentDrawer({
 
   // The primary path out of the diagnosis: start a fix from this run. Shown once
   // the diagnosis has finished, to orgs that have Fix my agent switched on.
+  // For hosted/non-code agents (Vapi, Retell, endpoint), hide Run Epoch and show
+  // the diagnosis-only note instead.
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const canLaunch =
+    !diagnosisOnly &&
     fixAllowed &&
     tab === "diagnosis" &&
     view.status === "completed" &&
     view.goals.length + view.oneOffs.length > 0;
+  const showDiagnosisOnlyNote =
+    diagnosisOnly && tab === "diagnosis" && view.status === "completed";
 
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", sm: 570 }}>
@@ -199,7 +205,7 @@ export default function FixMyAgentDrawer({
           <ImaginePane />
         )}
 
-        {canLaunch && (
+        {(canLaunch || showDiagnosisOnlyNote) && (
           <Box
             sx={{
               px: 2.5,
@@ -209,16 +215,37 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
-            {/* Fix my agent: opens the launch form for this run. */}
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={onLaunch}
-              startIcon={<Iconify icon="solar:magic-stick-3-bold" width={16} />}
-            >
-              Run Epoch
-            </Button>
+            {showDiagnosisOnlyNote ? (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={1}
+                data-testid="diagnosis-only-note"
+              >
+                <Iconify
+                  icon="solar:info-circle-linear"
+                  width={16}
+                  sx={{ color: "text.secondary", flexShrink: 0 }}
+                />
+                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  Diagnosis only — this agent runs outside Future AGI. Apply
+                  changes where it is hosted.
+                </Typography>
+              </Stack>
+            ) : (
+              /* Fix my agent: opens the launch form for this run. */
+              <Button
+                fullWidth
+                variant="contained"
+                color="primary"
+                onClick={onLaunch}
+                startIcon={
+                  <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                }
+              >
+                Run Epoch
+              </Button>
+            )}
           </Box>
         )}
       </Stack>
@@ -236,6 +263,8 @@ FixMyAgentDrawer.propTypes = {
   }),
   // Why the rule blocks a new diagnosis of this run, or null.
   blockedReason: PropTypes.string,
+  // Hosted/non-code agents (Vapi, Retell, endpoint) show diagnosis only, never Run Epoch.
+  diagnosisOnly: PropTypes.bool,
   onLaunch: PropTypes.func,
   onViewCalls: PropTypes.func,
 };

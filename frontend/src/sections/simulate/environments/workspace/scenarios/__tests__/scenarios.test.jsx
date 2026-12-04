@@ -28,7 +28,8 @@ import {
 const { mockSnack } = vi.hoisted(() => ({
   mockSnack: { calls: [], close: () => {} },
 }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({
     enqueueSnackbar: (message, options) => {
       mockSnack.calls.push({ message, options });
@@ -767,5 +768,19 @@ describe("ScenariosStep lifecycle", () => {
     expect(
       await screen.findByText("No scenarios match your filters."),
     ).toBeInTheDocument();
+  });
+
+  it("shows the Must-pass N · of M scenarios banner computed from lifecycle.must_pass (X4)", async () => {
+    const withMustPass = SERVER_ROWS.map((row, idx) => ({
+      ...row,
+      lifecycle: { state: "active", must_pass: idx < 2 },
+    }));
+    listScenarios.mockImplementation(async (_jobId, params) =>
+      queryScenarioFixture(params, withMustPass),
+    );
+    renderStep();
+    expect(
+      await screen.findByTestId("scenarios-must-pass-banner"),
+    ).toHaveTextContent(`Must-pass 2 · of ${withMustPass.length} scenarios`);
   });
 });

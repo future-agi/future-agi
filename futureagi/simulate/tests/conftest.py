@@ -50,6 +50,13 @@ def enable_harness_actors(settings):
 
 
 @pytest.fixture(autouse=True)
+def harness_public_base_url(settings):
+    """A configured public URL, as hosted runs require; a test of the unset or plain
+    HTTP case sets its own value."""
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+
+
+@pytest.fixture(autouse=True)
 def set_workspace_context_fixture(request):
     """Ensure workspace context is set for each test via thread-local storage.
 

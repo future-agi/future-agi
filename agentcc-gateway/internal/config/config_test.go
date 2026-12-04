@@ -473,6 +473,33 @@ func TestLoadFromEnv_ControlPlaneSync(t *testing.T) {
 	}
 }
 
+// The platform's own evaluation API: the origins in
+// AGENTCC_PLATFORM_EVAL_ORIGINS, then BASE_URL, which a Docker install sets
+// in the .env its gateway reads too (a LAN address such as 10.0.0.5:8000).
+func TestLoadFromEnv_PlatformEvalOrigins(t *testing.T) {
+	t.Setenv("AGENTCC_PLATFORM_EVAL_ORIGINS", " https://api.example.com , ,http://localhost:8000")
+	t.Setenv("BASE_URL", " http://10.0.0.5:8000 ")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	want := []string{"https://api.example.com", "http://localhost:8000", "http://10.0.0.5:8000"}
+	if got := cfg.OrgProviders.PlatformEvalOrigins; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("PlatformEvalOrigins = %q, want %q", got, want)
+	}
+
+	t.Setenv("AGENTCC_PLATFORM_EVAL_ORIGINS", "")
+	t.Setenv("BASE_URL", "")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	if got := cfg.OrgProviders.PlatformEvalOrigins; len(got) != 0 {
+		t.Errorf("PlatformEvalOrigins = %q, want none when both are unset", got)
+	}
+}
+
 func testLicensePublicKey(t *testing.T) string {
 	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
