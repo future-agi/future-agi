@@ -2318,6 +2318,19 @@ def _require_public_base_url() -> str:
     return base_url
 
 
+def _refuse_if_saved_telephony_paused(saved_payload: dict[str, Any]) -> None:
+    """Refuse a saved-run rerun or resume while platform telephony is paused."""
+    from simulate.services.hosted_harness_gateway import _effective_connector
+    from simulate.services.phone_telephony import (
+        refuse_while_platform_telephony_paused,
+    )
+
+    credential_names = (saved_payload.get("agent") or {}).get("secret_refs") or {}
+    refuse_while_platform_telephony_paused(
+        saved_payload, _effective_connector(saved_payload, credential_names)
+    )
+
+
 def rerun_calls_in_run(
     test_execution: TestExecution, call_execution_ids: list[uuid.UUID]
 ) -> HostedHarnessJob:
@@ -2333,10 +2346,6 @@ def rerun_calls_in_run(
     from simulate.services.call_rerun import clear_call_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_versioning.backfill import effective_runtime
-    from simulate.services.hosted_harness_gateway import _effective_connector
-    from simulate.services.phone_telephony import (
-        refuse_while_platform_telephony_paused,
-    )
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
     base_url = _require_public_base_url()
@@ -2360,10 +2369,7 @@ def rerun_calls_in_run(
     job_id, saved_payload = saved
     # Paused platform telephony refuses the re-run before any call row is reset, with
     # `auto` resolved from the credential names as the launch resolves it.
-    credential_names = (saved_payload.get("agent") or {}).get("secret_refs") or {}
-    refuse_while_platform_telephony_paused(
-        saved_payload, _effective_connector(saved_payload, credential_names)
-    )
+    _refuse_if_saved_telephony_paused(saved_payload or {})
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
     try:
@@ -2601,6 +2607,7 @@ def resume_run(
             "run_not_resumable", "this run cannot be resumed", status_code=409
         )
 
+    _refuse_if_saved_telephony_paused(initial_job.payload or {})
     base_url = _require_public_base_url()
     try:
         workflow_running = hosted_harness_gateway_workflow_running(str(initial_job.id))
