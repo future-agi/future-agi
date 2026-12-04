@@ -893,6 +893,78 @@ class TestInternalServiceIngestion:
         assert test_execution.agent_version_id == pinned.id
 
 
+@pytest.mark.django_db
+class TestPinnedAgentPrompt:
+    @staticmethod
+    def _pinned_job(organization, workspace, version):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.models import HostedHarnessJob
+
+        return HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            run_id=uuid.uuid4(),
+            idempotency_key=uuid.uuid4().hex,
+            request_digest=uuid.uuid4().hex,
+            schema_version="1.6",
+            seed=1,
+            artifact_level="standard",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+            scenario_count=1,
+            payload={
+                "metadata": {"version_pins": {"agent_version_id": str(version.id)}},
+                "agent": {
+                    "connector": "phone",
+                    "config": {"target_system_prompt": "Pinned job prompt"},
+                },
+                "runtime": {"max_duration_seconds": 600},
+            },
+        )
+
+    def _execution_naming(self, run_test, agent_definition, organization, workspace):
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_test_execution,
+        )
+
+        version = agent_definition.create_version(
+            description="v1 prompt", commit_message="v1", status="active"
+        )
+        job = self._pinned_job(organization, workspace, version)
+        return create_alk_sim_test_execution(
+            run_test, harness_job_id=str(job.id), agent_version=version
+        )
+
+    def test_a_job_outside_the_run_s_organization_gives_no_pinned_prompt(
+        self, run_test, agent_definition
+    ):
+        from accounts.models import Organization
+        from simulate.services.alk_simulate_ingestion import _pinned_agent_prompt
+
+        other = Organization.objects.create(name="Other org")
+        test_execution = self._execution_naming(run_test, agent_definition, other, None)
+
+        prompt = _pinned_agent_prompt(test_execution)
+
+        assert prompt == ""
+        description = prompt or agent_definition.description
+        assert description == "Agent under test for ALK ingestion"
+
+    def test_a_job_in_the_run_s_organization_still_gives_its_pinned_prompt(
+        self, run_test, agent_definition, organization, workspace
+    ):
+        from simulate.services.alk_simulate_ingestion import _pinned_agent_prompt
+
+        test_execution = self._execution_naming(
+            run_test, agent_definition, organization, workspace
+        )
+
+        assert _pinned_agent_prompt(test_execution) == "Pinned job prompt"
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestMixedResultRollup:
