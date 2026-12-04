@@ -311,7 +311,7 @@ const TABS = [
 ];
 
 /*
-  The rail groups sibling views so it stays short as features land. Setup
+  The rail groups sibling views so it stays short as features land. World
   holds what defines the environment; Runs holds everything that ran against
   it (simulations, epochs, RL training). A group with more than one view shows
   them as a second row. History stays a tab of its own (environment, agent and
@@ -320,7 +320,7 @@ const TABS = [
 */
 const TAB_GROUPS = [
   { id: "overview", label: "Overview", children: ["overview"] },
-  { id: "setup", label: "Setup", children: ["world", "contract", "actors"] },
+  { id: "setup", label: "World", children: ["world", "contract", "actors"] },
   {
     id: "scenarios",
     label: "Scenarios",
@@ -347,8 +347,9 @@ const TAB_GROUPS = [
      the environment's own version pill. */
   { id: "history", label: "History", children: ["history"] },
 ];
-/* Inside a group, a view can read differently than it did as a tab. */
-const SUB_TAB_LABEL = { runs: "Simulations" };
+/* Inside a group, a view can read differently than its own name, so the
+   second row never repeats the group's: World → Tools & data, Runs → Simulations. */
+const SUB_TAB_LABEL = { world: "Tools & data", runs: "Simulations" };
 
 const PANEL_IDS = TABS.map((t) => t.id);
 /* Tabs that need a built environment — hidden until the first build finishes. */
