@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0141_backfill_hosted_production_projects"),
+        ("simulate", "0143_hosted_harness_event_live_indexes"),
     ]
 
     operations = [

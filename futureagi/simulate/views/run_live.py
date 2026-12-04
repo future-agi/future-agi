@@ -2,16 +2,31 @@
 
 from __future__ import annotations
 
+import uuid
+from typing import cast
+
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from accounts.models.workspace import Workspace
+from simulate.models import TestExecution
+from simulate.selectors.live_events import (
+    InvalidLiveEventsCursorError,
+    list_live_run_events,
+    parse_live_events_cursor,
+    scoped_live_events_execution,
+)
+from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
 from simulate.selectors.run_cost import (
     get_run_cost,
     get_scoped_execution_for_cost,
 )
+from simulate.selectors.run_resume import ResumeRefused, resume_plan
+from simulate.selectors.runs import user_runs
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
     LiveRunEventsQuerySerializer,
@@ -28,7 +43,9 @@ from simulate.serializers.live_view import (
     SimulationRunGroupCreateResponseSerializer,
     SimulationRunGroupDetailResponseSerializer,
 )
+from simulate.services.harness_provider import request_workspace
 from simulate.services.live_view_flag import live_view_enabled
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -75,6 +92,45 @@ def _check_live_view_gate(request, *, check_org: bool = True) -> Response | None
     return None
 
 
+def _request_workspace(request):
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        return workspace
+    workspace_id = request.headers.get("X-Workspace-Id")
+    if not workspace_id:
+        return None
+    try:
+        parsed_workspace_id = uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError):
+        raise PermissionDenied("Access denied to this workspace") from None
+    organization = _request_organization(request)
+    if organization is None:
+        raise PermissionDenied("Access denied to this workspace")
+    workspace = (
+        Workspace.no_workspace_objects.select_related("organization")
+        .filter(
+            id=parsed_workspace_id,
+            organization=organization,
+            is_active=True,
+        )
+        .first()
+    )
+    if workspace is None or not request.user.can_access_workspace(workspace):
+        raise PermissionDenied("Access denied to this workspace")
+    return workspace
+
+
+def _execution_not_found_response() -> Response:
+    return Response(
+        build_error_envelope(
+            "Test execution not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="not_found",
+        ),
+        status=status.HTTP_404_NOT_FOUND,
+    )
+
+
 class RunLiveSnapshotView(APIView):
     """GET: derived live run snapshot, counters, banners, and per-trial states."""
 
@@ -89,7 +145,14 @@ class RunLiveSnapshotView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = scoped_live_execution(
+            test_execution_id=test_execution_id,
+            organization=_request_organization(request),
+            workspace=request_workspace(request),
+        )
+        if execution is None:
+            return _execution_not_found_response()
+        return Response(get_live_run_snapshot(execution), status=status.HTTP_200_OK)
 
 
 class RunLiveEventsView(APIView):
@@ -107,7 +170,50 @@ class RunLiveEventsView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+
+        raw_after = request.query_params.get("after")
+        try:
+            parse_live_events_cursor(raw_after)
+        except InvalidLiveEventsCursorError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="invalid_cursor",
+                    details={"after": [str(exc)]},
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_scenario_key = request.query_params.get("scenario_key")
+        if raw_scenario_key is not None and not raw_scenario_key.strip():
+            return Response(
+                build_error_envelope(
+                    "scenario_key may not be blank.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="invalid",
+                    details={"scenario_key": ["This field may not be blank."]},
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        workspace = _request_workspace(request)
+        execution = scoped_live_events_execution(
+            test_execution_id=test_execution_id,
+            organization=_request_organization(request),
+            workspace=workspace,
+        )
+        if execution is None:
+            return _execution_not_found_response()
+
+        query = request.validated_query_data
+        page = list_live_run_events(
+            execution,
+            after=raw_after,
+            limit=query["limit"],
+            scenario_key=query.get("scenario_key"),
+        )
+        return Response(page, status=status.HTTP_200_OK)
 
 
 class RunLiveTrialView(APIView):
@@ -135,6 +241,24 @@ class RunResumePlanView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _scoped_execution(request, test_execution_id) -> TestExecution | None:
+        organization = _request_organization(request)
+        if organization is None:
+            return None
+        return cast(
+            TestExecution | None,
+            TestExecution.no_workspace_objects.filter(
+                user_runs("hosted_harness_job__"),
+                run_test_workspace_filter(request, "run_test"),
+                id=test_execution_id,
+                run_test__organization=organization,
+                run_test__deleted=False,
+            )
+            .select_related("run_test")
+            .first(),
+        )
+
     @validated_request(
         responses={
             200: RunResumePlanResponseSerializer,
@@ -147,7 +271,30 @@ class RunResumePlanView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        test_execution = self._scoped_execution(request, test_execution_id)
+        if test_execution is None:
+            return Response(
+                build_error_envelope(
+                    "Test execution not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="not_found",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        plan = resume_plan(test_execution)
+        if isinstance(plan, ResumeRefused):
+            return Response(
+                build_error_envelope(
+                    plan.message,
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=plan.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(
+            RunResumePlanResponseSerializer(plan).data,
+            status=status.HTTP_200_OK,
+        )
 
 
 class RunCostView(APIView):
@@ -227,6 +374,9 @@ class SharedRunReportView(APIView):
         field_inspectors=[NullableLiveViewRefInspector],
     )
     def get(self, request, token, *args, **kwargs):
+        # Runtime implementation resolves organization from the share token's TestExecution
+        # before evaluating live_view_enabled(org=execution.organization) so org-allowlist
+        # rollout works on unauthenticated share links.
         gate = _check_live_view_gate(request, check_org=False)
         if gate is not None:
             return gate

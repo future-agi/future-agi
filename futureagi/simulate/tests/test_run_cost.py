@@ -1534,6 +1534,11 @@ def test_crossing_free_and_paid_tier_boundaries_uses_prior_period_usage(
         execution_status=TestExecution.ExecutionStatus.COMPLETED,
     )
     assert attempt is not None
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        created_at=t0 - timedelta(minutes=1),
+        expires_at=t0 + timedelta(hours=1),
+    )
+    attempt.refresh_from_db()
     exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="cross-1")
     exec_two, _, _ = _add_trial(execution, job, attempt, scenario_key="cross-2")
     # 20 min (55 -> 75: 5 free + 15 @ $0.08 = 120 cr) + 30 min (75 -> 105: 25 @ $0.08 + 5 @ $0.05 = 225 cr) = 345 cr.
@@ -1625,6 +1630,11 @@ def test_crossing_free_and_paid_tier_boundaries_uses_prior_period_usage(
         execution_status=TestExecution.ExecutionStatus.COMPLETED,
     )
     assert attempt_ent is not None
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_ent.id).update(
+        created_at=t0 - timedelta(minutes=1),
+        expires_at=t0 + timedelta(hours=1),
+    )
+    attempt_ent.refresh_from_db()
     he_ent, _, _ = _add_trial(exec_ent, job_ent, attempt_ent, scenario_key="ent-1")
     attempt_ent.usage_report = {
         "schema_version": "futureagi.harness-usage.v1",
