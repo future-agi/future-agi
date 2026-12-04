@@ -305,18 +305,21 @@ def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, 
 
 def _with_reused_agent_names(
     organization_id: Any, workspace_id: Any, payload: dict[str, Any]
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Any]:
     """A preflight of a creation that builds an agent connected already reads the
-    names that agent's version holds as given: its keys are the ones built with."""
+    names that agent's version holds as given: its keys are the ones built with. A
+    row recorded at build lends its names to no such creation. Returned with the
+    refusal the creation would get for reusing it, if any (``reused_key_refusal``)."""
     from simulate.services.harness_agent_versions import (
         agent_version_secret_ref,
-        reused_agent_runtime,
+        recorded_at_build,
+        reused_agent_version,
         version_credential_names,
     )
 
-    runtime = reused_agent_runtime(organization_id, workspace_id, payload)
-    if runtime is None:
-        return payload
+    runtime, refusal = reused_agent_version(organization_id, workspace_id, payload)
+    if runtime is None or recorded_at_build(runtime):
+        return payload, refusal
     agent = payload["agent"]
     refs = {
         **{
@@ -325,7 +328,7 @@ def _with_reused_agent_names(
         },
         **(agent.get("secret_refs") or {}),
     }
-    return {**payload, "agent": {**agent, "secret_refs": refs}}
+    return {**payload, "agent": {**agent, "secret_refs": refs}}, refusal
 
 
 def _environment_build_runtime(
@@ -2456,6 +2459,9 @@ class HostedHarnessProvider:
         workspace = request_workspace(request)
         version_bound = False
         agent_reused = False
+        # Why the agent this creation would reuse can't lend it its key, if it can't:
+        # its bind would refuse it, so it is refused below before anything is written.
+        reused_refusal = None
         # The row recorded at build time this creation is built from, if it is: only
         # the record branch below sets it, and only its job reads that row's values.
         recorded_build = None
@@ -2465,10 +2471,10 @@ class HostedHarnessProvider:
             )
             if connected_runtime is None:
                 from simulate.services.harness_agent_versions import (
-                    reused_agent_runtime,
+                    reused_agent_version,
                 )
 
-                connected_runtime = reused_agent_runtime(
+                connected_runtime, reused_refusal = reused_agent_version(
                     organization.id, getattr(workspace, "id", None), payload
                 )
                 agent_reused = connected_runtime is not None
@@ -2489,6 +2495,7 @@ class HostedHarnessProvider:
             connected_runtime = None
             version_bound = False
             agent_reused = False
+            reused_refusal = None
         if (
             connected_runtime is None
             and (payload.get("source") or {}).get("kind") == "provider"
@@ -2578,6 +2585,10 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and reused_refusal is not None:
+                # Before anything is written or spent, as its bind would refuse it; a
+                # replay answers with its job.
+                raise reused_refusal
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import values_gate
 
@@ -2875,7 +2886,7 @@ class HostedHarnessProvider:
             return Response(exc.as_dict(), status=exc.status_code)
         from simulate.services.hosted_harness import clamp_parallelism
 
-        payload = _with_reused_agent_names(
+        payload, reused_refusal = _with_reused_agent_names(
             getattr(request_organization(request), "id", None),
             getattr(request_workspace(request), "id", None),
             payload,
@@ -2886,6 +2897,18 @@ class HostedHarnessProvider:
             payload,
             workspace_id=getattr(request_workspace(request), "id", None),
         )
+        if reused_refusal is not None:
+            # The creation would be refused for the agent it reuses: not ready.
+            checks.append(
+                _check(
+                    "credentials",
+                    "Provider key",
+                    "failed",
+                    reused_refusal.message,
+                    missing=(reused_refusal.details or {}).get("names") or (),
+                    fix="Start the run from the agent's version on the Agents page",
+                )
+            )
         failed = any(check["status"] == "failed" for check in checks)
         runtime_name, runtime_digest = sandbox_runtime_reference()
         # Continuous advisory surface (C4 §4 pin ii / §5). ``parallelism_enabled``

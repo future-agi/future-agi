@@ -22,6 +22,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services import harness_agent_changes as agent_changes
 from simulate.services.agent_definition import is_masked
 from simulate.services.agent_versions import production_version
@@ -35,8 +36,11 @@ from simulate.services.harness_agent_versions import (
     record_version_at_build,
     recorded_build_digest,
     recorded_values_withheld,
+    reused_agent_runtime,
+    reused_agent_version,
     values_row,
     version_build_refusal,
+    version_credential_names,
     version_values_for,
 )
 from simulate.services.harness_provider import _rerun_credentials_agent
@@ -79,7 +83,12 @@ from simulate.tests.test_build_from_agent import (
 from simulate.tests.test_build_from_agent import (
     hosted as hosted,  # noqa: F401 - fixture
 )
-from simulate.tests.test_harness_agent_creation import _body, _job, _post
+from simulate.tests.test_harness_agent_creation import (
+    PREFLIGHT_URL,
+    _body,
+    _job,
+    _post,
+)
 from simulate.tests.test_harness_agent_creation import (
     client as client,  # noqa: F401 - fixture
 )
@@ -473,28 +482,267 @@ def test_a_build_of_another_shape_naming_a_recorded_version_gets_no_key(
     assert HostedHarnessJob.no_workspace_objects.count() == 1
 
 
+def _needed_keys(version, connector):
+    """The names ``connector`` needs that ``version``'s row holds, sorted."""
+    held = set(version_credential_names(_side_of(version)))
+    return sorted(set(CONNECTOR_ALIASES.get(connector, ())) & held)
+
+
 @pytest.mark.parametrize("switch", ["on", "off"])
-def test_an_agent_reused_on_its_assistant_binds_no_key_of_a_recorded_row(
-    client, settings, user, workspace, gates, switch
+@pytest.mark.parametrize("kind", ["vapi", "retell", "livekit_bridge", "phone"])
+def test_a_reused_agent_needing_keys_a_recorded_row_holds_is_refused_at_the_bind(
+    client, settings, user, workspace, gates, kind, switch
 ):
     from simulate.services.harness_agent_versions import _bind_connected_agent
 
-    version, built = _recorded_build(client, user, workspace)
+    version = _model_version(user, workspace, kind)
+    built = _job(_post(client, workspace, _naming(version)))
+    assert built.recorded_build_runtime_id == _side_of(version).id
+    needed = _needed_keys(version, KINDS[kind]["connector"])
+    # A Vapi, Retell or LiveKit row holds its connector's keys; a phone row none.
+    assert bool(needed) == bool(KINDS[kind]["names"])
     _switched(settings, switch)
     job = _copied(built)
+    job.refresh_from_db()
+    before = (copy.deepcopy(job.payload), job.agent_version_id)
 
     # The bind a creation naming no agent reaches when its assistant is the agent's.
-    bound = _bind_connected_agent(
-        job, version.agent_definition, {"name": "reused"}, reused=True
-    )
+    def bind():
+        return _bind_connected_agent(
+            job, version.agent_definition, {"name": "reused"}, reused=True
+        )
 
+    if needed:
+        # The row lends its keys only to the build made from it: refused, naming
+        # the keys and never their values, and nothing is written to the job.
+        with pytest.raises(HostedHarnessError) as refused:
+            bind()
+        assert refused.value.code == "provider_credentials_missing"
+        assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert refused.value.details == {"names": needed}
+        assert all(name in refused.value.message for name in needed)
+        row = KINDS[kind]["row"]
+        for field in ("api_key", "api_secret"):
+            if row.get(field):
+                assert row[field] not in str(refused.value.as_dict())
+        job.refresh_from_db()
+        assert (job.payload, job.agent_version_id) == before
+        assert job.recorded_build_runtime_id is None
+        return
+    # A phone agent needs no key of the row: bound as before, with no key name.
+    bound = bind()
     job.refresh_from_db()
     assert bound.id == version.id
     assert job.agent_version_id == version.id
-    refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
-    assert not set(refs) & NAMES
+    assert (job.payload.get("agent") or {}).get("secret_refs") == {}
     assert job.recorded_build_runtime_id is None
-    _no_value_of_the_version(job)
+    assert pinned_credential_values(job) == {}
+
+
+# --- a build reusing an agent on its shared key, whose production row was recorded --
+
+# The kinds a build reaches over HTTP on the agent's shared key. A build of an
+# ordinary row (``..._no_build_recorded_is_not_refused``) runs on the version's own
+# settings, whose LiveKit URL these tests do not pin, so it covers Vapi and Retell.
+REUSED_KINDS = ["vapi", "retell", "livekit_bridge"]
+LENT_KINDS = ["vapi", "retell"]
+
+
+def _later_keys(kind):
+    """Every key of ``kind``'s row, typed afresh."""
+    return FRESH_KEYS.get(kind) or {
+        name: f"val-{kind}-2" for name in sorted(KINDS[kind]["names"])
+    }
+
+
+def _reused_after_the_record(
+    client, user, workspace, kind, *, recorded=True, owned=True
+):
+    """A version of ``kind`` a build recorded, its agent connected since by a later
+    version that is not production yet: a build on the agent's assistant finds the
+    agent and reuses it on the recorded version. With ``recorded`` False the row's
+    marker is taken off, as for a row no build recorded; with ``owned`` False no
+    later version is made, so the agent has no owner and is not found."""
+    version = _model_version(user, workspace, kind)
+    built = _job(_post(client, workspace, _naming(version)))
+    runtime = _side_of(version)
+    assert built.recorded_build_runtime_id == runtime.id
+    later = None
+    if owned:
+        later = create_agent_version(
+            version.agent_definition,
+            parent=version,
+            env=None,
+            secret_values=_later_keys(kind),
+            trigger=Trigger.CREDENTIALS,
+            activate=False,
+        )
+    if not recorded:
+        stored = dict(runtime.agent_payload)
+        stored.pop(RECORDED_AT_BUILD)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=stored
+        )
+    version.refresh_from_db()
+    # The state the build starts from: the agent is connected (when ``owned``), so
+    # it is found on its assistant, and its production is still the version a build
+    # recorded.
+    assert connected_agent(version.agent_definition_id) == owned
+    assert version.status == Statuses.ACTIVE
+    if later is not None:
+        later.refresh_from_db()
+        assert later.status != Statuses.ACTIVE
+    return version
+
+
+def _reusing(kind):
+    """A build naming no agent, on the assistant (or LiveKit agent name and URL) of
+    ``kind``'s agent and typing keys of its own, as the create form sends one."""
+    if kind == "livekit_bridge":
+        row = KINDS[kind]["row"]
+        return _body(
+            "livekit",
+            mode="connect_only",
+            config={
+                "agent_name": row["agent_name"],
+                "target_system_prompt": "You are the front desk.",
+                "livekit_url": row["server_url"],
+            },
+            values={
+                "LIVEKIT_API_KEY": "lk-key-typed",
+                "LIVEKIT_API_SECRET": "lk-secret-typed",
+            },
+            source=None,
+        )
+    target = "assistant_id" if kind == "vapi" else "agent_id"
+    return _body(
+        KINDS[kind]["connector"],
+        mode="connect_only",
+        config={target: KINDS[kind]["agent"]["assistant_id"]},
+        values={name: f"val-{kind}-typed" for name in KINDS[kind]["names"]},
+        source=None,
+    )
+
+
+def _create_preflight(client, workspace, body):
+    return client.post(
+        PREFLIGHT_URL, body, format="json", HTTP_X_WORKSPACE_ID=str(workspace.id)
+    )
+
+
+@pytest.mark.parametrize("kind", REUSED_KINDS)
+def test_a_build_reusing_an_agent_on_a_recorded_production_row_is_refused_up_front(
+    client, user, workspace, gates, kind
+):
+    version = _reused_after_the_record(client, user, workspace, kind)
+    needed = _needed_keys(version, KINDS[kind]["connector"])
+    assert needed == sorted(KINDS[kind]["names"])
+    jobs = HostedHarnessJob.no_workspace_objects.count()
+
+    # The bind's own refusal answers the same 422, so the bind must never be
+    # reached: the creation refuses before its transaction starts.
+    with patch(
+        "simulate.services.harness_agent_versions._bind_connected_agent",
+        side_effect=AssertionError("the creation reached the bind"),
+    ) as bind:
+        response = _post(client, workspace, _reusing(kind))
+
+    # The row lends its keys only to the build made from it, so this run could
+    # never reach its target: refused, naming the keys, and no job is made.
+    bind.assert_not_called()
+    refused_with = response.status_code
+    assert refused_with == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
+    refusal = response.json()
+    assert refusal["error"] == "provider_credentials_missing"
+    assert refusal["names"] == needed
+    assert "Agents page" in refusal["message"]
+    assert HostedHarnessJob.no_workspace_objects.count() == jobs
+
+
+@pytest.mark.parametrize("kind", REUSED_KINDS)
+def test_the_create_preflight_of_that_build_is_not_ready_and_names_the_keys(
+    client, user, workspace, gates, kind
+):
+    version = _reused_after_the_record(client, user, workspace, kind)
+
+    response = _create_preflight(client, workspace, _reusing(kind))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert body["ready_to_submit"] is False
+    assert body["state"] == "failed"
+    [check] = [one for one in body["checks"] if one["id"] == "credentials"]
+    assert check["status"] == "failed"
+    assert check["label"] == "Provider key"
+    assert check["missing"] == _needed_keys(version, KINDS[kind]["connector"])
+    assert "Agents page" in check["detail"]
+
+
+@pytest.mark.parametrize("kind", LENT_KINDS)
+def test_a_build_reusing_an_agent_on_a_row_no_build_recorded_is_not_refused(
+    client, user, workspace, gates, kind
+):
+    version = _reused_after_the_record(client, user, workspace, kind, recorded=False)
+
+    preflight = _create_preflight(client, workspace, _reusing(kind))
+    response = _post(client, workspace, _reusing(kind))
+
+    # An ordinary row is lent to the agent's builds: no provider-key check fails,
+    # and the build is made on the agent's version with the row's key name.
+    assert preflight.status_code == status.HTTP_200_OK, preflight.content
+    assert all(one["id"] != "credentials" for one in preflight.json()["checks"])
+    assert response.json().get("error") != "provider_credentials_missing"
+    job = _job(response)
+    assert job.agent_version_id == version.id
+    assert set(job.payload["agent"]["secret_refs"]) == KINDS[kind]["names"]
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["unnamed", "names_version"])
+@pytest.mark.parametrize("kind", REUSED_KINDS)
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "unowned"])
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "unrecorded"])
+def test_the_reused_lookup_answers_as_before_and_refuses_only_a_recorded_rows_keys(
+    client, user, workspace, gates, recorded, owned, kind, named
+):
+    from simulate.services.harness_agent_versions import _shared_key, provider_agent
+
+    version = _reused_after_the_record(
+        client, user, workspace, kind, recorded=recorded, owned=owned
+    )
+    payload = _reusing(kind)
+    if named:
+        payload["metadata"] = {"agent_version_id": str(version.id)}
+    organization_id = version.agent_definition.organization_id
+    runtime = _side_of(version)
+    # Only an agent with an owner is found on its key, and then on this version.
+    found = provider_agent(
+        organization_id, workspace.id, _shared_key(payload), lock=False
+    )
+    assert (found is not None) == owned
+    if found is not None:
+        assert found.id == version.agent_definition_id
+    # The lookup's answer before it was split: the production row when it builds
+    # from here, else None.
+    before = (
+        runtime
+        if found is not None and version_build_refusal(found.id, runtime) is None
+        else None
+    )
+    # Not empty: an owned agent's unrecorded row builds, a recorded one does not.
+    assert (before is not None) == (owned and not recorded)
+
+    answered = reused_agent_runtime(organization_id, workspace.id, payload)
+    buildable, refusal = reused_agent_version(organization_id, workspace.id, payload)
+
+    assert getattr(answered, "id", None) == getattr(before, "id", None)
+    assert getattr(buildable, "id", None) == getattr(before, "id", None)
+    needed = _needed_keys(version, KINDS[kind]["connector"])
+    assert needed
+    refused = owned and recorded and not named
+    assert (refusal is not None) == refused
+    if refusal is not None:
+        assert refusal.code == "provider_credentials_missing"
+        assert refusal.details == {"names": needed}
 
 
 # --- an environment pinned to the version before a build recorded it ---------------

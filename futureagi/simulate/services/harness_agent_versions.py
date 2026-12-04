@@ -4850,6 +4850,39 @@ def _bind_environment_agent(
     return version
 
 
+def reused_key_refusal(
+    runtime: HarnessAgentVersionRuntime | None, agent: Mapping[str, Any]
+) -> HostedHarnessError | None:
+    """The refusal of a run that reuses an agent whose version row was recorded at
+    build, on any connector whose keys the row holds (Vapi, Retell, LiveKit). A
+    reused agent's job is never the build made from that row, so the row lends it no
+    key and the run could not reach its target. None for any other row, or for a
+    connector that needs none of the row's keys. It names the keys, never values."""
+    if runtime is None or not recorded_at_build(runtime):
+        return None
+    connector = str(agent.get("connector") or "").strip().lower()
+    stored_connector = str((runtime.agent_payload or {}).get("connector") or "")
+    if connector in ("", "auto") and stored_connector in SETTLED_PROVIDER_CONNECTORS:
+        # As the bind settles it: the build runs the connector its version has.
+        connector = stored_connector
+    needed = sorted(
+        set(CONNECTOR_ALIASES.get(connector, ()))
+        & set(version_credential_names(runtime))
+    )
+    if not needed:
+        return None
+    one = len(needed) == 1
+    return HostedHarnessError(
+        "provider_credentials_missing",
+        f"This agent's {', '.join(needed)} {'is' if one else 'are'} kept for runs"
+        " built from its saved version, so this run can't use"
+        f" {'it' if one else 'them'} and wasn't started. Start the run from the"
+        " agent's version on the Agents page.",
+        status_code=422,
+        details={"names": needed},
+    )
+
+
 def _bind_connected_agent(
     job: HostedHarnessJob,
     definition: AgentDefinition,
@@ -4883,7 +4916,8 @@ def _bind_connected_agent(
     # A row a build recorded binds only the build the server made from it. Anything
     # else is told so here (409), or, for an agent reused on its source or key, binds
     # no name of it, as before the row was recorded: its values are withheld at the
-    # read either way (``version_values_for``).
+    # read either way (``version_values_for``). A reused agent whose connector needs
+    # keys the row holds is refused below (``reused_key_refusal``).
     lent = not recorded_at_build(runtime) or built_from(job, runtime)
     if not lent and not reused:
         raise _recorded_build_refused(
@@ -4925,6 +4959,11 @@ def _bind_connected_agent(
     ):
         # Settled when the version was checked; the build runs what its version is.
         agent["connector"] = stored_connector
+    if reused and not lent:
+        # The creation refuses this before anything is written; this is the backstop.
+        refusal = reused_key_refusal(runtime, agent)
+        if refusal is not None:
+            raise refusal
     metadata.update(
         agent_definition_owner=CONNECTED_OWNER,
         agent_definition_id=str(definition.id),
@@ -5057,6 +5096,37 @@ def reused_agent_runtime(
     """The version a creation naming no agent builds because its source or assistant
     already has a connected agent: production, else the latest. None when it has
     none, or when the agent there was made by environments."""
+    return reused_agent_version(organization_id, workspace_id, payload)[0]
+
+
+def reused_agent_version(
+    organization_id: Any, workspace_id: Any, payload: Mapping[str, Any]
+) -> tuple[HarnessAgentVersionRuntime | None, HostedHarnessError | None]:
+    """What a creation naming no agent reuses: the version's row when it builds from
+    here (``reused_agent_runtime``), and the refusal the bind would answer when the
+    agent's production row was recorded at build and holds keys the creation's
+    connector needs (``reused_key_refusal``). The bind finds the agent the same way
+    but takes any production row, so the refusal is asked of every row it binds."""
+    # Naming an agent or a version skips this: the bind's backstop covers those.
+    found = _reused_agent(organization_id, workspace_id, payload)
+    if found is None:
+        return None, None
+    definition, runtime = found
+    buildable = (
+        runtime if version_build_refusal(definition.id, runtime) is None else None
+    )
+    # A creation naming a version binds that one, not production: left to the bind.
+    named = (payload.get("metadata") or {}).get("agent_version_id")
+    agent = payload.get("agent") or {}
+    refusal = None if named else reused_key_refusal(runtime, agent)
+    return buildable, refusal
+
+
+def _reused_agent(
+    organization_id: Any, workspace_id: Any, payload: Mapping[str, Any]
+) -> tuple[AgentDefinition, HarnessAgentVersionRuntime | None] | None:
+    """The connected agent a creation naming no agent reuses, and its production
+    version's row, whether or not that row builds from here."""
     from simulate.services.agent_connect import (
         build_connect_source,
         existing_connected_agent,
@@ -5089,7 +5159,7 @@ def reused_agent_runtime(
         return None
     version = _production_version(definition.id)
     runtime = _side_row(version.id) if version is not None else None
-    return runtime if version_build_refusal(definition.id, runtime) is None else None
+    return definition, runtime
 
 
 def _production_version(definition_id: Any) -> AgentVersion | None:
