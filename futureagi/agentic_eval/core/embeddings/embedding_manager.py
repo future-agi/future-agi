@@ -25,20 +25,6 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-
-class FewShotExamples(list):
-    """Few-shot content blocks, with how many examples they hold.
-
-    An example's label block cannot be told apart, by its text, from an input
-    that starts the same way, so the producer says how many examples it made.
-    A copy that loses this attribute (serialised, or built elsewhere) leaves
-    the reader to count the blocks itself.
-    """
-
-    def __init__(self, blocks=(), example_count: int = 0):
-        super().__init__(blocks)
-        self.example_count = example_count
-
 from analytics.utils import mixpanel_slack_notfy
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.develop_dataset import Cell
@@ -57,6 +43,21 @@ _TENANT_SCOPED_TABLES = (FEEDBACK_TABLE_NAME, GROUND_TRUTH_TABLE_NAME)
 
 # Default DB-layer cosine-distance cap for tenant tables when caller passes none.
 _TENANT_DEFAULT_COLUMN_THRESHOLD = 0.35
+
+
+class FewShotExamples(list):
+    """Few-shot content blocks, with how many examples they hold.
+
+    An example's label block cannot be told apart, by its text, from an input
+    that starts the same way, so the producer says how many examples it made.
+    A copy that loses this attribute (serialised, or built elsewhere) leaves
+    the reader to count the blocks itself.
+    """
+
+    def __init__(self, blocks=(), example_count: int = 0):
+        super().__init__(blocks)
+        self.example_count = example_count
+
 
 def log_performance(func):
     @wraps(func)
