@@ -38,6 +38,7 @@ from simulate.models import (
     HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessManifest,
     SimulateEvalConfig,
 )
 from simulate.models import (
@@ -52,6 +53,7 @@ from simulate.serializers.live_view import LiveTrialEvidenceResponseSerializer
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness import (
     RERUN_EXECUTION_KEYS,
+    HostedHarnessError,
     register_attempt,
     rerun_calls_in_run,
 )
@@ -2092,29 +2094,101 @@ class TestLiveTrialEvidenceReceiptAuthority:
             "legacy_pre_deploy_tool_a"
         ]
 
-        # (c) Legacy Attempt 2 (uploaded_tool_traces=NULL) after rerun with NO new trace must STILL
-        # exclude Attempt 1's older tool_trace, while an Attempt 2 pre-deploy trace is preserved.
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-            state=HostedHarnessJob.State.COMPLETED,
-            current_stage="completed",
-            terminal_at=timezone.now(),
+        # (c) Suspended Attempt 1 upload finishing AFTER a replacement legacy Attempt 2 starts:
+        # ingest_artifact re-validates attempt currency under final locks and fences Attempt 1
+        # (never inserting the artifact or recording uploaded_tool_traces), and Attempt 2's receipt
+        # cannot inherit Attempt 1's trace (nor any unverified created_at >= attempt_2.created_at row).
+        suspended_trace_bytes = (
+            json.dumps(
+                {
+                    "id": "tc-attempt1-suspended",
+                    "name": "suspended_attempt1_tool",
+                    "status": "ok",
+                    "latency_ms": 95,
+                    "arguments": {"race": True},
+                    "result": {"ok": True},
+                    "at": base_ts + 1.5,
+                }
+            )
+            + "\n"
+        ).encode("utf-8")
+        suspended_trace_sha = hashlib.sha256(suspended_trace_bytes).hexdigest()
+        replacement_holder: dict[str, HostedHarnessAttempt] = {}
+        original_put_object = storage.put_object
+
+        def _suspend_and_register_legacy_attempt_2(
+            bucket_name, object_name, data, length, content_type=None, metadata=None
+        ):
+            original_put_object(
+                bucket_name,
+                object_name,
+                data,
+                length,
+                content_type=content_type,
+                metadata=metadata,
+            )
+            if (
+                suspended_trace_sha in object_name
+                and "attempt_2" not in replacement_holder
+            ):
+                HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                    state=HostedHarnessJob.State.COMPLETED,
+                    current_stage="completed",
+                    terminal_at=timezone.now(),
+                )
+                TestExecutionModel.no_workspace_objects.filter(
+                    id=job.test_execution_id
+                ).update(
+                    status=TestExecutionModel.ExecutionStatus.COMPLETED,
+                    completed_at=timezone.now(),
+                )
+                job.refresh_from_db()
+                job.test_execution.refresh_from_db()
+                with override_settings(HARNESS_PUBLIC_BASE_URL=BASE_URL):
+                    rerun_calls_in_run(job.test_execution, [call_a.id])
+                next_attempt = register_attempt(
+                    job.id, endpoint_base_url=BASE_URL
+                ).attempt
+                HostedHarnessAttempt.no_workspace_objects.filter(
+                    id=next_attempt.id
+                ).update(uploaded_tool_traces=None)
+                next_attempt.refresh_from_db()
+                replacement_holder["attempt_2"] = next_attempt
+
+        monkeypatch.setattr(
+            storage, "put_object", _suspend_and_register_legacy_attempt_2
         )
-        TestExecutionModel.no_workspace_objects.filter(id=job.test_execution_id).update(
-            status=TestExecutionModel.ExecutionStatus.COMPLETED,
-            completed_at=timezone.now(),
+        with pytest.raises(HostedHarnessError) as exc_info:
+            ingest_artifact(
+                attempt_1,
+                digest=suspended_trace_sha,
+                kind="tool_trace",
+                size=len(suspended_trace_bytes),
+                content_type="application/x-ndjson",
+                scenario_key=target_a.execution_key,
+                stream=io.BytesIO(suspended_trace_bytes),
+            )
+        monkeypatch.setattr(storage, "put_object", original_put_object)
+        assert exc_info.value.code == "attempt_superseded"
+        assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+        assert not HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job, sha256=suspended_trace_sha
+        ).exists()
+
+        attempt_2 = replacement_holder["attempt_2"]
+        # Even if a pre-deploy unverified tool_trace row existed with created_at >= attempt_2.created_at,
+        # Attempt 2 (legacy, no upload/recovery/manifest provenance) must NOT inherit it.
+        unverified_late_sha = _store_recovered_artifact(
+            storage,
+            job=job,
+            scenario_key=target_a.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=suspended_trace_bytes,
         )
-        job.refresh_from_db()
-        job.test_execution.refresh_from_db()
-        with override_settings(HARNESS_PUBLIC_BASE_URL=BASE_URL):
-            rerun_calls_in_run(job.test_execution, [call_a.id])
-        attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
-        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_2.id).update(
-            uploaded_tool_traces=None
-        )
-        # Ensure Attempt 1's artifact strictly precedes Attempt 2's start timestamp.
         HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job, sha256=legacy_trace_a_sha
-        ).update(created_at=attempt_2.created_at - timedelta(seconds=30))
+            job=job, sha256=unverified_late_sha
+        ).update(created_at=attempt_2.created_at + timedelta(seconds=1))
 
         receipt_a2 = _make_signed_receipt(
             attempt_2,
@@ -2145,8 +2219,8 @@ class TestLiveTrialEvidenceReceiptAuthority:
         _assert_valid_evidence(payload_a2)
         assert all(turn["tool_calls"] == [] for turn in payload_a2["turns"])
 
-        # Legacy Attempt 3 (uploaded_tool_traces=NULL) that DID upload its own trace after
-        # attempt_3.created_at preserves it on first delivery AND duplicate replay.
+        # (d) Legacy Attempt 3 (uploaded_tool_traces=NULL) with verified manifest provenance for
+        # attempt_3 preserves its trace on first delivery AND duplicate replay.
         HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
             state=HostedHarnessJob.State.COMPLETED,
             current_stage="completed",
@@ -2185,9 +2259,21 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 + "\n"
             ).encode("utf-8"),
         )
-        HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job, sha256=legacy_trace_a3_sha
-        ).update(created_at=attempt_3.created_at + timedelta(seconds=1))
+        manifest_body = {
+            "entries": [
+                {
+                    "artifact_id": f"sha256:{legacy_trace_a3_sha}",
+                    "kind": "tool_trace",
+                    "scenario_key": target_a.execution_key,
+                }
+            ]
+        }
+        HostedHarnessManifest.no_workspace_objects.create(
+            attempt=attempt_3,
+            digest=canonical_digest(manifest_body),
+            complete=True,
+            body=manifest_body,
+        )
         receipt_a3 = _make_signed_receipt(
             attempt_3,
             target_a,

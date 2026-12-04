@@ -616,6 +616,8 @@ def ingest_artifact(
         temporary.close()
 
     budget_exceeded = False
+    fenced_error: HostedHarnessError | None = None
+    cleanup_fenced_object = False
     with transaction.atomic():
         attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=attempt.id
@@ -623,44 +625,65 @@ def ingest_artifact(
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
+        attempt.job = job
         try:
-            with transaction.atomic():
-                artifact = HostedHarnessArtifact.no_workspace_objects.create(
-                    job=job,
-                    sha256=digest,
-                    kind=kind,
-                    size=size,
-                    content_type=content_type,
-                    object_key=object_key,
-                    scenario_key=scenario_key,
+            _assert_current_attempt(attempt)
+        except HostedHarnessError as exc:
+            fenced_error = exc
+            cleanup_fenced_object = (
+                not HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=job, sha256=digest
+                ).exists()
+            )
+        if fenced_error is None:
+            try:
+                with transaction.atomic():
+                    artifact = HostedHarnessArtifact.no_workspace_objects.create(
+                        job=job,
+                        sha256=digest,
+                        kind=kind,
+                        size=size,
+                        content_type=content_type,
+                        object_key=object_key,
+                        scenario_key=scenario_key,
+                    )
+            except IntegrityError:
+                artifact = HostedHarnessArtifact.no_workspace_objects.get(
+                    job=job, sha256=digest
                 )
-        except IntegrityError:
-            artifact = HostedHarnessArtifact.no_workspace_objects.get(
-                job=job, sha256=digest
-            )
-            _record_attempt_tool_trace(
-                attempt,
-                kind=kind,
-                scenario_key=scenario_key,
-                digest=artifact.sha256,
-            )
-            return artifact, False
-        # The first budget check is only an early rejection. Other scenario uploads can finish
-        # while this artifact is being streamed to object storage, so repeat the decision while
-        # holding the job row lock immediately before accounting bytes.
-        absolute_budget = int(job.max_artifact_bytes * 1.1)
-        if job.uploaded_artifact_bytes + size > absolute_budget:
-            budget_exceeded = True
-        else:
-            job.uploaded_artifact_bytes += size
-            job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-            _record_attempt_tool_trace(
-                attempt,
-                kind=kind,
-                scenario_key=scenario_key,
-                digest=artifact.sha256,
-            )
-            return artifact, True
+                _record_attempt_tool_trace(
+                    attempt,
+                    kind=kind,
+                    scenario_key=scenario_key,
+                    digest=artifact.sha256,
+                )
+                return artifact, False
+            # The first budget check is only an early rejection. Other scenario uploads can finish
+            # while this artifact is being streamed to object storage, so repeat the decision while
+            # holding the job row lock immediately before accounting bytes.
+            absolute_budget = int(job.max_artifact_bytes * 1.1)
+            if job.uploaded_artifact_bytes + size > absolute_budget:
+                budget_exceeded = True
+            else:
+                job.uploaded_artifact_bytes += size
+                job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+                _record_attempt_tool_trace(
+                    attempt,
+                    kind=kind,
+                    scenario_key=scenario_key,
+                    digest=artifact.sha256,
+                )
+                return artifact, True
+
+    if fenced_error is not None:
+        if cleanup_fenced_object:
+            try:
+                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "failed to remove fenced harness artifact", exc_info=True
+                )
+        raise fenced_error
 
     # The object was uploaded before the final accounting lock. Remove a rejected unique object
     # so a losing concurrent upload does not leave untracked storage behind. Cleanup is best effort
@@ -1460,7 +1483,10 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
 
 
 def _assert_current_attempt(attempt: HostedHarnessAttempt) -> None:
-    if attempt.attempt_number < attempt.job.current_attempt_number:
+    if (
+        attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or attempt.attempt_number < attempt.job.current_attempt_number
+    ):
         raise HostedHarnessError(
             "attempt_superseded", "attempt has been superseded", status_code=409
         )
@@ -1582,14 +1608,44 @@ def _resolve_attempt_tool_trace(
             ).first()
         return None
 
-    legacy_queryset = HostedHarnessArtifact.no_workspace_objects.filter(
-        job=job,
-        scenario_key=scenario_key,
-        kind="tool_trace",
-    )
-    if attempt.attempt_number > 1:
-        legacy_queryset = legacy_queryset.filter(created_at__gte=attempt.created_at)
-    return legacy_queryset.order_by("created_at").last()
+    if attempt.attempt_number == 1:
+        return (
+            HostedHarnessArtifact.no_workspace_objects.filter(
+                job=job,
+                scenario_key=scenario_key,
+                kind="tool_trace",
+            )
+            .order_by("created_at")
+            .last()
+        )
+
+    manifest_trace_shas: set[str] = set()
+    for manifest_body in HostedHarnessManifest.no_workspace_objects.filter(
+        attempt=attempt
+    ).values_list("body", flat=True):
+        if not isinstance(manifest_body, Mapping):
+            continue
+        entries = manifest_body.get("entries")
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if (
+                isinstance(entry, Mapping)
+                and entry.get("kind") == "tool_trace"
+                and entry.get("scenario_key") == scenario_key
+            ):
+                raw_artifact_id = entry.get("artifact_id")
+                if isinstance(raw_artifact_id, str) and raw_artifact_id.strip():
+                    manifest_trace_shas.add(
+                        raw_artifact_id.strip().removeprefix("sha256:")
+                    )
+    if len(manifest_trace_shas) == 1:
+        return HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job,
+            sha256=next(iter(manifest_trace_shas)),
+            kind="tool_trace",
+        ).first()
+    return None
 
 
 def _apply_receipt_to_call(
