@@ -1162,7 +1162,7 @@ def _apply_receipt_to_call(
         is_public_benchmark_environment,
     )
 
-    benchmark_env = job.environment if job.environment_id else job
+    benchmark_env = job.environment if getattr(job, "environment_id", None) else job
     if (
         is_public_benchmark_environment(benchmark_env)
         and body.get("status") != "skipped"

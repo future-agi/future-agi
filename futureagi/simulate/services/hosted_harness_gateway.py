@@ -525,16 +525,17 @@ _ADAPTATION_TOO_LARGE_EXIT = 90
 
 
 def _extract_adaptation(
-    body: bytes, directory: str, *, max_bytes: int = _ADAPTATION_MAX_BYTES
+    body: bytes, directory: str, *, max_bytes: int | None = None
 ) -> bool:
     """Unpack an adaptation's output, or say that it can't be: the builder's session writes the
     directory it is packed from."""
+    limit = _ADAPTATION_MAX_BYTES if max_bytes is None else max_bytes
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             total = 0
             for member in archive:
                 total += member.size
-                if total > max_bytes:
+                if total > limit:
                     return False
             archive.extractall(directory, filter="data")
     except (tarfile.TarError, OSError, EOFError, zlib.error):

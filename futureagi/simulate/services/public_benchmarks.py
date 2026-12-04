@@ -2059,7 +2059,7 @@ def benchmark_release_metadata(job: HostedHarnessJob | None) -> dict[str, Any] |
     """Extract structured ``benchmark_release`` metadata from a locked benchmark environment."""
     if job is None:
         return None
-    metadata = (job.payload or {}).get("metadata") or {}
+    metadata = (getattr(job, "payload", None) or {}).get("metadata") or {}
     release = metadata.get("benchmark_release")
     if isinstance(release, dict) and release.get("benchmark_id"):
         copied = dict(release)
