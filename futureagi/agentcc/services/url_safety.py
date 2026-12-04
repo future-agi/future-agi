@@ -4,8 +4,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 import requests as http_requests
+import structlog
+from requests.utils import select_proxy
 
 from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
+
+logger = structlog.get_logger(__name__)
 
 BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
@@ -179,6 +183,23 @@ def _host_header(url: str) -> str | None:
     return f"{authority}:{port}"
 
 
+def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
+    """Whether the proxy that requests picks for ``url`` (if any) connects on to
+    the address the pool is pinned to.
+
+    An https URL goes through a CONNECT tunnel whose target is the pool's host,
+    and a SOCKS proxy connects to the pool's host too: both reach the checked
+    address. A forwarding proxy for a plain http URL is handed the URL and
+    looks the name up itself, so it does not.
+    """
+    proxy = select_proxy(url, proxies or {})
+    if not proxy:
+        return False
+    if urlparse(url).scheme.lower() == "https":
+        return True
+    return proxy.strip().lower().startswith("socks")
+
+
 def build_ssrf_safe_session(
     connect_error_message: str, *, allow_private: bool = False
 ) -> http_requests.Session:
@@ -188,9 +209,14 @@ def build_ssrf_safe_session(
     ``ConnectionError(connect_error_message)`` unless each address passes
     ``_checked_addresses``, and connects to the first of those addresses, so a
     later DNS answer cannot change where the connection goes. The Host header,
-    TLS SNI and certificate verification keep the URL's host name. Proxies from
-    the environment are not used: a proxy would connect to an address of its own
-    choosing.
+    TLS SNI and certificate verification keep the URL's host name.
+
+    Proxies from the environment (``HTTPS_PROXY``, ``ALL_PROXY``, ``NO_PROXY``)
+    apply as requests decides, when the proxy reaches the checked address: an
+    https URL is tunnelled with CONNECT to that address (so the proxy sees the
+    IP address, not the name), and a SOCKS proxy connects to it. A plain http
+    URL is never handed to a forwarding proxy, which would look the name up
+    itself: it connects directly, and a warning names the skipped proxy's host.
     """
 
     class _PinnedAddressAdapter(http_requests.adapters.HTTPAdapter):
@@ -217,7 +243,10 @@ def build_ssrf_safe_session(
             host = str(host_params["host"]).rstrip(".")
             # Same shape as the shared pinned-pool helper: the pool connects to
             # the checked address, and TLS sends and verifies the host name.
-            host_params["host"] = addresses[0]
+            # IPv6 bracketed, as requests passes it: a proxy tunnel's CONNECT
+            # target is built from it.
+            address = addresses[0]
+            host_params["host"] = f"[{address}]" if ":" in address else address
             if host_params["scheme"] == "https":
                 pool_kwargs["server_hostname"] = host
                 pool_kwargs["assert_hostname"] = host
@@ -230,10 +259,22 @@ def build_ssrf_safe_session(
             host_header = _host_header(request.url)
             if host_header and "Host" not in request.headers:
                 request.headers["Host"] = host_header
-            # No proxy is used, so redirect handling's proxy credentials (added
-            # from the environment) would only reach the destination.
+            # A tunnel or SOCKS proxy gets its credentials from the proxy URL,
+            # and a direct connection has no proxy, so redirect handling's
+            # copy in the request headers would only reach the destination.
             request.headers.pop("Proxy-Authorization", None)
-            kwargs["proxies"] = {}
+            proxies = kwargs.get("proxies")
+            if not _proxy_keeps_checked_address(request.url, proxies):
+                skipped_proxy = select_proxy(request.url, proxies or {})
+                if skipped_proxy:
+                    # Says why a configured proxy was not used. Only the
+                    # proxy's host: its URL, and the request's, can carry
+                    # credentials.
+                    logger.warning(
+                        "forwarding_proxy_skipped_for_http_url",
+                        proxy_host=urlparse(skipped_proxy).hostname,
+                    )
+                kwargs["proxies"] = {}
             return super().send(request, **kwargs)
 
     session = http_requests.Session()

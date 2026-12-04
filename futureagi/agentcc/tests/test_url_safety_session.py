@@ -12,16 +12,29 @@ import urllib3
 
 from agentcc.services.url_safety import (
     ALLOW_PRIVATE_PROVIDER_URLS_ENV,
+    _proxy_keeps_checked_address,
     build_ssrf_safe_session,
     ensure_public_http_url,
 )
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
 
 GETADDRINFO = "agentcc.services.url_safety.socket.getaddrinfo"
+LOGGER = "agentcc.services.url_safety.logger"
 PUBLIC = "104.18.6.192"
 OTHER_PUBLIC = "104.18.7.192"
 INTERNAL = "10.0.0.12"
 REFUSED = "Connection to private address blocked"
+PROXY = "http://proxy.example:3128"
+PROXY_WITH_CREDENTIALS = "http://synthetic-user:synthetic-pass@proxy.example:3128"
+PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+@pytest.fixture(autouse=True)
+def no_ambient_proxies(monkeypatch):
+    # Each test sets the proxy variables it uses; the lower-case names win.
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
 
 
 def _resolver(answers):
@@ -81,6 +94,27 @@ def test_a_later_lookup_cannot_move_the_connection():
 
     assert connected == [(PUBLIC, 80)]
     assert looked_up == ["models.example"]
+
+
+def test_a_checked_ipv6_address_is_connected_to_directly():
+    public_ipv6 = "2606:4700:4700::1111"
+    resolve, _ = _resolver({"models.example": [public_ipv6]})
+    connected = []
+
+    def connect(address, *_args, **_kwargs):
+        connected.append(address)
+        raise OSError("stop here")
+
+    with (
+        patch(GETADDRINFO, resolve),
+        patch("urllib3.util.connection.create_connection", connect),
+        pytest.raises(requests.exceptions.ConnectionError),
+    ):
+        build_ssrf_safe_session(REFUSED).get(
+            "http://models.example/v1/models", timeout=5
+        )
+
+    assert connected == [(public_ipv6, 80)]
 
 
 def test_model_listing_refuses_a_base_url_whose_next_lookup_is_internal(monkeypatch):
@@ -179,15 +213,109 @@ def test_a_caller_host_header_is_kept():
     assert hosts == ["alias.example"]
 
 
-def test_environment_proxies_are_not_used(monkeypatch):
-    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
-    monkeypatch.delenv("NO_PROXY", raising=False)
-    monkeypatch.delenv("no_proxy", raising=False)
+def test_an_http_url_does_not_go_through_a_forwarding_proxy(monkeypatch):
+    # A forwarding proxy would look the name up itself, so plain http connects
+    # directly to the checked address, and a warning says the proxy was skipped.
+    monkeypatch.setenv("HTTP_PROXY", PROXY)
     resolve, _ = _resolver({"models.example": [PUBLIC]})
     calls = []
 
     def urlopen(pool, method, url, **kwargs):
-        calls.append((pool.host, url))
+        calls.append((pool.host, pool.proxy, url))
+        return _response(204)
+
+    with (
+        patch(GETADDRINFO, resolve),
+        patch.object(urllib3.HTTPConnectionPool, "urlopen", urlopen),
+        patch(LOGGER) as logger,
+    ):
+        build_ssrf_safe_session(REFUSED).get(
+            "http://models.example/v1/models", timeout=5
+        )
+
+    assert calls == [(PUBLIC, None, "/v1/models")]
+    logger.warning.assert_called_once_with(
+        "forwarding_proxy_skipped_for_http_url", proxy_host="proxy.example"
+    )
+
+
+def test_proxy_credentials_never_reach_a_direct_destination(monkeypatch):
+    # Redirect handling adds the proxy's credentials to an http hop's headers;
+    # that hop connects directly, so they would only reach the destination.
+    monkeypatch.setenv("HTTP_PROXY", PROXY_WITH_CREDENTIALS)
+    resolve, _ = _resolver({"models.example": [PUBLIC], "next.example": [OTHER_PUBLIC]})
+    calls = []
+
+    def urlopen(pool, method, url, **kwargs):
+        calls.append(
+            (pool.host, pool.proxy, url, "Proxy-Authorization" in kwargs["headers"])
+        )
+        if len(calls) == 1:
+            return _response(302, headers={"Location": "http://next.example/v1/m"})
+        return _response(204)
+
+    with (
+        patch(GETADDRINFO, resolve),
+        patch.object(urllib3.HTTPConnectionPool, "urlopen", urlopen),
+        patch(LOGGER) as logger,
+    ):
+        resp = build_ssrf_safe_session(REFUSED).get(
+            "http://models.example/v1/models", timeout=5
+        )
+
+    assert resp.status_code == 204
+    assert calls == [
+        (PUBLIC, None, "/v1/models", False),
+        (OTHER_PUBLIC, None, "/v1/m", False),
+    ]
+    # Each hop logs the skipped proxy by host only, never its credentials.
+    assert logger.warning.call_count == 2
+    assert "synthetic-user" not in str(logger.mock_calls)
+    assert "synthetic-pass" not in str(logger.mock_calls)
+
+
+@pytest.mark.parametrize("variable", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY"])
+def test_an_https_url_is_tunnelled_through_the_proxy_to_the_checked_address(
+    monkeypatch, variable
+):
+    monkeypatch.setenv(variable, PROXY)
+    resolve, looked_up = _resolver({"models.example": [PUBLIC, INTERNAL]})
+    calls = []
+
+    def urlopen(pool, method, url, **kwargs):
+        calls.append((pool, url, kwargs["headers"]["Host"]))
+        return _response(204)
+
+    with (
+        patch(GETADDRINFO, resolve),
+        patch.object(urllib3.HTTPConnectionPool, "urlopen", urlopen),
+        patch(LOGGER) as logger,
+    ):
+        resp = build_ssrf_safe_session(REFUSED).get(
+            "https://models.example/v1/models", timeout=5
+        )
+
+    assert resp.status_code == 204
+    logger.warning.assert_not_called()
+    ((pool, url, host),) = calls
+    # The proxy is asked for a tunnel to the checked address, and TLS inside it
+    # still sends and verifies the host name.
+    assert (pool.proxy.host, pool.proxy.port) == ("proxy.example", 3128)
+    assert (pool.host, pool.port) == (PUBLIC, 443)
+    assert pool.conn_kw["server_hostname"] == "models.example"
+    assert pool.assert_hostname == "models.example"
+    assert url == "/v1/models"
+    assert host == "models.example"
+    assert looked_up == ["models.example"]
+
+
+def test_proxy_credentials_go_to_the_tunnel_not_the_destination(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", PROXY_WITH_CREDENTIALS)
+    resolve, _ = _resolver({"models.example": [PUBLIC]})
+    calls = []
+
+    def urlopen(pool, method, url, **kwargs):
+        calls.append((pool, "Proxy-Authorization" in kwargs["headers"]))
         return _response(204)
 
     with (
@@ -195,10 +323,53 @@ def test_environment_proxies_are_not_used(monkeypatch):
         patch.object(urllib3.HTTPConnectionPool, "urlopen", urlopen),
     ):
         build_ssrf_safe_session(REFUSED).get(
-            "http://models.example/v1/models", timeout=5
+            "https://models.example/v1/models", timeout=5
         )
 
-    assert calls == [(PUBLIC, "/v1/models")]
+    ((pool, sent_to_destination),) = calls
+    assert pool.host == PUBLIC
+    assert "Proxy-Authorization" in pool.proxy_headers
+    # requests adds the header to request headers only on a redirect to an
+    # http URL (covered above), so this guards later changes, not the strip.
+    assert not sent_to_destination
+
+
+def test_no_proxy_sends_a_matching_host_direct(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    monkeypatch.setenv("NO_PROXY", "models.example")
+    resolve, _ = _resolver({"models.example": [PUBLIC]})
+    calls = []
+
+    def urlopen(pool, method, url, **kwargs):
+        calls.append((pool.host, pool.proxy, url))
+        return _response(204)
+
+    with (
+        patch(GETADDRINFO, resolve),
+        patch.object(urllib3.HTTPConnectionPool, "urlopen", urlopen),
+    ):
+        build_ssrf_safe_session(REFUSED).get(
+            "https://models.example/v1/models", timeout=5
+        )
+
+    assert calls == [(PUBLIC, None, "/v1/models")]
+
+
+@pytest.mark.parametrize(
+    ("url", "proxies", "kept"),
+    [
+        ("https://models.example/v1", {"https": PROXY}, True),
+        ("https://models.example/v1", {"all": PROXY}, True),
+        ("http://models.example/v1", {"http": "socks5://proxy.example:1080"}, True),
+        ("http://models.example/v1", {"http": "SOCKS5H://proxy.example:1080"}, True),
+        ("http://models.example/v1", {"http": PROXY}, False),
+        ("https://models.example/v1", {"http": PROXY}, False),
+        ("https://models.example/v1", {}, False),
+        ("https://models.example/v1", None, False),
+    ],
+)
+def test_a_proxy_is_kept_only_when_it_reaches_the_checked_address(url, proxies, kept):
+    assert _proxy_keeps_checked_address(url, proxies) is kept
 
 
 def test_each_redirect_hop_uses_its_own_checked_address_and_host():
