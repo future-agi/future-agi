@@ -1886,3 +1886,385 @@ def test_t17_shared_run_http_endpoint_never_exposes_listen_fields_or_secrets(
         _PLATFORM_LK_SECRET,
     ):
         assert forbidden not in body_text
+
+
+def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinning(
+    organization, workspace, user
+) -> None:
+    """Customer LiveKit credentials fall back to trusted agent.config livekit_url/LIVEKIT_URL while preserving origin pinning."""
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="customer_cfg_only_lk_key",
+        version="1",
+        encrypted_value=_CUSTOMER_LK_KEY,
+    )
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="customer_cfg_only_lk_secret",
+        version="1",
+        encrypted_value=_CUSTOMER_LK_SECRET,
+    )
+    key_secret_refs = {
+        "LIVEKIT_API_KEY": {
+            "manager": "platform-vault",
+            "purpose": "target_provider",
+            "key": "customer_cfg_only_lk_key",
+            "version": "1",
+        },
+        "LIVEKIT_API_SECRET": {
+            "manager": "platform-vault",
+            "purpose": "target_provider",
+            "key": "customer_cfg_only_lk_secret",
+            "version": "1",
+        },
+    }
+
+    # 1. Lowercase agent.config.livekit_url + key/secret refs (no LIVEKIT_URL secret).
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.LIVEKIT.value,
+        idempotency_key=f"lvb14-cfg-url-lower-{uuid.uuid4().hex}",
+        secret_refs=key_secret_refs,
+    )
+    payload = dict(job.payload or {})
+    agent_section = dict(payload.get("agent") or {})
+    agent_section["config"] = {"livekit_url": _CUSTOMER_LK_URL}
+    payload["agent"] = agent_section
+    job.payload = payload
+    job.save(update_fields=["payload", "updated_at"])
+
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-config-room-1",
+                    "livekit_url": _CUSTOMER_LK_WS_URL,
+                    "expires_at": None,
+                },
+            )
+        ],
+    )
+    with override_settings(**_platform_livekit_settings()):
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert resolved["available"] is True
+    assert resolved["mode"] == LiveListenMode.LIVEKIT.value
+    assert resolved["livekit_url"] == _CUSTOMER_LK_WS_URL
+    decoded = jwt.decode(
+        resolved["livekit_token"], _CUSTOMER_LK_SECRET, algorithms=["HS256"]
+    )
+    assert decoded["iss"] == _CUSTOMER_LK_KEY
+    assert decoded["video"]["room"] == "customer-config-room-1"
+    assert decoded["video"]["canSubscribe"] is True
+    assert decoded["video"]["canPublish"] is False
+    assert decoded["video"]["canPublishData"] is False
+    assert decoded["video"]["hidden"] is True
+
+    # 2. Strict origin pinning preserved: attacker host and wss->ws downgrade fail closed.
+    for untrusted_url in (
+        "wss://attacker.evil.example:7880",
+        "ws://customer-lk.acme.example:7880",
+    ):
+        store_livekit_monitor(
+            execution_id=execution.id,
+            scenario_key="cancel-subscription__t1",
+            room_name="customer-config-room-1",
+            livekit_url=untrusted_url,
+            provider=CallMonitorProvider.LIVEKIT.value,
+            expires_at=timezone.now() + timedelta(minutes=5),
+            expires_at_raw=(timezone.now() + timedelta(minutes=5)).isoformat(),
+            max_call_seconds=600,
+        )
+        with override_settings(**_platform_livekit_settings()):
+            blocked = resolve_trial_listen(job, call, execution, trial_is_running=True)
+        assert blocked["available"] is False
+        assert blocked["livekit_token"] is None
+        assert blocked["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+    # 3. Uppercase agent.config.LIVEKIT_URL fallback also works.
+    store_livekit_monitor(
+        execution_id=execution.id,
+        scenario_key="cancel-subscription__t1",
+        room_name="customer-config-room-upper",
+        livekit_url=_CUSTOMER_LK_WS_URL,
+        provider=CallMonitorProvider.LIVEKIT.value,
+        expires_at=timezone.now() + timedelta(minutes=5),
+        expires_at_raw=(timezone.now() + timedelta(minutes=5)).isoformat(),
+        max_call_seconds=600,
+    )
+    agent_section["config"] = {"LIVEKIT_URL": _CUSTOMER_LK_WS_URL}
+    payload["agent"] = agent_section
+    job.payload = payload
+    job.save(update_fields=["payload", "updated_at"])
+    with override_settings(**_platform_livekit_settings()):
+        resolved_upper = resolve_trial_listen(
+            job, call, execution, trial_is_running=True
+        )
+    assert resolved_upper["available"] is True
+    assert resolved_upper["mode"] == LiveListenMode.LIVEKIT.value
+
+    # 4. Pinned AgentVersion.agent_payload.config.livekit_url fallback works, and missing key/secret still fails closed.
+    agent_def = AgentDefinition.objects.create(
+        organization=organization,
+        workspace=workspace,
+        agent_name=f"lk-cfg-agent-{uuid.uuid4().hex[:6]}",
+        description="Customer LiveKit config URL agent",
+        inbound=False,
+    )
+    from simulate.models import HarnessAgentVersionRuntime
+
+    agent_version = AgentVersion.objects.create(
+        organization=organization,
+        agent_definition=agent_def,
+        version_number=1,
+        commit_message="config url version",
+    )
+    HarnessAgentVersionRuntime.objects.create(
+        agent_version=agent_version,
+        agent_definition=agent_def,
+        organization=organization,
+        workspace=workspace,
+        hash="sha256:" + "1" * 64,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+        agent_payload={"config": {"livekit_url": _CUSTOMER_LK_URL}},
+        trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+        created_by=user,
+    )
+    v_job, v_exec, v_call, v_cap = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.LIVEKIT.value,
+        idempotency_key=f"lvb14-version-cfg-url-{uuid.uuid4().hex}",
+        agent_version=agent_version,
+        secret_refs=key_secret_refs,
+    )
+    ingest_event_batch(
+        v_cap.attempt,
+        [
+            _build_signed_event(
+                v_cap,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-version-cfg-room",
+                    "livekit_url": _CUSTOMER_LK_WS_URL,
+                    "expires_at": None,
+                },
+            )
+        ],
+    )
+    with override_settings(**_platform_livekit_settings()):
+        v_resolved = resolve_trial_listen(v_job, v_call, v_exec, trial_is_running=True)
+    assert v_resolved["available"] is True
+    assert v_resolved["mode"] == LiveListenMode.LIVEKIT.value
+
+    # Config URL alone without customer key/secret must still fail closed (never fall back to platform creds).
+    nokey_job, nokey_exec, nokey_call, nokey_cap = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.LIVEKIT.value,
+        idempotency_key=f"lvb14-cfg-url-nokey-{uuid.uuid4().hex}",
+        agent_version=agent_version,
+    )
+    ingest_event_batch(
+        nokey_cap.attempt,
+        [
+            _build_signed_event(
+                nokey_cap,
+                sequence=1,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": "customer-nokey-room",
+                    "livekit_url": _CUSTOMER_LK_WS_URL,
+                    "expires_at": None,
+                },
+            )
+        ],
+    )
+    with override_settings(**_platform_livekit_settings()):
+        nokey_res = resolve_trial_listen(
+            nokey_job, nokey_call, nokey_exec, trial_is_running=True
+        )
+    assert nokey_res["available"] is False
+    assert nokey_res["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+
+def test_t17_non_monitor_events_strip_livekit_api_key_secret_token_and_listen_url_across_db_rest_and_ws(
+    auth_client,
+    organization,
+    workspace,
+) -> None:
+    """T17: non-monitor events carrying LIVEKIT_API_KEY, livekit_token, livekit_api_secret, or listen_url are scrubbed before DB persistence, on /live/events/, and in WS frames."""
+    leaked_api_key = "lk_leaked_api_key_sentinel_777"
+    leaked_api_secret = "lk_leaked_api_secret_sentinel_888"
+    leaked_token = "eyJhbGciOiJIUzI1NiJ9.leaked_token_sentinel.sig999"
+    leaked_listen_url = "wss://monitor.vapi.example/calls/leaked-777/listen?sig=s777"
+
+    _job, execution, _call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.RETELL.value,
+        source_kind="provider",
+        idempotency_key=f"lvb14-t17-non-monitor-scrub-{uuid.uuid4().hex}",
+    )
+
+    # 1. Signed non-monitor scenario_turn carrying sensitive keys (top-level & nested).
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_TURN.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "turn": 0,
+                    "role": "agent",
+                    "participant": "Agent",
+                    "start_ms": 0,
+                    "end_ms": 250,
+                    "text": "How can I help today?",
+                    "truncated": False,
+                    "interrupted": False,
+                    "tool_calls": [
+                        {
+                            "id": "tc-1",
+                            "name": "lookup_account",
+                            "status": "ok",
+                            "latency_ms": 42,
+                            "args_preview": "{}",
+                            "result_preview": "{}",
+                            "livekitApiKey": leaked_api_key,
+                            "livekit_token": leaked_token,
+                        }
+                    ],
+                    "handoff": None,
+                    "LIVEKIT_API_KEY": leaked_api_key,
+                    "livekit_api_secret": leaked_api_secret,
+                    "livekit_token": leaked_token,
+                    "listen_url": leaked_listen_url,
+                },
+            ),
+        ],
+    )
+
+    # Verify raw persisted HostedHarnessEvent DB row has ZERO sensitive keys or values.
+    persisted = HostedHarnessEvent.no_workspace_objects.get(
+        attempt=capability.attempt,
+        event_type=LiveViewEventType.SCENARIO_TURN.value,
+    )
+    assert persisted.accepted is True, persisted.rejection_message
+    assert persisted.payload["text"] == "How can I help today?"
+    assert persisted.payload["tool_calls"][0]["name"] == "lookup_account"
+    persisted_json = json.dumps(persisted.payload)
+    for forbidden in (
+        leaked_api_key,
+        leaked_api_secret,
+        leaked_token,
+        leaked_listen_url,
+        "LIVEKIT_API_KEY",
+        "livekitApiKey",
+        "livekit_api_secret",
+        "livekit_token",
+        "listen_url",
+    ):
+        assert forbidden not in persisted_json
+
+    # 2. Insert a corrupt legacy row directly in DB (bypassing ingestion) to prove REST /live/events/ defense-in-depth scrubbing.
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"corrupt_non_monitor_{uuid.uuid4().hex[:8]}",
+        attempt=capability.attempt,
+        sequence=2,
+        live_seq=2,
+        stage="running",
+        event_type=LiveViewEventType.SCENARIO_TURN.value,
+        payload={
+            "scenario_key": "cancel-subscription__t1",
+            "turn": 1,
+            "role": "caller",
+            "participant": "Caller",
+            "start_ms": 300,
+            "end_ms": 500,
+            "text": "Please cancel my plan.",
+            "truncated": False,
+            "interrupted": False,
+            "tool_calls": [],
+            "handoff": None,
+            "LIVEKIT_API_KEY": leaked_api_key,
+            "livekit-api-key": leaked_api_key,
+            "livekit_api_secret": leaked_api_secret,
+            "livekit_token": leaked_token,
+            "listen_url": leaked_listen_url,
+        },
+        digest="sha256:" + "b" * 64,
+        emitted_at=timezone.now(),
+        accepted=True,
+    )
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        events_resp = auth_client.get(
+            f"/simulate/v3/test-executions/{execution.id}/live/events/"
+        )
+    assert events_resp.status_code == 200
+    events_body = events_resp.content.decode("utf-8")
+    assert "Please cancel my plan." in events_body
+    for forbidden in (
+        leaked_api_key,
+        leaked_api_secret,
+        leaked_token,
+        leaked_listen_url,
+        "LIVEKIT_API_KEY",
+        "livekit-api-key",
+        "livekitApiKey",
+        "livekit_api_secret",
+        "livekit_token",
+        "listen_url",
+    ):
+        assert forbidden not in events_body
+
+    # 3. WebSocket frame sanitizer scrubs LIVEKIT_API_KEY + normalized variants + token/secret/listen_url.
+    raw_ws_event = build_live_run_event_item(
+        seq=2,
+        event_type=LiveViewEventType.SCENARIO_TURN.value,
+        emitted_at=timezone.now(),
+        payload={
+            "scenario_key": "cancel-subscription__t1",
+            "turn": 1,
+            "text": "Hello",
+            "LIVEKIT_API_KEY": leaked_api_key,
+            "livekit_api_key": leaked_api_key,
+            "livekit_api_secret": leaked_api_secret,
+            "livekit_token": leaked_token,
+            "listen_url": leaked_listen_url,
+            "nested": {
+                "livekitApiKey": leaked_api_key,
+                "safe": "ok",
+            },
+        },
+    )
+    sanitized_ws, stripped = sanitize_live_run_event_payload(raw_ws_event)
+    assert stripped is True
+    assert sanitized_ws["payload"]["nested"] == {"safe": "ok"}
+    ws_json = json.dumps(sanitized_ws)
+    for forbidden in (
+        leaked_api_key,
+        leaked_api_secret,
+        leaked_token,
+        leaked_listen_url,
+        "LIVEKIT_API_KEY",
+        "livekit_api_key",
+        "livekitApiKey",
+        "livekit_api_secret",
+        "livekit_token",
+        "listen_url",
+    ):
+        assert forbidden not in ws_json

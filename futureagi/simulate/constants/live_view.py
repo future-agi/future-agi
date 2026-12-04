@@ -480,3 +480,12 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         ],
     },
 }
+
+SENSITIVE_LISTEN_FIELD_KEYS: frozenset[str] = frozenset(
+    {
+        "listenurl",
+        "livekittoken",
+        "livekitapikey",
+        "livekitapisecret",
+    }
+)

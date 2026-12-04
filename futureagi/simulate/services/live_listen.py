@@ -30,6 +30,7 @@ from simulate.constants.live_view import (
 )
 from simulate.models import (
     CallExecution,
+    HarnessAgentVersionRuntime,
     HostedHarnessAttempt,
     HostedHarnessEvent,
     HostedHarnessExecution,
@@ -307,6 +308,55 @@ def _is_voice_listen_supported(agent: Mapping[str, Any]) -> bool:
     )
 
 
+_LIVEKIT_CONFIG_URL_KEYS: tuple[str, ...] = ("livekit_url", "LIVEKIT_URL")
+
+
+def _extract_config_livekit_url(config: object) -> str:
+    if not isinstance(config, Mapping):
+        return ""
+    for key in _LIVEKIT_CONFIG_URL_KEYS:
+        raw_value = config.get(key)
+        if isinstance(raw_value, str) and raw_value.strip():
+            candidate = raw_value.strip()
+            if _normalize_livekit_origin(candidate) is not None:
+                return candidate
+    return ""
+
+
+def _resolve_customer_config_livekit_url(job: HostedHarnessJob) -> str:
+    payload_agent = (
+        (job.payload or {}).get("agent") if isinstance(job.payload, Mapping) else None
+    )
+    payload_config = (
+        payload_agent.get("config") if isinstance(payload_agent, Mapping) else None
+    )
+    configured_url = _extract_config_livekit_url(payload_config)
+    if configured_url:
+        return configured_url
+    if job.agent_version_id:
+        try:
+            agent_payload = (
+                HarnessAgentVersionRuntime.objects.filter(
+                    agent_version_id=job.agent_version_id,
+                    organization_id=job.organization_id,
+                )
+                .values_list("agent_payload", flat=True)
+                .first()
+            )
+        except Exception as exc:  # noqa: BLE001 - fail-closed without leaking secrets
+            logger.warning(
+                "live listen customer agent_version config lookup failed job_id=%s error=%s",
+                job.id,
+                type(exc).__name__,
+            )
+            return ""
+        version_config = (
+            agent_payload.get("config") if isinstance(agent_payload, Mapping) else None
+        )
+        return _extract_config_livekit_url(version_config)
+    return ""
+
+
 def _merge_livekit_values(
     target: dict[str, str], source: Mapping[str, str] | None
 ) -> None:
@@ -441,6 +491,11 @@ def _resolve_customer_livekit_credentials(
                     execution.id,
                     type(exc).__name__,
                 )
+
+    if not resolved_secrets.get("LIVEKIT_URL") and job is not None:
+        config_url = _resolve_customer_config_livekit_url(job)
+        if config_url:
+            resolved_secrets["LIVEKIT_URL"] = config_url
 
     livekit_url = resolved_secrets.get("LIVEKIT_URL", "")
     api_key = resolved_secrets.get("LIVEKIT_API_KEY", "")

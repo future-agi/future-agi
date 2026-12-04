@@ -11,7 +11,10 @@ from uuid import UUID
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 
-from simulate.constants.live_view import LiveViewEventType
+from simulate.constants.live_view import (
+    SENSITIVE_LISTEN_FIELD_KEYS,
+    LiveViewEventType,
+)
 from simulate.models import (
     HostedHarnessAttempt,
     HostedHarnessEvent,
@@ -26,16 +29,7 @@ _MAX_SCENARIO_KEY_LENGTH = 255
 _CURSOR_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)$")
 _LIVE_VIEW_EVENT_TYPES: frozenset[str] = frozenset(LiveViewEventType.values)
 _CALL_MONITOR_EVENT_TYPE: str = str(LiveViewEventType.CALL_MONITOR)
-_FORBIDDEN_LISTEN_KEYS: frozenset[str] = frozenset(
-    {
-        "listen_url",
-        "listenurl",
-        "livekit_token",
-        "livekittoken",
-        "livekit_api_secret",
-        "livekitapisecret",
-    }
-)
+_FORBIDDEN_LISTEN_KEYS: frozenset[str] = SENSITIVE_LISTEN_FIELD_KEYS
 
 
 class InvalidLiveEventsCursorError(ValueError):
@@ -155,14 +149,22 @@ def _format_timestamp(timestamp: datetime) -> str:
     return aware.isoformat().replace("+00:00", "Z")
 
 
+def _is_forbidden_listen_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    return key.lower().replace("_", "").replace("-", "") in _FORBIDDEN_LISTEN_KEYS
+
+
 def _strip_listen_keys(value: Any) -> Any:
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {
             key: _strip_listen_keys(nested)
             for key, nested in value.items()
-            if not (isinstance(key, str) and key.lower() in _FORBIDDEN_LISTEN_KEYS)
+            if not _is_forbidden_listen_key(key)
         }
     if isinstance(value, list):
+        return [_strip_listen_keys(item) for item in value]
+    if isinstance(value, tuple):
         return [_strip_listen_keys(item) for item in value]
     return value
 

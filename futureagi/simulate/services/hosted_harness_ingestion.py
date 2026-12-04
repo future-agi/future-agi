@@ -23,6 +23,7 @@ from simulate.constants.hosted_harness import (
     TRIAL_STATE_KEY,
 )
 from simulate.constants.live_view import (
+    SENSITIVE_LISTEN_FIELD_KEYS,
     AlkV14EventType,
     CallMonitorProvider,
     LiveToolCallStatus,
@@ -1173,6 +1174,26 @@ def _apply_pending_listen_ops(
                 )
 
 
+def _is_sensitive_listen_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    return key.lower().replace("_", "").replace("-", "") in SENSITIVE_LISTEN_FIELD_KEYS
+
+
+def _strip_sensitive_listen_fields(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _strip_sensitive_listen_fields(nested)
+            for key, nested in value.items()
+            if not _is_sensitive_listen_key(key)
+        }
+    if isinstance(value, list):
+        return [_strip_sensitive_listen_fields(item) for item in value]
+    if isinstance(value, tuple):
+        return [_strip_sensitive_listen_fields(item) for item in value]
+    return value
+
+
 def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
@@ -1191,7 +1212,9 @@ def _store_event(
         if event["type"] == AlkV14EventType.CALL_MONITOR:
             stored_payload = _redact_call_monitor_payload(event["payload"])
         else:
-            stored_payload = _json_ready(event["payload"])
+            stored_payload = _strip_sensitive_listen_fields(
+                _json_ready(event["payload"])
+            )
     live_seq: int | None = None
     if rejection is None and event["type"] in _LIVE_VIEW_EVENT_TYPES:
         attempt.job.live_event_seq += 1
