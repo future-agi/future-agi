@@ -91,19 +91,37 @@ def gather_data_for_optimization():
             if len(metric.criteria_breakdown) == 0:
                 create_criteria(metric)
             datasets = metric.datasets
-            if datasets and len(datasets) == 0:
+            if not datasets or not isinstance(datasets, list):
                 continue
 
+            # Every value reaches ClickHouse as a bound parameter; the SQL text
+            # only carries placeholders whose names are derived from list indexes.
+            query_params = {
+                "model_id": str(metric.model.id),
+                "org_id": str(metric.model.organization_id),
+                "status_key": f"optimized_{optimization_obj.id}_{metric.id}_status",
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+            }
             dataset_filter_query = []
-            for dataset in datasets:
-                dataset_filter_query.append(
-                    f"""
-                    ( Environment = {AIModel.EnvTypes.get_env_num_types(dataset["environment"])}
-                    AND ModelVersion = '{dataset["model_version"]}'
-                    AND EventDate>='{start_date}'
-                    AND EventDate<='{end_date}')
-                """
+            for index, dataset in enumerate(datasets):
+                if not isinstance(dataset, dict):
+                    continue
+                env_key = f"env_{index}"
+                version_key = f"version_{index}"
+                query_params[env_key] = AIModel.EnvTypes.get_env_num_types(
+                    dataset.get("environment")
                 )
+                query_params[version_key] = str(dataset.get("model_version"))
+                dataset_filter_query.append(
+                    f"( Environment = %({env_key})s"
+                    f" AND ModelVersion = %({version_key})s"
+                    " AND EventDate >= %(start_date)s"
+                    " AND EventDate <= %(end_date)s )"
+                )
+
+            if not dataset_filter_query:
+                continue
 
             dataset_filter_query = " OR ".join(dataset_filter_query)
 
@@ -113,13 +131,14 @@ def gather_data_for_optimization():
                 filter_query = f"""
                     SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue, original_uuid
                     FROM events
-                    WHERE AIModel = '{metric.model.id}'
+                    WHERE AIModel = %(model_id)s
+                    AND OrgID = %(org_id)s
                     {dataset_filter_query}
                     AND (
-                        NOT has(EvalResults.Key, 'optimized_{optimization_obj.id}_{metric.id}_status')
+                        NOT has(EvalResults.Key, %(status_key)s)
                         OR (
-                            has(EvalResults.Key, 'optimized_{optimization_obj.id}_{metric.id}_status')
-                            AND arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'optimized_{optimization_obj.id}_{metric.id}_status')) = 'not_processed'
+                            has(EvalResults.Key, %(status_key)s)
+                            AND arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(status_key)s)) = 'not_processed'
                         )
                     )
                     AND has(Features.Key, 'node_id')
@@ -129,9 +148,7 @@ def gather_data_for_optimization():
 
                 """
 
-                # print(filter_query)
-
-                clickhouse_data = client.execute_read(filter_query)
+                clickhouse_data = client.execute_read(filter_query, query_params)
 
                 node_ids = [d[0] for d in clickhouse_data]
                 uuids = [d[1] for d in clickhouse_data]
