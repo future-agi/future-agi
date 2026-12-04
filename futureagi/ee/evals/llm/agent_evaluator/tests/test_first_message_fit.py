@@ -218,6 +218,29 @@ def test_both_kinds_give_way_in_one_grading_and_each_is_counted(grade):
     }
 
 
+class _CountedFewShots(list):
+    """The producer's list: its blocks, and how many examples it made."""
+
+    def __init__(self, blocks, example_count):
+        super().__init__(blocks)
+        self.example_count = example_count
+
+
+def test_the_record_takes_the_feedback_count_from_its_producer(grade):
+    # Each example's input starts like a label line: read from the blocks,
+    # three examples would count as six.
+    blocks = [{"type": "text", "text": "Learn from these corrected examples."}]
+    for i in range(1, 4):
+        blocks.append({"type": "text", "text": f"Feedback: FEWSHOT{i}-" + "f" * 8_000})
+        blocks.append({"type": "text", "text": "Feedback: wrong"})
+    run = grade(
+        answer=answer_of(60_000), few_shots=_CountedFewShots(blocks, example_count=3)
+    )
+
+    assert run.error is None, run.error
+    assert dropped(run.result)["feedback"] == 3
+
+
 def test_a_message_exactly_at_the_cap_is_sent_whole_once_its_example_goes(grade):
     # The input data section repeats each value up to 500 characters, so the
     # overhead is measured with a value past that.

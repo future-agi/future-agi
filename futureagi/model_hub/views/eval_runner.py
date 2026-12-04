@@ -18,7 +18,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
-from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+from agentic_eval.core.embeddings.embedding_manager import (
+    EmbeddingManager,
+    FewShotExamples,
+)
 from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -1003,7 +1006,7 @@ class EvaluationRunner:
             embedding_manager.db_client.close()
             embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
 
-        all_examples = []
+        all_examples = FewShotExamples()
         try:
             if not organization_id:
                 logger.warning(
@@ -1040,6 +1043,7 @@ class EvaluationRunner:
                 f"process_examples query took {elapsed_time:.2f} seconds to execute"
             )
             all_examples.extend(dataset_few_shots)
+            all_examples.example_count += getattr(dataset_few_shots, "example_count", 0)
 
         except Exception as e:
             logger.info(f"Error processing dataset {str(e)}")
