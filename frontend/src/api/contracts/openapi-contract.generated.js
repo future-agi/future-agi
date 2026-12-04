@@ -86695,7 +86695,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          minItems: 1,
         },
         enable_tool_evaluation: {
           title: "Enable tool evaluation",
@@ -113800,9 +113799,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "error_message",
         "report",
         "findings",
+        "cost",
         "summary",
         "goals",
         "one_offs",
+        "scoring_warning",
       ],
       type: "object",
       properties: {
@@ -113842,6 +113843,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/DebugAnalysisFinding",
           },
         },
+        cost: {
+          $ref: "#/definitions/DebugAnalysisCost",
+        },
         summary: {
           $ref: "#/definitions/DebugAnalysisSummary",
         },
@@ -113856,6 +113860,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/DebugAnalysisWay",
           },
+        },
+        scoring_warning: {
+          $ref: "#/definitions/DebugAnalysisScoringWarning",
         },
       },
     },
@@ -149836,6 +149843,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        regrade_available: {
+          $ref: "#/definitions/RunRegradeAvailable",
+        },
       },
     },
     RunGroup: {
@@ -161515,6 +161525,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DebugAnalysisCost: {
+      required: [
+        "status",
+        "credits",
+        "credits_max",
+        "calls_count",
+        "already_run",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["estimated", "actual", "unavailable"],
+        },
+        credits: {
+          title: "Credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        credits_max: {
+          title: "Credits max",
+          type: "number",
+          "x-nullable": true,
+        },
+        calls_count: {
+          title: "Calls count",
+          type: "integer",
+          minimum: 0,
+        },
+        already_run: {
+          title: "Already run",
+          type: "boolean",
+        },
+      },
+    },
     DebugAnalysisFinding: {
       required: [
         "id",
@@ -161693,6 +161739,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Recorded at",
           type: "string",
           format: "date-time",
+        },
+      },
+      "x-nullable": true,
+    },
+    DebugAnalysisScoringWarning: {
+      required: [
+        "kind",
+        "affected_call_ids",
+        "affected_call_count",
+        "affected_goals",
+        "message",
+        "estimated_regrade_credits",
+        "regrade_call_count",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["tool_evaluation_disabled"],
+        },
+        affected_call_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        affected_call_count: {
+          title: "Affected call count",
+          type: "integer",
+          minimum: 1,
+        },
+        affected_goals: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        estimated_regrade_credits: {
+          title: "Estimated regrade credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        regrade_call_count: {
+          title: "Regrade call count",
+          type: "integer",
+          minimum: 0,
         },
       },
       "x-nullable": true,
@@ -179394,6 +179494,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    RunRegradeAvailable: {
+      description:
+        "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+      required: [
+        "changed_evals",
+        "tool_evaluation_added",
+        "regrade_call_count",
+        "scenario_count",
+        "estimated_credits",
+      ],
+      type: "object",
+      properties: {
+        changed_evals: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunRegradeEvalChange",
+          },
+        },
+        tool_evaluation_added: {
+          title: "Tool evaluation added",
+          type: "boolean",
+        },
+        regrade_call_count: {
+          title: "Regrade call count",
+          type: "integer",
+          minimum: 0,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+          minimum: 0,
+        },
+        estimated_credits: {
+          title: "Estimated credits",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     RunResume: {
       required: ["resumable", "finished", "unfinished", "history"],
       type: "object",
@@ -191176,6 +191316,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         fix_action: {
           $ref: "#/definitions/HarnessCapabilityFixAction",
+        },
+      },
+    },
+    RunRegradeEvalChange: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },

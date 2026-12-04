@@ -5536,6 +5536,15 @@ export const getAccountsOrganizationMembersReactivateCreateUrl = () => {
  * Re-activates a deactivated org membership and restores workspace
 memberships that were soft-deactivated during removal.  If no prior
 workspace memberships exist, the user is added to the default workspace.
+
+An account that is off as a whole is turned back on only when this
+organization turned it off (``User.deactivation_source``). With
+``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also
+turned back on when this organization holds its only membership. One
+turned off by staff never is. Any other such account gets the
+no-deactivated-membership answer, and the only change is that an invite
+still pending for it here is cancelled, along with the membership that
+was waiting on it.
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const accountsOrganizationMembersReactivateCreate = async (

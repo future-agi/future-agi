@@ -850,6 +850,15 @@ export const AccountsOrganizationMembersListResponse = zod.object({
  * Re-activates a deactivated org membership and restores workspace
 memberships that were soft-deactivated during removal.  If no prior
 workspace memberships exist, the user is added to the default workspace.
+
+An account that is off as a whole is turned back on only when this
+organization turned it off (``User.deactivation_source``). With
+``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also
+turned back on when this organization holds its only membership. One
+turned off by staff never is. Any other such account gets the
+no-deactivated-membership answer, and the only change is that an invite
+still pending for it here is cancelled, along with the membership that
+was waiting on it.
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const AccountsOrganizationMembersReactivateCreateBody = zod.object({
@@ -73791,6 +73800,10 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionS
   [];
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionTrialsDefault = 1;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableRegradeCallCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin = 0;
+
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringNotApplicableMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringPendingMin = 0;
@@ -74574,6 +74587,31 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           })
           .optional(),
         must_pass_failed: zod.array(zod.string().min(1)).optional(),
+        regrade_available: zod
+          .object({
+            changed_evals: zod.array(
+              zod.object({
+                id: zod.string().uuid(),
+                name: zod.string().min(1),
+              }),
+            ),
+            tool_evaluation_added: zod.boolean(),
+            regrade_call_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableRegradeCallCountMin,
+              ),
+            scenario_count: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin,
+              ),
+            estimated_credits: zod.number(),
+          })
+          .optional()
+          .describe(
+            "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+          ),
       }),
       is_baseline: zod.boolean(),
       comparability: zod
@@ -84677,7 +84715,7 @@ export const SimulateApiHarnessEnvironmentsRunsEvaluationsRunEvaluationsParams =
 
 export const SimulateApiHarnessEnvironmentsRunsEvaluationsRunEvaluationsBody =
   zod.object({
-    eval_config_ids: zod.array(zod.string().uuid()).min(1),
+    eval_config_ids: zod.array(zod.string().uuid()),
     enable_tool_evaluation: zod
       .boolean()
       .optional()
@@ -101092,6 +101130,10 @@ export const SimulateTestExecutionDebugAnalysisRetrieveParams = zod.object({
   test_execution_id: zod.string(),
 });
 
+export const simulateTestExecutionDebugAnalysisRetrieveResponseCostCallsCountMin = 0;
+
+export const simulateTestExecutionDebugAnalysisRetrieveResponseScoringWarningRegradeCallCountMin = 0;
+
 export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
   test_execution_id: zod.string().uuid(),
   status: zod.enum([
@@ -101143,6 +101185,15 @@ export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
       ),
     }),
   ),
+  cost: zod.object({
+    status: zod.enum(["estimated", "actual", "unavailable"]),
+    credits: zod.number(),
+    credits_max: zod.number(),
+    calls_count: zod
+      .number()
+      .min(simulateTestExecutionDebugAnalysisRetrieveResponseCostCallsCountMin),
+    already_run: zod.boolean(),
+  }),
   summary: zod.object({
     measured_call_count: zod.number(),
     broken_goal_count: zod.number(),
@@ -101177,6 +101228,19 @@ export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
       call_ids: zod.array(zod.string().uuid()),
     }),
   ),
+  scoring_warning: zod.object({
+    kind: zod.enum(["tool_evaluation_disabled"]),
+    affected_call_ids: zod.array(zod.string().uuid()),
+    affected_call_count: zod.number().min(1),
+    affected_goals: zod.array(zod.string().min(1)),
+    message: zod.string().min(1),
+    estimated_regrade_credits: zod.number(),
+    regrade_call_count: zod
+      .number()
+      .min(
+        simulateTestExecutionDebugAnalysisRetrieveResponseScoringWarningRegradeCallCountMin,
+      ),
+  }),
 });
 
 /**
@@ -104901,6 +104965,10 @@ export const simulateV3TestExecutionCallsResponseExecutionSelectedScenarioKeysDe
   [];
 export const simulateV3TestExecutionCallsResponseExecutionTrialsDefault = 1;
 
+export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegradeCallCountMin = 0;
+
+export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin = 0;
+
 export const simulateV3TestExecutionCallsResponseSummaryScoringNotApplicableMin = 0;
 
 export const simulateV3TestExecutionCallsResponseSummaryScoringPendingMin = 0;
@@ -105669,6 +105737,31 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       })
       .optional(),
     must_pass_failed: zod.array(zod.string().min(1)).optional(),
+    regrade_available: zod
+      .object({
+        changed_evals: zod.array(
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+        ),
+        tool_evaluation_added: zod.boolean(),
+        regrade_call_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegradeCallCountMin,
+          ),
+        scenario_count: zod
+          .number()
+          .min(
+            simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin,
+          ),
+        estimated_credits: zod.number(),
+      })
+      .optional()
+      .describe(
+        "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+      ),
   }),
   summary: zod.object({
     total: zod.number(),

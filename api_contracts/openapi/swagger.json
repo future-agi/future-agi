@@ -2770,7 +2770,7 @@
             "post": {
                 "operationId": "accounts_organization_members_reactivate_create",
                 "summary": "POST /accounts/organization/members/reactivate/",
-                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.",
+                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled, along with the membership that\nwas waiting on it.",
                 "parameters": [
                     {
                         "name": "data",
@@ -204052,6 +204052,64 @@
             },
             "x-nullable": true
         },
+        "RunRegradeEvalChange": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RunRegradeAvailable": {
+            "description": "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+            "required": [
+                "changed_evals",
+                "tool_evaluation_added",
+                "regrade_call_count",
+                "scenario_count",
+                "estimated_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "changed_evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunRegradeEvalChange"
+                    }
+                },
+                "tool_evaluation_added": {
+                    "title": "Tool evaluation added",
+                    "type": "boolean"
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "estimated_credits": {
+                    "title": "Estimated credits",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RunExecution": {
             "required": [
                 "id",
@@ -204200,6 +204258,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "regrade_available": {
+                    "$ref": "#/definitions/RunRegradeAvailable"
                 }
             }
         },
@@ -210330,8 +210391,7 @@
                     "items": {
                         "type": "string",
                         "format": "uuid"
-                    },
-                    "minItems": 1
+                    }
                 },
                 "enable_tool_evaluation": {
                     "title": "Enable tool evaluation",
@@ -223775,6 +223835,46 @@
                 }
             }
         },
+        "DebugAnalysisCost": {
+            "required": [
+                "status",
+                "credits",
+                "credits_max",
+                "calls_count",
+                "already_run"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "estimated",
+                        "actual",
+                        "unavailable"
+                    ]
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credits_max": {
+                    "title": "Credits max",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "calls_count": {
+                    "title": "Calls count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "already_run": {
+                    "title": "Already run",
+                    "type": "boolean"
+                }
+            }
+        },
         "DebugAnalysisSummary": {
             "required": [
                 "measured_call_count",
@@ -223906,6 +224006,62 @@
                 }
             }
         },
+        "DebugAnalysisScoringWarning": {
+            "required": [
+                "kind",
+                "affected_call_ids",
+                "affected_call_count",
+                "affected_goals",
+                "message",
+                "estimated_regrade_credits",
+                "regrade_call_count"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "tool_evaluation_disabled"
+                    ]
+                },
+                "affected_call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "affected_call_count": {
+                    "title": "Affected call count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "affected_goals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "estimated_regrade_credits": {
+                    "title": "Estimated regrade credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionDebugAnalysisResponse": {
             "required": [
                 "test_execution_id",
@@ -223915,9 +224071,11 @@
                 "error_message",
                 "report",
                 "findings",
+                "cost",
                 "summary",
                 "goals",
-                "one_offs"
+                "one_offs",
+                "scoring_warning"
             ],
             "type": "object",
             "properties": {
@@ -223963,6 +224121,9 @@
                         "$ref": "#/definitions/DebugAnalysisFinding"
                     }
                 },
+                "cost": {
+                    "$ref": "#/definitions/DebugAnalysisCost"
+                },
                 "summary": {
                     "$ref": "#/definitions/DebugAnalysisSummary"
                 },
@@ -223977,6 +224138,9 @@
                     "items": {
                         "$ref": "#/definitions/DebugAnalysisWay"
                     }
+                },
+                "scoring_warning": {
+                    "$ref": "#/definitions/DebugAnalysisScoringWarning"
                 }
             }
         },
