@@ -17,7 +17,8 @@ mechanical rules are pinned here rather than only at the call sites:
 * no cast around the token columns, in any spelling — ``toInt64`` is the one
   the retired view body used, but ``toUInt64`` and ``CAST`` un-route it just
   as well;
-* the window predicate on ``toStartOfHour(start_time)``, the key expression;
+* the whole-hour window predicate on ``toStartOfHour(start_time)``, the key
+  expression, with the partial edge hours read from raw rows;
 * no projection named anywhere, because the optimiser chooses and with a real
   ``WHERE`` the cost model may legitimately prefer a different one. That rule
   is checked over every product file on these two read paths and over the
@@ -72,6 +73,28 @@ _PRODUCT_SOURCES = (
 # one spelling would leave ``toUInt64`` and ``CAST`` free to un-route it.
 _CAST_CALL = re.compile(r"\b(?:to(?:U?Int|Float|Decimal)\d*|CAST|_CAST)\s*\(")
 
+# The window, exact at both edges. Whole hours are filtered on the projection's
+# key expression between hour-aligned bounds; the partial hours at either edge
+# are read from raw rows.
+_START = "toDateTime(%(start_date)s, 'UTC')"
+_END = "toDateTime(%(end_date)s, 'UTC')"
+_ALIGNED_START = f"toStartOfHour({_START} + toIntervalSecond(3599))"
+_ALIGNED_END = f"toStartOfHour({_END})"
+_WHOLE_HOUR_LOWER = f"toStartOfHour(start_time) >= {_ALIGNED_START}"
+_WHOLE_HOUR_UPPER = f"toStartOfHour(start_time) < {_ALIGNED_END}"
+_EDGE_KEY_BOUNDS = (
+    f"toStartOfHour(start_time) >= toStartOfHour({_START})\n"
+    f"              AND toStartOfHour(start_time) <= toStartOfHour({_END})"
+)
+_EDGE_LOWER = (
+    f"start_time >= {_START}\n"
+    f"                  AND start_time < least({_ALIGNED_START}, {_END})"
+)
+_EDGE_UPPER = (
+    f"start_time >= greatest({_ALIGNED_END}, {_ALIGNED_START})\n"
+    f"                  AND start_time < {_END}"
+)
+
 _GRAPH_COLUMNS = [
     "time_bucket",
     "avg_latency",
@@ -125,7 +148,8 @@ def test_unfiltered_graph_reads_spans_and_not_the_retired_rollup():
     query = _unfiltered_graph_sql()
     assert "FROM spans\n" in query
     assert "spans_hourly_rollup" not in query
-    assert query.count("FROM spans") == 1
+    # Whole hours read the projection; the two partial edge hours read raw rows.
+    assert query.count("FROM spans") == 2
 
 
 @pytest.mark.unit
@@ -140,8 +164,11 @@ def test_unfiltered_graph_keeps_status_in_the_inner_grouping():
 @pytest.mark.unit
 def test_unfiltered_graph_windows_on_the_hour_key_expression():
     query = _unfiltered_graph_sql()
-    assert "toStartOfHour(start_time) >= %(start_date)s" in query
-    assert "toStartOfHour(start_time) < %(end_date)s" in query
+    assert _WHOLE_HOUR_LOWER in query
+    assert _WHOLE_HOUR_UPPER in query
+    assert _EDGE_KEY_BOUNDS in query
+    assert _EDGE_LOWER in query
+    assert _EDGE_UPPER in query
 
 
 @pytest.mark.unit
@@ -349,8 +376,10 @@ def test_dashboard_widget_routes_and_reports_inexact(
     assert "spans_hourly_rollup" not in query
     assert "FROM spans\n" in query
     assert "countState() AS n" in query
-    assert "toStartOfHour(start_time) >= %(start_date)s" in query
-    assert "toStartOfHour(start_time) < %(end_date)s" in query
+    assert _WHOLE_HOUR_LOWER in query
+    assert _WHOLE_HOUR_UPPER in query
+    assert _EDGE_LOWER in query
+    assert _EDGE_UPPER in query
     assert "proj_" not in query
     assert "FINAL" not in query.upper()
     assert "SAMPLE" not in query.upper()

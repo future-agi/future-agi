@@ -46,10 +46,21 @@ Three details are load-bearing and must not be "tidied":
 * No ``toInt64()`` around the token columns.  The retired rollup's view body
   cast them; the projections store ``sumState`` over the raw ``Int32``, and a
   cast makes the aggregate signature stop matching.
-* The window is filtered on ``toStartOfHour(start_time)``, the projection's
-  own key expression.  That is the same boundary semantics the rollup path
-  used (``hour >= from AND hour < to``), so nothing about which rows land in
-  which bucket changes.
+* The window is exact at its edges and still reads the projection for every
+  whole hour.  The projection is keyed on ``toStartOfHour(start_time)``, and
+  a predicate must sit on that key expression for it to match, so the whole
+  hours are filtered there, between the start rounded up and the end rounded
+  down to the hour (constant expressions of the bound parameters).  The two
+  partial hours at the edges, ``[start, aligned_start)`` and ``[aligned_end,
+  end)``, are aggregated from raw rows with the same state columns and
+  unioned in, so a window that is not hour-aligned counts exactly the spans
+  with ``start_time`` in ``[start, end)``, the rows the list shows.  Bounds
+  are whole seconds: the driver renders a datetime without microseconds, so a
+  sub-second bound is floored, as it was before the edges were split.  The
+  edge read also carries redundant bounds on ``toStartOfHour(start_time)`` so
+  the primary key prunes it to the edge hours.  A window
+  inside one hour reads only the first edge range; an aligned one has no
+  edge rows.
 * ``status`` is in the ``GROUP BY`` so ``error_rate`` can be merged
   conditionally, and ``countState()`` is always selected so the shape is
   constant regardless of which metrics the caller asks for.
@@ -106,13 +117,23 @@ def hourly_aggregate_state_source(
         end_param: Name of the exclusive window-end query parameter.
 
     Returns:
-        A subquery emitting one row per ``(project_id, hour, status)`` whose
+        A subquery emitting rows per ``(project_id, hour, status)`` whose
         metric columns are aggregate *states*, to be combined by the caller
-        with the matching ``-Merge`` combinators.
+        with the matching ``-Merge`` combinators.  Whole hours of the window
+        come from the hourly projection; the partial hours at either edge come
+        from raw rows, so the window is ``[start, end)`` at whole-second
+        precision (sub-second bounds are floored).  An edge hour
+        appears only in the raw half, never in both.
     """
 
-    return f"""(
-            SELECT
+    window_start = f"toDateTime(%({start_param})s, 'UTC')"
+    window_end = f"toDateTime(%({end_param})s, 'UTC')"
+    # First whole hour at or after the start (whole-second values, so adding
+    # 3599 s before truncating rounds up and leaves an aligned start alone;
+    # a sub-second input is floored to the second first).
+    aligned_start = f"toStartOfHour({window_start} + toIntervalSecond(3599))"
+    aligned_end = f"toStartOfHour({window_end})"
+    columns = """
                 project_id,
                 toStartOfHour(start_time) AS hour,
                 status,
@@ -121,10 +142,26 @@ def hourly_aggregate_state_source(
                 sumState(total_tokens) AS total_tokens_sum,
                 sumState(prompt_tokens) AS prompt_tokens_sum,
                 sumState(completion_tokens) AS completion_tokens_sum,
-                quantilesTDigestState(0.5, 0.95, 0.99)(latency_ms) AS latency_q
+                quantilesTDigestState(0.5, 0.95, 0.99)(latency_ms) AS latency_q"""
+
+    return f"""(
+            SELECT{columns}
             FROM {table}
             WHERE {project_predicate}
-              AND toStartOfHour(start_time) >= %({start_param})s
-              AND toStartOfHour(start_time) < %({end_param})s
+              AND toStartOfHour(start_time) >= {aligned_start}
+              AND toStartOfHour(start_time) < {aligned_end}
+            GROUP BY project_id, hour, status
+            UNION ALL
+            SELECT{columns}
+            FROM {table}
+            WHERE {project_predicate}
+              AND toStartOfHour(start_time) >= toStartOfHour({window_start})
+              AND toStartOfHour(start_time) <= toStartOfHour({window_end})
+              AND (
+                (start_time >= {window_start}
+                  AND start_time < least({aligned_start}, {window_end}))
+                OR (start_time >= greatest({aligned_end}, {aligned_start})
+                  AND start_time < {window_end})
+              )
             GROUP BY project_id, hour, status
         )"""

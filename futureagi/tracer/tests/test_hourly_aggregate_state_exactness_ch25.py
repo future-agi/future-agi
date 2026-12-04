@@ -295,6 +295,104 @@ def test_unfiltered_graph_claims_exact_only_on_latest_live_numbers(
             )
 
 
+_WINDOW_BASE = datetime(2026, 6, 1, 10, tzinfo=UTC)
+_WINDOW_MINUTES = ((0, 0), (15, 0), (31, 0), (45, 0), (59, 59))
+_WINDOW_HOURS = range(5)
+
+
+def _window_times() -> list[datetime]:
+    return [
+        _WINDOW_BASE + timedelta(hours=hour, minutes=minute, seconds=second)
+        for hour in _WINDOW_HOURS
+        for minute, second in _WINDOW_MINUTES
+    ]
+
+
+def _at(hour: int, minute: int = 0, second: int = 0) -> datetime:
+    return _WINDOW_BASE + timedelta(hours=hour, minutes=minute, seconds=second)
+
+
+_WINDOWS = {
+    "non_aligned_start": (_at(1, 31), _at(4)),
+    "non_aligned_end": (_at(1), _at(3, 45)),
+    "both_non_aligned": (_at(0, 31), _at(3, 45)),
+    "both_inside_one_hour": (_at(2, 10), _at(2, 50)),
+    "start_on_a_row_end_on_a_row": (_at(2, 15), _at(2, 45)),
+    "non_aligned_start_aligned_end": (_at(2, 31), _at(3)),
+    "aligned_start_non_aligned_end_in_same_hour": (_at(2), _at(2, 31)),
+    "fully_aligned": (_at(1), _at(3)),
+    "empty_aligned_window": (_at(2), _at(2)),
+    # A start in the last second of an hour rounds up to the next hour, and an
+    # end one second before an hour still includes the row at :59:59.
+    "start_in_last_second_of_hour": (_at(1, 59, 59), _at(4)),
+    "end_one_second_before_hour": (_at(1), _at(3, 0, -1)),
+    "start_one_second_after_hour": (_at(1, 0, 1), _at(3)),
+}
+
+
+@pytest.mark.parametrize("window_name", sorted(_WINDOWS))
+def test_hourly_source_counts_exactly_the_rows_in_the_window(ch_client, window_name):
+    """The merged per-hour count equals the raw count in ``[start, end)``.
+
+    Whole hours are read through the hourly key and the partial edge hours from
+    raw rows; no hour outside the window may appear and no row may count twice.
+    All bounds are whole seconds, the precision the source supports.
+    """
+
+    from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+        hourly_aggregate_state_source,
+    )
+
+    start, end = _WINDOWS[window_name]
+    times = _window_times()
+    ch_client.execute(
+        "INSERT INTO spans"
+        " (project_id, start_time, trace_id, id, cost, _version) VALUES",
+        [
+            (uuid.UUID(PROJECT_ID), moment, f"t{index}", f"t{index}", 1.0, 1)
+            for index, moment in enumerate(times)
+        ],
+    )
+
+    source = hourly_aggregate_state_source("project_id = %(project_id)s")
+    params = {"project_id": PROJECT_ID, "start_date": start, "end_date": end}
+    merged = dict(
+        ch_client.execute(
+            f"SELECT hour, countMerge(n) FROM {source} GROUP BY hour ORDER BY hour",
+            params,
+        )
+    )
+    raw = dict(
+        ch_client.execute(
+            "SELECT toStartOfHour(start_time) AS hour, count() FROM spans"
+            " WHERE project_id = %(project_id)s"
+            " AND start_time >= %(start_date)s AND start_time < %(end_date)s"
+            " GROUP BY hour ORDER BY hour",
+            params,
+        )
+    )
+    expected: dict = {}
+    for moment in times:
+        if start <= moment < end:
+            bucket = moment.replace(minute=0, second=0)
+            expected[bucket] = expected.get(bucket, 0) + 1
+
+    def _hours(counts):
+        # The driver may hand back naive datetimes for a UTC column.
+        return {
+            (key.replace(tzinfo=UTC) if key.tzinfo is None else key.astimezone(UTC)): int(
+                value
+            )
+            for key, value in counts.items()
+        }
+
+    assert _hours(raw) == expected
+    assert _hours(merged) == expected
+    assert all(
+        start.replace(minute=0, second=0) <= hour < end for hour in _hours(merged)
+    )
+
+
 def _widget_config() -> dict:
     return {
         "project_ids": [PROJECT_ID],
