@@ -767,6 +767,20 @@ class TestConnectMakesACheckedVersion:
         row = ProviderCredentials.objects.get(agent_version=version)
         assert (row.provider_type, row.assistant_id) == ("retell", "asst-1")
 
+    def test_a_retell_text_agent_connects_as_retell_chat(self, auth_client):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client, "Retell text", agent_type="text", provider="retell"
+                )
+            )
+
+        runtime = _runtime_of(version)
+        assert runtime.agent_payload["connector"] == "retell_chat"
+        assert runtime.source == {"provider": "retell_chat", "assistant_id": "asst-1"}
+
     def test_a_livekit_agent_gets_a_livekit_version(self, auth_client):
         version = _created_version(_connect_livekit(auth_client, "Front desk"))
 
