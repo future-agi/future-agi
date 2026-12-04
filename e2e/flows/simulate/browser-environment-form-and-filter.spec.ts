@@ -113,9 +113,9 @@ test('SIM-E2E-046: environments built for browser agents read Browser and are wh
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   // Every wait: 2 seeds (container execs, about 20 s each) + step 1's search and row count for each name
-  // (4 x UI_READY) + step 2's row count, filtered answer, row count, filtered answer and row count (5 x UI_READY)
-  // = 40 + 540 s, + 60 s headroom.
-  test.setTimeout(640_000);
+  // (4 x UI_READY) + step 2's two row counts, filtered answer, row count, filtered answer and row count
+  // (6 x UI_READY) = 40 + 600 s, + 60 s headroom.
+  test.setTimeout(700_000);
   const browserSeed = seedHarnessEnvironment({ organizationId: actor.organizationId, workspaceId: actor.workspaceId,
     environmentNeeds: ['browser'] });
   const chatSeed = seedHarnessEnvironment({ organizationId: actor.organizationId, workspaceId: actor.workspaceId });
@@ -149,6 +149,10 @@ test('SIM-E2E-046: environments built for browser agents read Browser and are wh
         && url.searchParams.get('search') === name;
     }, { timeout: UI_READY });
     await search.fill(browserEnv);
+    // The search is debounced (EnvironmentFilters.jsx, 300 ms), and the chat row from step 1 stays listed
+    // until it fires. Opening Agent type before then lets the debounce's re-render swallow the Browser click,
+    // so agent_type=browser is never sent. The chat row gone is the search applied.
+    await expect(rowsNamed(chatEnv)).toHaveCount(0, { timeout: UI_READY });
     await expect(rowsNamed(browserEnv)).toHaveCount(1, { timeout: UI_READY });
     const forBrowser = filtered(browserEnv);
     // The Agent type select's display carries the aria-label (EnvironmentFilters.jsx FilterSelect).
