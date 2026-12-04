@@ -24,7 +24,6 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
-    MARGIN_PCT_DEFAULT,
     VARIATIONS_PER_CASE,
     EvalGrading,
     FixRequest,
