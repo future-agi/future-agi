@@ -41,7 +41,7 @@ def _get_api_call_type(model: str, template=None, runtime_config=None):
         return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
 
 
-def _ordinary_api_call_type(model) -> str:
+def _ordinary_api_call_type(model: str | None) -> str:
     """The label of a run that is not Jev, from the caller's model."""
     try:
         if not model:

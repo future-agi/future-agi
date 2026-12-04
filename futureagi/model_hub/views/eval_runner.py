@@ -1367,15 +1367,16 @@ class EvaluationRunner:
                 BillingEventType = None
 
             _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            column_model = self.user_eval_metric.model
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
                 if _is_code_eval and BillingEventType is not None
                 # Can only remove the Jev label from what the column gives.
                 else _without_unconfigured_jev_label(
-                    _get_api_call_type(self.user_eval_metric.model),
-                    self.user_eval_metric.model,
+                    _get_api_call_type(column_model),
+                    column_model,
                     self.eval_template,
-                    self.user_eval_metric.config,
+                    getattr(self.user_eval_metric, "config", None),
                 )
             )
             if (
