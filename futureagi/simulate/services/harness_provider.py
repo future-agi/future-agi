@@ -819,6 +819,7 @@ def serialize_job(
         job=job
     ).first()
     public_metadata = _metadata_for_read(job)
+    consumption = harness_consumption(job, turn_totals=turn_totals)
     return {
         "job": {
             "job_id": str(job.id),
@@ -875,8 +876,8 @@ def serialize_job(
         "scenarios": scenarios,
         "receipts": receipts,
         "runtime": runtime,
-        "consumption": harness_consumption(job, turn_totals=turn_totals),
-        "cost": run_cost_detail(job),
+        "consumption": consumption,
+        "cost": run_cost_detail(job, consumption=consumption),
         "usage_limit": (job.payload.get("metadata") or {}).get("usage_limit"),
         "adjustments": list(
             (job.payload.get("metadata") or {}).get("adjustments") or []
@@ -3512,20 +3513,15 @@ class HostedHarnessProvider:
             if environment_values
             else None
         )
-        from simulate.services.harness_usage import (
-            is_cloud_billing_active,
-            workspace_max_run_credits,
-        )
+        from simulate.services.harness_usage import is_cloud_billing_active
 
-        inherited_max_credits: int | None = None
-        if job.environment_id is not None and job.max_credits is not None:
-            if is_cloud_billing_active():
-                policy_max = workspace_max_run_credits(environment.workspace_id)
-                inherited_max_credits = (
-                    min(job.max_credits, policy_max)
-                    if policy_max is not None
-                    else job.max_credits
-                )
+        inherited_max_credits: int | None = (
+            job.max_credits
+            if job.environment_id is not None
+            and job.max_credits is not None
+            and is_cloud_billing_active()
+            else None
+        )
         child, _ = create_selected_harness_run(
             environment,
             scenario_keys=scenario_keys,
@@ -3540,6 +3536,7 @@ class HostedHarnessProvider:
             ),
             max_credits=inherited_max_credits,
             apply_policy=True,
+            clamp_to_policy=True,
         )
 
         if environment_values and credentials_agent is None:

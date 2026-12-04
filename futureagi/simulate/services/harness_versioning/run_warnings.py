@@ -8,6 +8,7 @@ defaults without a cached bundle runs as before.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from simulate.models import (
@@ -38,6 +39,8 @@ from simulate.services.hosted_harness import (
     job_pins,
     resolve_run_pins,
 )
+
+logger = logging.getLogger(__name__)
 
 _NO_VERSIONS = {
     "agent": None,
@@ -367,7 +370,7 @@ def preview_run(
     ``scenario_keys``, and the history-based credit estimate; without versioning only
     the verdict and estimate are filled. A ``split`` the run could not take is refused
     as the run would refuse it; one it could take names the scenarios it would run."""
-    from simulate.selectors.run_cost import estimate_run
+    from simulate.selectors.run_cost import _unavailable_estimate, estimate_run
     from simulate.services.harness_tool_reach import (
         _version_documents,
         _version_scenarios,
@@ -402,9 +405,15 @@ def preview_run(
                 scenario_key__in=hidden
             ).count()
     voice = _resolve_scenario_modality(environment, {}) == "voice"
-    cost = estimate_run(
-        environment, calls=max(0, selected_count) * max(1, int(trials)), voice=voice
-    )
+    try:
+        cost = estimate_run(
+            environment, calls=max(0, selected_count) * max(1, int(trials)), voice=voice
+        )
+    except Exception:
+        logger.exception(
+            "run_preview_cost_estimate_failed environment_id=%s", environment.id
+        )
+        cost = _unavailable_estimate("no_history", max_allowed=None)
     return {
         "versions": _versions(pins, split, locked_version),
         "warnings": run_warnings(environment, pins),

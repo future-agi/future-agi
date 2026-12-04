@@ -14,6 +14,7 @@ import uuid
 from rest_framework import serializers
 
 from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
+from simulate.models.run_policy import MAX_RUN_CREDITS
 from simulate.serializers.requests.run_test_evals import EvalConfigDefinitionSerializer
 from tracer.serializers.filters import StrictInputSerializer
 from tracer.utils.workspace_scope import get_request_organization
@@ -182,6 +183,7 @@ class ExecuteRunTestSerializer(StrictInputSerializer):
     select_all = serializers.BooleanField(required=False, default=False)
     max_credits = serializers.IntegerField(
         min_value=1,
+        max_value=MAX_RUN_CREDITS,
         required=False,
         allow_null=True,
         help_text=(

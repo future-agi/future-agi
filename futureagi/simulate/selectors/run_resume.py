@@ -105,6 +105,29 @@ def resumable_job(test_execution: TestExecution) -> HostedHarnessJob | None:
 _READ_JOB: Any = object()
 
 
+def _classify_usage_limit(
+    usage_limit: Any,
+) -> Literal["run_limit", "org_limit"] | None:
+    if not isinstance(usage_limit, dict):
+        return None
+    if not (usage_limit.get("allowed") is False or bool(usage_limit.get("error_code"))):
+        return None
+    code = usage_limit.get("error_code")
+    if code == "RUN_CREDIT_LIMIT":
+        return "run_limit"
+    # Transient pricing/DB check errors fail closed without falsely labeling the run
+    # as stopped by the organization's plan allowance.
+    if code == "usage_check_failed":
+        return None
+    return "org_limit"
+
+
+def _has_usage_refusal(usage_limit: Any) -> bool:
+    return isinstance(usage_limit, dict) and (
+        usage_limit.get("allowed") is False or bool(usage_limit.get("error_code"))
+    )
+
+
 def job_stopped_by_usage_limit(
     job: HostedHarnessJob,
 ) -> Literal["run_limit", "org_limit"] | None:
@@ -112,13 +135,15 @@ def job_stopped_by_usage_limit(
     if job.limit_reached_at is not None:
         return "run_limit"
     usage_limit = ((job.payload or {}).get("metadata") or {}).get("usage_limit")
-    if isinstance(usage_limit, dict) and (
-        usage_limit.get("allowed") is False or bool(usage_limit.get("error_code"))
-    ):
-        if usage_limit.get("error_code") == "RUN_CREDIT_LIMIT":
-            return "run_limit"
-        return "org_limit"
-    return None
+    return _classify_usage_limit(usage_limit)
+
+
+def job_has_usage_refusal(job: HostedHarnessJob) -> bool:
+    """Whether any usage-gate refusal (run limit, org limit, or check failure) stopped this job."""
+    if job.limit_reached_at is not None:
+        return True
+    usage_limit = ((job.payload or {}).get("metadata") or {}).get("usage_limit")
+    return _has_usage_refusal(usage_limit)
 
 
 def native_stopped_by_usage_limit(
@@ -130,14 +155,17 @@ def native_stopped_by_usage_limit(
         return None
     if budget.get("limit_reached_at"):
         return "run_limit"
-    usage_limit = budget.get("usage_limit")
-    if isinstance(usage_limit, dict) and (
-        usage_limit.get("allowed") is False or bool(usage_limit.get("error_code"))
-    ):
-        if usage_limit.get("error_code") == "RUN_CREDIT_LIMIT":
-            return "run_limit"
-        return "org_limit"
-    return None
+    return _classify_usage_limit(budget.get("usage_limit"))
+
+
+def native_has_usage_refusal(test_execution: TestExecution) -> bool:
+    """Whether any usage-gate refusal (run limit, org limit, or check failure) stopped a native run."""
+    budget = (test_execution.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY)
+    if not isinstance(budget, dict):
+        return False
+    if budget.get("limit_reached_at"):
+        return True
+    return _has_usage_refusal(budget.get("usage_limit"))
 
 
 def native_unfinished_calls(test_execution: TestExecution) -> list[CallExecution]:
@@ -168,7 +196,7 @@ def check_resume(
         job = resumable_job(test_execution)
     if job is None:
         return ResumeRefused("run_not_resumable", "this run cannot be resumed")
-    stopped_by_limit = job_stopped_by_usage_limit(job) is not None
+    stopped_by_limit = job_has_usage_refusal(job)
     if job.state not in INTERRUPTED_JOB_STATES and not (
         job.state in TERMINAL_JOB_STATES and stopped_by_limit
     ):
@@ -204,7 +232,7 @@ def resume_state(
         if (
             job in (_READ_JOB, None)
             and test_execution.status in SETTLED_RUN_STATUSES
-            and native_stopped_by_usage_limit(test_execution) is not None
+            and native_has_usage_refusal(test_execution)
         ):
             unfinished_calls = native_unfinished_calls(test_execution)
             if unfinished_calls:

@@ -710,6 +710,7 @@ class TestExecutor:
         scenario_ids,
         simulator_id=None,
         max_credits: int | None = None,
+        track_run_budget: bool | None = None,
     ) -> dict[str, Any]:
         """
         Execute a test run with all its scenarios
@@ -764,10 +765,25 @@ class TestExecutor:
                     is_cloud_billing_active,
                 )
 
+                should_track_budget = track_run_budget
+                if should_track_budget is None:
+                    should_track_budget = False
+                    if agent_definition is not None:
+                        from simulate.services.hosted_runner import agent_field_for_run
+
+                        should_track_budget = (
+                            agent_field_for_run(
+                                run_test, "agent_type", agent_definition.agent_type
+                            )
+                            == AgentDefinition.AgentTypeChoices.VOICE
+                        )
+
                 exec_meta: dict[str, Any] = {
                     GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
                 }
-                if max_credits is not None or is_cloud_billing_active():
+                if should_track_budget and (
+                    max_credits is not None or is_cloud_billing_active()
+                ):
                     exec_meta[NATIVE_RUN_BUDGET_KEY] = {
                         "max_credits": max_credits,
                         "eval_cost_usd": "0.0000",
@@ -2653,7 +2669,24 @@ class TestExecutor:
             has_sufficient_balance, current_balance, estimated_cost, balance_error = (
                 self._check_call_balance(organization)
             )
-            if has_sufficient_balance:
+            if not has_sufficient_balance:
+                from simulate.services.harness_usage import (
+                    record_native_org_usage_refusal,
+                )
+
+                try:
+                    record_native_org_usage_refusal(
+                        call_execution.test_execution_id,
+                        call_id=call_execution.id,
+                        error_code="ORG_USAGE_LIMIT",
+                        reason=balance_error or "Insufficient balance",
+                    )
+                except Exception:
+                    logger.exception(
+                        "legacy_org_usage_refusal_record_failed",
+                        call_id=str(call_execution.id),
+                    )
+            else:
                 from simulate.services.harness_usage import check_native_run_usage
 
                 run_decision = check_native_run_usage(
@@ -2667,13 +2700,21 @@ class TestExecutor:
                     )
 
             if not has_sufficient_balance:
-                # Update call execution status to failed
+                # Update call execution status without clobbering call_metadata written
+                # by locked_call_metadata_update (failure_code='usage_exhausted').
                 call_execution.status = CallExecution.CallStatus.FAILED
                 call_execution.ended_reason = (
                     balance_error[:10000] if balance_error else "Insufficient balance"
                 )
                 call_execution.ended_at = timezone.now()
-                call_execution.save()
+                call_execution.save(
+                    update_fields=[
+                        "status",
+                        "ended_reason",
+                        "ended_at",
+                        "updated_at",
+                    ]
+                )
 
                 logger.warning(
                     f"Insufficient balance for call {call_execution.id}: {balance_error}"
@@ -4416,17 +4457,12 @@ class TestExecutor:
                         "simulate_run_cancel_settled",
                         test_execution_id=str(test_execution_id),
                     )
-                    try:
-                        from simulate.services.harness_usage import (
-                            finalize_run_cost_for_execution,
-                        )
-
-                        finalize_run_cost_for_execution(test_execution_id)
-                    except Exception:
-                        logger.exception(
-                            "simulate_run_cost_finalize_failed",
-                            test_execution_id=str(test_execution_id),
-                        )
+                    transaction.on_commit(
+                        partial(
+                            self._finalize_run_cost_after_commit, test_execution_id
+                        ),
+                        robust=True,
+                    )
                     return True
 
             if (
@@ -4453,17 +4489,12 @@ class TestExecutor:
                     logger.info(
                         f"Test execution {test_execution_id} marked as completed - all evaluations done"
                     )
-                    try:
-                        from simulate.services.harness_usage import (
-                            finalize_run_cost_for_execution,
-                        )
-
-                        finalize_run_cost_for_execution(test_execution_id)
-                    except Exception:
-                        logger.exception(
-                            "simulate_run_cost_finalize_failed",
-                            test_execution_id=str(test_execution_id),
-                        )
+                    transaction.on_commit(
+                        partial(
+                            self._finalize_run_cost_after_commit, test_execution_id
+                        ),
+                        robust=True,
+                    )
 
                     # After commit, so the summary reads the completed run.
                     def _after_completion():
@@ -4480,6 +4511,18 @@ class TestExecutor:
             )
             traceback.print_exc()
             return False
+
+    def _finalize_run_cost_after_commit(self, test_execution_id):
+        """Finalize run cost after the completion transaction commits."""
+        try:
+            from simulate.services.harness_usage import finalize_run_cost_for_execution
+
+            finalize_run_cost_for_execution(test_execution_id)
+        except Exception:
+            logger.exception(
+                "simulate_run_cost_finalize_failed",
+                test_execution_id=str(test_execution_id),
+            )
 
     def _after_run_completed(self, test_execution_id):
         """Summary and live update for a run the settle just completed."""
@@ -6327,6 +6370,18 @@ class TestExecutor:
                     # many tool calls must not read as silent while the judge
                     # is still working through them.
                     mark_eval_progress(call_execution)
+                    # Snapshot cumulative LLM cost before this tool call so multi-tool
+                    # loops accrue only the per-call delta.
+                    cost_before = (
+                        float(
+                            (getattr(agent.llm, "cost", None) or {}).get(
+                                "total_cost", 0
+                            )
+                            or 0
+                        )
+                        if hasattr(agent, "llm") and agent.llm
+                        else 0.0
+                    )
                     # Now run the evaluation for this specific tool call
                     evaluation = agent._evaluate_single_tool_call(
                         tool_call=tool_call,
@@ -6351,23 +6406,22 @@ class TestExecutor:
                         f"Successfully evaluated {column_name} for call {call_execution.id}: {result_status}"
                     )
                     try:
-                        from simulate.services.harness_usage import (
-                            is_cloud_billing_active,
+                        from simulate.services.harness_usage import ai_credits_for_usd
+
+                        cost_after = (
+                            float(
+                                (getattr(agent.llm, "cost", None) or {}).get(
+                                    "total_cost", 0
+                                )
+                                or 0
+                            )
+                            if hasattr(agent, "llm") and agent.llm
+                            else 0.0
                         )
-
-                        if is_cloud_billing_active():
-                            from ee.usage.services.config import BillingConfig
-
-                            actual_cost = (
-                                getattr(agent.llm, "cost", {}).get("total_cost", 0)
-                                if hasattr(agent, "llm") and agent.llm
-                                else 0
-                            )
-                            tool_credits = BillingConfig.get().calculate_ai_credits(
-                                actual_cost
-                            )
-                            if tool_credits:
-                                accrue_run_eval_cost(test_execution.id, tool_credits)
+                        delta_cost = max(0.0, cost_after - cost_before)
+                        tool_credits = ai_credits_for_usd(delta_cost)
+                        if tool_credits:
+                            accrue_run_eval_cost(test_execution.id, tool_credits)
                     except Exception:
                         logger.exception(
                             "simulate_tool_eval_cost_accrual_failed",

@@ -11,6 +11,9 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from tfc.utils.base_model import BaseModel
 
+# Upper bound matching Postgres 32-bit PositiveIntegerField.
+MAX_RUN_CREDITS = 2_147_483_647
+
 
 class SimulationRunPolicy(BaseModel):
     """Per-workspace ceiling on credits a single simulation run may spend at list rates.

@@ -2,6 +2,7 @@ import re
 
 from rest_framework import serializers
 
+from simulate.models.run_policy import MAX_RUN_CREDITS
 from simulate.serializers.harness_job import RUNNER_RESERVED_ENVIRONMENT
 
 
@@ -42,6 +43,7 @@ class CallExecutionRerunSerializer(serializers.Serializer):
     )
     max_credits = serializers.IntegerField(
         min_value=1,
+        max_value=MAX_RUN_CREDITS,
         required=False,
         allow_null=True,
         help_text=(

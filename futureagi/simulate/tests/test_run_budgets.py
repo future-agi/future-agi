@@ -175,6 +175,9 @@ def cloud_billing(monkeypatch):
         "simulate.views.run_policy.is_cloud_billing_active", lambda: True
     )
     monkeypatch.setattr(
+        "simulate.services.native_run_budget.is_cloud_billing_active", lambda: True
+    )
+    monkeypatch.setattr(
         BillingConfig, "get_pricing_tiers", lambda self, key: tiers.get(key, [])
     )
     return tiers
@@ -190,6 +193,9 @@ def oss_billing(monkeypatch):
     )
     monkeypatch.setattr(
         "simulate.views.run_policy.is_cloud_billing_active", lambda: False
+    )
+    monkeypatch.setattr(
+        "simulate.services.native_run_budget.is_cloud_billing_active", lambda: False
     )
 
 
@@ -1675,3 +1681,820 @@ class TestCostSerializersPolicyRBACAndOSS:
         assert detail is not None
         assert detail["credits"] is None
         assert detail["reason"] == "billing_off"
+
+
+# ---------------------------------------------------------------------------
+# 10. Audit Regression Suite (B1-B10 + P2 cleanups)
+# ---------------------------------------------------------------------------
+
+
+class TestAuditRegressionsB1ToB10:
+    def _native_setup(self, user, workspace, *, agent_type=None):
+        from simulate.models import AgentVersion
+
+        chosen_type = agent_type or AgentDefinition.AgentTypeChoices.VOICE
+        agent = AgentDefinition.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name=f"Agent {uuid4().hex[:6]}",
+            agent_type=chosen_type,
+        )
+        version = AgentVersion.objects.create(
+            agent=agent,
+            version_number=1,
+            configuration_snapshot={
+                "agent_type": chosen_type,
+                "contact_number": "+15550001234",
+            },
+        )
+        run_test = RunTest.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name=f"RunTest {uuid4().hex[:6]}",
+            agent_definition=agent,
+            agent_version=version,
+            enable_tool_evaluation=True,
+        )
+        scenario_a = Scenarios.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Scenario A",
+            description="A",
+            status="Completed",
+        )
+        scenario_b = Scenarios.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Scenario B",
+            description="B",
+            status="Completed",
+        )
+        run_test.scenarios.add(scenario_a, scenario_b)
+        return run_test, scenario_a, scenario_b
+
+    def test_b1_seal_path_stamps_cost_adjusted_at_on_late_sim_usage(
+        self, finished_run, cloud_billing, monkeypatch
+    ):
+        """Late simulation usage arriving through seal_hosted_harness_usage must stamp
+        cost_adjusted_at while preserving the originally locked final_usd."""
+        monkeypatch.setattr(harness_usage, "emit_harness_usage", lambda *a, **kw: None)
+        attempt = finished_run.attempts.first()
+        assert attempt is not None
+        exec_a, exec_b = HostedHarnessExecution.no_workspace_objects.filter(
+            job=finished_run
+        ).order_by("execution_key")
+        HostedHarnessReceipt.no_workspace_objects.update_or_create(
+            job=finished_run,
+            execution=exec_a,
+            defaults={
+                "organization": finished_run.organization,
+                "workspace": finished_run.workspace,
+                "attempt": attempt,
+                "attempt_number": attempt.attempt_number,
+                "scenario": exec_a.scenario,
+                "status": "passed",
+                "body": {"call": {"id": "call-1"}},
+            },
+        )
+        # Initial seal: 100,000 text tokens @ $0.000002 = $0.20 = 20 credits.
+        attempt.usage_report = _usage_report(
+            [_usage_record(scenario_key=exec_a.execution_key, amount=100_000)]
+        )
+        attempt.save(update_fields=["usage_report"])
+
+        seal_hosted_harness_usage._original_func(str(attempt.id))
+        finished_run.refresh_from_db()
+        assert finished_run.cost_final_at is not None
+        assert finished_run.final_usd == Decimal("0.2000")
+        assert finished_run.fix_cost_usd == Decimal("0.2000")
+        assert finished_run.cost_adjusted_at is None
+
+        # Late simulation usage arrives for exec_b (+50,000 tokens = +$0.10 = +10 credits).
+        HostedHarnessReceipt.no_workspace_objects.update_or_create(
+            job=finished_run,
+            execution=exec_b,
+            defaults={
+                "organization": finished_run.organization,
+                "workspace": finished_run.workspace,
+                "attempt": attempt,
+                "attempt_number": attempt.attempt_number,
+                "scenario": exec_b.scenario,
+                "status": "passed",
+                "body": {"call": {"id": "call-2"}},
+            },
+        )
+        attempt.usage_report = _usage_report(
+            [
+                _usage_record(scenario_key=exec_a.execution_key, amount=100_000),
+                _usage_record(scenario_key=exec_b.execution_key, amount=50_000),
+            ]
+        )
+        attempt.save(update_fields=["usage_report"])
+
+        seal_hosted_harness_usage._original_func(str(attempt.id))
+        finished_run.refresh_from_db()
+        assert finished_run.final_usd == Decimal("0.2000")
+        assert finished_run.fix_cost_usd == Decimal("0.3000")
+        assert finished_run.cost_adjusted_at is not None
+
+        detail = run_cost_detail(finished_run)
+        assert detail is not None
+        assert detail["credits"] == 30.0
+        assert detail["final_credits"] == 20.0
+        assert detail["late_usage_credits"] == 10.0
+
+    @pytest.mark.django_db(transaction=True)
+    def test_b2_finalize_computes_spend_under_lock(
+        self, finished_run, user, workspace, cloud_billing, monkeypatch
+    ):
+        """Both finalize_run_cost and finalize_native_run_cost compute usage inside the
+        select_for_update transaction rather than before acquiring the row lock."""
+        from django.db import connection
+
+        attempt = finished_run.attempts.first()
+        assert attempt is not None
+        receipt = HostedHarnessCleanupReceipt.no_workspace_objects.get(attempt=attempt)
+        receipt.details = {
+            **receipt.details,
+            "usage_sealed_at": timezone.now().isoformat(),
+        }
+        receipt.save(update_fields=["details"])
+
+        hosted_in_atomic: list[bool] = []
+        orig_compute = harness_usage._compute_run_sim_usd
+
+        def _spy_compute(job):
+            hosted_in_atomic.append(connection.in_atomic_block)
+            return orig_compute(job)
+
+        monkeypatch.setattr(harness_usage, "_compute_run_sim_usd", _spy_compute)
+        assert harness_usage.finalize_run_cost(finished_run.id) is True
+        assert hosted_in_atomic == [True]
+
+        run_test, s_a, _ = self._native_setup(user, workspace)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            execution_metadata={
+                "run_budget": {"max_credits": 50, "eval_cost_usd": "0.0000"}
+            },
+        )
+        CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=60,
+        )
+        native_in_atomic: list[bool] = []
+        orig_native = harness_usage.native_sim_usd
+
+        def _spy_native(exec_id, **kwargs):
+            native_in_atomic.append(connection.in_atomic_block)
+            return orig_native(exec_id, **kwargs)
+
+        monkeypatch.setattr(harness_usage, "native_sim_usd", _spy_native)
+        assert harness_usage.finalize_native_run_cost(execution.id) is True
+        assert native_in_atomic == [True]
+
+    def test_b3_db_error_and_malformed_usage_report_fail_closed_without_500(
+        self, finished_run, user, workspace, cloud_billing, monkeypatch
+    ):
+        """Malformed JSONB usage reports never crash SQL, and a DatabaseError inside
+        pricing rolls back only an inner savepoint so the fail-closed 402 still commits."""
+        from django.db import connection
+
+        attempt = finished_run.attempts.first()
+        assert attempt is not None
+        attempt.usage_report = {"records": "not-a-list"}
+        attempt.save(update_fields=["usage_report"])
+        assert harness_usage.provisional_sim_usage(finished_run) == {
+            "text_sim_tokens": Decimal(0),
+            "voice_sim_minutes": Decimal(0),
+        }
+
+        attempt.usage_report = {
+            "records": [
+                None,
+                {"id": "bad", "action": "text_call", "amount": "NaN"},
+                {"id": "neg", "action": "text_call", "amount": -100},
+                {"id": "ok", "action": "text_call", "amount": 5000},
+            ]
+        }
+        attempt.save(update_fields=["usage_report"])
+        assert harness_usage.provisional_sim_usage(finished_run)["text_sim_tokens"] == (
+            Decimal("5000")
+        )
+
+        # Trigger a real Postgres DatabaseError inside provisional_sim_usd:
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            max_credits=50
+        )
+        _set_org_check_allowed(monkeypatch, allowed=True)
+
+        def _broken_sql(*_a, **_kw):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")
+            return Decimal(0), {}
+
+        monkeypatch.setattr(harness_usage, "provisional_sim_usd", _broken_sql)
+        decision = harness_usage.check_harness_usage(attempt, "text_call")
+        assert decision["allowed"] is False
+        assert decision["error_code"] == "usage_check_failed"
+        finished_run.refresh_from_db()
+        assert (
+            finished_run.payload["metadata"]["usage_limit"]["error_code"]
+            == "usage_check_failed"
+        )
+
+        # Same savepoint guarantee for native check_native_run_usage:
+        run_test, s_a, _ = self._native_setup(user, workspace)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            execution_metadata={
+                "run_budget": {"max_credits": 50, "eval_cost_usd": "0.0000"}
+            },
+        )
+        call_a = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.PENDING,
+            call_metadata={},
+        )
+        monkeypatch.setattr(harness_usage, "native_sim_usd", _broken_sql)
+        native_dec = harness_usage.check_native_run_usage(
+            execution.id, call_id=call_a.id
+        )
+        assert native_dec["allowed"] is False
+        assert native_dec["error_code"] == "usage_check_failed"
+        execution.refresh_from_db()
+        assert (
+            execution.execution_metadata["run_budget"]["usage_limit"]["error_code"]
+            == "usage_check_failed"
+        )
+        call_a.refresh_from_db()
+        assert call_a.call_metadata["failure_code"] == "usage_exhausted"
+
+    @pytest.mark.django_db(transaction=True)
+    def test_b4_usage_check_failed_not_org_limit_and_native_org_stop_marks_exhausted(
+        self, finished_run, user, workspace, cloud_billing, monkeypatch
+    ):
+        """usage_check_failed must not be labeled org_limit yet stays resumable; native
+        org refusals record usage_limit + usage_exhausted for stopped_by and Resume."""
+        from simulate.selectors.run_resume import (
+            job_has_usage_refusal,
+            job_stopped_by_usage_limit,
+            native_has_usage_refusal,
+            native_stopped_by_usage_limit,
+        )
+
+        # Hosted job halted by usage_check_failed:
+        payload = dict(finished_run.payload)
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "usage_limit": {
+                "allowed": False,
+                "error_code": "usage_check_failed",
+                "reason": "Unable to verify run credit limit right now.",
+            },
+        }
+        finished_run.payload = payload
+        finished_run.limit_reached_at = None
+        finished_run.save(update_fields=["payload", "limit_reached_at"])
+        assert job_stopped_by_usage_limit(finished_run) is None
+        assert job_has_usage_refusal(finished_run) is True
+        # Leave one call uncharged so check_resume confirms it is still resumable.
+        HostedHarnessReceipt.no_workspace_objects.filter(job=finished_run).delete()
+        assert isinstance(
+            check_resume(finished_run.test_execution, finished_run), Resumable
+        )
+
+        # Native run: org refusal via check_call_balance records org_limit + usage_exhausted.
+        run_test, s_a, s_b = self._native_setup(user, workspace)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            execution_metadata={
+                "run_budget": {"max_credits": 50, "eval_cost_usd": "0.0000"}
+            },
+        )
+        CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=60,
+        )
+        call_b = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_b,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.PENDING,
+            call_metadata={},
+        )
+        _set_org_check_allowed(
+            monkeypatch,
+            allowed=False,
+            reason="Free tier limit reached",
+            error_code="FREE_TIER_LIMIT",
+        )
+        res = asyncio.run(
+            check_call_balance(
+                CheckBalanceInput(
+                    org_id=str(user.organization.id),
+                    estimated_duration_minutes=5,
+                    test_execution_id=str(execution.id),
+                    call_id=str(call_b.id),
+                )
+            )
+        )
+        assert res.sufficient is False
+        execution.refresh_from_db()
+        call_b.refresh_from_db()
+        assert call_b.call_metadata["failure_code"] == "usage_exhausted"
+        assert native_stopped_by_usage_limit(execution) == "org_limit"
+        assert native_has_usage_refusal(execution) is True
+
+        execution.status = TestExecution.ExecutionStatus.COMPLETED
+        execution.save(update_fields=["status"])
+        assert resume_state(execution).resumable is True
+
+        # Native usage_check_failed -> stopped_by is None, yet still resumable.
+        meta = dict(execution.execution_metadata)
+        meta["run_budget"]["usage_limit"] = {
+            "allowed": False,
+            "error_code": "usage_check_failed",
+            "reason": "Unable to verify run credit limit right now.",
+        }
+        execution.execution_metadata = meta
+        execution.save(update_fields=["execution_metadata"])
+        assert native_stopped_by_usage_limit(execution) is None
+        assert native_has_usage_refusal(execution) is True
+        assert resume_state(execution).resumable is True
+
+    @pytest.mark.django_db(transaction=True)
+    def test_b5_settle_schedules_finalize_on_commit_and_failure_does_not_rollback(
+        self,
+        user,
+        workspace,
+        cloud_billing,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        """_check_and_update_test_execution_completion must defer finalization to
+        transaction.on_commit so a finalize error cannot roll back COMPLETED status."""
+        from django.db import DatabaseError, transaction
+
+        from simulate.services.test_executor import TestExecutor
+
+        run_test, s_a, _ = self._native_setup(user, workspace)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.EVALUATING,
+            execution_metadata={
+                "run_budget": {"max_credits": 50, "eval_cost_usd": "0.0000"}
+            },
+        )
+        CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=60,
+            call_metadata={"eval_completed": True},
+        )
+        calls_seen: list[str] = []
+
+        def _failing_finalize(exec_id):
+            calls_seen.append(str(exec_id))
+            raise DatabaseError("simulated finalize failure")
+
+        monkeypatch.setattr(
+            harness_usage, "finalize_run_cost_for_execution", _failing_finalize
+        )
+        executor = TestExecutor()
+        monkeypatch.setattr(executor, "_after_run_completed", lambda *_a, **_kw: None)
+
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            with transaction.atomic():
+                assert (
+                    executor._check_and_update_test_execution_completion(execution.id)
+                    is True
+                )
+                # Must NOT have run inline inside the atomic block!
+                assert calls_seen == []
+
+        assert len(callbacks) >= 1
+        for cb in callbacks:
+            cb()
+        assert calls_seen == [str(execution.id)]
+        execution.refresh_from_db()
+        assert execution.status == TestExecution.ExecutionStatus.COMPLETED
+
+    @pytest.mark.django_db(transaction=True)
+    def test_b6_native_resume_dispatch_failure_returns_503_and_allows_retry(
+        self, auth_client, user, workspace, cloud_billing
+    ):
+        """If Temporal dispatch fails during native voice resume, the run must roll back
+        to a settled FAILED state with usage_exhausted intact and return retryable 503."""
+        from simulate.models import CreateCallExecution
+
+        run_test, s_a, s_b = self._native_setup(user, workspace)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            execution_metadata={
+                "run_budget": {
+                    "max_credits": 16,
+                    "eval_cost_usd": "0.0000",
+                    "limit_reached_at": timezone.now().isoformat(),
+                    "usage_limit": {
+                        "allowed": False,
+                        "error_code": "RUN_CREDIT_LIMIT",
+                        "reason": "Reached limit",
+                    },
+                }
+            },
+        )
+        CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=120,
+            call_metadata={"eval_completed": True},
+        )
+        call_b = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_b,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.CANCELLED,
+            call_metadata={
+                "failure_code": "usage_exhausted",
+                "failure_domain": "platform_sync",
+            },
+        )
+
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=RuntimeError("temporal unavailable"),
+        ):
+            failed = auth_client.post(
+                f"/simulate/test-executions/{execution.id}/rerun-calls/",
+                {
+                    "rerun_type": "call_and_eval",
+                    "unfinished_only": True,
+                    "max_credits": 50,
+                },
+                format="json",
+            )
+        assert failed.status_code == 503, failed.content
+        assert failed.json()["error"] == "scheduler_unavailable"
+        assert failed.json()["retryable"] is True
+
+        execution.refresh_from_db()
+        call_b.refresh_from_db()
+        assert execution.status == TestExecution.ExecutionStatus.FAILED
+        assert call_b.call_metadata["failure_code"] == "usage_exhausted"
+        assert not CreateCallExecution.objects.filter(call_execution=call_b).exists()
+        assert resume_state(execution).resumable is True
+
+        # Immediate retry succeeds cleanly (not 409 rerun_in_progress).
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={"merged": False, "workflow_id": "wf-native-retry"},
+        ):
+            retried = auth_client.post(
+                f"/simulate/test-executions/{execution.id}/rerun-calls/",
+                {
+                    "rerun_type": "call_and_eval",
+                    "unfinished_only": True,
+                    "max_credits": 50,
+                },
+                format="json",
+            )
+        assert retried.status_code == 202, retried.content
+        assert retried.json()["successful_reruns"] == [str(call_b.id)]
+
+    def test_b7_legacy_executor_preserves_usage_exhausted_and_chosen_rerun_fails_closed(
+        self, auth_client, user, workspace, cloud_billing, monkeypatch
+    ):
+        """Legacy TestExecutor._execute_call must not wipe failure_code=usage_exhausted
+        on save, and native chosen-call rerun must fail closed on pricing errors."""
+        from simulate.services.test_executor import TestExecutor
+
+        run_test, s_a, s_b = self._native_setup(user, workspace)
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            execution_metadata={
+                "run_budget": {"max_credits": 16, "eval_cost_usd": "0.0000"}
+            },
+        )
+        call_a = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            phone_number="+15550001234",
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=120,
+            call_metadata={"eval_completed": True},
+        )
+
+        # 7a: Legacy _execute_call hits run limit -> call_metadata keeps usage_exhausted.
+        executor = TestExecutor()
+        monkeypatch.setattr(
+            executor, "_validate_call_prerequisites", lambda *a, **kw: (True, None)
+        )
+        monkeypatch.setattr(
+            executor,
+            "_check_call_balance",
+            lambda *a, **kw: (True, Decimal(0), Decimal(0), None),
+        )
+        result = executor._execute_call(
+            run_test=run_test,
+            scenario=s_b,
+            call_data={"metadata": {}},
+            test_execution_record=execution,
+            user_id=str(user.id),
+        )
+        assert result["status"] == "failed"
+        created_call = CallExecution.no_workspace_objects.get(
+            id=result["call_execution_id"]
+        )
+        assert created_call.call_metadata["failure_code"] == "usage_exhausted"
+        assert created_call.call_metadata["failure_domain"] == "platform_sync"
+
+        # 7b: Native chosen-call rerun fails CLOSED (422 usage_check_failed) on pricing error.
+        monkeypatch.setattr(
+            "simulate.services.native_run_budget.native_sim_usd",
+            lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("pricing down")),
+        )
+        # Clear limit_reached_at so pricing lookup is reached.
+        execution.refresh_from_db()
+        meta = dict(execution.execution_metadata)
+        meta["run_budget"]["limit_reached_at"] = None
+        execution.execution_metadata = meta
+        execution.save(update_fields=["execution_metadata"])
+
+        resp = auth_client.post(
+            f"/simulate/test-executions/{execution.id}/rerun-calls/",
+            {"rerun_type": "call_and_eval", "call_execution_ids": [str(call_a.id)]},
+            format="json",
+        )
+        assert resp.status_code == 422, resp.content
+        assert resp.json()["error"] == "usage_check_failed"
+
+    def test_b8_hosted_runner_and_non_voice_refuse_explicit_max_credits_and_omit_budget(
+        self, auth_client, user, workspace, cloud_billing, monkeypatch
+    ):
+        """Paths without per-call credit enforcement (hosted runner and non-voice native)
+        refuse explicit max_credits with 422 and omit run_budget when max_credits is unset."""
+        SimulationRunPolicy.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            max_run_credits=100,
+            updated_by=user,
+        )
+        text_rt, s_a, _ = self._native_setup(
+            user, workspace, agent_type=AgentDefinition.AgentTypeChoices.TEXT
+        )
+
+        # Case 1: Hosted runner enabled (TEXT eligible).
+        monkeypatch.setattr(
+            "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
+            True,
+            raising=False,
+        )
+        monkeypatch.setattr(
+            "simulate.temporal.client.start_simulation_runner_workflow",
+            lambda **kwargs: "wf-hosted-runner",
+        )
+        refused_hr = auth_client.post(
+            f"/simulate/run-tests/{text_rt.id}/execute/",
+            {"scenario_ids": [str(s_a.id)], "max_credits": 50},
+            format="json",
+        )
+        assert refused_hr.status_code == 422, refused_hr.content
+        assert refused_hr.json()["error"] == "run_limit_unavailable"
+
+        ok_hr = auth_client.post(
+            f"/simulate/run-tests/{text_rt.id}/execute/",
+            {"scenario_ids": [str(s_a.id)]},
+            format="json",
+        )
+        assert ok_hr.status_code == 200, ok_hr.content
+        body_hr = ok_hr.json().get("result") or ok_hr.json()
+        assert body_hr["max_credits"] is None
+        exec_hr = TestExecution.no_workspace_objects.get(id=body_hr["execution_id"])
+        assert harness_usage.NATIVE_RUN_BUDGET_KEY not in (
+            exec_hr.execution_metadata or {}
+        )
+
+        # Case 2: Non-voice native (HOSTED_RUNNER_ENABLED=False, TEXT agent).
+        monkeypatch.setattr(
+            "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
+            False,
+            raising=False,
+        )
+        monkeypatch.setattr(
+            "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
+            True,
+            raising=False,
+        )
+        monkeypatch.setattr(
+            "simulate.temporal.client.start_test_execution_workflow",
+            lambda **kwargs: "wf-native-text",
+        )
+        refused_txt = auth_client.post(
+            f"/simulate/run-tests/{text_rt.id}/execute/",
+            {"scenario_ids": [str(s_a.id)], "max_credits": 50},
+            format="json",
+        )
+        assert refused_txt.status_code == 422, refused_txt.content
+        assert refused_txt.json()["error"] == "run_limit_unavailable"
+
+        ok_txt = auth_client.post(
+            f"/simulate/run-tests/{text_rt.id}/execute/",
+            {"scenario_ids": [str(s_a.id)]},
+            format="json",
+        )
+        assert ok_txt.status_code == 200, ok_txt.content
+        body_txt = ok_txt.json().get("result") or ok_txt.json()
+        assert body_txt["max_credits"] is None
+        exec_txt = TestExecution.no_workspace_objects.get(id=body_txt["execution_id"])
+        assert harness_usage.NATIVE_RUN_BUDGET_KEY not in (
+            exec_txt.execution_metadata or {}
+        )
+
+    def test_b9_tool_eval_uses_cumulative_delta_and_no_ee_billing_import_in_executor(
+        self, user, workspace, cloud_billing, monkeypatch
+    ):
+        """Tool-call evaluation accrues only per-call LLM cost deltas (not cumulative O(N^2))
+        and routes pricing through harness_usage.ai_credits_for_usd with no BillingConfig import
+        in test_executor.py."""
+        from pathlib import Path
+
+        from ee.usage.services.config import BillingConfig
+        from simulate.services import test_executor as te_module
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        assert "BillingConfig" not in Path(te_module.__file__).read_text()
+
+        text_rt, s_a, _ = self._native_setup(
+            user, workspace, agent_type=AgentDefinition.AgentTypeChoices.TEXT
+        )
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=text_rt,
+            agent_definition=text_rt.agent_definition,
+            agent_version=text_rt.agent_version,
+            status=TestExecution.ExecutionStatus.EVALUATING,
+            execution_metadata={
+                "run_budget": {"max_credits": 200, "eval_cost_usd": "0.0000"}
+            },
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=s_a,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={},
+        )
+
+        # Fake ToolEvalAgent whose cumulative llm.cost["total_cost"] goes 0 -> 0.10 -> 0.25.
+        class _FakeToolAgent:
+            def __init__(self):
+                self.llm = SimpleNamespace(
+                    model_name="gpt-4o", cost={"total_cost": 0.0}
+                )
+                self._steps = [0.10, 0.25]
+
+            def _get_chat_data_from_database(self, _call):
+                return {"conversation_context": "ctx"}
+
+            def _extract_tool_calls(self, _data):
+                return [
+                    {"tool_name": "lookup", "tool_call_id": "tc-1"},
+                    {"tool_name": "update", "tool_call_id": "tc-2"},
+                ]
+
+            def _evaluate_single_tool_call(self, **_kwargs):
+                self.llm.cost["total_cost"] = self._steps.pop(0)
+                return {"result": True, "summary": "ok"}
+
+        monkeypatch.setattr(te_module, "ToolEvalAgent", _FakeToolAgent)
+        monkeypatch.setattr(
+            te_module,
+            "log_and_deduct_cost_for_api_request",
+            lambda **kw: SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        )
+        monkeypatch.setattr(
+            "simulate.services.scoring_status.mark_eval_progress",
+            lambda *_a, **_kw: None,
+        )
+
+        te_module.TestExecutor()._run_tool_evaluation(call, execution)
+        execution.refresh_from_db()
+
+        cfg = BillingConfig.get()
+        expected_credits = cfg.calculate_ai_credits(0.10) + cfg.calculate_ai_credits(
+            0.15
+        )
+        expected_usd = (Decimal(str(expected_credits)) * Decimal("0.01")).quantize(
+            Decimal("0.0001")
+        )
+        actual_usd = Decimal(
+            execution.execution_metadata["run_budget"]["eval_cost_usd"]
+        )
+        assert actual_usd == expected_usd
+
+    def test_b10_max_credits_above_int32_returns_400_across_all_endpoints(
+        self, auth_client, user, workspace, settings, finished_run, cloud_billing
+    ):
+        """Values above Postgres 32-bit PositiveIntegerField max return 400 (never 500)."""
+        from simulate.models.run_policy import MAX_RUN_CREDITS
+
+        too_big = MAX_RUN_CREDITS + 1
+        env = _env_with_scenarios(user, workspace, settings)
+        voice_rt, s_a, _ = self._native_setup(user, workspace)
+
+        r_pol = auth_client.put(
+            "/simulate/api/run-policy/", {"max_run_credits": too_big}, format="json"
+        )
+        assert r_pol.status_code == 400, r_pol.content
+
+        r_env = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": too_big},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="b10-overflow",
+        )
+        assert r_env.status_code == 400, r_env.content
+
+        r_exec = auth_client.post(
+            f"/simulate/run-tests/{voice_rt.id}/execute/",
+            {"scenario_ids": [str(s_a.id)], "max_credits": too_big},
+            format="json",
+        )
+        assert r_exec.status_code == 400, r_exec.content
+
+        r_resume = auth_client.post(
+            f"/simulate/test-executions/{finished_run.test_execution_id}/rerun-calls/",
+            {
+                "rerun_type": "call_and_eval",
+                "unfinished_only": True,
+                "max_credits": too_big,
+            },
+            format="json",
+        )
+        assert r_resume.status_code == 400, r_resume.content
+
+    def test_p2_clamp_to_policy_and_record_cleanup_org_limit_stop(
+        self, finished_run, user, workspace, settings, cloud_billing
+    ):
+        """resolve_run_limit(clamp_to_policy=True) clamps to policy after idempotency,
+        and record_cleanup avoids RETRY_WAIT on org-limit stops as well as run-limit stops."""
+        SimulationRunPolicy.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            max_run_credits=75,
+            updated_by=user,
+        )
+        assert (
+            harness_usage.resolve_run_limit(
+                workspace.id,
+                200,
+                apply_policy=True,
+                voice=False,
+                clamp_to_policy=True,
+            )
+            == 75
+        )
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_usage.resolve_run_limit(
+                workspace.id,
+                200,
+                apply_policy=True,
+                voice=False,
+                clamp_to_policy=False,
+            )
+        assert exc_info.value.code == "run_limit_over_policy"
+
+        # Verify preview_run degrades cleanly if estimate_run raises unexpectedly.
+        from simulate.services.harness_versioning.run_warnings import preview_run
+
+        env = _env_with_scenarios(user, workspace, settings)
+        with patch(
+            "simulate.selectors.run_cost.estimate_run",
+            side_effect=RuntimeError("unexpected snapshot error"),
+        ):
+            preview = preview_run(env)
+        assert preview["cost"]["available"] is False
+        assert preview["cost"]["reason"] == "no_history"

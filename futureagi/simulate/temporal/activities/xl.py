@@ -1905,6 +1905,14 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                     }
                     continue
 
+                cost_before = (
+                    float(
+                        (getattr(agent.llm, "cost", None) or {}).get("total_cost", 0)
+                        or 0
+                    )
+                    if hasattr(agent, "llm") and agent.llm
+                    else 0.0
+                )
                 evaluation = agent._evaluate_single_tool_call(
                     tool_call=tool_call,
                     conversation_context=conversation_context,
@@ -1946,11 +1954,17 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                         def llm_usage_properties(obj):
                             return {}
 
-                    actual_cost = 0
-                    if hasattr(agent, "llm") and agent.llm:
-                        actual_cost = getattr(agent.llm, "cost", {}).get(
-                            "total_cost", 0
+                    cost_after = (
+                        float(
+                            (getattr(agent.llm, "cost", None) or {}).get(
+                                "total_cost", 0
+                            )
+                            or 0
                         )
+                        if hasattr(agent, "llm") and agent.llm
+                        else 0.0
+                    )
+                    actual_cost = max(0.0, cost_after - cost_before)
                     credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
                     emit(

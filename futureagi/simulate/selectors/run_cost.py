@@ -220,7 +220,12 @@ def _receipt_waiver_counts(job: HostedHarnessJob) -> tuple[int, int]:
     return not_started, platform_failure
 
 
-def _hosted_job_cost(job: HostedHarnessJob, *, include_detail: bool) -> dict[str, Any]:
+def _hosted_job_cost(
+    job: HostedHarnessJob,
+    *,
+    include_detail: bool,
+    consumption: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if job.state not in _TERMINAL_STATES:
         state = "running"
     elif job.cost_final_at is not None:
@@ -263,7 +268,11 @@ def _hosted_job_cost(job: HostedHarnessJob, *, include_detail: bool) -> dict[str
     if state == "final":
         sim_usd = (job.fix_cost_usd or Decimal(0)).quantize(Decimal("0.0001"))
         if include_detail:
-            used = harness_consumption(job) or {}
+            used = (
+                consumption
+                if consumption is not None
+                else (harness_consumption(job) or {})
+            )
             usage_quantities = {
                 "text_sim_tokens": Decimal(str(used.get("text_sim_tokens") or 0)),
                 "voice_sim_minutes": Decimal(str(used.get("voice_sim_minutes") or 0)),
@@ -505,8 +514,10 @@ def run_cost_summary(
     return _native_execution_cost(execution)
 
 
-def run_cost_detail(job: HostedHarnessJob) -> dict[str, Any] | None:
+def run_cost_detail(
+    job: HostedHarnessJob, *, consumption: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     """Full Cost drawer payload for a hosted run (`cost` on harness-jobs read)."""
     if not _is_run_job(job):
         return None
-    return _hosted_job_cost(job, include_detail=True)
+    return _hosted_job_cost(job, include_detail=True, consumption=consumption)

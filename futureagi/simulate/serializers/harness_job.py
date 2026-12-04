@@ -14,6 +14,7 @@ from simulate.models.hosted_harness import (
     MAX_SEED,
     HostedHarnessJob,
 )
+from simulate.models.run_policy import MAX_RUN_CREDITS
 from simulate.serializers.harness_source_selection import (
     HarnessDesignSourceSelectionSerializer,
 )
@@ -1168,6 +1169,7 @@ class HarnessRunCreateSerializer(serializers.Serializer):
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
     max_credits = serializers.IntegerField(
         min_value=1,
+        max_value=MAX_RUN_CREDITS,
         required=False,
         allow_null=True,
         help_text=(
@@ -1713,7 +1715,9 @@ class RunCostSummarySerializer(serializers.Serializer):
     )
     basis = serializers.ChoiceField(choices=("list_rate",))
     state = serializers.ChoiceField(choices=("running", "provisional", "final"))
-    max_credits = serializers.IntegerField(allow_null=True, min_value=1)
+    max_credits = serializers.IntegerField(
+        allow_null=True, min_value=1, max_value=MAX_RUN_CREDITS
+    )
     limit_reached_at = serializers.DateTimeField(allow_null=True)
     stopped_by = serializers.ChoiceField(
         choices=("run_limit", "org_limit"), allow_null=True

@@ -224,6 +224,24 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
                 activity.logger.warning(
                     f"Call blocked for org {input.org_id}: {result.reason}"
                 )
+                if input.test_execution_id or input.call_id:
+                    from simulate.services.harness_usage import (
+                        record_native_org_usage_refusal,
+                    )
+
+                    try:
+                        await sync_to_async(record_native_org_usage_refusal)(
+                            input.test_execution_id,
+                            call_id=input.call_id,
+                            error_code=getattr(result, "error_code", None),
+                            reason=result.reason or "Usage limit exceeded",
+                        )
+                    except Exception:
+                        activity.logger.exception(
+                            "Failed to record native org usage refusal for execution=%s call=%s",
+                            input.test_execution_id,
+                            input.call_id,
+                        )
                 return CheckBalanceOutput(
                     sufficient=False,
                     error=result.reason or "Usage limit exceeded",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -90,12 +90,22 @@ def dimension_unit_usd(dimension: str) -> Decimal:
     return _paid_unit_usd(BillingConfig.get(), dimension)
 
 
+def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
+    """Convert raw LLM USD cost to billed AI credits; 0.0 when cloud billing is inactive."""
+    if not is_cloud_billing_active():
+        return 0.0
+    from ee.usage.services.config import BillingConfig
+
+    return float(BillingConfig.get().calculate_ai_credits(usd or 0))
+
+
 def resolve_run_limit(
     workspace_id: Any,
     requested_max_credits: int | None,
     *,
     apply_policy: bool,
     voice: bool,
+    clamp_to_policy: bool = False,
 ) -> int | None:
     """Resolve and validate a run's credit limit against cloud billing, workspace policy,
     and dimension pricing.
@@ -103,7 +113,8 @@ def resolve_run_limit(
     - On OSS or self-hosted EE, an explicit limit is refused (`run_limit_unavailable`);
       omitted limits resolve to None so runs still start.
     - When `apply_policy` is True, an omitted limit defaults to the workspace ceiling,
-      and a requested limit above the ceiling is refused (`run_limit_over_policy`).
+      and a requested limit above the ceiling is refused (`run_limit_over_policy`) unless
+      `clamp_to_policy` is True (used by Run again), in which case it clamps to the ceiling.
     - Any resolved limit requires a non-zero list rate for the run's dimension
       (`run_limit_unpriced`); a run without a limit still starts.
     """
@@ -120,13 +131,17 @@ def resolve_run_limit(
         policy_max = workspace_max_run_credits(workspace_id)
         if requested_max_credits is not None:
             if policy_max is not None and requested_max_credits > policy_max:
-                raise HostedHarnessError(
-                    "run_limit_over_policy",
-                    f"Run limit cannot exceed the workspace maximum of {policy_max} credits.",
-                    status_code=422,
-                    details={"max_allowed": policy_max},
-                )
-            resolved: int | None = requested_max_credits
+                if clamp_to_policy:
+                    resolved: int | None = policy_max
+                else:
+                    raise HostedHarnessError(
+                        "run_limit_over_policy",
+                        f"Run limit cannot exceed the workspace maximum of {policy_max} credits.",
+                        status_code=422,
+                        details={"max_allowed": policy_max},
+                    )
+            else:
+                resolved = requested_max_credits
         else:
             resolved = policy_max
     else:
@@ -156,12 +171,24 @@ def resolve_run_limit(
 
 def _action_sum_sql(action: str) -> RawSQL:
     return RawSQL(
-        "(SELECT COALESCE(SUM((record->>'amount')::numeric), 0) "
-        "FROM jsonb_array_elements(COALESCE(usage_report->'records', '[]'::jsonb)) AS record "
-        "WHERE record->>'action' = %s "
-        "AND COALESCE((record->>'amount')::numeric, 0) > 0 "
-        "AND (record->>'failure_domain' IS NULL "
-        "     OR NOT (record->>'failure_domain' = ANY(%s))))",
+        "(SELECT COALESCE(SUM("
+        "  CASE "
+        "    WHEN jsonb_typeof(record) = 'object' "
+        "      AND record->>'action' = %s "
+        "      AND (record->>'amount') ~ '^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)$' "
+        "      AND (record->>'failure_domain' IS NULL "
+        "           OR NOT (record->>'failure_domain' = ANY(%s))) "
+        "    THEN (record->>'amount')::numeric "
+        "    ELSE 0 "
+        "  END"
+        "), 0) "
+        "FROM jsonb_array_elements("
+        "  CASE "
+        "    WHEN jsonb_typeof(usage_report->'records') = 'array' "
+        "    THEN usage_report->'records' "
+        "    ELSE '[]'::jsonb "
+        "  END"
+        ") AS record)",
         (action, list(_EXCLUDED_FAILURE_DOMAINS)),
         output_field=DecimalField(max_digits=20, decimal_places=6),
     )
@@ -194,11 +221,27 @@ def provisional_sim_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
     }
     # Legacy jobs before attempt.usage_report kept reports inside job.payload.metadata.
     if usage["text_sim_tokens"] == 0 and usage["voice_sim_minutes"] == 0:
-        legacy_reports = (job.payload.get("metadata") or {}).get(_REPORT_KEY) or {}
-        if legacy_reports and not attempts.exists():
+        legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
+            _REPORT_KEY
+        ) or {}
+        if (
+            isinstance(legacy_reports, dict)
+            and legacy_reports
+            and not attempts.exists()
+        ):
             for report in legacy_reports.values():
-                for item in (report or {}).get("records") or []:
-                    amount = Decimal(str(item.get("amount") or 0))
+                if not isinstance(report, dict):
+                    continue
+                records = report.get("records")
+                if not isinstance(records, list):
+                    continue
+                for item in records:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        amount = Decimal(str(item.get("amount") or 0))
+                    except (InvalidOperation, ValueError, TypeError):
+                        continue
                     if amount <= 0:
                         continue
                     if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
@@ -290,13 +333,16 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
             and is_cloud_billing_active()
         ):
             try:
-                sim_usd, _ = provisional_sim_usd(job)
-                eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
-                    Decimal("0.0001")
-                )
-                spent_credits = credits_of(sim_usd + eval_usd)
-                hold_usd = pending_eval_hold_usd(job)
-                projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+                # Savepoint isolates any DatabaseError so job.save() still commits the
+                # fail-closed 402 refusal instead of aborting the outer transaction.
+                with transaction.atomic():
+                    sim_usd, _ = provisional_sim_usd(job)
+                    eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
+                        Decimal("0.0001")
+                    )
+                    spent_credits = credits_of(sim_usd + eval_usd)
+                    hold_usd = pending_eval_hold_usd(job)
+                    projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
             except Exception:
                 # Fail closed with a 402 body rather than a 5xx: ALK retries 5xx six times.
                 logger.exception("harness_usage_check_pricing_failed job_id=%s", job.id)
@@ -406,6 +452,57 @@ def native_pending_eval_hold_usd(execution: TestExecution) -> Decimal:
     )
 
 
+def _mark_native_call_usage_exhausted(call_id: Any) -> None:
+    """Stamp a refused native call as unstarted due to usage exhaustion."""
+    from simulate.services.scoring_status import locked_call_metadata_update
+
+    def _mark_exhausted(call_meta: dict[str, Any]) -> None:
+        call_meta["failure_code"] = "usage_exhausted"
+        call_meta["failure_domain"] = "platform_sync"
+
+    try:
+        locked_call_metadata_update(call_id, _mark_exhausted)
+    except Exception:
+        logger.exception("native_run_mark_call_exhausted_failed call_id=%s", call_id)
+
+
+def record_native_org_usage_refusal(
+    test_execution_id: Any,
+    *,
+    call_id: Any | None = None,
+    error_code: str | None = None,
+    reason: str = "Usage limit exceeded",
+) -> None:
+    """Record an organization-level usage refusal on a native run and its call so
+    `stopped_by`, `not_started`, and Resume treat org-limit stops consistently."""
+    if test_execution_id:
+        with transaction.atomic():
+            execution = (
+                TestExecution.no_workspace_objects.select_for_update()
+                .filter(id=test_execution_id)
+                .first()
+            )
+            if execution is not None:
+                metadata = dict(execution.execution_metadata or {})
+                existing_budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+                if isinstance(existing_budget, dict) or is_cloud_billing_active():
+                    budget = (
+                        dict(existing_budget)
+                        if isinstance(existing_budget, dict)
+                        else {"max_credits": None, "eval_cost_usd": "0.0000"}
+                    )
+                    budget["usage_limit"] = {
+                        "allowed": False,
+                        "error_code": error_code or "ORG_USAGE_LIMIT",
+                        "reason": reason or "Usage limit exceeded",
+                    }
+                    metadata[NATIVE_RUN_BUDGET_KEY] = budget
+                    execution.execution_metadata = metadata
+                    execution.save(update_fields=["execution_metadata", "updated_at"])
+    if call_id:
+        _mark_native_call_usage_exhausted(call_id)
+
+
 def check_native_run_usage(
     test_execution_id: Any, *, call_id: Any | None = None
 ) -> dict[str, Any]:
@@ -428,13 +525,14 @@ def check_native_run_usage(
         limit_hit = False
         decision: dict[str, Any] = {"allowed": True}
         try:
-            sim_usd, _ = native_sim_usd(execution.id)
-            eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
-                Decimal("0.0001")
-            )
-            spent_credits = credits_of(sim_usd + eval_usd)
-            hold_usd = native_pending_eval_hold_usd(execution)
-            projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+            with transaction.atomic():
+                sim_usd, _ = native_sim_usd(execution.id)
+                eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
+                    Decimal("0.0001")
+                )
+                spent_credits = credits_of(sim_usd + eval_usd)
+                hold_usd = native_pending_eval_hold_usd(execution)
+                projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
         except Exception:
             logger.exception(
                 "native_run_usage_check_pricing_failed test_execution_id=%s",
@@ -469,19 +567,8 @@ def check_native_run_usage(
             execution.execution_metadata = metadata
             execution.save(update_fields=["execution_metadata", "updated_at"])
 
-    if not decision["allowed"] and limit_hit and call_id:
-        from simulate.services.scoring_status import locked_call_metadata_update
-
-        def _mark_exhausted(call_meta: dict[str, Any]) -> None:
-            call_meta["failure_code"] = "usage_exhausted"
-            call_meta["failure_domain"] = "platform_sync"
-
-        try:
-            locked_call_metadata_update(call_id, _mark_exhausted)
-        except Exception:
-            logger.exception(
-                "native_run_mark_call_exhausted_failed call_id=%s", call_id
-            )
+    if not decision["allowed"] and call_id:
+        _mark_native_call_usage_exhausted(call_id)
     return decision
 
 
@@ -1286,48 +1373,51 @@ def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
 
 
 def price_run(job_id: Any) -> Decimal | None:
-    """Compute and store list-rate simulation spend on ``fix_cost_usd`` for a run job."""
+    """Compute and store list-rate simulation spend on ``fix_cost_usd`` for a run job.
+
+    Locks the job row before computing spend so concurrent finalizers cannot write a
+    stale snapshot. When ``cost_final_at`` is already set and late simulation usage
+    changes ``fix_cost_usd``, stamps ``cost_adjusted_at`` without modifying ``final_usd``.
+    """
     if is_oss():
         return None
-    job = HostedHarnessJob._base_manager.filter(id=job_id).first()
-    if job is None:
-        return None
-    usd = _compute_run_sim_usd(job)
-    if usd is None:
-        return None
-    HostedHarnessJob._base_manager.filter(id=job.id).update(fix_cost_usd=usd)
-    return usd
+    with transaction.atomic():
+        job = (
+            HostedHarnessJob._base_manager.select_for_update(of=("self",))
+            .filter(id=job_id)
+            .first()
+        )
+        if job is None:
+            return None
+        usd = _compute_run_sim_usd(job)
+        if usd is None:
+            return None
+        if job.cost_final_at is not None:
+            if usd != job.fix_cost_usd:
+                job.fix_cost_usd = usd
+                job.cost_adjusted_at = timezone.now()
+                job.save(
+                    update_fields=["fix_cost_usd", "cost_adjusted_at", "updated_at"]
+                )
+            return usd
+        if usd != job.fix_cost_usd:
+            job.fix_cost_usd = usd
+            job.save(update_fields=["fix_cost_usd", "updated_at"])
+        return usd
 
 
 def finalize_run_cost(job_id: Any) -> bool:
     """Mark a hosted run's cost final once every attempt is sealed and grading has settled.
 
     Idempotent across both callers (`seal_hosted_harness_usage` and `settle_run`): whichever
-    finishes last locks `final_usd` and stamps `cost_final_at`. If late simulation usage
-    changes `fix_cost_usd` after `cost_final_at` is already set, `cost_adjusted_at` is
-    stamped without overwriting `final_usd`.
+    finishes last locks `final_usd` and stamps `cost_final_at`. Spend is computed under the
+    row lock so racing callers cannot overwrite finalized cost with a stale snapshot. If
+    late simulation usage changes `fix_cost_usd` after `cost_final_at` is already set,
+    `cost_adjusted_at` is stamped without overwriting `final_usd`.
     """
     if is_oss():
         return False
-    job_snapshot = HostedHarnessJob._base_manager.filter(id=job_id).first()
-    if job_snapshot is None or not _is_run_job(job_snapshot):
-        return False
     cloud_billing = is_cloud_billing_active()
-    if not cloud_billing and job_snapshot.fix_run_id is None:
-        return False
-    try:
-        sim_usd = _compute_run_sim_usd(job_snapshot)
-    except Exception:
-        logger.exception("run_cost_finalize_pricing_failed job_id=%s", job_id)
-        return False
-    if sim_usd is None:
-        return False
-    if not cloud_billing:
-        HostedHarnessJob._base_manager.filter(id=job_snapshot.id).update(
-            fix_cost_usd=sim_usd
-        )
-        return False
-
     with transaction.atomic():
         job = (
             HostedHarnessJob._base_manager.select_for_update(of=("self",))
@@ -1337,6 +1427,22 @@ def finalize_run_cost(job_id: Any) -> bool:
         )
         if job is None or not _is_run_job(job):
             return False
+        if not cloud_billing and job.fix_run_id is None:
+            return False
+        try:
+            with transaction.atomic():
+                sim_usd = _compute_run_sim_usd(job)
+        except Exception:
+            logger.exception("run_cost_finalize_pricing_failed job_id=%s", job_id)
+            return False
+        if sim_usd is None:
+            return False
+        if not cloud_billing:
+            if sim_usd != job.fix_cost_usd:
+                job.fix_cost_usd = sim_usd
+                job.save(update_fields=["fix_cost_usd", "updated_at"])
+            return False
+
         attempt_ids = list(
             HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id).values_list(
                 "id", flat=True
@@ -1400,14 +1506,6 @@ def finalize_native_run_cost(test_execution_id: Any) -> bool:
         test_execution_id=test_execution_id
     ).exists():
         return False
-    try:
-        sim_usd, _ = native_sim_usd(test_execution_id)
-    except Exception:
-        logger.exception(
-            "native_run_cost_finalize_pricing_failed test_execution_id=%s",
-            test_execution_id,
-        )
-        return False
 
     with transaction.atomic():
         execution = (
@@ -1420,6 +1518,15 @@ def finalize_native_run_cost(test_execution_id: Any) -> bool:
         metadata = dict(execution.execution_metadata or {})
         budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
         if not isinstance(budget, dict):
+            return False
+        try:
+            with transaction.atomic():
+                sim_usd, _ = native_sim_usd(execution.id)
+        except Exception:
+            logger.exception(
+                "native_run_cost_finalize_pricing_failed test_execution_id=%s",
+                test_execution_id,
+            )
             return False
         budget = dict(budget)
         now = timezone.now()

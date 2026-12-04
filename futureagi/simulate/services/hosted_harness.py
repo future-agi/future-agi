@@ -426,6 +426,7 @@ def create_selected_harness_run(
     split: str | None = None,
     max_credits: int | None = None,
     apply_policy: bool = False,
+    clamp_to_policy: bool = False,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -497,6 +498,7 @@ def create_selected_harness_run(
         max_credits,
         apply_policy=apply_policy,
         voice=_resolve_scenario_modality(environment, {}) == "voice",
+        clamp_to_policy=clamp_to_policy,
     )
 
     repeat_lock = existing.locked_version if existing is not None else None
@@ -2363,13 +2365,7 @@ def rerun_calls_in_run(
                 "this run is still running or grading; re-run its calls once it finishes",
                 status_code=409,
             )
-        from decimal import Decimal
-
-        from simulate.services.harness_usage import (
-            credits_of,
-            is_cloud_billing_active,
-            provisional_sim_usd,
-        )
+        from simulate.services.harness_usage import is_cloud_billing_active
 
         # An in-run rerun of chosen calls at or over the limit is refused.
         if job.max_credits is not None and is_cloud_billing_active():
@@ -2379,18 +2375,7 @@ def rerun_calls_in_run(
                     "This run reached its credit limit. Raise the limit to continue.",
                     status_code=409,
                 )
-            try:
-                sim_usd, _ = provisional_sim_usd(job)
-                eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
-                    Decimal("0.0001")
-                )
-                spent_credits = credits_of(sim_usd + eval_usd)
-            except Exception as exc:
-                raise HostedHarnessError(
-                    "usage_check_failed",
-                    "Unable to verify run credit spend right now.",
-                    status_code=422,
-                ) from exc
+            spent_credits = _current_run_spent_credits(job)
             if spent_credits >= job.max_credits:
                 raise HostedHarnessError(
                     "run_limit_reached",
@@ -2465,6 +2450,26 @@ def rerun_calls_in_run(
     return job
 
 
+def _current_run_spent_credits(job: HostedHarnessJob) -> float:
+    """Derive current list-rate credits spent on a hosted job inside a savepoint."""
+    from decimal import Decimal
+
+    from simulate.services.harness_usage import credits_of, provisional_sim_usd
+
+    try:
+        with transaction.atomic():
+            sim_usd, _ = provisional_sim_usd(job)
+            eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(Decimal("0.0001"))
+            return credits_of(sim_usd + eval_usd)
+    except Exception as exc:
+        logger.exception("hosted_run_credit_spend_check_failed", job_id=str(job.id))
+        raise HostedHarnessError(
+            "usage_check_failed",
+            "Unable to verify run credit spend right now.",
+            status_code=422,
+        ) from exc
+
+
 def _launch_hosted_rerun_workflow(job: HostedHarnessJob, base_url: str) -> None:
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -2526,8 +2531,6 @@ def resume_run(
     the refusal and finalization timestamps, and queues only the unfinished calls in one
     atomic transaction before starting the gateway workflow.
     """
-    from decimal import Decimal
-
     from simulate.selectors.run_resume import (
         RESUMES,
         ResumeRefused,
@@ -2541,9 +2544,7 @@ def resume_run(
     from simulate.services.call_rerun import clear_call_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
-        credits_of,
         is_cloud_billing_active,
-        provisional_sim_usd,
         resolve_run_limit,
     )
     from simulate.services.harness_versioning.backfill import effective_runtime
@@ -2627,18 +2628,7 @@ def resume_run(
                     "Run credit limits are only available with cloud billing.",
                     status_code=422,
                 )
-            try:
-                sim_usd, _ = provisional_sim_usd(job)
-                eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
-                    Decimal("0.0001")
-                )
-                spent_credits = credits_of(sim_usd + eval_usd)
-            except Exception as exc:
-                raise HostedHarnessError(
-                    "usage_check_failed",
-                    "Unable to verify run credit spend right now.",
-                    status_code=422,
-                ) from exc
+            spent_credits = _current_run_spent_credits(job)
             if max_credits <= spent_credits:
                 raise HostedHarnessError(
                     "run_limit_too_low",
@@ -2662,18 +2652,7 @@ def resume_run(
                     status_code=409,
                 )
             if job.max_credits is not None and is_cloud_billing_active():
-                try:
-                    sim_usd, _ = provisional_sim_usd(job)
-                    eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
-                        Decimal("0.0001")
-                    )
-                    spent_credits = credits_of(sim_usd + eval_usd)
-                except Exception as exc:
-                    raise HostedHarnessError(
-                        "usage_check_failed",
-                        "Unable to verify run credit spend right now.",
-                        status_code=422,
-                    ) from exc
+                spent_credits = _current_run_spent_credits(job)
                 if spent_credits >= job.max_credits:
                     raise HostedHarnessError(
                         "run_limit_reached",
@@ -4641,9 +4620,11 @@ def record_cleanup(
                 job.save(update_fields=[*hidden, "updated_at"])
             return job
         missing = executions_without_result(job, attempt.attempt_number)
-        if job.limit_reached_at is not None and missing:
-            # Calls refused by the run's credit limit are intentionally unstarted; do
-            # not send the job into RETRY_WAIT just to hit the same limit again.
+        from simulate.selectors.run_resume import job_has_usage_refusal
+
+        if job_has_usage_refusal(job) and missing:
+            # Calls refused by a run/org usage limit are intentionally unstarted; do
+            # not send the job into RETRY_WAIT just to hit the same refusal again.
             exhausted_keys = set(
                 HostedHarnessReceipt.no_workspace_objects.filter(
                     job=job,
