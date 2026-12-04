@@ -3,6 +3,7 @@ and the tenancy around it. Through the front door, to the faked sandbox of test_
 
 import json
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
@@ -232,6 +233,49 @@ class TestSessionsEnd:
             "closed",
             "key_revoked",
             "cancelled",
+        )
+
+    def test_the_sweep_cancels_sessions_whose_key_was_hard_deleted(self, trainer, lock):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        session = RlSession.no_workspace_objects.get(id=sid)
+        OrgApiKey.all_objects.filter(id=session.api_key_id).delete()
+
+        result = rl_sessions.sweep_sessions()
+
+        session.refresh_from_db()
+        assert session.api_key_id is None
+        assert result["cancelled_key_revoked"] == 1
+        assert (session.state, session.cancel_reason, session.outcome) == (
+            "closed",
+            "key_revoked",
+            "cancelled",
+        )
+
+    def test_a_lapsed_session_keeps_its_sandbox_place_until_the_sweep_ends_it(
+        self, trainer, lock, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 1
+        first = _open(trainer)
+        assert (
+            _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        )
+        RlSession.no_workspace_objects.filter(id=first).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        second = _open(trainer)
+
+        refused = _call(
+            trainer, "post", "/create", second, {"split": "train", "index": 0}
+        )
+        assert (refused.status_code, refused.json()["error"]) == (
+            429,
+            "rl_session_limit",
+        )
+
+        rl_sessions.sweep_sessions()
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
         )
 
     def test_a_full_organization_is_refused_retryable_with_retry_after(

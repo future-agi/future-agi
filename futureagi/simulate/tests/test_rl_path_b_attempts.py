@@ -157,6 +157,19 @@ class TestStoppingRuns:
             (row["status"], row["cancel_reason"], row["scored"]) for row in rows
         } == {("cancelled", "rl_key_revoked", False)}
 
+    def test_hard_deleting_the_key_stops_its_live_run_as_cancelled(
+        self, trainer, chat_agent, started, cancelled_workflows
+    ):
+        run = _run(trainer, chat_agent)
+        OrgApiKey.all_objects.filter(id=_key_of(run).id).delete()
+
+        stopped = rl_runs.stop_runs()
+
+        run.refresh_from_db()
+        assert stopped == {"rl_unlocked": 0, "rl_key_revoked": 1}
+        assert run.cancel_reason == "rl_key_revoked"
+        assert cancelled_workflows == [str(run.id)]
+
     @pytest.mark.parametrize("unlock", [False, True])
     def test_a_stopped_runs_receipted_episode_reads_cancelled_with_why(
         self, trainer, chat_agent, started, cancelled_workflows, user, unlock

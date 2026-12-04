@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import (
@@ -529,12 +529,14 @@ def stop_runs() -> dict[str, int]:
         )
         if value
     }
-    revoked_keys = {
+    # A key that no longer exists (hard-deleted) is revoked too.
+    usable_keys = {
         str(key_id)
-        for key_id in OrgApiKey.all_objects.filter(id__in=key_ids)
-        .filter(Q(enabled=False) | Q(deleted=True))
-        .values_list("id", flat=True)
+        for key_id in OrgApiKey.all_objects.filter(
+            id__in=key_ids, enabled=True, deleted=False
+        ).values_list("id", flat=True)
     }
+    revoked_keys = key_ids - usable_keys
     revoked = list(
         live.exclude(id__in=unlocked_ids).filter(
             payload__metadata__rl_api_key_id__in=list(revoked_keys)
