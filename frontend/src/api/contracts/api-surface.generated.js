@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1424,
+  endpointCount: 1425,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1298,6 +1298,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/versions/lock-preview/": ["get"],
       "/simulate/api/harness-environments/{id}/versions/lock/": ["post"],
       "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
         ["get"],
       "/simulate/api/harness-environments/{id}/versions/unlock/": ["post"],
       "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/":
@@ -3046,6 +3048,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/versions/lock-preview/": ["get"],
   "/simulate/api/harness-environments/{id}/versions/lock/": ["post"],
   "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/":
     ["get"],
   "/simulate/api/harness-environments/{id}/versions/unlock/": ["post"],
   "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/":

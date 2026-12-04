@@ -58,7 +58,7 @@ from simulate.selectors.debug_failures import (
     has_debug_failures_analysis,
 )
 from simulate.selectors.run_resume import unfinished_summaries
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import planned_scenario_count, user_executions
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
     CallExecutionStatusUpdateSerializer,
@@ -2202,9 +2202,28 @@ class RunTestKPIsView(APIView):
                     if str(scenario_id) not in scenario_graphs:
                         scenario_graphs[str(scenario_id)] = {}
 
+            # How many scenarios the run covered. A hosted environment's run holds one suite
+            # scenario whose cases are its scenarios, each call recording its case key; a native
+            # run's scenarios are the run's own, so it reports none here and keeps that count.
+            harness_keys = {
+                key
+                for key in CallExecution.objects.filter(
+                    test_execution_id=test_execution_id
+                ).values_list("call_metadata__harness_scenario_key", flat=True)
+                if key
+            }
+            scenario_count = len(harness_keys) or None
+            if scenario_count is None:
+                # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
+                scenario_count = planned_scenario_count(test_execution_id)
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
+                "scenario_count": scenario_count,
+                # When this run started: the run header's "Run Start". The run test's own creation
+                # is when the test was made, the same for every run of it.
+                "started_at": test_executor.started_at,
                 # The run's COMPLETED-status call count, for both modalities.
                 # `connected_calls` above is not a stand-in: on a chat run it is
                 # this same column, but on a voice run it is
