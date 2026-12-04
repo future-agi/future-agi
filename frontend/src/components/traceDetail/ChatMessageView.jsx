@@ -91,22 +91,77 @@ function parseMessages(input) {
   return [];
 }
 
+const isRecord = (value) =>
+  value != null && typeof value === "object" && !Array.isArray(value);
+const isString = (value) => typeof value === "string";
+const isOptionalString = (value) => value == null || isString(value);
+
+// MessageCard renders a tool call's id as a key and its name as a label.
+const isToolCall = (call) =>
+  isRecord(call) &&
+  isOptionalString(call.id) &&
+  isOptionalString(call.name) &&
+  (call.function == null ||
+    (isRecord(call.function) && isOptionalString(call.function.name)));
+const isToolCallList = (value) =>
+  Array.isArray(value) && value.every(isToolCall);
+
+// Metadata MessageCard reads, with the type it can render.
+const MESSAGE_METADATA = {
+  tool_calls: isToolCallList,
+  toolCalls: isToolCallList,
+  name: isString,
+  tool_call_id: isString,
+  toolCallId: isString,
+};
+
+/** Absent metadata is valid; present metadata must have a renderable type. */
+function hasValidMessageMetadata(msg) {
+  return Object.entries(MESSAGE_METADATA).every(
+    ([key, isValid]) => msg[key] == null || isValid(msg[key]),
+  );
+}
+
+const isPartList = (value) =>
+  Array.isArray(value) &&
+  value.every((part) => isString(part) || isRecord(part));
+
+/** A record is a message when it has a non-empty string role, content the
+ * renderer understands and well-typed metadata. */
+function isMessageRecord(msg) {
+  if (!isRecord(msg) || !isString(msg.role) || !msg.role) return false;
+  const { content } = msg;
+  const hasBody =
+    isString(content) ||
+    isPartList(content) ||
+    (content == null &&
+      (isPartList(msg.parts) ||
+        (isToolCallList(msg.tool_calls) && msg.tool_calls.length > 0) ||
+        (isToolCallList(msg.toolCalls) && msg.toolCalls.length > 0)));
+  return hasBody && hasValidMessageMetadata(msg);
+}
+
 /** Normalize a message to {role, content} format (handles Gemini parts) */
 function normalizeMessage(msg) {
   if (!msg || typeof msg !== "object")
     return { role: "unknown", content: [messageBlockText(msg)] };
   const role = normalizeMessageRole(msg.role);
+  // Keep tool calls, name and tool call id only when they are well typed.
+  const message = { ...msg, role };
+  Object.entries(MESSAGE_METADATA).forEach(([key, isValid]) => {
+    if (message[key] != null && !isValid(message[key])) delete message[key];
+  });
   // OpenAI format: {role, content: "text" or [{type, text}]}
   if (msg.content != null) {
     if (typeof msg.content === "string")
-      return { role, content: [msg.content] };
+      return { ...message, content: [msg.content] };
     if (Array.isArray(msg.content)) {
       return {
-        role,
+        ...message,
         content: msg.content.map(messageBlockText),
       };
     }
-    return { role, content: [serializeMessageValue(msg.content)] };
+    return { ...message, content: [serializeMessageValue(msg.content)] };
   }
   // Gemini format: {role, parts: [{text: "..."}]}
   if (msg.parts && Array.isArray(msg.parts)) {
@@ -119,9 +174,12 @@ function normalizeMessage(msg) {
       // Native OTel GenAI text parts are {type: "text", content}.
       return nativePartText(p);
     });
-    return { role, content: texts };
+    return { ...message, content: texts };
   }
-  return { role, content: [serializeMessageValue(msg)] };
+  // The JSON body already shows any tool calls; do not render them twice.
+  delete message.tool_calls;
+  delete message.toolCalls;
+  return { ...message, content: [serializeMessageValue(msg)] };
 }
 
 /** Output alone can select the chat view; keep a non-message input visible. */
@@ -139,6 +197,12 @@ function scalarInputMessages(input) {
   const text = typeof input === "string" ? input : serializeMessageValue(input);
   return [{ role: "user", content: [text] }];
 }
+
+// ToolCallCard uses JSON.stringify, which throws on cycles; serialize first.
+const toolCallArguments = (call) => {
+  const args = call.function?.arguments || call.arguments || "";
+  return isString(args) ? args : serializeMessageValue(args, 2);
+};
 
 // ── Single Message Card ──
 const MessageCard = ({ message }) => {
@@ -247,7 +311,7 @@ const MessageCard = ({ message }) => {
               key={tc.id || i}
               toolCall={{
                 name: tc.function?.name || tc.name || "tool",
-                arguments: tc.function?.arguments || tc.arguments || "",
+                arguments: toolCallArguments(tc),
               }}
             />
           ))}
@@ -296,11 +360,9 @@ const ChatMessageView = ({
       }
     }
     if (data == null || (Array.isArray(data) && data.length === 0)) return [];
-    // Role-bearing arrays are separate messages; other arrays are reply blocks.
-    if (
-      Array.isArray(data) &&
-      data.every((message) => typeof message?.role === "string" && message.role)
-    ) {
+    // Arrays of messages are separate messages. Any other array, such as
+    // structured-output records, stays visible as JSON reply blocks.
+    if (Array.isArray(data) && data.every(isMessageRecord)) {
       return data.map(normalizeMessage);
     }
     // Raw OpenAI completion: {choices: [{message: {role, content}}]}.
