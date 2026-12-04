@@ -6,6 +6,7 @@ import { getErrorMessage } from "./utils";
 export const GITHUB_INSTALL_MESSAGE = "futureagi:github-install";
 export const GITHUB_INSTALL_CHANNEL = "futureagi-github-install";
 export const GITHUB_INSTALL_PENDING = "futureagi:github-install-pending";
+export const GITHUB_INSTALL_WINDOW = "futureagi:github-install-window";
 export const GITHUB_INSTALL_WINDOW_NAME = "futureagi-github-install";
 
 const WINDOW_FEATURES = "popup,width=1020,height=760";
@@ -48,16 +49,41 @@ const clearPending = (token) => {
   }
 };
 
+const readWindowToken = () => {
+  try {
+    return window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW) || "";
+  } catch {
+    return "";
+  }
+};
+
+const writeWindowToken = (win, token) => {
+  try {
+    win.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, token);
+  } catch {
+    return;
+  }
+};
+
+const clearWindowToken = () => {
+  try {
+    window.sessionStorage.removeItem(GITHUB_INSTALL_WINDOW);
+  } catch {
+    return;
+  }
+};
+
 const newToken = () =>
   window.crypto?.randomUUID?.() ||
   `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export function reportInstallOutcome(result) {
   if (!channelSupported()) return false;
-  const isPopup = window.name === GITHUB_INSTALL_WINDOW_NAME;
-  const pending = isPopup ? readPending() : null;
+  const windowToken = readWindowToken();
+  if (windowToken) clearWindowToken();
+  const pending = windowToken ? readPending() : null;
   const channel = new BroadcastChannel(GITHUB_INSTALL_CHANNEL);
-  if (pending) {
+  if (pending && pending.token === windowToken) {
     clearPending(pending.token);
     channel.postMessage({
       type: GITHUB_INSTALL_MESSAGE,
@@ -104,14 +130,16 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
       setStatus("blocked");
       return;
     }
+    const nextToken = newToken();
+    writeWindowToken(win, nextToken);
     try {
       win.opener = null;
     } catch {
       /* ignore */
     }
     popup.current = win;
-    token.current = newToken();
-    writePending(token.current);
+    token.current = nextToken;
+    writePending(nextToken);
     setError(null);
     setStatus("waiting");
     startInstall(undefined, {

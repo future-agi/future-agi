@@ -6,7 +6,7 @@ import IntegrationsList from "../IntegrationsList";
 import {
   GITHUB_INSTALL_MESSAGE,
   GITHUB_INSTALL_PENDING,
-  GITHUB_INSTALL_WINDOW_NAME,
+  GITHUB_INSTALL_WINDOW,
 } from "../useGitHubInstallWindow";
 
 const mockCompleteInstall = vi.fn();
@@ -119,7 +119,8 @@ describe("IntegrationsList GitHub return", () => {
   });
 
   it("reports the pending install and closes when running inside the install popup", async () => {
-    window.name = GITHUB_INSTALL_WINDOW_NAME;
+    window.name = "";
+    window.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, "popup-window");
     window.localStorage.setItem(
       GITHUB_INSTALL_PENDING,
       JSON.stringify({ token: "popup-window", at: Date.now() }),
@@ -156,6 +157,7 @@ describe("IntegrationsList GitHub return", () => {
     await waitFor(() => expect(mockCompleteInstall).toHaveBeenCalled());
     expect(closeWindow).toHaveBeenCalled();
     expect(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).toBeNull();
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
     expect(screen.queryByTestId("return-target")).not.toBeInTheDocument();
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["integrations", "connections"],

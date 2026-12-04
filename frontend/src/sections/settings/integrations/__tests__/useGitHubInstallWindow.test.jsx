@@ -5,6 +5,7 @@ import useGitHubInstallWindow, {
   GITHUB_INSTALL_CHANNEL,
   GITHUB_INSTALL_MESSAGE,
   GITHUB_INSTALL_PENDING,
+  GITHUB_INSTALL_WINDOW,
   GITHUB_INSTALL_WINDOW_NAME,
   reportInstallOutcome,
 } from "../useGitHubInstallWindow";
@@ -58,18 +59,36 @@ const fromGitHubWindow = (data) =>
     channel.close();
   });
 
+const makeStorage = () => {
+  const store = new Map();
+  return {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => {
+      store.set(key, String(value));
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+};
+
 let popup;
 let open;
 
 beforeEach(() => {
   vi.stubGlobal("BroadcastChannel", FakeChannel);
   window.localStorage.clear();
+  window.sessionStorage.clear();
   window.name = "";
   mockStartInstall.mockReset();
   popup = {
     location: {},
     closed: false,
     opener: window,
+    sessionStorage: makeStorage(),
     close: vi.fn(),
     focus: vi.fn(),
   };
@@ -79,6 +98,8 @@ beforeEach(() => {
 afterEach(() => {
   open.mockRestore();
   window.name = "";
+  window.localStorage.clear();
+  window.sessionStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   channels.clear();
@@ -95,6 +116,10 @@ describe("useGitHubInstallWindow", () => {
       expect.stringContaining("popup"),
     );
     expect(popup.opener).toBeNull();
+    expect(popup.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBe(
+      pendingToken(),
+    );
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
     expect(result.current.status).toBe("waiting");
 
     act(() =>
@@ -204,16 +229,27 @@ describe("useGitHubInstallWindow", () => {
     expect(result.current.status).toBe("idle");
   });
 
-  it("hears the outcome from a GitHub window that lost its opener", () => {
+  it("hears the outcome from a GitHub window whose opener and name were cleared", () => {
     const onFinished = vi.fn();
     const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const received = [];
+    const listener = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+    listener.onmessage = (event) => received.push(event.data);
     const { result } = renderHook(
       () => useGitHubInstallWindow({ onFinished }),
       { wrapper },
     );
     act(() => result.current.open());
-    expect(window.opener).toBeFalsy();
-    window.name = GITHUB_INSTALL_WINDOW_NAME;
+    const installToken = popup.sessionStorage.getItem(GITHUB_INSTALL_WINDOW);
+    expect(installToken).toBe(pendingToken());
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
+    expect(popup.opener).toBeNull();
+
+    // Simulate returning in the install window after cross-origin navigation
+    // cleared window.name while preserving the popup's sessionStorage.
+    window.name = "";
+    window.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, installToken);
+    expect(window.name).toBe("");
 
     let reported;
     act(() => {
@@ -225,6 +261,15 @@ describe("useGitHubInstallWindow", () => {
     expect(onFinished).toHaveBeenCalledWith("connected");
     expect(result.current.status).toBe("idle");
     expect(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).toBeNull();
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
+    expect(received).toEqual([
+      {
+        type: GITHUB_INSTALL_MESSAGE,
+        token: installToken,
+        outcome: "connected",
+      },
+    ]);
+    listener.close();
     close.mockRestore();
   });
 
@@ -287,7 +332,8 @@ describe("reportInstallOutcome", () => {
 
   it("leaves a page alone when the pending install is stale", () => {
     const close = vi.spyOn(window, "close").mockImplementation(() => {});
-    window.name = GITHUB_INSTALL_WINDOW_NAME;
+    window.name = "";
+    window.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, "old");
     window.localStorage.setItem(
       GITHUB_INSTALL_PENDING,
       JSON.stringify({ token: "old", at: Date.now() - 31 * 60 * 1000 }),
@@ -295,15 +341,17 @@ describe("reportInstallOutcome", () => {
 
     expect(reportInstallOutcome({ outcome: "connected" })).toBe(false);
     expect(close).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
     close.mockRestore();
   });
 
-  it("reports the outcome and closes the install popup when pending", () => {
+  it("reports the outcome and closes the install popup when pending with an empty window name", () => {
     const close = vi.spyOn(window, "close").mockImplementation(() => {});
     const received = [];
     const listener = new FakeChannel(GITHUB_INSTALL_CHANNEL);
     listener.onmessage = (event) => received.push(event.data);
-    window.name = GITHUB_INSTALL_WINDOW_NAME;
+    window.name = "";
+    window.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, "popup-token");
     window.localStorage.setItem(
       GITHUB_INSTALL_PENDING,
       JSON.stringify({ token: "popup-token", at: Date.now() }),
@@ -312,6 +360,7 @@ describe("reportInstallOutcome", () => {
     expect(reportInstallOutcome({ outcome: "connected" })).toBe(true);
     expect(close).toHaveBeenCalled();
     expect(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).toBeNull();
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
     expect(received).toEqual([
       {
         type: GITHUB_INSTALL_MESSAGE,
@@ -323,8 +372,37 @@ describe("reportInstallOutcome", () => {
     close.mockRestore();
   });
 
+  it("leaves a newer tab's pending install alone when an older popup returns", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const received = [];
+    const listener = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+    listener.onmessage = (event) => received.push(event.data);
+    window.name = "";
+    window.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, "older-popup");
+    window.localStorage.setItem(
+      GITHUB_INSTALL_PENDING,
+      JSON.stringify({ token: "newer-tab", at: Date.now() }),
+    );
+
+    expect(reportInstallOutcome({ outcome: "connected" })).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
+    expect(pendingToken()).toBe("newer-tab");
+    expect(received).toEqual([
+      {
+        type: GITHUB_INSTALL_MESSAGE,
+        outcome: "connected",
+      },
+    ]);
+    listener.close();
+    close.mockRestore();
+  });
+
   it("refreshes open Connect tabs without closing an ordinary tab after an abandoned popup", () => {
     const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const received = [];
+    const listener = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+    listener.onmessage = (event) => received.push(event.data);
     const onFinished = vi.fn();
     const client = new QueryClient();
     const refetch = vi.spyOn(client, "refetchQueries");
@@ -339,6 +417,7 @@ describe("reportInstallOutcome", () => {
     act(() => result.current.open());
     const abandonedToken = pendingToken();
     window.name = "";
+    expect(window.sessionStorage.getItem(GITHUB_INSTALL_WINDOW)).toBeNull();
 
     let reported;
     act(() => {
@@ -351,6 +430,13 @@ describe("reportInstallOutcome", () => {
     expect(refetch).toHaveBeenCalledWith({ queryKey: ["integrations"] });
     expect(onFinished).not.toHaveBeenCalled();
     expect(result.current.status).toBe("waiting");
+    expect(received).toEqual([
+      {
+        type: GITHUB_INSTALL_MESSAGE,
+        outcome: "connected",
+      },
+    ]);
+    listener.close();
     close.mockRestore();
   });
 });
