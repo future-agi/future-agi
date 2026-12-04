@@ -14,19 +14,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-pytest.importorskip("ee.decisions.errors")
-
-from ee.decisions.errors import DecisionMappingError  # noqa: E402
-from evaluations.decision_models import is_decision_model  # noqa: E402
-from evaluations.engine import instance  # noqa: E402
-from evaluations.engine.instance import create_eval_instance  # noqa: E402
-from model_hub.models.choices import OwnerChoices  # noqa: E402
-from model_hub.models.evals_metric import (  # noqa: E402
-    EvalTemplate,
-    EvalTemplateVersion,
-)
-from tfc.capabilities.errors import CapabilityDenied  # noqa: E402
-from tfc.ee_gates import JEV_MODEL_IDS  # noqa: E402
+from evaluations.decision_models import is_decision_model
+from evaluations.engine import instance
+from evaluations.engine.instance import create_eval_instance
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from tfc.capabilities.errors import CapabilityDenied
+from tfc.ee_gates import JEV_MODEL_IDS
 
 pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
 
@@ -68,6 +62,11 @@ def build(template, **kwargs):
     return eval_class, instance_
 
 
+def conflict_error():
+    """The typed error the refusal raises (enterprise code only)."""
+    return pytest.importorskip("ee.decisions.errors").DecisionMappingError
+
+
 def refused(exc_info):
     assert exc_info.value.code == CODE
     assert exc_info.value.field == "model"
@@ -91,7 +90,7 @@ def test_agent_evaluator_with_disagreeing_model_fields_is_refused(
         config={"model": ORDINARY, "agent_mode": "quick"},
     )
     eval_class = Mock(name="AgentEvaluator")
-    with pytest.raises(DecisionMappingError) as exc_info:
+    with pytest.raises(conflict_error()) as exc_info:
         create_eval_instance(
             eval_class,
             template,
@@ -115,7 +114,7 @@ def test_custom_prompt_evaluator_with_disagreeing_model_fields_is_refused_before
             "evaluations.engine.instance._get_credentials",
             side_effect=AssertionError("a key was looked up"),
         ),
-        pytest.raises(DecisionMappingError) as exc_info,
+        pytest.raises(conflict_error()) as exc_info,
     ):
         create_eval_instance(
             eval_class,
@@ -143,7 +142,7 @@ def test_futureagi_template_whose_model_column_disagrees_is_refused_before_the_m
             "evaluations.engine.instance._get_futureagi_model_config",
             side_effect=AssertionError("the model was mapped"),
         ),
-        pytest.raises(DecisionMappingError) as exc_info,
+        pytest.raises(conflict_error()) as exc_info,
     ):
         create_eval_instance(
             eval_class, template, model="turing_large", is_futureagi=True
@@ -163,7 +162,7 @@ def test_a_finished_config_that_names_a_decision_model_is_refused(
         config={"function_eval": True, "config": {"model": "jev-1.14.0"}},
     )
     eval_class = Mock(name="function evaluator")
-    with pytest.raises(DecisionMappingError) as exc_info:
+    with pytest.raises(conflict_error()) as exc_info:
         create_eval_instance(eval_class, template, model=ORDINARY)
     refused(exc_info)
     eval_class.assert_not_called()
