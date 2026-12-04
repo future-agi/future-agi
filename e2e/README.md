@@ -814,7 +814,9 @@ A pull request into `dev` whose every changed path is mapped product source runs
 because the merge queue re-tests it on every leg. The subset is opt-in: it needs the repository
 variable `E2E_PR_SUBSET` set to exactly `on`, and GitHub must report a merge queue on `dev`
 (`repository.mergeQueue(branch: "dev")`, read by the `changes` job on each run). Any other value,
-an unset variable, a null queue or a failed read runs the full suite. The planner (`.github/scripts/ci_scope.py`, run
+an unset variable, a null queue or a failed read runs the full suite. Do not set it to `on` before
+the two preconditions in "A retarget off dev while the subset is switched" below are met ("CI ran
+on this base" required on `main`, and the retarget, title-edit and merge canary passed). The planner (`.github/scripts/ci_scope.py`, run
 from the policy base) decides with three lists: `E2E_FULL_PATHS` (checked first: `.github/**`,
 `e2e/**`, `bin/**`, `scripts/**`, `deploy/**`, Docker, Compose and entrypoint files, lockfiles,
 dependency manifests, `futureagi/.ci/**`, `futureagi/code-executor/**`), `E2E_SUBSET_PATHS`
@@ -837,8 +839,12 @@ exactly those shards' files (`E2E_SHARD_SET=2,3,8/8`, `lib/shard.ts`) and expect
 receipts, so the parity proof still holds for what ran; a shard left out was skipped on purpose,
 not lost. `E2E Tests Pass` still reports on every pull request: the legs that ran must pass with
 their report, and the Skills receipts may be skipped only when the plan says the subset needs no
-Skills job. A subset run records no tested merge candidate. The `changes` job's summary shows the
-mode, its reason, the legs and the Skills decision.
+Skills job. A subset verdict also re-reads the pull request when it reports: it passes only while
+the base is still `dev`, so a retarget during the run, or a re-run after one, fails it (a retarget
+after it: see below). A subset run records no tested merge candidate, and its merged
+results are uploaded as `e2e-merged-results-distributed-subset`, never under the full run's
+artifact name. The `changes` job's summary shows the mode, its reason, the legs and the Skills
+decision.
 
 **Why edits and labels start no run.** Backend CI, Python lint and E2E CI start only on `opened`,
 `synchronize` and `reopened`. A run for any other activity type becomes the workflow's newest
@@ -870,12 +876,38 @@ repository owner makes it required on main, push a commit after a retarget into 
 red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
 Real rehearsals).
 
+**A retarget off dev while the subset is switched.** A pull request into `dev` can carry a green
+`E2E Tests Pass` from a subset run (shards 2, 3 and 8 of 8): only `dev`'s merge queue runs the
+other five. Retargeted, that check stays on the head, and `main` has no queue. A green subset
+verdict marks itself with a notice titled `E2E subset verdict` on its `E2E Tests Pass` check run,
+which outlives the `-subset` artifact (that expires after 7 days).
+
+The guard is the **"CI ran on this base"** check: it re-reads the timeline on every pull request
+event, title and body edits included, and fails a retargeted pull request into `main` unless a full
+run recorded this head on this base (a subset run records no tested merge candidate). **Before
+`E2E_PR_SUBSET` is set to `on`, both of these are preconditions, not options:**
+
+1. The repository owner makes "CI ran on this base" a required check on `main`.
+2. A canary on a disposable pull request into `dev` with a subset green shows, with the evidence
+   kept: after a retarget to `main` the pull request cannot merge ("CI ran on this base" red);
+   after a title edit it still cannot; after a push (a full run on `main`) it can.
+
+To stop the subset, set the variable to anything but `on`. Before deleting it or disabling the
+merge queue, list open pull requests whose head carries a green subset verdict (the
+`E2E subset verdict` notice) and push a commit on each, so each gets a full run.
+
 To rebalance after flows were added or got slower, download the `e2e-merged-results-distributed`
-artifact of a green run and regenerate the recorded times:
+artifact of a green **full** run (a merge group, a `dev` push or the nightly run; a pull request
+subset uploads `e2e-merged-results-distributed-subset` instead) and regenerate the recorded times:
 
 ```bash
 node scripts/shard-report.mjs durations --merged merged-report.json   # rewrites .test-durations.json
 ```
+
+`durations` refuses a merged report that does not cover every shard: if the report has no result
+for a spec file that `.test-durations.json` records and the checkout still has, it writes nothing
+and names the files, since writing it would drop their times and unbalance the shards. If a file it
+names no longer runs on that stack, remove its entry first.
 
 ### Why the E2E stack still migrates from zero
 

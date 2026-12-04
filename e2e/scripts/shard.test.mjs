@@ -50,6 +50,7 @@ import {
   settledListings,
   SETTLE_PAUSES,
   shardAttempts,
+  uncoveredDurations,
   unsettled,
 } from "./shard-report.mjs";
 
@@ -2257,6 +2258,229 @@ test("the Error Feed gate requires the exact selected outcome", () => {
         (NEEDED === "false" && ERROR_FEED === "skipped"), `${NEEDED}/${ERROR_FEED}`);
     }
   }
+});
+
+// --- a subset verdict and a retarget off dev ---------------------------------
+
+test("a subset verdict passes only while the pull request's base is still dev", (t) => {
+  const job = workflow().jobs["e2e-tests"];
+  assert.deepEqual(job.permissions, { contents: "read", "pull-requests": "read" });
+  const step = job.steps.find(
+    (entry) => entry.name === "A subset verdict holds only for a pull request into dev",
+  );
+  assert.ok(step);
+  // After the three gates, before the verdict is recorded; never skipped.
+  assert.equal(job.steps.indexOf(step), 3);
+  assert.equal(step.if, undefined);
+  assert.deepEqual(step.env, {
+    E2E_MODE: "${{ needs.changes.outputs.e2e_mode }}",
+    EVENT_BASE: "${{ github.base_ref }}",
+    PR: "${{ github.event.pull_request.number }}",
+    GH_TOKEN: "${{ github.token }}",
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-subset-base-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  const calls = path.join(dir, "calls");
+  // A fake gh: fails for its first FAKE_FAILURES calls, then prints
+  // FAKE_BASE (what gh's --jq makes of GitHub's answer).
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    `#!/usr/bin/env bash\necho "$*" >> "${calls}"\nif [ "$(wc -l < "${calls}")" -le "$FAKE_FAILURES" ]; then echo "gh: HTTP 502" >&2; exit 1; fi\nprintf '%s\\n' "$FAKE_BASE"\n`,
+    { mode: 0o755 },
+  );
+  // A fake sleep returns at once.
+  writeFileSync(path.join(dir, "bin", "sleep"), "#!/usr/bin/env bash\n", { mode: 0o755 });
+  const run = (env, { base = "dev", failures = 0 } = {}) => {
+    rmSync(calls, { force: true });
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_REPOSITORY: "owner/repo",
+        RUNNER_TEMP: dir,
+        E2E_MODE: "subset",
+        EVENT_BASE: "dev",
+        PR: "4321",
+        FAKE_BASE: base,
+        FAKE_FAILURES: String(failures),
+        ...env,
+      },
+    });
+    return {
+      status: result.status,
+      stdout: result.stdout,
+      calls: existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [],
+    };
+  };
+  // A full run, or none, never reads the pull request, whatever its base:
+  // with E2E_PR_SUBSET unset nothing here changes.
+  for (const E2E_MODE of ["full", ""]) {
+    const full = run({ E2E_MODE }, { base: "main" });
+    assert.deepEqual([full.status, full.calls], [0, []], E2E_MODE);
+  }
+  const kept = run({});
+  assert.equal(kept.status, 0, kept.stdout);
+  assert.deepEqual(kept.calls, ["api repos/owner/repo/pulls/4321 --jq .base.ref"]);
+  assert.match(kept.stdout, /still dev/);
+  // Retargeted during the run, or re-run after a retarget: red.
+  for (const base of ["main", "feature/x", "Dev"]) {
+    const moved = run({}, { base });
+    assert.equal(moved.status, 1, base);
+    assert.ok(moved.stdout.includes(`the pull request's base is now ${base};`), moved.stdout);
+  }
+  // A read that fails is tried again, then fails closed.
+  const late = run({}, { failures: 2 });
+  assert.equal(late.status, 0, late.stdout);
+  assert.equal(late.calls.length, 3);
+  const down = run({}, { failures: 4 });
+  assert.equal(down.status, 1);
+  assert.equal(down.calls.length, 4);
+  assert.match(down.stdout, /Could not read the pull request's base \(GitHub did not answer: gh: HTTP 502\)/);
+  // An empty answer names no base.
+  assert.equal(run({}, { base: "" }).status, 1);
+  // A subset outside a pull request into dev fails without a read.
+  for (const env of [{ EVENT_BASE: "main" }, { EVENT_BASE: "" }, { PR: "" }, { PR: "1 2" }]) {
+    const odd = run(env);
+    assert.deepEqual([odd.status, odd.calls], [1, []], JSON.stringify(env));
+  }
+});
+
+test("E2E Tests Pass names its verdict and marks a subset verdict, and never fails on it", (t) => {
+  const { on, jobs } = workflow();
+  // No caller reads the verdict: nothing is exported.
+  assert.equal(on.workflow_call.outputs, undefined);
+  const job = jobs["e2e-tests"];
+  assert.equal(job.outputs, undefined);
+  // The last step: it runs only when every gate passed.
+  const step = job.steps.at(-1);
+  assert.equal(step.id, "verdict");
+  assert.equal(step.if, undefined);
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-verdict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [E2E_NEEDED, E2E_MODE, verdict] of [
+    ["true", "full", "full"],
+    ["true", "subset", "subset"],
+    ["false", "full", "not-needed"],
+    ["", "", ""],
+    ["true", "", ""],
+    ["true", "Subset", ""],
+  ]) {
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, E2E_NEEDED, E2E_MODE },
+    });
+    assert.equal(result.status, 0, `${E2E_NEEDED}/${E2E_MODE}: ${result.stderr}`);
+    assert.equal(readFileSync(output, "utf8"), `verdict=${verdict}\n`, `${E2E_NEEDED}/${E2E_MODE}`);
+    // Only a subset verdict carries the durable mark the rollback listing
+    // reads (by this exact title).
+    assert.equal(
+      result.stdout.includes("::notice title=E2E subset verdict::"),
+      verdict === "subset",
+      `${E2E_NEEDED}/${E2E_MODE}: ${result.stdout}`,
+    );
+  }
+});
+
+test("a pull request subset uploads its merged results under their own name", () => {
+  const report = workflow().jobs.report;
+  const upload = report.steps.find(
+    (entry) => entry.name === "Upload the merged results (input for scripts/shard-report.mjs durations)",
+  );
+  // The suffix keys on the same plan output as the report's E2E_SHARD_SET.
+  const set = report.env.E2E_SHARD_SET.slice("${{ ".length, -" }}".length);
+  assert.equal(set, "fromJSON(needs.changes.outputs.shard_subset || '{}')[matrix.stack]");
+  assert.equal(upload.with.name, `e2e-merged-results-\${{ matrix.stack }}\${{ ${set} && '-subset' || '' }}`);
+  const name = (subset, stack) =>
+    expand(upload.with.name, { needs: { changes: { outputs: { shard_subset: subset } } }, matrix: { stack } });
+  // A full run (and every run with E2E_PR_SUBSET unset) keeps today's name.
+  assert.equal(name("{}", "distributed"), "e2e-merged-results-distributed");
+  assert.equal(name("", "distributed"), "e2e-merged-results-distributed");
+  assert.equal(name("{}", "standalone"), "e2e-merged-results-standalone");
+  assert.equal(name('{"distributed":"2,3,8/8"}', "distributed"), "e2e-merged-results-distributed-subset");
+});
+
+// Evaluates the GitHub expressions of a workflow value, for the operators
+// these workflows use here (&&, ||, !=, property access, fromJSON, always()).
+// GitHub's && and || return operand values, as JavaScript's do. A value that
+// is one expression returns its value; text with expressions, the text.
+function expand(value, context) {
+  const evaluate = (expression) =>
+    new Function(...Object.keys(context), "fromJSON", "always", `return (${expression});`)(
+      ...Object.values(context),
+      JSON.parse,
+      () => true,
+    );
+  const whole = /^\$\{\{ (.*) \}\}$/.exec(value);
+  if (whole && !whole[1].includes("}}")) return evaluate(whole[1]);
+  return value.replace(/\$\{\{ (.*?) \}\}/g, (_, expression) => String(evaluate(expression) ?? ""));
+}
+
+const retargetProof = () =>
+  parseYaml(
+    readFileSync(new URL("../../.github/workflows/retarget-proof.yml", import.meta.url), "utf8"),
+  );
+
+test("durations refuses a merged report that does not cover every shard", (t) => {
+  const files = listSpecFiles().slice(0, 3);
+  assert.equal(files.length, 3);
+  const recorded = Object.fromEntries(
+    [...files, "flows/no-longer-here.spec.ts"].map((file, i) => [file, 10 + i]),
+  );
+  const covering = (...some) => report(...some.map((file, i) => spec(file, 1, `t${i}`, [1000])));
+  // Every recorded file that still exists has a result; a file the checkout
+  // no longer has needs none.
+  assert.deepEqual(uncoveredDurations(covering(...files), recorded, files), []);
+  // A subset's report, or a run cut short, lacks the other shards' files.
+  assert.deepEqual(uncoveredDurations(covering(files[0]), recorded, files), [files[1], files[2]]);
+  // A listed test that never started times nothing.
+  const started = report(
+    spec(files[0], 1, "never started", []),
+    spec(files[1], 1, "ran", [1000]),
+    spec(files[2], 1, "ran", [1000]),
+  );
+  assert.deepEqual(uncoveredDurations(started, recorded, files), [files[0]]);
+  assert.throws(() => uncoveredDurations(covering(...files), [], files), /recorded durations/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-durations-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = path.join(dir, "durations.json");
+  const before = `${JSON.stringify(recorded, null, 2)}\n`;
+  writeFileSync(out, before);
+  const cli = (merged) => {
+    writeFileSync(path.join(dir, "merged.json"), JSON.stringify(merged));
+    return spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./shard-report.mjs", import.meta.url)),
+        "durations",
+        "--merged",
+        "merged.json",
+        "--out",
+        out,
+      ],
+      { cwd: dir, encoding: "utf8" },
+    );
+  };
+  // A subset's report: refused, and nothing is written.
+  const partial = cli(covering(files[0]));
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /does not cover every shard/);
+  assert.match(partial.stderr, /e2e-merged-results-distributed-subset/);
+  assert.ok(partial.stderr.includes(files[1]) && partial.stderr.includes(files[2]), partial.stderr);
+  assert.equal(readFileSync(out, "utf8"), before);
+  // An empty report: refused.
+  assert.equal(cli(report()).status, 1);
+  assert.equal(readFileSync(out, "utf8"), before);
+  // A report of every shard: written, without the file the checkout lost.
+  const whole = cli(covering(...files));
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.deepEqual(
+    JSON.parse(readFileSync(out, "utf8")),
+    Object.fromEntries(files.map((file) => [file, 1])),
+  );
 });
 
 test("the report job requires proof that the once-per-stack steps ran and passed", () => {

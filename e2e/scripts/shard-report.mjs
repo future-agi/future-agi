@@ -6,13 +6,17 @@
 //              result in the merged report, and the merged report has no test
 //              the listing does not name. CI fails on any difference.
 //   durations  rewrites .test-durations.json (seconds of test time per spec
-//              file) from a merged report, to rebalance the shards.
+//              file) from a merged report, to rebalance the shards. It refuses
+//              a report that lacks a file the recorded times name and the
+//              checkout still has: a report of only some shards (a pull
+//              request subset's) would drop those files' times.
 //
 //   node scripts/shard-report.mjs parity --listed list.json --merged merged.json
 //   node scripts/shard-report.mjs durations --merged merged.json
 import {
   appendFileSync,
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -295,6 +299,24 @@ export function fileDurations(merged) {
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([file, seconds]) => [file, Math.round(seconds * 10) / 10]),
   );
+}
+
+/**
+ * The spec files a merged report must time before `durations` may replace
+ * the recorded times: every file the recorded times name that still exists
+ * (`specFiles`, what the shard plan divides). Returns the ones the report has
+ * no result for, sorted. A report of only some shards (a pull request
+ * subset's e2e-merged-results-<stack>-subset, or a run cut short) misses most
+ * of them; writing it would drop those files from .test-durations.json.
+ */
+export function uncoveredDurations(merged, recorded, specFiles) {
+  if (!recorded || typeof recorded !== "object" || Array.isArray(recorded))
+    throw new Error("the recorded durations must be an object of spec file to seconds");
+  const timed = new Set(Object.keys(fileDurations(merged)));
+  const present = new Set(specFiles);
+  return Object.keys(recorded)
+    .filter((file) => present.has(file) && !timed.has(file))
+    .sort();
 }
 
 /** Fails on a stack plan or caller prefix that cannot name the shard jobs. */
@@ -882,7 +904,31 @@ function main([command, ...args]) {
     const out = args.includes("--out")
       ? option(args, "--out")
       : path.join(E2E_DIR, ".test-durations.json");
-    const durations = fileDurations(read("--merged"));
+    const merged = read("--merged");
+    const durations = fileDurations(merged);
+    // The times being replaced: the --out file if it exists, else the
+    // committed .test-durations.json.
+    const baseline = existsSync(out)
+      ? out
+      : path.join(E2E_DIR, ".test-durations.json");
+    const recorded = existsSync(baseline)
+      ? JSON.parse(readFileSync(baseline, "utf8"))
+      : {};
+    const uncovered = uncoveredDurations(merged, recorded, listSpecFiles());
+    if (!Object.keys(durations).length || uncovered.length) {
+      console.error(
+        [
+          `Refusing to write ${out}: the merged report does not cover every shard.`,
+          `It has no result for ${uncovered.length} of the ${Object.keys(recorded).length} spec files ${baseline} records`,
+          `(${uncovered.slice(0, 10).join(", ")}${uncovered.length > 10 ? ", ..." : ""}),`,
+          "so it would drop their times and unbalance the shards. A pull request subset's",
+          "e2e-merged-results-distributed-subset artifact, or a run that stopped early, holds only some shards.",
+          "Use the e2e-merged-results-distributed artifact of a green full run (a merge group, a dev push or",
+          "the nightly run). If a file named here no longer runs on this stack, remove its entry first.",
+        ].join("\n"),
+      );
+      return 1;
+    }
     writeFileSync(out, `${JSON.stringify(durations, null, 2)}\n`);
     console.log(
       `wrote ${Object.keys(durations).length} spec file durations to ${out}`,

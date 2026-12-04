@@ -7,7 +7,9 @@ on:
     # head commit, and GitHub then ignores the older suite's required check,
     # so the PR cannot be enqueued (#4332, #4001). A retarget starts no run:
     # the merge queue re-tests every dev merge, but a PR moved onto main is
-    # not re-tested until a push (see e2e/README.md).
+    # not re-tested until a push (see e2e/README.md). A pull request subset
+    # verdict must never reach main: "CI ran on this base", required on main,
+    # is a precondition for turning the subset on (e2e/README.md).
     types: [opened, synchronize, reopened]
     # Every base branch, so stacked PRs into feature branches get CI too.
   push:
@@ -2521,7 +2523,9 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-merged-results-${{ matrix.stack }}
+          # A pull request subset's results hold only its shards' files, so
+          # they carry their own name ("-subset"): never a durations input.
+          name: e2e-merged-results-${{ matrix.stack }}${{ fromJSON(needs.changes.outputs.shard_subset || '{}')[matrix.stack] && '-subset' || '' }}
           path: |
             e2e/merged-report.json
             e2e/listed-suite.json
@@ -2571,6 +2575,10 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # A subset verdict re-reads the pull request's base (last steps).
+      pull-requests: read
     steps:
       - name: Fail closed unless the suite and its report passed, or nothing needed to run
         env:
@@ -2630,6 +2638,72 @@ jobs:
             true/success|false/skipped) echo "Error Feed: $NEEDED/$ERROR_FEED" ;;
             *) echo "::error::Unexpected Error Feed result: ${NEEDED:-<none>}/$ERROR_FEED"; exit 1 ;;
           esac
+
+      - name: A subset verdict holds only for a pull request into dev
+        # The subset is safe only because dev's merge queue runs every shard
+        # before a merge. A pull request moved off dev (main has no queue)
+        # would keep this green check on its head, so a subset run passes
+        # only while GitHub says now that the pull request's base is dev: a
+        # retarget during the run, or a re-run after one, fails here. A
+        # retarget after this verdict is held by "CI ran on this base",
+        # required on main (e2e/README.md). A full run never reads the PR.
+        env:
+          E2E_MODE: ${{ needs.changes.outputs.e2e_mode }}
+          EVENT_BASE: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $E2E_MODE != subset ]]; then
+            echo "Not a pull request subset (mode: ${E2E_MODE:-<none>}): the base is not read."
+            exit 0
+          fi
+          if [[ $EVENT_BASE != dev || ! $PR =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::A subset verdict needs a pull request into dev (base: ${EVENT_BASE:-<none>}, pull request: ${PR:-<none>})."
+            exit 1
+          fi
+          base= why="GitHub did not answer"
+          err="$RUNNER_TEMP/pr-base.err"
+          # Four tries, 30 s each, with pauses of 2, 4 and 8 s between them.
+          for pause in 2 4 8 0; do
+            if base=$(timeout -k 5 30 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.ref' 2> "$err"); then
+              break
+            fi
+            base= why="GitHub did not answer: $(tail -n 1 "$err" | tr -d '\r')"
+            if ((pause > 0)); then sleep "$pause"; fi
+          done
+          if [[ $base == dev ]]; then
+            echo "The pull request's base is still dev: the merge queue runs every shard before it lands."
+            exit 0
+          fi
+          if [[ -n $base ]]; then
+            echo "::error::This run tested a subset (some shards of dev's plan), and the pull request's base is now $base; only dev's merge queue runs the other shards. Push a commit so E2E CI runs the full set on $base."
+          else
+            echo "::error::Could not read the pull request's base ($why); a subset verdict fails closed. Re-run this job, or push a commit."
+          fi
+          exit 1
+
+      - name: Record what the verdict passed on
+        # Bookkeeping only: it never fails this check. It names the verdict in
+        # the log and marks a subset verdict with a durable notice.
+        id: verdict
+        env:
+          E2E_NEEDED: ${{ needs.changes.outputs.any }}
+          E2E_MODE: ${{ needs.changes.outputs.e2e_mode }}
+        run: |
+          case "$E2E_NEEDED/$E2E_MODE" in
+            true/full) verdict=full ;;
+            true/subset) verdict=subset ;;
+            false/*) verdict=not-needed ;;
+            *) verdict= ;;
+          esac
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "E2E Tests Pass passed on: ${verdict:-none named} (e2e needed: ${E2E_NEEDED:-<none>}, mode: ${E2E_MODE:-<none>})"
+          # The durable mark of a green subset verdict on this head (artifacts
+          # expire). The rollback steps in .github/merge-queue/README.md look
+          # for this exact title.
+          if [[ $verdict == subset ]]; then
+            echo "::notice title=E2E subset verdict::This green E2E Tests Pass covers a pull request subset (some shards of dev's plan); only dev's merge queue runs the rest."
+          fi
 
   candidate-receipt:
     # Not part of the required check: records which merge candidate this run

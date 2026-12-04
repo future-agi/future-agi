@@ -1415,6 +1415,11 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     contents: "read",
     packages: "read",
   });
+  // A pull request subset's verdict re-reads the pull request's base.
+  assert.deepEqual(workflow.jobs["e2e-tests"].permissions, {
+    contents: "read",
+    "pull-requests": "read",
+  });
   assert.deepEqual(
     Object.keys(workflow.jobs)
       .filter((id) => workflow.jobs[id].permissions)
@@ -1423,6 +1428,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "campaign-executor",
       "changes",
       "e2e",
+      "e2e-tests",
       "error-feed",
       "report",
       "skills",

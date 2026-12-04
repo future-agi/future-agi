@@ -877,6 +877,8 @@ class WorkflowTests(unittest.TestCase):
                 # The called E2E CI reads the pull request's current labels.
                 ("issues", "read"),
                 ("packages", "read"),
+                # The called E2E CI's verdict job re-reads a subset's base.
+                ("pull-requests", "read"),
             ],
         )
         self.assertNotIn("secrets", text.split("\njobs:\n", 1)[1])
