@@ -103528,6 +103528,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        scenario_count: {
+          title: "Scenario count",
+          description:
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
         avg_score: {
           title: "Avg score",
           type: "number",

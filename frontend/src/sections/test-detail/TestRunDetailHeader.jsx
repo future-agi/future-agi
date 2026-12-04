@@ -322,8 +322,9 @@ const TestRunDetailHeader = () => {
                   },
                   {
                     id: "scenarios",
-                    condition: testData?.scenarios?.length > 0,
-                    value: `Scenarios: ${testData?.scenarios?.length || 0}`,
+                    condition:
+                      (kpis?.scenario_count ?? testData?.scenarios?.length) > 0,
+                    value: `Scenarios: ${kpis?.scenario_count ?? testData?.scenarios?.length ?? 0}`,
                   },
                   {
                     id: "phone",

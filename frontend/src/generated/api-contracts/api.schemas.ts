@@ -42212,6 +42212,8 @@ export interface RunTestKPIsResponseApi {
   readonly total_calls?: number;
   /** Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057). */
   readonly completed_calls?: number;
+  /** Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own. */
+  readonly scenario_count?: number;
   readonly avg_score?: number;
   readonly avg_response?: number;
   readonly calls_attempted?: number;

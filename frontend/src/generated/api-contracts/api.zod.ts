@@ -100320,6 +100320,12 @@ export const SimulateTestExecutionsKpisListResponse = zod.object({
     .describe(
       "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
     ),
+  scenario_count: zod
+    .number()
+    .optional()
+    .describe(
+      "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+    ),
   avg_score: zod.number().optional(),
   avg_response: zod.number().optional(),
   calls_attempted: zod.number().optional(),

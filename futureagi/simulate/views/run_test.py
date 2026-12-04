@@ -2191,9 +2191,22 @@ class RunTestKPIsView(APIView):
                     if str(scenario_id) not in scenario_graphs:
                         scenario_graphs[str(scenario_id)] = {}
 
+            # How many scenarios the run covered. A hosted environment's run holds one suite
+            # scenario whose cases are its scenarios, each call recording its case key; a native
+            # run's scenarios are the run's own, so it reports none here and keeps that count.
+            harness_keys = {
+                key
+                for key in CallExecution.objects.filter(
+                    test_execution_id=test_execution_id
+                ).values_list("call_metadata__harness_scenario_key", flat=True)
+                if key
+            }
+            scenario_count = len(harness_keys) or None
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
+                "scenario_count": scenario_count,
                 # The run's COMPLETED-status call count, for both modalities.
                 # `connected_calls` above is not a stand-in: on a chat run it is
                 # this same column, but on a voice run it is
