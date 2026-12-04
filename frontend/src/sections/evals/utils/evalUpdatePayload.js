@@ -108,11 +108,9 @@ export const deriveEvalFormStateFromRow = (evalData) => {
     instructions: evalType === "code" ? "" : promptText,
     code:
       evalType === "code"
-        ? config.code ??
-          evalData?.code ??
-          (isUserEval
-            ? evalData?.criteria || evalData?.instructions
-            : undefined) ??
+        ? (config.code ||
+            evalData?.code ||
+            (isUserEval ? evalData?.criteria || evalData?.instructions : "")) ??
           ""
         : "",
     codeLanguage:
@@ -190,14 +188,12 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     instructions: evalType === "code" ? "" : promptText,
     code:
       evalType === "code"
-        ? config.code ??
-          (isUserEval ? versionToLoad?.criteria || undefined : undefined) ??
-          (inheritLegacyRowColumns
-            ? evalData.code ??
-              (isUserEval
-                ? evalData.criteria || evalData.instructions
-                : undefined)
-            : undefined) ??
+        ? (config.code ||
+            (isUserEval ? versionToLoad?.criteria : "") ||
+            (inheritLegacyRowColumns
+              ? evalData.code ||
+                (isUserEval ? evalData.criteria || evalData.instructions : "")
+              : "")) ??
           ""
         : "",
     codeLanguage:

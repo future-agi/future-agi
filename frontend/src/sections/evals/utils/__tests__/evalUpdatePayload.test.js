@@ -577,4 +577,55 @@ describe("evalUpdatePayload", () => {
     expect(deriveEvalFormStateFromRow(systemRow).code).toBe("");
     expect(deriveEvalFormStateFromVersion(version, systemRow).code).toBe("");
   });
+
+  it("falls through an empty-string config.code to filled evalData.code and criteria without diffing", () => {
+    const filledCode = "def evaluate(**kwargs):\n    return 1.0";
+    const rowWithEvalCode = {
+      id: "eval-empty-config-code",
+      owner: "user",
+      eval_type: "code",
+      instructions: filledCode,
+      code: filledCode,
+      code_language: "python",
+      model: "",
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      has_unsaved_changes: false,
+      config: {
+        eval_type_id: "CustomCodeEval",
+        code: "",
+        language: "python",
+      },
+    };
+    const rowWithCriteriaOnly = {
+      ...rowWithEvalCode,
+      code: "",
+    };
+    const version = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "",
+      criteria: filledCode,
+      config_snapshot: {
+        eval_type_id: "CustomCodeEval",
+        code: "",
+        language: "python",
+      },
+    };
+
+    for (const row of [rowWithEvalCode, rowWithCriteriaOnly]) {
+      const baselineForm = deriveEvalFormStateFromRow(row);
+      const versionForm = deriveEvalFormStateFromVersion(version, row);
+      expect(baselineForm.code).toBe(filledCode);
+      expect(versionForm.code).toBe(filledCode);
+      expect(
+        diffEvalUpdatePayload(
+          buildEvalUpdatePayload(baselineForm),
+          buildEvalUpdatePayload(versionForm),
+          "code",
+        ),
+      ).toEqual({});
+    }
+  });
 });
