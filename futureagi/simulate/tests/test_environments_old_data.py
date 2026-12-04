@@ -500,7 +500,9 @@ def test_an_auto_connector_still_takes_the_authored_modality(organization, works
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("connector, modality", [("livekit", "text"), ("auto", "voice")])
+@pytest.mark.parametrize(
+    "connector, modality", [("livekit", "text"), ("auto", "voice")]
+)
 def test_an_agent_with_a_stored_document_of_the_other_type_keeps_its_type(
     organization, workspace, connector, modality
 ):

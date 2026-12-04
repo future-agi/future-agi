@@ -165,9 +165,7 @@ def _installation_gone(response: requests.Response) -> bool:
     as permissions, org policy, or IP allowlist."""
     if response.status_code == 404:
         return True
-    return (
-        response.status_code == 403 and "suspended" in (response.text or "").lower()
-    )
+    return response.status_code == 403 and "suspended" in (response.text or "").lower()
 
 
 def installation_token(installation_id: str) -> str:
