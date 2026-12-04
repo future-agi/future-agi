@@ -1,81 +1,146 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useCancelExecution } from "src/sections/common/simulation/hooks/useCancelExecution";
+import { liveRunKey } from "src/api/simulate-environments/liveRun";
+import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
 import { refusalText } from "../evals/refusalText";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace.constants";
-
-const STOP_FALLBACK = "Couldn't stop the run. Try again";
+import {
+  LIVE_STOP_COPY,
+  STOPPABLE_LIVE_RUN_STATUSES,
+} from "./detail/live/liveStop.constants";
 
 /**
  * Stop a live simulation run, from the runs table or the run-detail header.
  *
- * Renders nothing unless the run can still be stopped. On confirm it POSTs the
- * shared cancel endpoint (useCancelExecution → test-executions/{id}/cancel/,
- * the same one the product test-run pages use) and refreshes the runs list and
- * this run's detail so the status moves on the next read.
- *
- * Small button beside the StatusChip. `label` is "Stop" in the tight
- * table cell; the run-detail header has room for "Stop simulation".
+ * Keeps the confirm dialog before cancelling, disables immediately once a stop
+ * is requested or in flight, and invalidates both v3 and live-run queries.
  */
-export default function StopRunControl({ executionId, stoppable = false, label = "Stop" }) {
+export default function StopRunControl({
+  executionId,
+  stoppable,
+  runStatus = null,
+  stopRequested = false,
+  onStopRequested,
+  label = "Stop",
+}) {
+  const isServerStopRequested =
+    Boolean(stopRequested) || runStatus === LIVE_RUN_STATUS.STOP_REQUESTED;
+  const isStoppable =
+    stoppable !== undefined
+      ? Boolean(stoppable)
+      : STOPPABLE_LIVE_RUN_STATUSES.has(runStatus);
+
   // Gate before any hook so a finished run (most rows) costs nothing.
-  if (!stoppable || !executionId) return null;
-  return <StopRunButton executionId={executionId} label={label} />;
+  if (!executionId || (!isStoppable && !isServerStopRequested)) return null;
+  return (
+    <StopRunButton
+      executionId={executionId}
+      label={label}
+      stopRequested={isServerStopRequested}
+      onStopRequested={onStopRequested}
+    />
+  );
 }
 
 StopRunControl.propTypes = {
   executionId: PropTypes.string,
   stoppable: PropTypes.bool,
+  runStatus: PropTypes.string,
+  stopRequested: PropTypes.bool,
+  onStopRequested: PropTypes.func,
   label: PropTypes.string,
 };
 
-function StopRunButton({ executionId, label }) {
+function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   const [confirming, setConfirming] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const submittingRef = useRef(false);
+  const wasStopRequestedRef = useRef(stopRequested);
   const queryClient = useQueryClient();
   const cancel = useCancelExecution({ errorHandled: true });
   const { canRun } = useSimulationAccess();
 
+  useEffect(() => {
+    setConfirming(false);
+    setSubmitted(false);
+    submittingRef.current = false;
+  }, [executionId]);
+
+  useEffect(() => {
+    if (wasStopRequestedRef.current && !stopRequested) {
+      setSubmitted(false);
+      submittingRef.current = false;
+    }
+    wasStopRequestedRef.current = stopRequested;
+  }, [stopRequested]);
+
+  const isStopLocked = stopRequested || submitted || cancel.isPending;
+  const isDisabled = !canRun || isStopLocked;
+
+  const buttonLabel = cancel.isPending
+    ? LIVE_STOP_COPY.stoppingLabel
+    : stopRequested || submitted
+      ? LIVE_STOP_COPY.stopRequestedLabel
+      : label;
+
   const onConfirm = () => {
     setConfirming(false);
-    if (!canRun) return;
+    if (!canRun || isStopLocked || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitted(true);
     cancel.mutate(executionId, {
       onSuccess: () => {
+        submittingRef.current = false;
         queryClient.invalidateQueries({ queryKey: ["run-test-executions"] });
-        queryClient.invalidateQueries({ queryKey: ["simulation-run-results-v3", executionId] });
-        enqueueSnackbar("Cancelling the run", { variant: "success" });
+        queryClient.invalidateQueries({
+          queryKey: ["simulation-run-results-v3", executionId],
+        });
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+        onStopRequested?.();
+        enqueueSnackbar(LIVE_STOP_COPY.cancellingToast, { variant: "success" });
       },
       // A 409 is the server declining to stop this run (a finished run whose
       // evals are being graded again) and says why; any other failure keeps
       // the generic line.
-      onError: (e) =>
+      onError: (error) => {
+        submittingRef.current = false;
+        setSubmitted(false);
         enqueueSnackbar(
-          e?.statusCode === 409 ? refusalText(e, STOP_FALLBACK) : STOP_FALLBACK,
+          error?.statusCode === 409
+            ? refusalText(error, LIVE_STOP_COPY.stopFallbackError)
+            : LIVE_STOP_COPY.stopFallbackError,
           { variant: "error" },
-        ),
+        );
+      },
     });
   };
 
   return (
     // The dialog portals out of the DOM but its React events still bubble here,
     // so stop them at the root — a click inside must never open the table row.
-    <span onClick={(e) => e.stopPropagation()} role="presentation" style={{ display: "inline-flex" }}>
-      {/* Shaped like the product test-runs grid's Stop (TestRunsGrid StatusCell),
-          in red since it cancels the run. */}
+    <span
+      onClick={(event) => event.stopPropagation()}
+      role="presentation"
+      style={{ display: "inline-flex" }}
+    >
       <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.stop}>
         <Button
           variant="outlined"
           color="error"
           size="small"
-          aria-label="Stop simulation"
-          disabled={!canRun || cancel.isPending}
-          onClick={() => setConfirming(true)}
+          aria-label={LIVE_STOP_COPY.stopButtonAriaLabel}
+          disabled={isDisabled}
+          onClick={() => {
+            if (!isDisabled) setConfirming(true);
+          }}
           startIcon={<Iconify icon="solar:stop-circle-linear" width={12} />}
           sx={{
             flexShrink: 0,
@@ -83,24 +148,30 @@ function StopRunButton({ executionId, label }) {
             minWidth: 0,
           }}
         >
-          {cancel.isPending ? "Stopping…" : label}
+          {buttonLabel}
         </Button>
       </ViewerLock>
       <ConfirmDialog
-        open={confirming && canRun}
+        open={confirming && canRun && !isStopLocked}
         onClose={() => setConfirming(false)}
-        title="Stop this run?"
-        content={(
+        title={LIVE_STOP_COPY.confirmTitle}
+        content={
           <Typography component="span" sx={{ typography: "s2" }}>
-            The simulation will be cancelled and won&apos;t finish. Results it has
-            already produced are kept.
+            {LIVE_STOP_COPY.confirmBody}
           </Typography>
-        )}
-        action={(
-          <Button size="small" variant="contained" color="error" onClick={onConfirm} sx={{ px: 3 }}>
-            Stop run
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            disabled={isDisabled}
+            onClick={onConfirm}
+            sx={{ px: 3 }}
+          >
+            {LIVE_STOP_COPY.confirmAction}
           </Button>
-        )}
+        }
       />
     </span>
   );
@@ -109,4 +180,6 @@ function StopRunButton({ executionId, label }) {
 StopRunButton.propTypes = {
   executionId: PropTypes.string.isRequired,
   label: PropTypes.string.isRequired,
+  stopRequested: PropTypes.bool.isRequired,
+  onStopRequested: PropTypes.func,
 };

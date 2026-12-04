@@ -360,12 +360,15 @@ def preview_run(
     scenario_keys: list[str] | None = None,
     hidden: tuple[str, ...] = (),
     split: str | None = None,
+    trials: int = 1,
 ) -> dict[str, Any]:
     """The versions a run of ``picks`` would use, its warnings, whether its bundle
-    is cached (``None`` when the run is not assembled) and ``run_verdict`` for
-    ``scenario_keys``; without versioning only the verdict is filled. A ``split`` the
-    run could not take is refused as the run would refuse it; one it could take names
-    the scenarios it would run."""
+    is cached (``None`` when the run is not assembled), ``run_verdict`` for
+    ``scenario_keys``, and run-plan additions (``conversations``, ``readiness_lines``,
+    ``blockers``); without versioning only the verdict and additions are filled.
+    A ``split`` the run could not take is refused as the run would refuse it; one
+    it could take names the scenarios it would run."""
+    from simulate.selectors.harness_run_plan import build_run_plan_additions
     from simulate.services.harness_tool_reach import run_verdict
 
     pins = resolve_run_pins(environment, picks=picks)
@@ -374,13 +377,23 @@ def preview_run(
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    verdict = run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden)
+    additions = build_run_plan_additions(
+        environment,
+        pins,
+        verdict=verdict,
+        scenario_keys=scenario_keys,
+        hidden=hidden,
+        trials=trials,
+    )
     return {
         "versions": _versions(pins, split, locked_version),
         "warnings": run_warnings(environment, pins),
         "bundle_cached": (
             pins.cached if pins is not None and _assembles(pins) else None
         ),
-        **run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden),
+        **verdict,
+        **additions,
         **({"scenario_keys": scenario_keys} if split is not None else {}),
     }
 
