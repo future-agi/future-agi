@@ -21,6 +21,9 @@ import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+const SharedRunReport = lazyWithRetry(
+  () => import("src/pages/shared/SharedRunReport"),
+);
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -88,6 +91,24 @@ export default function Router() {
 
       // Dashboard routes
       ...dashboardRoutesArray,
+
+      // Shared simulation run report (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared-runs/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedRunReport />
+          </Suspense>
+        ),
+      },
+      {
+        path: "/shared/runs/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedRunReport />
+          </Suspense>
+        ),
+      },
 
       // Shared resource viewer (public — no dashboard layout, no auth guard)
       {
