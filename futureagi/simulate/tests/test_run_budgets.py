@@ -2103,7 +2103,7 @@ class TestAuditRegressionsB1ToB10:
     ):
         """If Temporal dispatch fails during native voice resume, the run must roll back
         to a settled FAILED state with usage_exhausted intact and return retryable 503."""
-        from simulate.models import CreateCallExecution
+        from simulate.models.run_test import CreateCallExecution
 
         run_test, s_a, s_b = self._native_setup(user, workspace)
         execution = TestExecution.no_workspace_objects.create(

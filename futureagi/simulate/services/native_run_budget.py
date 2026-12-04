@@ -12,7 +12,8 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
-from simulate.models import CallExecution, CreateCallExecution, TestExecution
+from simulate.models import CallExecution, TestExecution
+from simulate.models.run_test import CreateCallExecution
 from simulate.selectors.run_resume import (
     RESUMES,
     SETTLED_RUN_STATUSES,
