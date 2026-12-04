@@ -2043,18 +2043,11 @@ def rejected_value_names(
     return sorted(rejected)
 
 
-def stored_rejections(
-    runtime: HarnessAgentVersionRuntime | None, *, skip: Iterable[str] = ()
-) -> list[str]:
+def stored_rejections(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
     if runtime is None:
         return []
-    skipped = {str(name).upper() for name in skip}
     return sorted(
-        {
-            str(name)
-            for name in (runtime.preflight_report or {}).get("rejected") or []
-            if str(name).upper() not in skipped
-        }
+        {str(name) for name in (runtime.preflight_report or {}).get("rejected") or []}
     )
 
 
@@ -2067,14 +2060,10 @@ def version_definition_id(runtime: HarnessAgentVersionRuntime) -> str | None:
     return str(definition_id) if definition_id else None
 
 
-def refuse_rejected_values(
-    runtime: HarnessAgentVersionRuntime | None,
-    submitted: Mapping[str, str] | None = None,
-) -> None:
+def refuse_rejected_values(runtime: HarnessAgentVersionRuntime | None) -> None:
     if runtime is None:
         return
-    values = {**stored_version_values(runtime.agent_version_id), **(submitted or {})}
-    rejected = rejected_value_names(values)
+    rejected = rejected_value_names(stored_version_values(runtime.agent_version_id))
     if not rejected:
         return
     raise HostedHarnessError(

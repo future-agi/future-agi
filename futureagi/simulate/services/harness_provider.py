@@ -1386,13 +1386,11 @@ def _preflight_checks(
 
 
 def _check_connected_agent_keys(
-    runtime: HarnessAgentVersionRuntime | None,
-    payload: Mapping[str, Any],
-    checks: list[dict[str, Any]],
+    runtime: HarnessAgentVersionRuntime | None, checks: list[dict[str, Any]]
 ) -> list[str]:
     from simulate.services.harness_agent_versions import stored_rejections
 
-    rejected = stored_rejections(runtime, skip=payload.get("credential_values") or {})
+    rejected = stored_rejections(runtime)
     if rejected:
         checks.append(
             _check(
@@ -2565,7 +2563,7 @@ class HostedHarnessProvider:
 
                 # Before anything is spent; a replay answers with its job.
                 values_gate(connected_runtime)
-                refuse_rejected_values(connected_runtime, secret_values)
+                refuse_rejected_values(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -2875,7 +2873,7 @@ class HostedHarnessProvider:
             workspace_id=getattr(request_workspace(request), "id", None),
         )
         rejected = _rejected_names(
-            probe, _check_connected_agent_keys(connected_runtime, payload, checks)
+            probe, _check_connected_agent_keys(connected_runtime, checks)
         )
         connected_agent_id = (
             version_definition_id(connected_runtime)

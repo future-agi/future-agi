@@ -1913,13 +1913,47 @@ class TestOneAgentPerRepository:
         assert response.status_code == 200, response.content
         body = response.json()
         assert body["ready_to_submit"] is False
-        assert body["rejected"] == ["OPENAI_API_KEY"]
+        assert body["rejected"] == ["OPENAI_API_KEY", "VAPI_API_KEY"]
         assert body["agent_definition_id"] == str(connected.definition.id)
         keys = next(
             check for check in body["checks"] if check["id"] == "connected_agent_keys"
         )
         assert keys["status"] == "failed"
-        assert keys["missing"] == ["OPENAI_API_KEY"]
+        assert keys["missing"] == ["OPENAI_API_KEY", "VAPI_API_KEY"]
+
+    def test_a_build_sending_a_live_key_is_refused_on_the_agents_dead_key(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services.harness_credential_probes import ProbeResult
+
+        connected = _connected_from_agents_page(user, workspace)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        def dead_stored_key(values):
+            if values.get("OPENAI_API_KEY") != AGENT_VALUES["OPENAI_API_KEY"]:
+                return []
+            return [
+                ProbeResult(
+                    "openai",
+                    "OpenAI",
+                    ("OPENAI_API_KEY",),
+                    False,
+                    "OpenAI rejected OPENAI_API_KEY (HTTP 401)",
+                    rejected=True,
+                )
+            ]
+
+        with patch(STORED_PROBES, side_effect=dead_stored_key):
+            response = _post(
+                client, workspace, _repo(values={"OPENAI_API_KEY": "val-openai-live"})
+            )
+
+        assert response.status_code == 422, response.content
+        body = response.json()
+        assert body["error"] == "agent_preflight_failed"
+        assert body["preflight_report"]["rejected"] == ["OPENAI_API_KEY"]
+        assert body["agent_definition_id"] == str(connected.definition.id)
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
 
     def test_an_adaptation_keeps_the_version_it_adapts(self, user, workspace):
         _connected_from_agents_page(user, workspace)
