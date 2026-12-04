@@ -370,6 +370,7 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
             "agent_type": "voice",
             "commit_message": "Initial version",
             "provider": "livekit_bridge",
+            "description": "Greet callers.",
             "livekit_agent_name": "dispatch",
             "livekit_url": "wss://room.example",
             "livekit_api_key": "initial-example-key",

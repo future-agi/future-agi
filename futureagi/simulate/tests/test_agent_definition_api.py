@@ -816,6 +816,9 @@ class TestConnectMakesACheckedVersion:
         assert detail["found_check"]["required"] is False
 
         assert _check_of(auth_client, version) == (False, "v1 is pending")
+        _pass_check(version)
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
 
     def test_a_livekit_agent_takes_its_prompt_as_system_prompt(self, auth_client):
         version = _created_version(
@@ -835,9 +838,122 @@ class TestConnectMakesACheckedVersion:
         assert version.agent_definition.description == (
             "You handle returns for the store."
         )
-        _pass_check(version)
-        assert version.status == AgentVersion.StatusChoices.ACTIVE
-        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_system_prompt_wins_over_a_description(self, auth_client):
+        version = _created_version(
+            _connect_livekit(
+                auth_client,
+                "Both fields",
+                description="Old words.",
+                system_prompt="New words.",
+            )
+        )
+
+        config = _runtime_of(version).agent_payload["config"]
+        assert config["target_system_prompt"] == "New words."
+        assert version.description == "New words."
+        assert version.agent_definition.description == "New words."
+
+    def test_a_phone_agent_takes_its_prompt_as_system_prompt(self, auth_client):
+        version = _created_version(
+            _connect_phone(
+                auth_client,
+                "Clinic prompt",
+                description="",
+                system_prompt="Book clinic visits.",
+            )
+        )
+
+        config = _runtime_of(version).agent_payload["config"]
+        assert config["target_system_prompt"] == "Book clinic visits."
+        assert version.agent_definition.description == "Book clinic visits."
+
+    @pytest.mark.parametrize("connect", [_connect_livekit, _connect_phone])
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"description": "", "system_prompt": ""},
+            {"description": "   ", "system_prompt": "   "},
+            {"description": "", "system_prompt": "x" * 65_537},
+            {"description": "x" * 65_537, "system_prompt": ""},
+        ],
+        ids=["blank", "spaces", "prompt-too-long", "description-too-long"],
+    )
+    def test_a_livekit_or_phone_connect_needs_a_prompt_within_the_limit(
+        self, auth_client, connect, fields
+    ):
+        name = f"Refused {uuid.uuid4().hex[:8]}"
+
+        response = connect(auth_client, name, **fields)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "system_prompt" in response.json()["details"]
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
+    def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt(self, auth_client):
+        version = _created_version(_connect_livekit(auth_client, "Front desk old"))
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=payload
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk old",
+            description="",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was added"
+        )
+        agent.refresh_from_db()
+        assert agent.description == "Greet callers by name."
+        latest = agent.latest_version
+        assert latest.id != version.id
+        assert latest.description == "Greet callers by name."
+        assert (
+            _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
+            == "Greet callers by name."
+        )
+        assert (
+            AgentDefinition.no_workspace_objects.filter(
+                agent_name="Front desk old"
+            ).count()
+            == 1
+        )
+
+    def test_reconnecting_an_agent_with_a_prompt_keeps_it_and_says_so(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk kept"))
+
+        same = _connect_livekit(auth_client, "Front desk kept")
+        other = _connect_livekit(
+            auth_client, "Front desk kept", system_prompt="Different words."
+        )
+
+        assert same.status_code == status.HTTP_200_OK, same.content
+        assert same.json()["message"] == "This agent is already connected"
+        assert other.status_code == status.HTTP_200_OK, other.content
+        assert other.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        agent = version.agent_definition
+        agent.refresh_from_db()
+        assert agent.description == "Greet callers."
+        assert agent.latest_version.id == version.id
 
     def test_a_phone_agent_gets_a_phone_version(self, auth_client):
         version = _created_version(

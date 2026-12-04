@@ -13,11 +13,36 @@ from simulate.models.agent_definition import (
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
+from simulate.serializers.harness_job import TARGET_SYSTEM_PROMPT_MAX_CHARS
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def configured_connector(attrs: Any) -> str | None:
+    if attrs.get("agent_type") != AgentTypeChoices.VOICE:
+        return None
+    provider = _text(attrs.get("provider"))
+    if provider in ("livekit", "livekit_bridge"):
+        return "livekit"
+    if (
+        provider in ("phone", ProviderChoices.OTHERS)
+        and _text(attrs.get("contact_number"))
+        and not _text(attrs.get("assistant_id"))
+        and not _text(attrs.get("websocket_url"))
+    ):
+        return "phone"
+    return None
+
+
+def connect_prompt(attrs: Any) -> str:
+    return attrs.get("system_prompt") or attrs.get("description") or ""
 
 
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
@@ -43,7 +68,7 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         required=False,
         allow_blank=True,
         default="",
-        max_length=65536,
+        max_length=TARGET_SYSTEM_PROMPT_MAX_CHARS,
         help_text=(
             "The agent's system prompt, for a LiveKit or phone agent whose "
             "platform does not expose it. Scenarios are written from it; the "
@@ -299,6 +324,22 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                     {
                         "assistant_id": (
                             "Assistant ID is required when observability is enabled"
+                        )
+                    }
+                )
+
+        if configured_connector(attrs):
+            prompt = _text(connect_prompt(attrs))
+            if not prompt:
+                raise serializers.ValidationError(
+                    {"system_prompt": "Add the agent's system prompt"}
+                )
+            if len(prompt) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
+                raise serializers.ValidationError(
+                    {
+                        "system_prompt": (
+                            "The system prompt can be at most "
+                            f"{TARGET_SYSTEM_PROMPT_MAX_CHARS} characters"
                         )
                     }
                 )
