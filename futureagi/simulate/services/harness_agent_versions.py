@@ -1545,7 +1545,7 @@ def create_agent_version(
         resolved_skills = (
             {k: dict(v) for k, v in library_skills.items()}
             if library_skills is not None
-            else version_bindings_map(parent)
+            else version_bindings_map(parent, exclude_deleted=True)
         )
         skills_digest = canonical_bindings_digest(resolved_skills)
         if skills_digest:

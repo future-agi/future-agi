@@ -385,6 +385,7 @@ class AgentVersion(BaseModel):
                 raise ValueError(
                     "Only a checked version can be restored while a production version is active."
                 )
+            agent.save()
             restored_version = create_agent_version(
                 agent,
                 parent=version,
@@ -397,7 +398,6 @@ class AgentVersion(BaseModel):
                 copy_parent_preflight=True,
                 raise_on_promotion_error=True,
             )
-            agent.save()
             self.configuration_snapshot = snapshot
             self.agent_definition = agent
             self._restored_version = restored_version

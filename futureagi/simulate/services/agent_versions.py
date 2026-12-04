@@ -864,12 +864,6 @@ def skills_version(
         supports_library_skills,
     )
 
-    if environment_owned(definition.id):
-        raise HostedHarnessError(
-            "managed_by_environment",
-            "An environment manages this agent; change its skills from there",
-            status_code=409,
-        )
     workspace_id = getattr(workspace, "pk", None) or getattr(workspace, "id", None)
     with transaction.atomic():
         locked_definition = (
@@ -877,6 +871,12 @@ def skills_version(
                 id=definition.id
             )
         )
+        if environment_owned(locked_definition.id):
+            raise HostedHarnessError(
+                "managed_by_environment",
+                "An environment manages this agent; change its skills from there",
+                status_code=409,
+            )
         parent = _parent(locked_definition)
         parent_runtime = _runtime(parent)
         if not supports_library_skills(locked_definition, parent_runtime):

@@ -110,12 +110,12 @@ def canonical_bindings_digest(
 def version_bindings_map(
     version: AgentVersion | None,
     *,
-    exclude_deleted: bool = True,
+    exclude_deleted: bool = False,
 ) -> dict[UUID, dict[str, str]]:
     """Return {skill_id: selector} for an agent version.
 
-    By default omits archived (soft-deleted) skills so copy-forward and rollback
-    never resurrect an archived skill onto a newly created version.
+    Pass exclude_deleted=True on copy-forward and rollback paths so archived
+    (soft-deleted) skills are never resurrected onto a newly created version.
     """
     if version is None:
         return {}
@@ -152,7 +152,9 @@ def copy_version_skills(
     """Copy every library skill binding from source_version onto target_version."""
     if source_version is None or source_version.id == target_version.id:
         return []
-    return write_version_skills(target_version, version_bindings_map(source_version))
+    return write_version_skills(
+        target_version, version_bindings_map(source_version, exclude_deleted=True)
+    )
 
 
 def plan_skills_change(
@@ -182,7 +184,7 @@ def plan_skills_change(
 
     attach_list = list(attach)
     detach_ids = [UUID(str(sid)) for sid in detach]
-    current = version_bindings_map(parent)
+    current = version_bindings_map(parent, exclude_deleted=True)
     next_bindings = dict(current)
     notes: list[str] = []
 
@@ -209,7 +211,7 @@ def plan_skills_change(
             kind=HubSkill.Kind.SKILL,
         ).order_by("id")
         if lock_skills:
-            skills_qs = skills_qs.select_for_update()
+            skills_qs = skills_qs.select_for_update(of=("self",))
         skills_by_id = {skill.id: skill for skill in skills_qs}
         version_ids_to_check: list[UUID] = []
         parsed_items: list[tuple[HubSkill, dict[str, str]]] = []

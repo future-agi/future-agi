@@ -31,6 +31,7 @@ from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.agent_definition import CredentialsNeedReentry
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -440,6 +441,8 @@ class RestoreAgentVersionView(APIView):
             )
         except AgentVersion.DoesNotExist:
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
+        except HostedHarnessError as e:
+            return _error_response(e.message, e.status_code, code=e.code)
         except ValueError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:

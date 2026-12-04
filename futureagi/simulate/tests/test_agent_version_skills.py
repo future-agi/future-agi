@@ -787,3 +787,59 @@ def test_project_scoped_runtime_usage_query_omits_service_and_agent(
         query=ser.validated_data,
     )
     assert list(facts.projects.keys()) == [str(project.id)]
+
+
+def test_rollback_captures_restored_snapshot_and_surfaces_promotion_error(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    agent, v1 = _make_code_agent(organization, workspace)
+    original_desc = v1.configuration_snapshot["description"]
+    skill, _ = _make_skill(
+        organization=organization, workspace=workspace, user=user, name="snap-skill"
+    )
+
+    # Mutate description on the live agent and attach a skill to create v2.
+    agent.description = "post-v1 mutated description"
+    agent.save(update_fields=["description"])
+    r2 = _change(
+        auth_client,
+        agent,
+        kind="skills",
+        attach=[{"skill_id": str(skill.id), "selector": {"label": "production"}}],
+    )
+    assert r2.status_code == status.HTTP_202_ACCEPTED, r2.content
+
+    # When promotion raises HostedHarnessError, restore returns e.status_code (not 500)
+    # and atomically rolls back agent.save().
+    def _boom(*args, **kwargs):
+        raise HostedHarnessError(
+            "promotion_blocked",
+            "Cannot promote restored version right now.",
+            status_code=409,
+        )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "simulate.services.harness_agent_versions.create_agent_version", _boom
+        )
+        blocked = auth_client.post(
+            f"{AGENTS}{agent.id}/versions/{v1.id}/restore/", {}, format="json"
+        )
+    assert blocked.status_code == status.HTTP_409_CONFLICT, blocked.content
+    assert blocked.json()["code"] == "promotion_blocked"
+    agent.refresh_from_db()
+    assert agent.description == "post-v1 mutated description"
+
+    # Normal rollback saves agent BEFORE create_agent_version so the new version's
+    # configuration_snapshot captures v1's restored description (not the mutated one).
+    rb = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{v1.id}/restore/", {}, format="json"
+    )
+    assert rb.status_code == status.HTTP_200_OK, rb.content
+    restored_id = rb.json()["version"]["id"]
+    restored = AgentVersion.objects.get(id=restored_id)
+    assert restored.configuration_snapshot["description"] == original_desc
+    agent.refresh_from_db()
+    assert agent.description == original_desc
