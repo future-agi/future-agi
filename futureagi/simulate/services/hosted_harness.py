@@ -2307,6 +2307,16 @@ def rerun_calls_in_run(
             "this run has no saved harness job to re-run",
             status_code=409,
         )
+    if HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id, payload__metadata__has_key="policy_endpoint"
+    ).exists():
+        # An outside trainer's run (RL path B): its model is the trainer's, whose key is
+        # deleted once the run ends, and its episodes are the trainer's to read as they were.
+        raise HostedHarnessError(
+            "run_not_rerunnable",
+            "this run's agent called an outside trainer's model; start a new run instead",
+            status_code=409,
+        )
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
     try:
@@ -2602,6 +2612,58 @@ def fail_unscheduled_run(run: HostedHarnessJob) -> bool:
                 error_reason=failure["message"],
             )
     return bool(failed)
+
+
+def requeue_unscheduled_run(
+    run: HostedHarnessJob, *, metadata: Mapping[str, Any] | None = None
+) -> HostedHarnessJob | None:
+    """Put a Run the scheduler never took back in the queue, so a repeat of its request can
+    dispatch it again. ``metadata`` is merged into its payload's metadata. Returns the
+    requeued Run, or None when ``run`` is anything but a ``scheduler_unavailable`` failure."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=run.id
+        )
+        if (
+            locked.state != HostedHarnessJob.State.FAILED
+            or (locked.failure or {}).get("code") != "scheduler_unavailable"
+        ):
+            return None
+        now = timezone.now()
+        locked.state = HostedHarnessJob.State.QUEUED
+        locked.current_stage = "queued"
+        locked.completed_count = 0
+        locked.failed_count = 0
+        locked.uploaded_artifact_bytes = 0
+        locked.terminal_at = None
+        locked.failure = None
+        locked.content_updated_at = now
+        update_fields = [
+            "state",
+            "current_stage",
+            "completed_count",
+            "failed_count",
+            "uploaded_artifact_bytes",
+            "terminal_at",
+            "failure",
+            "content_updated_at",
+            "updated_at",
+        ]
+        if metadata:
+            payload = dict(locked.payload or {})
+            payload["metadata"] = {**(payload.get("metadata") or {}), **metadata}
+            locked.payload = payload
+            update_fields.append("payload")
+        locked.save(update_fields=update_fields)
+        TestExecution.no_workspace_objects.filter(id=locked.test_execution_id).update(
+            status=TestExecution.ExecutionStatus.PENDING,
+            started_at=now,
+            completed_at=None,
+            completed_calls=0,
+            failed_calls=0,
+            error_reason=None,
+        )
+    return locked
 
 
 # The failures the platform records when it loses an attempt: the sandbox went away or
