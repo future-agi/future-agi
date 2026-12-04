@@ -15,9 +15,11 @@ from simulate.serializers.run_policy import (
     SimulationRunPolicyWriteSerializer,
 )
 from simulate.services.harness_usage import is_cloud_billing_active
+from simulate.services.hosted_harness import HostedHarnessError
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.general_methods import GeneralMethods
 
 
 def _resolve_org_and_workspace(request):
@@ -44,6 +46,13 @@ class SimulationRunPolicyView(APIView):
             return [IsAuthenticated(), IsOrganizationAdminOrWorkspaceAdmin()]
         return [IsAuthenticated()]
 
+    def handle_exception(self, exc):
+        if isinstance(exc, HostedHarnessError):
+            return Response(
+                exc.as_dict(), status=exc.status_code, headers=exc.headers()
+            )
+        return super().handle_exception(exc)
+
     @validated_request(
         responses={
             200: SimulationRunPolicySerializer,
@@ -54,10 +63,7 @@ class SimulationRunPolicyView(APIView):
         """Return the current workspace's per-run simulation credit ceiling."""
         organization, workspace = _resolve_org_and_workspace(request)
         if organization is None or workspace is None:
-            return Response(
-                {"error": "workspace_not_found", "message": "Workspace not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return GeneralMethods(request=request).not_found("Workspace not found.")
         can_edit = IsOrganizationAdminOrWorkspaceAdmin().has_permission(request, self)
         billing_active = is_cloud_billing_active()
         if not billing_active:
@@ -97,18 +103,12 @@ class SimulationRunPolicyView(APIView):
         """Set or clear the current workspace's per-run simulation credit ceiling."""
         organization, workspace = _resolve_org_and_workspace(request)
         if organization is None or workspace is None:
-            return Response(
-                {"error": "workspace_not_found", "message": "Workspace not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return GeneralMethods(request=request).not_found("Workspace not found.")
         if not is_cloud_billing_active():
-            return Response(
-                {
-                    "error": "run_limit_unavailable",
-                    "message": "Run credit limits are only available with cloud billing.",
-                    "retryable": False,
-                },
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            raise HostedHarnessError(
+                "run_limit_unavailable",
+                "Run credit limits are only available with cloud billing.",
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
         max_run_credits = request.validated_data["max_run_credits"]
         policy, _ = SimulationRunPolicy.no_workspace_objects.update_or_create(

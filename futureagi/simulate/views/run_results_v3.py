@@ -878,6 +878,9 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
     return read(execution)
 
 
+_UNSET: Any = object()
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -888,8 +891,9 @@ def _execution_payload(
     connected_calls: int | None = None,
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
+    cost: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
-    """``ordinal``, ``pinned``, ``resume`` and ``connected_calls`` let a caller of many runs batch them."""
+    """``ordinal``, ``pinned``, ``resume``, ``connected_calls`` and ``cost`` let a caller of many runs batch them."""
     version = execution.agent_version or execution.run_test.agent_version
     if pinned is None:
         pinned = (
@@ -959,7 +963,7 @@ def _execution_payload(
         if job is not None
         else None,
         "regrade_available": None if coding_agent else regrade_available,
-        "cost": run_cost_summary(execution, job),
+        "cost": run_cost_summary(execution, job) if cost is _UNSET else cost,
     }
 
 

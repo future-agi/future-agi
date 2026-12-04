@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
 from decimal import Decimal
+from functools import reduce
+from operator import or_
 from typing import Any
+from uuid import UUID
 
+from django.db.models import Count, Q
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
@@ -21,7 +26,9 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.run_resume import (
+    job_has_usage_refusal,
     job_stopped_by_usage_limit,
+    native_has_usage_refusal,
     native_stopped_by_usage_limit,
 )
 from simulate.services.harness_usage import (
@@ -35,11 +42,13 @@ from simulate.services.harness_usage import (
     is_cloud_billing_active,
     native_sim_usd,
     provisional_sim_usd,
+    provisional_sim_usd_batch,
     workspace_max_run_credits,
 )
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     _resolve_scenario_modality,
+    current_receipt_filter,
     current_run_receipts,
 )
 from simulate.services.regrade_snapshot import (
@@ -220,11 +229,26 @@ def _receipt_waiver_counts(job: HostedHarnessJob) -> tuple[int, int]:
     return not_started, platform_failure
 
 
+def _not_started_count(job: HostedHarnessJob) -> int:
+    """Count unstarted calls refused by the usage gate in the current attempt cycle.
+
+    Skips querying receipts when no usage refusal is recorded on the job.
+    """
+    if not job_has_usage_refusal(job):
+        return 0
+    return (
+        current_run_receipts(job).filter(body__failure__code="usage_exhausted").count()
+    )
+
+
 def _hosted_job_cost(
     job: HostedHarnessJob,
     *,
     include_detail: bool,
     consumption: dict[str, Any] | None = None,
+    not_started_override: int | None = None,
+    sim_usd_override: Decimal | None = None,
+    pricing_error_override: bool = False,
 ) -> dict[str, Any]:
     if job.state not in _TERMINAL_STATES:
         state = "running"
@@ -234,7 +258,15 @@ def _hosted_job_cost(
         state = "provisional"
 
     stopped_by = job_stopped_by_usage_limit(job)
-    not_started, platform_failure = _receipt_waiver_counts(job)
+    if include_detail:
+        not_started, platform_failure = _receipt_waiver_counts(job)
+    else:
+        not_started = (
+            not_started_override
+            if not_started_override is not None
+            else _not_started_count(job)
+        )
+        platform_failure = 0
 
     if not is_cloud_billing_active():
         result: dict[str, Any] = {
@@ -263,7 +295,7 @@ def _hosted_job_cost(
     eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(Decimal("0.0001"))
     sim_usd: Decimal | None = None
     usage_quantities: dict[str, Decimal] | None = None
-    pricing_error = False
+    pricing_error = pricing_error_override
 
     if state == "final":
         sim_usd = (job.fix_cost_usd or Decimal(0)).quantize(Decimal("0.0001"))
@@ -277,12 +309,15 @@ def _hosted_job_cost(
                 "text_sim_tokens": Decimal(str(used.get("text_sim_tokens") or 0)),
                 "voice_sim_minutes": Decimal(str(used.get("voice_sim_minutes") or 0)),
             }
-    else:
-        try:
-            sim_usd, usage_quantities = provisional_sim_usd(job)
-        except Exception:
-            logger.exception("run_cost_read_pricing_failed job_id=%s", job.id)
-            pricing_error = True
+    elif not pricing_error:
+        if sim_usd_override is not None:
+            sim_usd = sim_usd_override
+        else:
+            try:
+                sim_usd, usage_quantities = provisional_sim_usd(job)
+            except Exception:
+                logger.exception("run_cost_read_pricing_failed job_id=%s", job.id)
+                pricing_error = True
 
     if pricing_error or sim_usd is None:
         result = {
@@ -391,7 +426,11 @@ def _hosted_job_cost(
     return result
 
 
-def _native_execution_cost(execution: TestExecution) -> dict[str, Any] | None:
+def _native_execution_cost(
+    execution: TestExecution,
+    *,
+    not_started_override: int | None = None,
+) -> dict[str, Any] | None:
     budget = (execution.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY)
     if not isinstance(budget, dict):
         return None
@@ -418,11 +457,16 @@ def _native_execution_cost(execution: TestExecution) -> dict[str, Any] | None:
         state = "provisional"
 
     stopped_by = native_stopped_by_usage_limit(execution)
-    not_started = CallExecution.no_workspace_objects.filter(
-        test_execution=execution,
-        deleted=False,
-        call_metadata__failure_code="usage_exhausted",
-    ).count()
+    if not_started_override is not None:
+        not_started = not_started_override
+    elif not native_has_usage_refusal(execution):
+        not_started = 0
+    else:
+        not_started = CallExecution.no_workspace_objects.filter(
+            test_execution=execution,
+            deleted=False,
+            call_metadata__failure_code="usage_exhausted",
+        ).count()
     max_credits = budget.get("max_credits")
 
     if not is_cloud_billing_active():
@@ -512,6 +556,103 @@ def run_cost_summary(
     if job is not None and _is_run_job(job):
         return _hosted_job_cost(job, include_detail=False)
     return _native_execution_cost(execution)
+
+
+def run_cost_summaries(
+    executions: Sequence[TestExecution],
+) -> dict[UUID, dict[str, Any] | None]:
+    """Batched header cost summaries for many runs without per-run queries."""
+    if not executions:
+        return {}
+    hosted_pairs: list[tuple[TestExecution, HostedHarnessJob]] = []
+    native_runs: list[TestExecution] = []
+    for execution in executions:
+        job = getattr(execution, "hosted_harness_job", None)
+        if job is not None and _is_run_job(job):
+            hosted_pairs.append((execution, job))
+        else:
+            native_runs.append(execution)
+
+    hosted_not_started: dict[UUID, int] = {}
+    refused_jobs = [job for _, job in hosted_pairs if job_has_usage_refusal(job)]
+    if refused_jobs:
+        scope = reduce(
+            or_,
+            (Q(job_id=job.id) & current_receipt_filter(job) for job in refused_jobs),
+        )
+        rows = (
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                scope, body__failure__code="usage_exhausted"
+            )
+            .values("job_id")
+            .annotate(total=Count("id"))
+        )
+        hosted_not_started = {row["job_id"]: int(row["total"]) for row in rows}
+
+    provisional_usd_by_job: dict[UUID, Decimal] = {}
+    batch_pricing_error = False
+    if is_cloud_billing_active():
+        provisional_jobs = [
+            job
+            for _, job in hosted_pairs
+            if job.state not in _TERMINAL_STATES or job.cost_final_at is None
+        ]
+        if provisional_jobs:
+            try:
+                priced = provisional_sim_usd_batch(provisional_jobs)
+                provisional_usd_by_job = {
+                    job_id: usd for job_id, (usd, _usage) in priced.items()
+                }
+            except Exception:
+                logger.exception(
+                    "run_cost_batch_read_pricing_failed job_count=%s",
+                    len(provisional_jobs),
+                )
+                batch_pricing_error = True
+
+    native_not_started: dict[UUID, int] = {}
+    refused_native_ids = [
+        execution.id
+        for execution in native_runs
+        if isinstance(
+            (execution.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY), dict
+        )
+        and native_has_usage_refusal(execution)
+    ]
+    if refused_native_ids:
+        rows = (
+            CallExecution.no_workspace_objects.filter(
+                test_execution_id__in=refused_native_ids,
+                deleted=False,
+                call_metadata__failure_code="usage_exhausted",
+            )
+            .values("test_execution_id")
+            .annotate(total=Count("id"))
+        )
+        native_not_started = {
+            row["test_execution_id"]: int(row["total"]) for row in rows
+        }
+
+    out: dict[UUID, dict[str, Any] | None] = {}
+    for execution, job in hosted_pairs:
+        is_provisional = job.state not in _TERMINAL_STATES or job.cost_final_at is None
+        out[execution.id] = _hosted_job_cost(
+            job,
+            include_detail=False,
+            not_started_override=hosted_not_started.get(job.id, 0),
+            sim_usd_override=(
+                provisional_usd_by_job.get(job.id)
+                if is_provisional and not batch_pricing_error
+                else None
+            ),
+            pricing_error_override=is_provisional and batch_pricing_error,
+        )
+    for execution in native_runs:
+        out[execution.id] = _native_execution_cost(
+            execution,
+            not_started_override=native_not_started.get(execution.id, 0),
+        )
+    return out
 
 
 def run_cost_detail(

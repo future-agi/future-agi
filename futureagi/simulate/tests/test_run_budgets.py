@@ -2508,3 +2508,89 @@ class TestAuditRegressionsB1ToB10:
             preview = preview_run(env)
         assert preview["cost"]["available"] is False
         assert preview["cost"]["reason"] == "no_history"
+
+    def test_batched_run_cost_summaries_zero_n_plus_one_and_parity(
+        self, user, workspace, settings, cloud_billing
+    ):
+        """run_cost_summaries uses 0 queries on finalized runs without refusals and
+        O(1) batched queries across multiple provisional + limit-stopped runs."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from simulate.selectors.run_cost import run_cost_summaries, run_cost_summary
+
+        env = _env_with_scenarios(user, workspace, settings)
+        keys = list(env.scenario_registrations.values_list("scenario_key", flat=True))
+        runs = []
+        attempts = []
+        for idx in range(3):
+            run, _ = create_selected_harness_run(
+                env,
+                scenario_keys=keys,
+                trials=1,
+                idempotency_key=f"batch-cost-{idx}-{uuid4()}",
+                max_credits=100,
+                apply_policy=False,
+            )
+            att = register_attempt(run.id, endpoint_base_url=BASE_URL).attempt
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                state=HostedHarnessJob.State.COMPLETED,
+                fix_cost_usd=Decimal("0.1000"),
+                final_usd=Decimal("0.1000"),
+                cost_final_at=timezone.now(),
+            )
+            runs.append(run)
+            attempts.append(att)
+
+        executions = list(
+            TestExecution.no_workspace_objects.filter(
+                id__in=[r.test_execution_id for r in runs]
+            ).select_related("hosted_harness_job")
+        )
+        # Finalized runs with no usage refusal -> 0 DB queries in batch read.
+        with CaptureQueriesContext(connection) as finalized_queries:
+            batched = run_cost_summaries(executions)
+        assert len(finalized_queries) == 0
+        for ex in executions:
+            assert batched[ex.id] == run_cost_summary(ex, ex.hosted_harness_job)
+
+        # Provisional + limit-stopped runs -> 2 batched queries total (not 2*N).
+        for idx, (run, att) in enumerate(zip(runs, attempts, strict=True)):
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                cost_final_at=None,
+                final_usd=None,
+                limit_reached_at=timezone.now(),
+            )
+            HostedHarnessAttempt.no_workspace_objects.filter(id=att.id).update(
+                usage_report=_usage_report(
+                    [_usage_record(amount=(idx + 1) * 1000, action="text_call")]
+                )
+            )
+            ex_row = HostedHarnessExecution.no_workspace_objects.filter(job=run).first()
+            assert ex_row is not None
+            HostedHarnessReceipt.no_workspace_objects.create(
+                job=run,
+                attempt=att,
+                scenario=ex_row.source_scenario,
+                execution=ex_row,
+                attempt_number=1,
+                digest=f"sha256:batch{idx:059x}",
+                status="errored",
+                body={
+                    "status": "errored",
+                    "call": None,
+                    "failure": _failure("platform_sync", "usage_exhausted"),
+                },
+            )
+        executions = list(
+            TestExecution.no_workspace_objects.filter(
+                id__in=[r.test_execution_id for r in runs]
+            ).select_related("hosted_harness_job")
+        )
+        with CaptureQueriesContext(connection) as provisional_queries:
+            batched_prov = run_cost_summaries(executions)
+        assert len(provisional_queries) == 2
+        for ex in executions:
+            assert batched_prov[ex.id] == run_cost_summary(ex, ex.hosted_harness_job)
+            assert batched_prov[ex.id]["not_started"] == 1
+            assert batched_prov[ex.id]["state"] == "provisional"

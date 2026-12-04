@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid5
@@ -194,6 +195,38 @@ def _action_sum_sql(action: str) -> RawSQL:
     )
 
 
+def _sum_legacy_reports(legacy_reports: Any) -> dict[str, Decimal]:
+    usage = {
+        "text_sim_tokens": Decimal(0),
+        "voice_sim_minutes": Decimal(0),
+    }
+    if not isinstance(legacy_reports, dict):
+        return usage
+    for report in legacy_reports.values():
+        if not isinstance(report, dict):
+            continue
+        records = report.get("records")
+        if not isinstance(records, list):
+            continue
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            try:
+                amount = Decimal(str(item.get("amount") or 0))
+            except (InvalidOperation, ValueError, TypeError):
+                continue
+            if amount <= 0:
+                continue
+            if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+                continue
+            action = item.get("action")
+            if action == "text_call":
+                usage["text_sim_tokens"] += amount
+            elif action == "voice_call":
+                usage["voice_sim_minutes"] += amount
+    return usage
+
+
 def provisional_sim_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
     """Derive provisional simulation usage directly from attempt usage reports in Postgres.
 
@@ -229,29 +262,51 @@ def provisional_sim_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
             and legacy_reports
             and not attempts.exists()
         ):
-            for report in legacy_reports.values():
-                if not isinstance(report, dict):
-                    continue
-                records = report.get("records")
-                if not isinstance(records, list):
-                    continue
-                for item in records:
-                    if not isinstance(item, dict):
-                        continue
-                    try:
-                        amount = Decimal(str(item.get("amount") or 0))
-                    except (InvalidOperation, ValueError, TypeError):
-                        continue
-                    if amount <= 0:
-                        continue
-                    if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
-                        continue
-                    action = item.get("action")
-                    if action == "text_call":
-                        usage["text_sim_tokens"] += amount
-                    elif action == "voice_call":
-                        usage["voice_sim_minutes"] += amount
+            return _sum_legacy_reports(legacy_reports)
     return usage
+
+
+def provisional_sim_usage_batch(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[UUID, dict[str, Decimal]]:
+    """Derive provisional simulation usage for many jobs in one Postgres query."""
+    if not jobs:
+        return {}
+    job_ids = [job.id for job in jobs]
+    rows = (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            job_id__in=job_ids, usage_report__isnull=False
+        )
+        .values("job_id")
+        .annotate(
+            text_sim_tokens=Coalesce(
+                Sum(_action_sum_sql("text_call")),
+                Value(Decimal(0)),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
+            voice_sim_minutes=Coalesce(
+                Sum(_action_sum_sql("voice_call")),
+                Value(Decimal(0)),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
+        )
+    )
+    by_job: dict[UUID, dict[str, Decimal]] = {}
+    for row in rows:
+        by_job[row["job_id"]] = {
+            "text_sim_tokens": Decimal(row["text_sim_tokens"] or 0),
+            "voice_sim_minutes": Decimal(row["voice_sim_minutes"] or 0),
+        }
+    out: dict[UUID, dict[str, Decimal]] = {}
+    for job in jobs:
+        if job.id in by_job:
+            out[job.id] = by_job[job.id]
+            continue
+        legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
+            _REPORT_KEY
+        ) or {}
+        out[job.id] = _sum_legacy_reports(legacy_reports)
+    return out
 
 
 def provisional_sim_usd(
@@ -270,6 +325,33 @@ def provisional_sim_usd(
         + usage["voice_sim_minutes"] * _paid_unit_usd(config, "voice_sim_minutes")
     ).quantize(Decimal("0.0001"))
     return usd, usage
+
+
+def provisional_sim_usd_batch(
+    jobs: Sequence[HostedHarnessJob], *, config: Any | None = None
+) -> dict[UUID, tuple[Decimal, dict[str, Decimal]]]:
+    """Price provisional simulation usage for many jobs in one DB query and one config read."""
+    if not jobs:
+        return {}
+    usages = provisional_sim_usage_batch(jobs)
+    if is_oss():
+        return {job_id: (Decimal("0.0000"), usage) for job_id, usage in usages.items()}
+    if config is None:
+        from ee.usage.services.config import BillingConfig
+
+        config = BillingConfig.get()
+    text_rate = _paid_unit_usd(config, "text_sim_tokens")
+    voice_rate = _paid_unit_usd(config, "voice_sim_minutes")
+    return {
+        job_id: (
+            (
+                usage["text_sim_tokens"] * text_rate
+                + usage["voice_sim_minutes"] * voice_rate
+            ).quantize(Decimal("0.0001")),
+            usage,
+        )
+        for job_id, usage in usages.items()
+    }
 
 
 def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
