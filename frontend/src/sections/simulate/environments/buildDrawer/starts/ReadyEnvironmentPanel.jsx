@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -33,7 +33,9 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { modalityOfWorld } from "../worlds";
-import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import ReadyAgentConnectSidebar, {
+  READY_CONNECT_PARAM,
+} from "./ReadyAgentConnectSidebar";
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
@@ -389,9 +391,19 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
   const modality = modalityOfWorld(world);
-  const { agents, isLoading } = useWorldAgents(modality, {
+  const [, setConnectParams] = useSearchParams();
+  const [connectedId, setConnectedId] = useState(null);
+  const { data: connected, error: connectedError } =
+    useAgentDetail(connectedId);
+  const { agents: listedAgents, isLoading } = useWorldAgents(modality, {
     persistedOnly: true,
   });
+  // A previously connected agent can be outside the first page of the list.
+  const agents =
+    connected?.agentType === modality &&
+    !listedAgents.some((a) => a.id === connected.id)
+      ? [{ ...connected, modality: connected.agentType }, ...listedAgents]
+      : listedAgents;
   const [agentId, setAgentId] = useState(null);
   const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
@@ -574,9 +586,41 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           onChange={choose}
           modality={modality}
           disabled={submitting}
-          connectHref={CONNECTED_AGENTS_PATH}
-          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent. If you connect one in Agents, return to this tab to select it.`}
+          onConnect={() =>
+            setConnectParams(
+              (previous) => {
+                const next = new URLSearchParams(previous);
+                next.set(READY_CONNECT_PARAM, "new");
+                return next;
+              },
+              { replace: true },
+            )
+          }
+          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
         />
+        <ReadyAgentConnectSidebar
+          worldId={world.id}
+          modality={modality}
+          onConnected={(id) => {
+            setConnectedId(id);
+            choose(id);
+          }}
+        />
+        {connectedId === agentId &&
+          connected &&
+          connected.agentType !== modality && (
+            <Alert severity="info">
+              Your agent was connected, but this world requires a{" "}
+              {modality === "voice" ? "voice" : "chat"} agent. Choose a
+              compatible agent.
+            </Alert>
+          )}
+        {connectedError && !agent && (
+          <Alert severity="error">
+            Your agent was connected, but we couldn&apos;t reload it. Refresh to
+            select it.
+          </Alert>
+        )}
         {effectiveAgent && projectStateKnown && !waitingForProject && (
           <AgentTracingProjectNote
             agent={effectiveAgent}
@@ -916,7 +960,10 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
-  const [tab, setTab] = useState(item.initialTab || "world");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(
+    params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
+  );
   const [busy, setBusy] = useState(false);
   const busyChanged = useCallback(
     (next) => {

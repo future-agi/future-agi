@@ -118,7 +118,7 @@ describe("PlatformConnectFlow", () => {
 
     expect(screen.queryByPlaceholderText(/Number to call/)).toBeNull();
     type("Agent name", "Returns line");
-    type("Agent ID", "agent_123");
+    type("Chat agent ID", "agent_123");
     typeSecret("Retell API key", "key_test");
     fireEvent.click(connect());
 

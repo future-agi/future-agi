@@ -339,9 +339,10 @@ const defaultName = (picked, source) =>
  */
 export default function GitHubConnectFlow({
   outcome,
+  onConnected,
+  onBusyChange,
   onComplete,
   draftKey,
-  onConnected,
   returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
@@ -435,6 +436,10 @@ export default function GitHubConnectFlow({
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  useEffect(() => {
+    onBusyChange?.(connect.isPending);
+    return () => onBusyChange?.(false);
+  }, [connect.isPending, onBusyChange]);
   const connecting = useRef(false);
   const check = useConnectPreflight();
   const message = GITHUB_INSTALL_OUTCOMES[outcome];
@@ -572,7 +577,7 @@ export default function GitHubConnectFlow({
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          // An environment's connect drawer takes the agent back; it's a chat agent.
+          // Embedded drawers take the connected agent back instead of opening it.
           if (onConnected)
             onConnected({
               id: data.agent_id,
@@ -895,9 +900,10 @@ export default function GitHubConnectFlow({
 GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
-  draftKey: PropTypes.string,
-  // An environment's connect drawer takes the new agent back instead of opening it.
+  // Embedded drawers take the new agent back instead of opening it.
   onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
+  draftKey: PropTypes.string,
   returnTo: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,

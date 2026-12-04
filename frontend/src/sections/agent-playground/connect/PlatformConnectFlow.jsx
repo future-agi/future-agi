@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -91,14 +91,15 @@ const refusalOf = (error) => {
 
 /**
  * Connect an agent that runs on Vapi, Retell AI, a LiveKit project or a phone
- * number: voice, or chat on Retell. It is saved to Agents and opens there, or
- * goes to `onConnected` when an environment's connect drawer asked for it; no
- * environment is built from here.
+ * number: voice, or chat on Retell. Standalone connections open Agents;
+ * embedded callers receive the mapped saved agent via `onConnected`.
  */
 export default function PlatformConnectFlow({
   platform,
-  agentType = AGENT_TYPES.VOICE,
+  agentType,
+  modality = "voice",
   onConnected,
+  onBusyChange,
   prefillProjectId = null,
   prefillProjectName = null,
 }) {
@@ -108,8 +109,17 @@ export default function PlatformConnectFlow({
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
-  const spec = PLATFORMS[platform];
-  const chat = agentType === AGENT_TYPES.CHAT;
+  const resolvedType =
+    agentType ?? (modality === "text" ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE);
+  const chat = resolvedType === AGENT_TYPES.CHAT && platform === "retell";
+  const spec = chat
+    ? {
+        ...PLATFORMS.retell,
+        ...HOSTED_PLATFORMS_BY_TYPE[AGENT_TYPES.CHAT].find(
+          (entry) => entry.id === "retell_chat",
+        ),
+      }
+    : PLATFORMS[platform];
   const isHostedPlatform = platform === "vapi" || platform === "retell";
   const [form, setForm] = useState({
     name: "",
@@ -184,7 +194,7 @@ export default function PlatformConnectFlow({
   const payload = (confirmMove = false) =>
     Object.fromEntries(
       Object.entries({
-        agent_type: agentType,
+        agent_type: chat ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE,
         agent_name: form.name.trim(),
         provider: spec.provider,
         languages: ["en"],
@@ -233,10 +243,15 @@ export default function PlatformConnectFlow({
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
-      if (onConnected && agentId) onConnected(mapConnectedAgent(data.agent));
+      if (agentId && onConnected) onConnected(mapConnectedAgent(data.agent));
       else if (agentId)
         navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
-      else navigate(CONNECTED_AGENTS_PATH);
+      else if (!onConnected) navigate(CONNECTED_AGENTS_PATH);
+      else
+        enqueueSnackbar(
+          "Your agent was saved, but its ID was missing. Close this panel and refresh the agent list.",
+          { variant: "error" },
+        );
     },
     onError: (error) => {
       const conflict = parseProjectLinkConflict(error);
@@ -249,6 +264,11 @@ export default function PlatformConnectFlow({
       else enqueueSnackbar(refusalText(error), { variant: "error" });
     },
   });
+
+  useEffect(() => {
+    onBusyChange?.(save.isPending);
+    return () => onBusyChange?.(false);
+  }, [save.isPending, onBusyChange]);
 
   const submit = (confirmMove = false) => {
     if (submitting.current) return;
@@ -433,8 +453,10 @@ export default function PlatformConnectFlow({
 PlatformConnectFlow.propTypes = {
   platform: PropTypes.oneOf(["vapi", "retell", "livekit", "phone"]).isRequired,
   agentType: PropTypes.oneOf([AGENT_TYPES.VOICE, AGENT_TYPES.CHAT]),
-  // An environment's connect drawer takes the new agent back instead of opening it.
+  modality: PropTypes.oneOf(["voice", "text"]),
+  // Embedded drawers take the new agent back instead of opening it.
   onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
 };

@@ -44,12 +44,15 @@ it.each([
     source: { kind: "github", repository, commit_sha: sha },
   },
 ])(
-  "preflights a multi-agent $kind source and connects the selected entry",
+  "preflights a multi-agent $kind source and returns the persisted entry to an embedded caller",
   async ({ kind, Flow, draft, source }) => {
+    const onConnected = vi.fn();
+    const draftKey = `ready.connect.release.${kind}`;
     sessionStorage.setItem(
       `agents.connect.${kind}.draft`,
-      JSON.stringify(draft),
+      JSON.stringify({ name: "Separate Agents draft" }),
     );
+    sessionStorage.setItem(draftKey, JSON.stringify(draft));
     const api = endpoints.agentDefinitions;
     vi.spyOn(axios, "get").mockImplementation(async (url) => {
       if (url === endpoints.integrations.connections.list)
@@ -78,7 +81,7 @@ it.each([
       .mockResolvedValue({ ready_to_submit: true });
     renderWithRouter(
       <QueryClientProvider client={new QueryClient()}>
-        <Flow />
+        <Flow draftKey={draftKey} onConnected={onConnected} />
       </QueryClientProvider>,
     );
 
@@ -98,6 +101,7 @@ it.each([
         source: expect.objectContaining(source),
       }),
     );
+    expect(onConnected).not.toHaveBeenCalled();
     fireEvent.click(connect);
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
@@ -109,5 +113,20 @@ it.each([
         }),
       ),
     );
+    await waitFor(() =>
+      expect(onConnected).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "billing-1",
+          name: "Billing team",
+          modality: "text",
+          source: source.kind,
+        }),
+      ),
+    );
+    expect(window.location.pathname).toBe("/");
+    expect(sessionStorage.getItem(draftKey)).toBeNull();
+    expect(
+      JSON.parse(sessionStorage.getItem(`agents.connect.${kind}.draft`)),
+    ).toEqual({ name: "Separate Agents draft" });
   },
 );
