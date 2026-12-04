@@ -92,8 +92,10 @@ const TestRunDetailHeader = () => {
       },
     });
   };
+  // This run's own start; the run test's creation is when the test was made.
+  const runStartedAt = kpis?.started_at ?? testData?.created_at;
   const formattedStartTime = formatStartTimeByRequiredFormat(
-    testData?.created_at,
+    runStartedAt,
     "dd-MM-yyyy HH:mm:ss",
   );
 
@@ -339,7 +341,7 @@ const TestRunDetailHeader = () => {
                   },
                   {
                     id: "time",
-                    condition: testData?.created_at && !!formattedStartTime,
+                    condition: !!runStartedAt && !!formattedStartTime,
                     value: `Run Start: ${formattedStartTime}`,
                   },
                   {

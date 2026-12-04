@@ -100326,6 +100326,11 @@ export const SimulateTestExecutionsKpisListResponse = zod.object({
     .describe(
       "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
     ),
+  started_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("When this run started (not when its run test was made)."),
   avg_score: zod.number().optional(),
   avg_response: zod.number().optional(),
   calls_attempted: zod.number().optional(),

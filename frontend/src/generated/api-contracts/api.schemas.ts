@@ -42214,6 +42214,8 @@ export interface RunTestKPIsResponseApi {
   readonly completed_calls?: number;
   /** Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own. */
   readonly scenario_count?: number;
+  /** When this run started (not when its run test was made). */
+  readonly started_at?: string;
   readonly avg_score?: number;
   readonly avg_response?: number;
   readonly calls_attempted?: number;

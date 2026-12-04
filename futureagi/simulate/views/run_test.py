@@ -2207,6 +2207,9 @@ class RunTestKPIsView(APIView):
             kpi_data = {
                 "total_calls": total_calls,
                 "scenario_count": scenario_count,
+                # When this run started: the run header's "Run Start". The run test's own creation
+                # is when the test was made, the same for every run of it.
+                "started_at": test_executor.started_at,
                 # The run's COMPLETED-status call count, for both modalities.
                 # `connected_calls` above is not a stand-in: on a chat run it is
                 # this same column, but on a voice run it is

@@ -103536,6 +103536,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        started_at: {
+          title: "Started at",
+          description:
+            "When this run started (not when its run test was made).",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
         avg_score: {
           title: "Avg score",
           type: "number",
