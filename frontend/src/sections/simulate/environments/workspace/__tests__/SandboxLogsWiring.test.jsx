@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, userEvent } from "src/utils/test-utils";
 
 const logHooks = vi.hoisted(() => ({
@@ -533,11 +534,16 @@ describe("Epoch / Improvements wiring", () => {
   it("renders Logs item in EpochMoreMenu and calls onOpenLogs", async () => {
     const user = userEvent.setup();
     const onOpenLogs = vi.fn();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <EpochMoreMenu
-        fix={{ id: "fix-1", state: "running", number: 4 }}
-        onOpenLogs={onOpenLogs}
-      />,
+      <QueryClientProvider client={queryClient}>
+        <EpochMoreMenu
+          fix={{ id: "fix-1", state: "running", number: 4 }}
+          onOpenLogs={onOpenLogs}
+        />
+      </QueryClientProvider>,
     );
     await user.click(screen.getByRole("button", { name: "More actions" }));
     const menu = screen.getByRole("menu");
