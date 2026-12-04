@@ -55,6 +55,24 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
 const auth = vi.hoisted(() => ({ role: "Owner" }));
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
 
+vi.mock(
+  "src/api/simulate-environments/environments",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useUploadSecretFile: () => ({
+      mutate: (_vars, { onSuccess }) =>
+        onSuccess({
+          secret_ref: "ref-1",
+          environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+          name: "sa.json",
+          size: 2,
+        }),
+      isPending: false,
+      isError: false,
+    }),
+  }),
+);
+
 const agentDetail = { current: null };
 const savedVersions = {};
 const mockChangeVersion = vi.fn();
@@ -441,6 +459,133 @@ describe("BuildEnvironmentDialog", () => {
     expect(within(form).getByLabelText(KEY)).toBeInTheDocument();
     expect(screen.queryByTestId("build-env-managed-keys")).toBeNull();
     expect(buildButton()).toBeDisabled();
+  });
+
+  const OPENAI = "OPENAI_API_KEY";
+  const GOOGLE = "GOOGLE_APPLICATION_CREDENTIALS_JSON";
+  const rejectedAndMissing = () => ({
+    data: {
+      ok: false,
+      invalid: [OPENAI],
+      missing: [KEY, GOOGLE],
+      credential_files: [GOOGLE],
+      checks: [
+        {
+          name: "keys",
+          status: "blocked",
+          message: `The provider rejected ${OPENAI}`,
+        },
+        {
+          name: "values",
+          status: "warning",
+          message: `This version has no value for ${KEY}, ${GOOGLE}`,
+        },
+      ],
+    },
+    refetch: vi.fn(),
+  });
+
+  it("asks for the rejected key, the missing values and the credential file", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    preflight.current = rejectedAndMissing();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+    const list = within(form).getByTestId("agent-keys-rows");
+    expect(
+      within(list).queryByRole("button", {
+        name: "Save to the agent and continue",
+      }),
+    ).toBeNull();
+    delete Element.prototype.scrollIntoView;
+    const rows = within(form).getAllByTestId(/^agent-key-/);
+    expect(rows.map((row) => row.dataset.testid)).toEqual([
+      `agent-key-${KEY}`,
+      `agent-key-${GOOGLE}`,
+      `agent-key-${OPENAI}`,
+    ]);
+    expect(
+      within(form).getByLabelText(`Credential file for ${GOOGLE}`),
+    ).toHaveAttribute("type", "file");
+    expect(form.querySelector(`#agent-key-${GOOGLE}`)).toBeNull();
+    expect(within(form).getByLabelText(OPENAI)).toHaveAttribute(
+      "type",
+      "password",
+    );
+    expect(within(form).getByLabelText(KEY)).toHaveAttribute(
+      "type",
+      "password",
+    );
+  });
+
+  it("saves with only the rejected key filled, and sends an uploaded file", async () => {
+    preflight.current = rejectedAndMissing();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    const save = within(form).getByRole("button", {
+      name: "Save to the agent and continue",
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(KEY), {
+      target: { value: "sk-other" },
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(KEY), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(form).getByLabelText(OPENAI), {
+      target: { value: "sk-new" },
+    });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(mockChangeVersion.mock.calls[0][0]).toEqual({
+      kind: "credentials",
+      secret_values: { [OPENAI]: "sk-new" },
+    });
+
+    fireEvent.change(
+      within(form).getByLabelText(`Credential file for ${GOOGLE}`),
+      { target: { files: [new File(["{}"], "sa.json")] } },
+    );
+    fireEvent.click(save);
+    expect(mockChangeVersion.mock.calls[1][0]).toEqual({
+      kind: "credentials",
+      secret_values: { [OPENAI]: "sk-new" },
+      files: ["ref-1"],
+    });
+  });
+
+  it("offers the missing values without blocking Build", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: [KEY, GOOGLE],
+        credential_files: [GOOGLE],
+        checks: [
+          {
+            name: "values",
+            status: "warning",
+            message: `This version has no value for ${KEY}, ${GOOGLE}`,
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(within(form).getAllByText("Missing")).toHaveLength(2);
+    expect(
+      within(form).getAllByText(
+        "Leave it empty if the agent's Compose file or the test environment supplies it.",
+      ),
+    ).toHaveLength(2);
+    expect(
+      within(form).getByText("Update these values to continue"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
   });
 
   it("checks the version it builds from", () => {

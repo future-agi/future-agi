@@ -1,5 +1,11 @@
 import PropTypes from "prop-types";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { LoadingButton } from "@mui/lab";
 import {
@@ -347,6 +353,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     refusedAtBuild?.versionId === chosen
       ? refusedAtBuild.names
       : preflight.data?.invalid ?? [];
+  const keyRows = valuesToUpdate(
+    preflight.data?.missing ?? [],
+    rejectedKeys,
+    preflight.data?.credential_files ?? [],
+  );
   const production = versions.find((v) => v.isActive);
   const savesOn =
     version && !version.isActive && production
@@ -359,6 +370,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         name: "the environment that made it",
       }
     : null;
+  const showKeys = keyRows.length > 0 && !managed && canEdit;
+  const keysRef = useCallback(
+    (node) => node?.scrollIntoView?.({ block: "nearest" }),
+    [],
+  );
   const keysSaved = (saved) => {
     setRefusedAtBuild(null);
     setErrorOpen(false);
@@ -605,15 +621,18 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               )}
             </Alert>
           )}
-          {rejectedKeys.length > 0 && !managed && canEdit && (
-            <AgentKeysForm
-              key={rejectedKeys.join(",")}
-              agentId={agent.id}
-              rows={valuesToUpdate([], rejectedKeys)}
-              onReady={keysSaved}
-              disabled={building}
-              savesOn={savesOn}
-            />
+          {showKeys && (
+            <Box ref={keysRef}>
+              <AgentKeysForm
+                key={keyRows.map((row) => row.name).join(",")}
+                agentId={agent.id}
+                rows={keyRows}
+                onReady={keysSaved}
+                disabled={building}
+                savesOn={savesOn}
+                missingOptional
+              />
+            </Box>
           )}
 
           <Collapse

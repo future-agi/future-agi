@@ -29,6 +29,7 @@ export default function AgentKeysForm({
   onReady,
   disabled,
   savesOn,
+  missingOptional = false,
 }) {
   const [values, setValues] = useState({});
   const [files, setFiles] = useState({});
@@ -69,21 +70,25 @@ export default function AgentKeysForm({
   };
   const busy = disabled || change.isPending || checking;
   const isFile = (row) => row.kind === VALUE_KIND.FILE;
-  const complete = rows.every((row) =>
-    isFile(row) ? files[row.name] : values[row.name]?.trim(),
-  );
+  const optional = (row) =>
+    missingOptional && row.reason === VALUE_REASON.MISSING;
+  const filled = (row) =>
+    isFile(row) ? !!files[row.name] : !!values[row.name]?.trim();
+  const complete =
+    rows.every((row) => optional(row) || filled(row)) && rows.some(filled);
   const allRejected = rows.every((row) => row.reason === VALUE_REASON.REJECTED);
 
   const save = (event) => {
     event.preventDefault();
     if (!complete || busy) return;
+    const given = rows.filter(filled);
     const sent = Object.fromEntries(
-      rows
+      given
         .filter((row) => !isFile(row))
         .map((row) => [row.name, values[row.name].trim()]),
     );
     const sentFiles = Object.fromEntries(
-      rows.filter(isFile).map((row) => [row.name, files[row.name]]),
+      given.filter(isFile).map((row) => [row.name, files[row.name]]),
     );
     setError(null);
     setRejected(null);
@@ -161,79 +166,97 @@ export default function AgentKeysForm({
         </Box>
       </Stack>
       <Stack spacing={1.25} sx={{ px: 1.5, py: 1.25 }}>
-        {rows.map((row) => {
-          const { name } = row;
-          const refused = stillRejected(rejected, draft, name);
-          return (
-            <Box key={name} data-testid={`agent-key-${name}`}>
-              <Stack
-                direction="row"
-                spacing={1}
-                alignItems="baseline"
-                sx={{ mb: 0.5 }}
-              >
-                <Typography
-                  component="label"
-                  htmlFor={`agent-key-${name}`}
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 600,
-                    fontFamily: MONO,
-                    overflowWrap: "anywhere",
-                  }}
+        <Stack
+          spacing={1.25}
+          data-testid="agent-keys-rows"
+          sx={{ maxHeight: 280, overflowY: "auto" }}
+        >
+          {rows.map((row) => {
+            const { name } = row;
+            const refused = stillRejected(rejected, draft, name);
+            return (
+              <Box key={name} data-testid={`agent-key-${name}`}>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  alignItems="baseline"
+                  sx={{ mb: 0.5 }}
                 >
-                  {name}
-                </Typography>
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    color: "status.danger.fg",
-                    flexShrink: 0,
-                  }}
-                >
-                  {REASON_TEXT[row.reason]}
-                </Typography>
-              </Stack>
-              {isFile(row) ? (
-                <CredentialFileInput
-                  row={row}
-                  file={files[name]}
-                  disabled={busy}
-                  onFile={(file) =>
-                    setFiles((current) => ({ ...current, [name]: file }))
-                  }
-                />
-              ) : (
-                <TextField
-                  id={`agent-key-${name}`}
-                  fullWidth
-                  size="small"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={`New value for ${name}`}
-                  disabled={busy}
-                  error={refused}
-                  value={values[name] || ""}
-                  onChange={(e) =>
-                    setValues((current) => ({
-                      ...current,
-                      [name]: e.target.value,
-                    }))
-                  }
-                  inputProps={{ spellCheck: false }}
-                />
-              )}
-              {refused && (
-                <Typography
-                  role="alert"
-                  sx={{ typography: "s2", color: "status.danger.fg", mt: 0.5 }}
-                >
-                  The provider rejected this value too. Paste another one.
-                </Typography>
-              )}
-            </Box>
-          );
-        })}
+                  <Typography
+                    component="label"
+                    htmlFor={`agent-key-${name}`}
+                    sx={{
+                      typography: "s2",
+                      fontWeight: 600,
+                      fontFamily: MONO,
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {name}
+                  </Typography>
+                  <Typography
+                    sx={{
+                      typography: "s2",
+                      color: "status.danger.fg",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {REASON_TEXT[row.reason]}
+                  </Typography>
+                </Stack>
+                {isFile(row) ? (
+                  <CredentialFileInput
+                    row={row}
+                    file={files[name]}
+                    disabled={busy}
+                    onFile={(file) =>
+                      setFiles((current) => ({ ...current, [name]: file }))
+                    }
+                  />
+                ) : (
+                  <TextField
+                    id={`agent-key-${name}`}
+                    fullWidth
+                    size="small"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={`New value for ${name}`}
+                    disabled={busy}
+                    error={refused}
+                    value={values[name] || ""}
+                    onChange={(e) =>
+                      setValues((current) => ({
+                        ...current,
+                        [name]: e.target.value,
+                      }))
+                    }
+                    inputProps={{ spellCheck: false }}
+                  />
+                )}
+                {optional(row) && (
+                  <Typography
+                    sx={{ typography: "s2", color: "text.secondary", mt: 0.5 }}
+                  >
+                    Leave it empty if the agent&apos;s Compose file or the test
+                    environment supplies it.
+                  </Typography>
+                )}
+                {refused && (
+                  <Typography
+                    role="alert"
+                    sx={{
+                      typography: "s2",
+                      color: "status.danger.fg",
+                      mt: 0.5,
+                    }}
+                  >
+                    The provider rejected this value too. Paste another one.
+                  </Typography>
+                )}
+              </Box>
+            );
+          })}
+        </Stack>
         {error && (
           <Typography
             role="alert"
@@ -296,4 +319,5 @@ AgentKeysForm.propTypes = {
   onReady: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
   savesOn: PropTypes.string,
+  missingOptional: PropTypes.bool,
 };
