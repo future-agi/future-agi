@@ -348,9 +348,15 @@ def existing_connected_agent(
     the one agent of its folder and branch, and an agent connected with no entry
     file stands for the first entry picked there; with ``claim`` that entry is
     recorded on it, so another entry gets its own agent."""
+    from accounts.models import Workspace
+    from simulate.services.voice_binding import workspace_scope_q
+
+    workspace = (
+        Workspace.objects.filter(id=workspace_id).first() if workspace_id else None
+    )
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        workspace_scope_q(workspace, organization_id),
         organization_id=organization_id,
-        workspace_id=workspace_id,
         trigger=Trigger.CONNECT,
         agent_payload__definition_owner=CONNECTED_OWNER,
         agent_definition__deleted=False,
@@ -387,7 +393,7 @@ def existing_connected_agent(
             match = next((row for row, row_entry in on_branch if not row_entry), None)
             if match is not None and claim and not _claim_entry(match, entry):
                 match = None
-        elif len(on_branch) == 1:
+        elif len({row_entry for _, row_entry in on_branch}) == 1:
             match = on_branch[0][0]
     if match is None:
         return None

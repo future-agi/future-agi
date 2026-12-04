@@ -569,6 +569,25 @@ class TestOneAgentPerEntry:
         assert doubled.definition.id != oldest.definition.id
         assert answers == {oldest.definition.id}
 
+    def test_copies_of_one_entry_answer_the_oldest_for_a_source_with_no_entry(
+        self, organization, workspace, user, github
+    ):
+        github.side_effect = _github_answers(lookup_status="error")
+        oldest = _connect(
+            organization, workspace, user, ref="main", entry="support/agent.py"
+        )
+        doubled = _connect(
+            organization, workspace, user, ref=None, entry="support/agent.py"
+        )
+        github.side_effect = _github_answers()
+        cache.delete(default_branch_key(workspace.id, "acme/agent"))
+
+        whole = _connect(organization, workspace, user, ref="main", entry=None)
+
+        assert doubled.definition.id != oldest.definition.id
+        assert whole.created is False
+        assert whole.definition.id == oldest.definition.id
+
 
 class TestMatchScope:
     @pytest.mark.usefixtures("github")
@@ -582,6 +601,29 @@ class TestMatchScope:
 
         assert elsewhere.created is True
         assert elsewhere.definition.id != made.definition.id
+
+    @pytest.mark.usefixtures("github")
+    def test_an_agent_with_no_workspace_is_found_from_the_default_workspace_only(
+        self, organization, workspace, user
+    ):
+        other = Workspace.objects.create(
+            name="Other", organization=organization, created_by=user
+        )
+        legacy = _connect(organization, workspace, user)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=legacy.version.id
+        ).update(workspace=None)
+        AgentDefinition.no_workspace_objects.filter(id=legacy.definition.id).update(
+            workspace=None
+        )
+
+        again = _connect(organization, workspace, user)
+        elsewhere = _connect(organization, other, user)
+
+        assert again.created is False
+        assert again.definition.id == legacy.definition.id
+        assert elsewhere.created is True
+        assert elsewhere.definition.id != legacy.definition.id
 
     def test_an_upload_matches_its_entry_as_written(
         self, organization, workspace, user, github
