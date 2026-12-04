@@ -3442,6 +3442,11 @@ _NON_GRADED_UPDATE_KEYS = frozenset(
     {"name", "description", "tags", "publish", "is_draft"}
 )
 _NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
+_EVAL_TYPE_ID_MAP = {
+    "agent": "AgentEvaluator",
+    "llm": "CustomPromptEvaluator",
+    "code": "CustomCodeEval",
+}
 
 
 def _maybe_save_update_version(
@@ -3650,34 +3655,40 @@ class EvalTemplateUpdateView(APIView):
                 )
 
                 if req.instructions is not None:
+                    effective_eval_type_id: str | None
                     if req.eval_type is not None:
+                        effective_eval_type_id = _EVAL_TYPE_ID_MAP[req.eval_type]
                         effective_is_code = req.eval_type == "code"
                     elif req.code is not None:
+                        effective_eval_type_id = "CustomCodeEval"
                         effective_is_code = True
                     else:
+                        effective_eval_type_id = (template.config or {}).get(
+                            "eval_type_id"
+                        )
                         effective_is_code = (
                             template.eval_type == "code"
-                            or (template.config or {}).get("eval_type_id")
-                            == "CustomCodeEval"
+                            or effective_eval_type_id == "CustomCodeEval"
                         )
                     _msgs = (
                         req.messages
                         if req.messages is not None
                         else (template.config or {}).get("messages") or []
                     )
-                    if (
-                        not effective_is_code
-                        and not req.instructions.strip()
-                        and not any(
+                    if not req.instructions.strip():
+                        if effective_eval_type_id == "DeterministicEvaluator":
+                            return self._gm.bad_request(
+                                "Evaluation criteria (rule_prompt) are required. Add grading instructions."
+                            )
+                        if not effective_is_code and not any(
                             isinstance(msg, dict)
                             and isinstance(msg.get("content"), str)
                             and msg["content"].strip()
                             for msg in _msgs
-                        )
-                    ):
-                        return self._gm.bad_request(
-                            "Instructions or at least one non-empty message prompt is required."
-                        )
+                        ):
+                            return self._gm.bad_request(
+                                "Instructions or at least one non-empty message prompt is required."
+                            )
 
                     # For code evals, `criteria` stores the Python/JS code — don't
                     # overwrite it with LLM prompt instructions.
@@ -3886,11 +3897,6 @@ class EvalTemplateUpdateView(APIView):
                 # the correct evaluator class. Applied last so other config edits
                 # above land in the same save.
                 if req.eval_type is not None:
-                    _EVAL_TYPE_ID_MAP = {
-                        "agent": "AgentEvaluator",
-                        "llm": "CustomPromptEvaluator",
-                        "code": "CustomCodeEval",
-                    }
                     template.eval_type = req.eval_type
                     if template.config is None:
                         template.config = {}
