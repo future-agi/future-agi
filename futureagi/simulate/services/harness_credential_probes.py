@@ -74,6 +74,10 @@ class ProviderProbe:
     # Statuses that mean "the key is wrong" rather than "the request is wrong".
     rejected_statuses: frozenset[int] = frozenset({401, 403})
     base_aliases: tuple[str, ...] = ()
+    # Asked when the agent's own base answers the first check with a request error rather than a key
+    # error: many provider-compatible endpoints (another vendor's OpenAI-compatible API, a gateway) serve
+    # the calls the agent makes but not the model list. Only a key rejection on this call fails the key.
+    compatible_fallback: Callable[[Mapping[str, str]], ProbeRequest] | None = None
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -314,6 +318,16 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "OPENAI_API_KEY",
         ),
         base_aliases=OPENAI_BASE_ALIASES,
+        compatible_fallback=lambda values: ProbeRequest(
+            "POST",
+            _at_base(
+                "https://api.openai.com/v1", "/chat/completions", OPENAI_BASE_ALIASES
+            )(values),
+            {
+                "Authorization": f"Bearer {values['OPENAI_API_KEY'].strip()}",
+                "Content-Type": "application/json",
+            },
+        ),
     ),
     "anthropic": ProviderProbe(
         "Anthropic",
@@ -467,6 +481,34 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label} check could not run ({type(exc).__name__}); check {named}",
         )
+    compatible_checked = False
+    if (
+        base_name
+        and spec.compatible_fallback is not None
+        and response.status_code >= 400
+        and response.status_code not in spec.rejected_statuses
+        and not _is_transient_status(response.status_code)
+    ):
+        # The base answered the model list with a request error, not a key error. Ask the call the
+        # agent itself makes; an empty body is enough to learn whether the key is accepted.
+        try:
+            fallback = spec.compatible_fallback(values)
+            response = _request(
+                fallback.method,
+                fallback.url,
+                base_name=base_name,
+                headers=dict(fallback.headers),
+                json={},
+                timeout=PROBE_TIMEOUT_SECONDS,
+                allow_redirects=False,
+            )
+            compatible_checked = True
+        except Exception as exc:  # noqa: BLE001 - keep the first answer's verdict
+            logger.warning(
+                "credential_probe_fallback_failed",
+                provider=provider,
+                error=type(exc).__name__,
+            )
     if 300 <= response.status_code < 400:
         return ProbeResult(
             provider,
@@ -502,6 +544,16 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label}{at} returned HTTP {response.status_code}; try again",
             retryable=True,
+        )
+    if compatible_checked and (response.status_code < 400 or response.status_code in {400, 422}):
+        # Authentication passed on the agent's own call; an empty request body is expected to be
+        # refused with a request error, which still says the key was accepted.
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
         )
     if response.status_code >= 400:
         logger.warning(
