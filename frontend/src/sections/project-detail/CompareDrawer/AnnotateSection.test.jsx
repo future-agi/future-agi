@@ -18,6 +18,7 @@ vi.mock("src/components/traceDetailDrawer/add-annotations-drawer", () => ({
   default: () => null,
 }));
 vi.mock("../ProjectDetailComponents", () => ({
+  // eslint-disable-next-line react/prop-types -- test stub
   OutlinedButton: ({ children }) => <button type="button">{children}</button>,
 }));
 vi.mock(
