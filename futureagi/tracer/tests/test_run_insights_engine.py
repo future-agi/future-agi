@@ -36,12 +36,32 @@ from tracer.tests.test_run_insights import SPEC, at, calls_of, launch, made  # n
 
 class CallModel(FakeModel):
     """The fake model of the pipeline tests, quoting only what a customer said
-    (a call has no tool results)."""
+    (a call has no tool results), and answering a question on the report."""
+
+    always_fails: set[str] = set()
+    asked: list[str] = []
+
+    def __call__(self, system, prompt, *, tier, **kwargs):
+        from ee.agenthub.insights import report
+
+        if system == report._ASK_SYSTEM:
+            self.asked.append(prompt)
+            return {
+                "answer": [
+                    {"text": "Orders fail most.", "unit_keys": [], "category_ids": []}
+                ],
+                "follow_ups": [],
+            }
+        return super().__call__(system, prompt, tier=tier, **kwargs)
 
     def extract(self, prompt):
-        reply = super().extract(prompt)
         content = prompt.split("<content>", 1)[1].split("</content>", 1)[0]
         unit_id = re.search(r"unit=(\S+)", content).group(1)
+        if unit_id in self.always_fails:
+            raise llm.InsightModelError(
+                "The analysis model is unavailable.", unavailable=True
+            )
+        reply = super().extract(prompt)
         theme = re.search(r"theme=(\w+)", content).group(1)
         if reply["evidence"]:
             reply["failure_basis"] = "shown"
@@ -151,6 +171,38 @@ class TestBuiltInEngine:
         assert served.json()["result"]["unread_count"] == 0
         assert served.json()["result"]["unit"] == "calls"
 
+    def test_a_question_on_a_calls_report_beside_an_agent_is_answered_here(
+        self, auth_client, execution, agent_is_set, provider
+    ):
+        """An agent is configured; the report's follow-up question is answered
+        by the built-in engine, on the report's calls, and the agent is never
+        asked."""
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        provider.asked = []
+        themed_calls(execution, order=8, human=8)
+        run_id = made(launch(auth_client, execution))["run_id"]
+        clear_workspace_context()
+        ready = pipeline.prepare(run_id)
+        pipeline.extract_batch(run_id, ready)
+        pipeline.organise(run_id)
+        pipeline.finish(run_id)
+        run = InsightRun.objects.get(id=run_id)
+        assert run.status == "completed", run.error
+        asked = auth_client.post(
+            at(execution, f"runs/{run_id}/ask/"),
+            {"question": "Which calls fail?"},
+            format="json",
+        )
+        assert asked.status_code == status.HTTP_200_OK, asked.content
+        assert [p["text"] for p in asked.json()["result"]["answer"]] == [
+            "Orders fail most."
+        ]
+        assert agent_is_set == []
+        (prompt,) = provider.asked
+        assert "calls analysed." in prompt
+        assert "users" not in prompt
+
     def test_a_preview_and_a_question_make_no_agent_call(
         self, auth_client, execution, agent_is_set, provider
     ):
@@ -165,7 +217,7 @@ class TestBuiltInEngine:
         assert agent_is_set == []
 
     def test_a_call_that_cannot_be_read_is_counted_apart_from_one_with_no_transcript(
-        self, auth_client, execution, provider
+        self, auth_client, execution, provider, monkeypatch
     ):
         from tfc.middleware.workspace_context import clear_workspace_context
 
@@ -176,7 +228,22 @@ class TestBuiltInEngine:
         # The call is deleted between the launch and the first stage.
         CallExecution.objects.filter(id=gone.id).update(deleted=True)
         clear_workspace_context()
+        logged = []
+        monkeypatch.setattr(
+            pipeline.logger, "info", lambda event, **kw: logged.append((event, kw))
+        )
         pipeline.prepare(result["run_id"])
+        # One line per prepare, the count for each reason and no call text.
+        lines = [kw for event, kw in logged if event == "insight_calls_unread"]
+        assert lines == [
+            {
+                "run_id": result["run_id"],
+                "unread": 1,
+                "not_found": 1,
+                "refused": 0,
+                "store_failed": 0,
+            }
+        ]
         states = {
             u.unit_id: u.status
             for u in InsightUnit.objects.filter(run_id=result["run_id"])
@@ -189,6 +256,80 @@ class TestBuiltInEngine:
         detail = auth_client.get(at(execution, f"runs/{run.id}/")).json()["result"]
         assert detail["unread_count"] == 1
         assert detail["skipped_count"] == 1
+
+    def test_what_a_finished_report_serves_adds_up_to_its_sample(
+        self, auth_client, execution, provider
+    ):
+        """A call of each kind: read and kept, read and left out, failed,
+        with no transcript, and unreadable. What the detail serves adds up to
+        the sample; the stored result keeps Observe's shape (no unread)."""
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        themed_calls(execution, order=8, human=8, quiet=2)
+        (broken,) = themed_calls(execution, order=1)
+        chat_call(execution)  # no transcript at all
+        gone = chat_call(execution, ("user", "help unit=g theme=order"))
+        result = made(launch(auth_client, execution))
+        CallExecution.objects.filter(id=gone.id).update(deleted=True)
+        provider.always_fails = {str(broken.id)}
+        clear_workspace_context()
+        run_id = result["run_id"]
+        ready = pipeline.prepare(run_id)
+        pipeline.extract_batch(run_id, ready)
+        retry = pipeline.retry_failed(run_id)
+        if retry:
+            pipeline.extract_batch(run_id, retry)
+        pipeline.organise(run_id)
+        pipeline.finish(run_id)
+        run = InsightRun.objects.get(id=run_id)
+        assert run.status == "completed", run.error
+        assert run.sample_size == 21
+        assert "unread" not in run.result
+        assert {"excluded", "failed", "skipped"} <= set(run.result)
+
+        served = auth_client.get(at(execution, f"runs/{run_id}/")).json()["result"]
+        counts = {
+            name: served[name]
+            for name in (
+                "analysed_count",
+                "excluded_count",
+                "failed_count",
+                "skipped_count",
+                "unread_count",
+            )
+        }
+        assert counts == {
+            "analysed_count": 16,
+            "excluded_count": 2,
+            "failed_count": 1,
+            "skipped_count": 1,
+            "unread_count": 1,
+        }
+        assert sum(counts.values()) == served["sample_size"] == 21
+
+    def test_a_report_whose_every_call_is_unreadable_fails_saying_nothing_could_be_read(
+        self, auth_client, execution, provider
+    ):
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        calls = themed_calls(execution, order=3)
+        result = made(launch(auth_client, execution))
+        CallExecution.objects.filter(id__in=[c.id for c in calls]).update(deleted=True)
+        clear_workspace_context()
+        run_id = result["run_id"]
+        assert pipeline.prepare(run_id) == []
+        with pytest.raises(llm.InsightModelError) as raised:
+            pipeline.organise(run_id)
+        pipeline.fail(run_id, str(raised.value))
+        run = InsightRun.objects.get(id=run_id)
+        assert run.status == "failed"
+        assert run.error == "Nothing could be read from these items."
+        assert run.progress["unread"] == 3
+        served = auth_client.get(at(execution, f"runs/{run_id}/")).json()["result"]
+        assert served["status"] == "failed"
+        assert served["unread_count"] == served["sample_size"] == 3
+        assert served["skipped_count"] == 0
+        assert "transcript" not in (served["error"] or "")
 
     def test_prepare_reads_calls_through_their_run_and_observe_as_before(
         self, auth_client, execution, observe_project, monkeypatch
@@ -304,6 +445,55 @@ class TestEstimateAndBilling:
         assert first.properties["source"] == "insights_report"
         assert first.properties["source_id"] == str(run.id)
         assert first.event_id == again.event_id
+
+    def test_a_credit_refusal_offers_no_sample_for_a_report_that_reads_every_call(
+        self, auth_client, execution, monkeypatch
+    ):
+        """A run's report reads every call, so a refusal names no smaller
+        sample that would fit; it says how to run it instead."""
+
+        def refuse(org_id, event_type, amount=1):
+            return CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                reason="refused",
+                current_usage=99.0,
+                limit=100,
+            )
+
+        monkeypatch.setattr("ee.usage.services.metering.check_usage", refuse)
+        calls_of(execution, 6)
+        estimate = made(auth_client.post(at(execution, "estimate/"), {}, format="json"))
+        assert estimate["credit_limited"] is True
+        assert "sample" not in estimate["credit_message"].lower()
+        assert estimate["credit_message"].endswith(
+            "Upgrade your plan in billing to run it."
+        )
+        refused = launch(auth_client, execution)
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        body = json.dumps(refused.json())
+        assert "A sample of up to" not in body
+        assert "Upgrade your plan in billing to run it." in body
+
+    def test_a_preview_goes_through_the_one_shared_function(self):
+        """Observe's preview and a run's are one sequence ending in one
+        charge; the run's view only finds its calls."""
+        import inspect
+        from pathlib import Path
+
+        from tracer.views import insights as observe
+        from tracer.views import run_insights
+
+        run_view = inspect.getsource(run_insights.RunInsightPreviewView)
+        assert "observe.preview_report(" in run_view
+        assert "preview_report(" in inspect.getsource(observe.InsightPreviewView)
+        run_source = Path(run_insights.__file__).read_text()
+        for step in ("insights_preview", "_charge(", "draft.preview(", "_spend("):
+            assert step not in run_view, step
+        assert run_source.count("insights_preview") == 0
+        observe_source = Path(observe.__file__).read_text()
+        assert observe_source.count('"insights_preview"') == 1
+        assert observe_source.count("draft.preview(") == 1
 
     def test_a_question_goes_through_the_one_shared_function(self):
         from tracer.views import insights as observe

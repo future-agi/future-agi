@@ -76,7 +76,7 @@ test(
         'Postgres: the minted config name has one row of unit calls whose test_execution_id is the first run\'s and the actor\'s organisation; the report row is of unit calls, of that config and of the first run',
         'the launch answers 200 with a run_id and the saved config\'s id; the report is served on the first run with unit calls and its config; its status is one the view serves and leaves pending within the async-job budget',
         'the run\'s list shows the report as the setup\'s latest run',
-        'separation: the second run\'s address finds neither the report nor the setup (404) and its list is empty; Observe\'s list for the first run\'s hidden project holds no report and Observe finds neither the report nor the setup (404)',
+        'separation: the second run\'s address finds neither the report nor the setup (404) and its list is empty; Observe\'s list does not find the first run\'s hidden project (404: Observe\'s project lookup leaves simulation projects out) and Observe finds neither the report nor the setup (404)',
       ],
     }),
   },
@@ -174,17 +174,18 @@ test(
     expect(detail.body.result.runs?.map(one => one.id)).toEqual([reportId]);
 
     // Check 6: separation. The second run's address does not find the report or the setup, and its own
-    // list is empty (run_reports and run_configs key on the run). Observe's list for the run's hidden
-    // project leaves the setup out and Observe's routes do not find it (observe_config, observe_report).
+    // list is empty (run_reports and run_configs key on the run). Observe's list does not find the run's
+    // hidden project at all (tracer/views/insights.py _project reads Project.objects, which leaves simulation
+    // projects out: tracer/models/project.py), and Observe's routes do not find the setup or the report
+    // (observe_config, observe_report).
     const throughOther = await send('get', reportRoute(otherRunId, reportId));
     expect(throughOther.status).toBe(404);
     expect((await send('get', configRoute(otherRunId, configId))).status).toBe(404);
     const otherList = await send<Envelope<ConfigList>>('get', configsRoute(otherRunId));
     expect(otherList.status).toBe(200);
     expect(otherList.body.result.configs).toEqual([]);
-    const observeList = await send<Envelope<ConfigList>>('get', OBSERVE_CONFIGS, undefined, { project_id: hiddenProjectId });
-    expect(observeList.status).toBe(200);
-    expect(observeList.body.result.configs).toEqual([]);
+    const observeList = await send('get', OBSERVE_CONFIGS, undefined, { project_id: hiddenProjectId });
+    expect(observeList.status).toBe(404);
     expect((await send('get', observeReport(reportId))).status).toBe(404);
     expect((await send('get', observeConfig(configId))).status).toBe(404);
     // An unknown run is 404 as well, so the 404 above is the report's absence, not a wrong route.

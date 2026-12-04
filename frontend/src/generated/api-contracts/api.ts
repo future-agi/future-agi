@@ -115,6 +115,8 @@ import type {
   AgentFixRunDetailApi,
   AgentFixRunListApi,
   AgentFixShipApi,
+  AgentFixVerifyCreateApi,
+  AgentFixVerifyOptionsApi,
   AgentFoundCheckResponseApi,
   AgentPlaygroundErrorResponseApi,
   AgentPlaygroundGraphsExecutionsListParams,
@@ -1458,6 +1460,7 @@ import type {
   SimulateApiAgentFixRunsLaunchOptionsParams,
   SimulateApiAgentFixRunsListParams,
   SimulateApiAgentFixRunsSubmitAttemptBody,
+  SimulateApiAgentFixRunsVerifyOptionsParams,
   SimulateApiAgentPromptOptimiserList200,
   SimulateApiAgentPromptOptimiserListParams,
   SimulateApiAlkSimulateCallExecutionsRecordingUploadBody,
@@ -1927,6 +1930,7 @@ import type {
   TracerProjectListProjectsParams,
   TracerProjectProjectSdkCode200,
   TracerProjectProjectSdkCodeParams,
+  TracerProjectReadParams,
   TracerProjectVersionGetProjectVersionIds200,
   TracerProjectVersionGetProjectVersionIdsParams,
   TracerProjectVersionGetRunInsights200,
@@ -5534,6 +5538,15 @@ export const getAccountsOrganizationMembersReactivateCreateUrl = () => {
  * Re-activates a deactivated org membership and restores workspace
 memberships that were soft-deactivated during removal.  If no prior
 workspace memberships exist, the user is added to the default workspace.
+
+An account that is off as a whole is turned back on only when this
+organization turned it off (``User.deactivation_source``). With
+``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also
+turned back on when this organization holds its only membership. One
+turned off by staff never is. Any other such account gets the
+no-deactivated-membership answer, and the only change is that an invite
+still pending for it here is cancelled, along with the membership that
+was waiting on it.
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const accountsOrganizationMembersReactivateCreate = async (
@@ -81480,6 +81493,114 @@ export const simulateApiAgentFixRunsLaunchOptions = async (
   );
 };
 
+export type simulateApiAgentFixRunsVerifyChangeResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponseSuccess =
+  simulateApiAgentFixRunsVerifyChangeResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsVerifyChangeResponseError =
+  simulateApiAgentFixRunsVerifyChangeResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsVerifyChangeResponse =
+  | simulateApiAgentFixRunsVerifyChangeResponseSuccess
+  | simulateApiAgentFixRunsVerifyChangeResponseError;
+
+export const getSimulateApiAgentFixRunsVerifyChangeUrl = () => {
+  return `/simulate/api/agent-fix-runs/verify-change/`;
+};
+
+/**
+ * Verify a user-selected agent version (code or hosted) against a finished
+baseline run without spinning up a coding sandbox.
+ */
+export const simulateApiAgentFixRunsVerifyChange = async (
+  agentFixVerifyCreateApi: AgentFixVerifyCreateApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsVerifyChangeResponse> => {
+  return apiMutator<simulateApiAgentFixRunsVerifyChangeResponse>(
+    getSimulateApiAgentFixRunsVerifyChangeUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixVerifyCreateApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponse200 = {
+  data: AgentFixVerifyOptionsApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponseSuccess =
+  simulateApiAgentFixRunsVerifyOptionsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsVerifyOptionsResponseError =
+  simulateApiAgentFixRunsVerifyOptionsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsVerifyOptionsResponse =
+  | simulateApiAgentFixRunsVerifyOptionsResponseSuccess
+  | simulateApiAgentFixRunsVerifyOptionsResponseError;
+
+export const getSimulateApiAgentFixRunsVerifyOptionsUrl = (
+  params?: SimulateApiAgentFixRunsVerifyOptionsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/agent-fix-runs/verify-options/?${stringifiedParams}`
+    : `/simulate/api/agent-fix-runs/verify-options/`;
+};
+
+/**
+ * Selectable agent versions, finished baseline runs, and scenario split counts
+for verifying a change without a coding sandbox.
+ */
+export const simulateApiAgentFixRunsVerifyOptions = async (
+  params?: SimulateApiAgentFixRunsVerifyOptionsParams,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsVerifyOptionsResponse> => {
+  return apiMutator<simulateApiAgentFixRunsVerifyOptionsResponse>(
+    getSimulateApiAgentFixRunsVerifyOptionsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiAgentFixRunsReadResponse200 = {
   data: AgentFixRunDetailApi;
   status: 200;
@@ -99114,6 +99235,11 @@ export type simulateV3TestExecutionsInsightsConfigsCreateResponse404 = {
   status: 404;
 };
 
+export type simulateV3TestExecutionsInsightsConfigsCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type simulateV3TestExecutionsInsightsConfigsCreateResponse429 = {
   data: ApiErrorResponseApi;
   status: 429;
@@ -99133,7 +99259,7 @@ export type simulateV3TestExecutionsInsightsConfigsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
   >;
 };
 
@@ -99146,6 +99272,7 @@ export type simulateV3TestExecutionsInsightsConfigsCreateResponseError = (
   | simulateV3TestExecutionsInsightsConfigsCreateResponse402
   | simulateV3TestExecutionsInsightsConfigsCreateResponse403
   | simulateV3TestExecutionsInsightsConfigsCreateResponse404
+  | simulateV3TestExecutionsInsightsConfigsCreateResponse409
   | simulateV3TestExecutionsInsightsConfigsCreateResponse429
   | simulateV3TestExecutionsInsightsConfigsCreateResponse500
   | simulateV3TestExecutionsInsightsConfigsCreateResponse503
@@ -99397,6 +99524,11 @@ export type simulateV3TestExecutionsInsightsEstimateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateV3TestExecutionsInsightsEstimateCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type simulateV3TestExecutionsInsightsEstimateCreateResponse429 = {
   data: ApiErrorResponseApi;
   status: 429;
@@ -99416,7 +99548,7 @@ export type simulateV3TestExecutionsInsightsEstimateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
   >;
 };
 
@@ -99429,6 +99561,7 @@ export type simulateV3TestExecutionsInsightsEstimateCreateResponseError = (
   | simulateV3TestExecutionsInsightsEstimateCreateResponse402
   | simulateV3TestExecutionsInsightsEstimateCreateResponse403
   | simulateV3TestExecutionsInsightsEstimateCreateResponse404
+  | simulateV3TestExecutionsInsightsEstimateCreateResponse409
   | simulateV3TestExecutionsInsightsEstimateCreateResponse429
   | simulateV3TestExecutionsInsightsEstimateCreateResponse500
   | simulateV3TestExecutionsInsightsEstimateCreateResponse503
@@ -99492,6 +99625,11 @@ export type simulateV3TestExecutionsInsightsPreviewCreateResponse404 = {
   status: 404;
 };
 
+export type simulateV3TestExecutionsInsightsPreviewCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type simulateV3TestExecutionsInsightsPreviewCreateResponse429 = {
   data: ApiErrorResponseApi;
   status: 429;
@@ -99511,7 +99649,7 @@ export type simulateV3TestExecutionsInsightsPreviewCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
   >;
 };
 
@@ -99524,6 +99662,7 @@ export type simulateV3TestExecutionsInsightsPreviewCreateResponseError = (
   | simulateV3TestExecutionsInsightsPreviewCreateResponse402
   | simulateV3TestExecutionsInsightsPreviewCreateResponse403
   | simulateV3TestExecutionsInsightsPreviewCreateResponse404
+  | simulateV3TestExecutionsInsightsPreviewCreateResponse409
   | simulateV3TestExecutionsInsightsPreviewCreateResponse429
   | simulateV3TestExecutionsInsightsPreviewCreateResponse500
   | simulateV3TestExecutionsInsightsPreviewCreateResponse503
@@ -99587,6 +99726,11 @@ export type simulateV3TestExecutionsInsightsRunsCreateResponse404 = {
   status: 404;
 };
 
+export type simulateV3TestExecutionsInsightsRunsCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type simulateV3TestExecutionsInsightsRunsCreateResponse429 = {
   data: ApiErrorResponseApi;
   status: 429;
@@ -99606,7 +99750,7 @@ export type simulateV3TestExecutionsInsightsRunsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+    200 | 400 | 402 | 403 | 404 | 409 | 429 | 500 | 503
   >;
 };
 
@@ -99619,6 +99763,7 @@ export type simulateV3TestExecutionsInsightsRunsCreateResponseError = (
   | simulateV3TestExecutionsInsightsRunsCreateResponse402
   | simulateV3TestExecutionsInsightsRunsCreateResponse403
   | simulateV3TestExecutionsInsightsRunsCreateResponse404
+  | simulateV3TestExecutionsInsightsRunsCreateResponse409
   | simulateV3TestExecutionsInsightsRunsCreateResponse429
   | simulateV3TestExecutionsInsightsRunsCreateResponse500
   | simulateV3TestExecutionsInsightsRunsCreateResponse503
@@ -113921,8 +114066,27 @@ export type tracerProjectReadResponse =
   | tracerProjectReadResponseSuccess
   | tracerProjectReadResponseError;
 
-export const getTracerProjectReadUrl = (id: string) => {
-  return `/tracer/project/${id}/`;
+export const getTracerProjectReadUrl = (
+  id: string,
+  params?: TracerProjectReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/project/${id}/?${stringifiedParams}`
+    : `/tracer/project/${id}/`;
 };
 
 /**
@@ -113930,12 +114094,16 @@ export const getTracerProjectReadUrl = (id: string) => {
  */
 export const tracerProjectRead = async (
   id: string,
+  params?: TracerProjectReadParams,
   options?: RequestInit,
 ): Promise<tracerProjectReadResponse> => {
-  return apiMutator<tracerProjectReadResponse>(getTracerProjectReadUrl(id), {
-    ...options,
-    method: "GET",
-  });
+  return apiMutator<tracerProjectReadResponse>(
+    getTracerProjectReadUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type tracerProjectUpdateResponse200 = {

@@ -45,6 +45,16 @@ export function readyEpoch(ids: Ids): Json {
   return {
     id: ids.epoch,
     number: 4,
+    mode: 'epoch',
+    baseline_run: {
+      id: SOURCE_RUN_ID,
+      run_id: RUN_TEST_ID,
+      number: 7,
+      agent_version_id: AGENT_VERSION_ID,
+      agent_version_label: 'v1',
+      agent_version_number: 1,
+    },
+    checked_version: null,
     environment_id: ENV_ID,
     environment: { name: ENV_NAME, version: 1, default_agent_version_id: AGENT_VERSION_ID },
     source_run_id: SOURCE_RUN_ID,
@@ -81,7 +91,7 @@ export function readyEpoch(ids: Ids): Json {
     from_issue: false,
     flaky_protected_text: [],
     scenario_names: { [NAMED_KEY]: NAMED },
-    check_runs: [{ run_id: ids.baseRun, test_execution_id: ids.baseExecution, label: 'Current version', state: 'completed' }],
+    check_runs: [{ run_id: ids.baseRun, test_execution_id: ids.baseExecution, label: 'Current version', state: 'completed', cost_credits: null }],
     candidates: [
       {
         id: ids.candidate,
@@ -100,8 +110,9 @@ export function readyEpoch(ids: Ids): Json {
           tiers: [],
         },
         check_runs: [
-          { run_id: ids.candidateRun, test_execution_id: ids.candidateExecution, label: 'Candidate 1', state: 'completed' },
+          { run_id: ids.candidateRun, test_execution_id: ids.candidateExecution, label: 'Candidate 1', state: 'completed', cost_credits: null },
         ],
+        cost_credits: null,
         pull_request_url: '',
         wording: {
           headline: 'Target pass rate 0% → 100%. No must-pass scenario broke.',

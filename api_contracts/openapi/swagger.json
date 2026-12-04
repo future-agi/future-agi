@@ -2770,7 +2770,7 @@
             "post": {
                 "operationId": "accounts_organization_members_reactivate_create",
                 "summary": "POST /accounts/organization/members/reactivate/",
-                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.",
+                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled, along with the membership that\nwas waiting on it.",
                 "parameters": [
                     {
                         "name": "data",
@@ -72848,6 +72848,84 @@
             },
             "parameters": []
         },
+        "/simulate/api/agent-fix-runs/verify-change/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_verify_change",
+                "description": "Verify a user-selected agent version (code or hosted) against a finished\nbaseline run without spinning up a coding sandbox.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixVerifyCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/agent-fix-runs/verify-options/": {
+            "get": {
+                "operationId": "simulate_api_agent-fix-runs_verify_options",
+                "description": "Selectable agent versions, finished baseline runs, and scenario split counts\nfor verifying a change without a coding sandbox.",
+                "parameters": [
+                    {
+                        "name": "environment_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "source_run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixVerifyOptions"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/agent-fix-runs/{id}/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_read",
@@ -88452,6 +88530,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "429": {
                         "description": "",
                         "schema": {
@@ -88683,6 +88767,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "429": {
                         "description": "",
                         "schema": {
@@ -88768,6 +88858,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "429": {
                         "description": "",
                         "schema": {
@@ -88848,6 +88944,12 @@
                         }
                     },
                     "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -102075,7 +102177,15 @@
             "get": {
                 "operationId": "tracer_project_read",
                 "description": "Get a single project by ID with sampling rate.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "include_has_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -102111,6 +102221,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "put": {
@@ -188571,6 +188682,12 @@
                     },
                     "maxItems": 20,
                     "minItems": 1
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "x-nullable": true
                 }
             }
         },
@@ -189339,7 +189456,8 @@
                 "epoch",
                 "created_at",
                 "evidence_import",
-                "defaults"
+                "defaults",
+                "diagnosis_override"
             ],
             "type": "object",
             "properties": {
@@ -189391,6 +189509,12 @@
                 },
                 "defaults": {
                     "$ref": "#/definitions/AgentFixIssueDefaults"
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -189466,6 +189590,84 @@
             },
             "x-nullable": true
         },
+        "AgentFixIssueLinkedAgent": {
+            "required": [
+                "id",
+                "name",
+                "source_kind",
+                "editable"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string"
+                },
+                "editable": {
+                    "title": "Editable",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixIssueDiagnosis": {
+            "required": [
+                "description",
+                "fix_hypothesis",
+                "falsifier"
+            ],
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "fix_hypothesis": {
+                    "title": "Fix hypothesis",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "falsifier": {
+                    "title": "Falsifier",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixIssueFitWarning": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentFixIssuePlan": {
             "required": [
                 "issue",
@@ -189475,7 +189677,12 @@
                 "open_job_id",
                 "issue_scenarios",
                 "defaults",
-                "ship"
+                "ship",
+                "project_linked",
+                "linked_agent",
+                "agent_editable",
+                "diagnosis",
+                "fit_warnings"
             ],
             "type": "object",
             "properties": {
@@ -189505,6 +189712,26 @@
                 },
                 "ship": {
                     "$ref": "#/definitions/AgentFixShipReadiness"
+                },
+                "project_linked": {
+                    "title": "Project linked",
+                    "type": "boolean"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/AgentFixIssueLinkedAgent"
+                },
+                "agent_editable": {
+                    "title": "Agent editable",
+                    "type": "boolean"
+                },
+                "diagnosis": {
+                    "$ref": "#/definitions/AgentFixIssueDiagnosis"
+                },
+                "fit_warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixIssueFitWarning"
+                    }
                 }
             }
         },
@@ -189585,8 +189812,95 @@
                     },
                     "maxItems": 20,
                     "minItems": 1
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "x-nullable": true
                 }
             }
+        },
+        "AgentFixBaselineRun": {
+            "required": [
+                "id",
+                "run_id",
+                "number",
+                "agent_version_id",
+                "agent_version_label",
+                "agent_version_number"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "agent_version_label": {
+                    "title": "Agent version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_version_number": {
+                    "title": "Agent version number",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixCheckedVersion": {
+            "required": [
+                "id",
+                "version_number",
+                "label",
+                "ref"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
         },
         "AgentFixEnvironment": {
             "required": [
@@ -189699,6 +190013,37 @@
                     "items": {
                         "$ref": "#/definitions/AgentFixChangedFile"
                     }
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixVerifyChangeSpec": {
+            "required": [
+                "candidate_agent_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "candidate_agent_version_id": {
+                    "title": "Candidate agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "candidate_version_number": {
+                    "title": "Candidate version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": ""
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 4,
+                    "minimum": 1
                 }
             },
             "x-nullable": true
@@ -189820,6 +190165,14 @@
                 },
                 "outside_candidate": {
                     "$ref": "#/definitions/AgentFixOutsideCandidate"
+                },
+                "verify_change": {
+                    "$ref": "#/definitions/AgentFixVerifyChangeSpec"
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -189920,6 +190273,12 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cost_credits": {
+                    "title": "Cost credits",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -189980,7 +190339,6 @@
         },
         "AgentFixCandidate": {
             "required": [
-                "attempt",
                 "agent_version_id",
                 "version_number",
                 "verdict",
@@ -189997,8 +190355,7 @@
                 "attempt": {
                     "title": "Attempt",
                     "type": "integer",
-                    "maximum": 32767,
-                    "minimum": 0
+                    "readOnly": true
                 },
                 "agent_version_id": {
                     "title": "Agent version id",
@@ -190033,6 +190390,12 @@
                     },
                     "readOnly": true
                 },
+                "cost_credits": {
+                    "title": "Cost credits",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "override": {
                     "$ref": "#/definitions/AgentFixOverride"
                 },
@@ -190058,13 +190421,10 @@
                 "plan",
                 "diagnosis",
                 "request",
-                "spent_credits",
-                "committed_credits",
                 "report",
                 "failure",
                 "retried_from_id",
-                "attempt_of_id",
-                "candidates"
+                "attempt_of_id"
             ],
             "type": "object",
             "properties": {
@@ -190078,6 +190438,21 @@
                     "title": "Number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "epoch",
+                        "verify"
+                    ],
+                    "readOnly": true
+                },
+                "baseline_run": {
+                    "$ref": "#/definitions/AgentFixBaselineRun"
+                },
+                "checked_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
                 },
                 "environment_id": {
                     "title": "Environment id",
@@ -190151,11 +190526,13 @@
                 },
                 "spent_credits": {
                     "title": "Spent credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "committed_credits": {
                     "title": "Committed credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "report": {
                     "$ref": "#/definitions/AgentFixReport"
@@ -190217,7 +190594,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixCandidate"
-                    }
+                    },
+                    "readOnly": true
                 },
                 "started_at": {
                     "title": "Started at",
@@ -190924,6 +191302,26 @@
             },
             "x-nullable": true
         },
+        "AgentFixMustPassSummary": {
+            "required": [
+                "total",
+                "rerun_with_candidate"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "rerun_with_candidate": {
+                    "title": "Rerun with candidate",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixLaunchOptions": {
             "required": [
                 "source_run",
@@ -191006,6 +191404,197 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "must_pass_summary": {
+                    "$ref": "#/definitions/AgentFixMustPassSummary"
+                }
+            }
+        },
+        "AgentFixVerifyCreate": {
+            "required": [
+                "source_run_id",
+                "agent_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "AgentFixVerifyAgentVersion": {
+            "required": [
+                "id",
+                "version_number",
+                "label",
+                "ref",
+                "is_default",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "is_default": {
+                    "title": "Is default",
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "AgentFixVerifyBaselineRun": {
+            "required": [
+                "id",
+                "number",
+                "agent_version_id",
+                "agent_version_label",
+                "finished_at",
+                "scenario_count",
+                "failed_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "agent_version_label": {
+                    "title": "Agent version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer"
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentFixVerifyCounts": {
+            "required": [
+                "total",
+                "held_back",
+                "must_pass"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "held_back": {
+                    "title": "Held back",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "must_pass": {
+                    "title": "Must pass",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixVerifyOptions": {
+            "required": [
+                "environment",
+                "agent_versions",
+                "baseline_runs",
+                "selected_run_id",
+                "counts",
+                "attempts",
+                "blocked"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/AgentFixLaunchEnvironment"
+                },
+                "agent_versions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixVerifyAgentVersion"
+                    }
+                },
+                "baseline_runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixVerifyBaselineRun"
+                    }
+                },
+                "selected_run_id": {
+                    "title": "Selected run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "counts": {
+                    "$ref": "#/definitions/AgentFixVerifyCounts"
+                },
+                "attempts": {
+                    "$ref": "#/definitions/AgentFixOutsideAttempts"
+                },
+                "blocked": {
+                    "$ref": "#/definitions/AgentFixFailure"
                 }
             }
         },
@@ -191049,7 +191638,6 @@
         },
         "AgentFixCandidateDetail": {
             "required": [
-                "attempt",
                 "agent_version_id",
                 "version_number",
                 "verdict",
@@ -191066,8 +191654,7 @@
                 "attempt": {
                     "title": "Attempt",
                     "type": "integer",
-                    "maximum": 32767,
-                    "minimum": 0
+                    "readOnly": true
                 },
                 "agent_version_id": {
                     "title": "Agent version id",
@@ -191101,6 +191688,12 @@
                         "$ref": "#/definitions/AgentFixCheckRun"
                     },
                     "readOnly": true
+                },
+                "cost_credits": {
+                    "title": "Cost credits",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "override": {
                     "$ref": "#/definitions/AgentFixOverride"
@@ -191163,13 +191756,10 @@
                 "plan",
                 "diagnosis",
                 "request",
-                "spent_credits",
-                "committed_credits",
                 "report",
                 "failure",
                 "retried_from_id",
-                "attempt_of_id",
-                "candidates"
+                "attempt_of_id"
             ],
             "type": "object",
             "properties": {
@@ -191183,6 +191773,21 @@
                     "title": "Number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "epoch",
+                        "verify"
+                    ],
+                    "readOnly": true
+                },
+                "baseline_run": {
+                    "$ref": "#/definitions/AgentFixBaselineRun"
+                },
+                "checked_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
                 },
                 "environment_id": {
                     "title": "Environment id",
@@ -191256,11 +191861,13 @@
                 },
                 "spent_credits": {
                     "title": "Spent credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "committed_credits": {
                     "title": "Committed credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "report": {
                     "$ref": "#/definitions/AgentFixReport"
@@ -191322,7 +191929,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixCandidateDetail"
-                    }
+                    },
+                    "readOnly": true
                 },
                 "started_at": {
                     "title": "Started at",
@@ -201196,6 +201804,20 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "git_ref": {
+                    "title": "Git ref",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "commit_sha": {
+                    "title": "Commit sha",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -203798,6 +204420,64 @@
             },
             "x-nullable": true
         },
+        "RunRegradeEvalChange": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RunRegradeAvailable": {
+            "description": "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+            "required": [
+                "changed_evals",
+                "tool_evaluation_added",
+                "regrade_call_count",
+                "scenario_count",
+                "estimated_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "changed_evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunRegradeEvalChange"
+                    }
+                },
+                "tool_evaluation_added": {
+                    "title": "Tool evaluation added",
+                    "type": "boolean"
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "estimated_credits": {
+                    "title": "Estimated credits",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RunExecution": {
             "required": [
                 "id",
@@ -203946,6 +204626,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "regrade_available": {
+                    "$ref": "#/definitions/RunRegradeAvailable"
                 }
             }
         },
@@ -209054,6 +209737,12 @@
                     },
                     "maxItems": 6000,
                     "minItems": 1
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "x-nullable": true
                 }
             }
         },
@@ -210065,8 +210754,7 @@
                     "items": {
                         "type": "string",
                         "format": "uuid"
-                    },
-                    "minItems": 1
+                    }
                 },
                 "enable_tool_evaluation": {
                     "title": "Enable tool evaluation",
@@ -223510,6 +224198,46 @@
                 }
             }
         },
+        "DebugAnalysisCost": {
+            "required": [
+                "status",
+                "credits",
+                "credits_max",
+                "calls_count",
+                "already_run"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "estimated",
+                        "actual",
+                        "unavailable"
+                    ]
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credits_max": {
+                    "title": "Credits max",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "calls_count": {
+                    "title": "Calls count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "already_run": {
+                    "title": "Already run",
+                    "type": "boolean"
+                }
+            }
+        },
         "DebugAnalysisSummary": {
             "required": [
                 "measured_call_count",
@@ -223641,6 +224369,62 @@
                 }
             }
         },
+        "DebugAnalysisScoringWarning": {
+            "required": [
+                "kind",
+                "affected_call_ids",
+                "affected_call_count",
+                "affected_goals",
+                "message",
+                "estimated_regrade_credits",
+                "regrade_call_count"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "tool_evaluation_disabled"
+                    ]
+                },
+                "affected_call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "affected_call_count": {
+                    "title": "Affected call count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "affected_goals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "estimated_regrade_credits": {
+                    "title": "Estimated regrade credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionDebugAnalysisResponse": {
             "required": [
                 "test_execution_id",
@@ -223650,9 +224434,11 @@
                 "error_message",
                 "report",
                 "findings",
+                "cost",
                 "summary",
                 "goals",
-                "one_offs"
+                "one_offs",
+                "scoring_warning"
             ],
             "type": "object",
             "properties": {
@@ -223698,6 +224484,9 @@
                         "$ref": "#/definitions/DebugAnalysisFinding"
                     }
                 },
+                "cost": {
+                    "$ref": "#/definitions/DebugAnalysisCost"
+                },
                 "summary": {
                     "$ref": "#/definitions/DebugAnalysisSummary"
                 },
@@ -223712,6 +224501,9 @@
                     "items": {
                         "$ref": "#/definitions/DebugAnalysisWay"
                     }
+                },
+                "scoring_warning": {
+                    "$ref": "#/definitions/DebugAnalysisScoringWarning"
                 }
             }
         },
@@ -230070,69 +230862,220 @@
                 }
             }
         },
-        "RunTrace": {
+        "InsightRunSummary": {
             "required": [
-                "trace_id",
-                "name",
-                "start_time",
+                "id",
                 "status",
-                "latency_ms",
-                "call_execution_id"
+                "stage",
+                "created_at",
+                "finished_at",
+                "population_size",
+                "sample_size",
+                "analysed_count",
+                "excluded_count",
+                "failed_count",
+                "skipped_count",
+                "taxonomy_mode",
+                "distribution",
+                "error",
+                "error_code",
+                "scope"
             ],
             "type": "object",
             "properties": {
-                "trace_id": {
-                    "title": "Trace id",
+                "id": {
+                    "title": "Id",
                     "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "start_time": {
-                    "title": "Start time",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
+                    "format": "uuid"
                 },
                 "status": {
                     "title": "Status",
                     "type": "string",
-                    "x-nullable": true
+                    "minLength": 1
                 },
-                "latency_ms": {
-                    "title": "Latency ms",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "call_execution_id": {
-                    "title": "Call execution id",
+                "stage": {
+                    "title": "Stage",
                     "type": "string",
-                    "format": "uuid",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
+                },
+                "population_size": {
+                    "title": "Population size",
+                    "type": "integer"
+                },
+                "sample_size": {
+                    "title": "Sample size",
+                    "type": "integer"
+                },
+                "analysed_count": {
+                    "title": "Analysed count",
+                    "type": "integer"
+                },
+                "excluded_count": {
+                    "title": "Excluded count",
+                    "type": "integer"
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                },
+                "skipped_count": {
+                    "title": "Skipped count",
+                    "type": "integer"
+                },
+                "taxonomy_mode": {
+                    "title": "Taxonomy mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "distribution": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
                 }
-            }
+            },
+            "x-nullable": true
         },
-        "RunTracesV3Response": {
+        "InsightConfigItem": {
             "required": [
-                "project_id",
-                "traces"
+                "id",
+                "name",
+                "unit",
+                "lens",
+                "question",
+                "agent_description",
+                "instructions",
+                "attributes",
+                "sample_size",
+                "scope",
+                "has_taxonomy",
+                "taxonomy",
+                "created_at",
+                "latest_run"
             ],
             "type": "object",
             "properties": {
-                "project_id": {
-                    "title": "Project id",
+                "id": {
+                    "title": "Id",
                     "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
+                    "format": "uuid"
                 },
-                "traces": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string"
+                },
+                "attributes": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/RunTrace"
+                        "type": "object"
                     }
+                },
+                "sample_size": {
+                    "title": "Sample size",
+                    "type": "integer"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
+                },
+                "has_taxonomy": {
+                    "title": "Has taxonomy",
+                    "type": "boolean"
+                },
+                "taxonomy": {
+                    "title": "Taxonomy",
+                    "type": "object"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "latest_run": {
+                    "$ref": "#/definitions/InsightRunSummary"
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunSummary"
+                    }
+                }
+            }
+        },
+        "InsightConfigListResult": {
+            "required": [
+                "configs"
+            ],
+            "type": "object",
+            "properties": {
+                "configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightConfigItem"
+                    }
+                }
+            }
+        },
+        "InsightConfigListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightConfigListResult"
                 }
             }
         },
@@ -230203,6 +231146,768 @@
                             "type": "string",
                             "minLength": 1
                         }
+                    }
+                }
+            }
+        },
+        "InsightAttribute": {
+            "required": [
+                "key",
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 60,
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "boolean",
+                        "number",
+                        "string"
+                    ]
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 300
+                },
+                "filter_by": {
+                    "title": "Filter by",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "RunInsightConfig": {
+            "required": [
+                "name",
+                "lens",
+                "question"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "enum": [
+                        "usage",
+                        "failures",
+                        "experience",
+                        "personas",
+                        "custom"
+                    ]
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "attributes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAttribute"
+                    }
+                }
+            }
+        },
+        "InsightConfigResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightConfigItem"
+                }
+            }
+        },
+        "RunInsightEstimateResult": {
+            "required": [
+                "calls",
+                "max_calls",
+                "credits_estimate",
+                "credit_limited",
+                "credits_left",
+                "credit_message"
+            ],
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer"
+                },
+                "credits_estimate": {
+                    "title": "Credits estimate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credit_limited": {
+                    "title": "Credit limited",
+                    "type": "boolean"
+                },
+                "credits_left": {
+                    "title": "Credits left",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credit_message": {
+                    "title": "Credit message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunInsightEstimateResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/RunInsightEstimateResult"
+                }
+            }
+        },
+        "RunInsightPreview": {
+            "required": [
+                "config"
+            ],
+            "type": "object",
+            "properties": {
+                "config": {
+                    "$ref": "#/definitions/RunInsightConfig"
+                },
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 3,
+                    "minItems": 1
+                }
+            }
+        },
+        "InsightPreviewResult": {
+            "required": [
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "units": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                }
+            }
+        },
+        "InsightPreviewResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightPreviewResult"
+                }
+            }
+        },
+        "RunInsightLaunch": {
+            "type": "object",
+            "properties": {
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config": {
+                    "$ref": "#/definitions/RunInsightConfig"
+                },
+                "reset_taxonomy": {
+                    "title": "Reset taxonomy",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "InsightRunCreatedResult": {
+            "required": [
+                "run_id",
+                "config_id"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "InsightRunCreatedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightRunCreatedResult"
+                }
+            }
+        },
+        "RunInsightRunDetail": {
+            "required": [
+                "id",
+                "config_id",
+                "project_id",
+                "status",
+                "stage",
+                "progress",
+                "unit",
+                "scope",
+                "settings",
+                "population_size",
+                "sample_size",
+                "analysed_count",
+                "excluded_count",
+                "failed_count",
+                "skipped_count",
+                "taxonomy_mode",
+                "result",
+                "models_used",
+                "cost_usd",
+                "error",
+                "error_code",
+                "created_at",
+                "started_at",
+                "finished_at",
+                "previous_run_id",
+                "next_run_id",
+                "unread_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "progress": {
+                    "title": "Progress",
+                    "type": "object"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
+                },
+                "settings": {
+                    "title": "Settings",
+                    "type": "object"
+                },
+                "population_size": {
+                    "title": "Population size",
+                    "type": "integer"
+                },
+                "sample_size": {
+                    "title": "Sample size",
+                    "type": "integer"
+                },
+                "analysed_count": {
+                    "title": "Analysed count",
+                    "type": "integer"
+                },
+                "excluded_count": {
+                    "title": "Excluded count",
+                    "type": "integer"
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                },
+                "skipped_count": {
+                    "title": "Skipped count",
+                    "type": "integer"
+                },
+                "taxonomy_mode": {
+                    "title": "Taxonomy mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object"
+                },
+                "models_used": {
+                    "title": "Models used",
+                    "type": "object"
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "previous_run_id": {
+                    "title": "Previous run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "next_run_id": {
+                    "title": "Next run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "unread_count": {
+                    "title": "Unread count",
+                    "type": "integer"
+                }
+            }
+        },
+        "RunInsightRunResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/RunInsightRunDetail"
+                }
+            }
+        },
+        "InsightAskMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "assistant"
+                    ]
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string",
+                    "maxLength": 4000
+                }
+            }
+        },
+        "InsightAsk": {
+            "required": [
+                "question"
+            ],
+            "type": "object",
+            "properties": {
+                "question": {
+                    "title": "Question",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "history": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskMessage"
+                    }
+                }
+            }
+        },
+        "InsightAskEvidence": {
+            "required": [
+                "unit_id",
+                "quote"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quote": {
+                    "title": "Quote",
+                    "type": "string"
+                },
+                "evidence_id": {
+                    "title": "Evidence id",
+                    "type": "string"
+                }
+            }
+        },
+        "InsightAskParagraph": {
+            "required": [
+                "text",
+                "unit_ids",
+                "category_ids",
+                "evidence"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "category_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskEvidence"
+                    }
+                }
+            }
+        },
+        "InsightAskResult": {
+            "required": [
+                "answer",
+                "follow_ups",
+                "dropped"
+            ],
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskParagraph"
+                    }
+                },
+                "follow_ups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "dropped": {
+                    "title": "Dropped",
+                    "type": "integer"
+                },
+                "unverified_answer": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightAskParagraph"
+                    }
+                },
+                "verification": {
+                    "title": "Verification",
+                    "type": "object"
+                }
+            }
+        },
+        "InsightAskResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightAskResult"
+                }
+            }
+        },
+        "InsightUnitItem": {
+            "required": [
+                "unit_id",
+                "label",
+                "user_id",
+                "session_id",
+                "time",
+                "excerpt",
+                "summary",
+                "lens_answer",
+                "facets",
+                "metrics",
+                "category_id",
+                "sub_category_id"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string"
+                },
+                "time": {
+                    "title": "Time",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "excerpt": {
+                    "title": "Excerpt",
+                    "type": "string"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "lens_answer": {
+                    "title": "Lens answer",
+                    "type": "string"
+                },
+                "facets": {
+                    "title": "Facets",
+                    "type": "object"
+                },
+                "metrics": {
+                    "title": "Metrics",
+                    "type": "object"
+                },
+                "category_id": {
+                    "title": "Category id",
+                    "type": "string"
+                },
+                "sub_category_id": {
+                    "title": "Sub category id",
+                    "type": "string"
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "InsightUnitsResult": {
+            "required": [
+                "units",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "units": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightUnitItem"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightUnitsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightUnitsResult"
+                }
+            }
+        },
+        "RunTrace": {
+            "required": [
+                "trace_id",
+                "name",
+                "start_time",
+                "status",
+                "latency_ms",
+                "call_execution_id"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "start_time": {
+                    "title": "Start time",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunTracesV3Response": {
+            "required": [
+                "project_id",
+                "traces"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "traces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunTrace"
                     }
                 }
             }
@@ -243186,400 +244891,6 @@
                 }
             }
         },
-        "InsightRunSummary": {
-            "required": [
-                "id",
-                "status",
-                "stage",
-                "created_at",
-                "finished_at",
-                "population_size",
-                "sample_size",
-                "analysed_count",
-                "excluded_count",
-                "failed_count",
-                "skipped_count",
-                "taxonomy_mode",
-                "distribution",
-                "error",
-                "error_code",
-                "scope"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "stage": {
-                    "title": "Stage",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "finished_at": {
-                    "title": "Finished at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "population_size": {
-                    "title": "Population size",
-                    "type": "integer"
-                },
-                "sample_size": {
-                    "title": "Sample size",
-                    "type": "integer"
-                },
-                "analysed_count": {
-                    "title": "Analysed count",
-                    "type": "integer"
-                },
-                "excluded_count": {
-                    "title": "Excluded count",
-                    "type": "integer"
-                },
-                "failed_count": {
-                    "title": "Failed count",
-                    "type": "integer"
-                },
-                "skipped_count": {
-                    "title": "Skipped count",
-                    "type": "integer"
-                },
-                "taxonomy_mode": {
-                    "title": "Taxonomy mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "distribution": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string"
-                },
-                "error_code": {
-                    "title": "Error code",
-                    "type": "string"
-                },
-                "scope": {
-                    "title": "Scope",
-                    "type": "object"
-                }
-            },
-            "x-nullable": true
-        },
-        "InsightConfigItem": {
-            "required": [
-                "id",
-                "name",
-                "unit",
-                "lens",
-                "question",
-                "agent_description",
-                "instructions",
-                "attributes",
-                "sample_size",
-                "scope",
-                "has_taxonomy",
-                "taxonomy",
-                "created_at",
-                "latest_run"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "unit": {
-                    "title": "Unit",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "lens": {
-                    "title": "Lens",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "question": {
-                    "title": "Question",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "agent_description": {
-                    "title": "Agent description",
-                    "type": "string"
-                },
-                "instructions": {
-                    "title": "Instructions",
-                    "type": "string"
-                },
-                "attributes": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                },
-                "sample_size": {
-                    "title": "Sample size",
-                    "type": "integer"
-                },
-                "scope": {
-                    "title": "Scope",
-                    "type": "object"
-                },
-                "has_taxonomy": {
-                    "title": "Has taxonomy",
-                    "type": "boolean"
-                },
-                "taxonomy": {
-                    "title": "Taxonomy",
-                    "type": "object"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "latest_run": {
-                    "$ref": "#/definitions/InsightRunSummary"
-                },
-                "runs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightRunSummary"
-                    }
-                }
-            }
-        },
-        "InsightConfigListResult": {
-            "required": [
-                "configs"
-            ],
-            "type": "object",
-            "properties": {
-                "configs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightConfigItem"
-                    }
-                }
-            }
-        },
-        "InsightConfigListResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightConfigListResult"
-                }
-            }
-        },
-        "InsightConfigResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightConfigItem"
-                }
-            }
-        },
-        "RunInsightEstimateResult": {
-            "required": [
-                "calls",
-                "max_calls",
-                "credits_estimate",
-                "credit_limited",
-                "credits_left",
-                "credit_message"
-            ],
-            "type": "object",
-            "properties": {
-                "calls": {
-                    "title": "Calls",
-                    "type": "integer"
-                },
-                "max_calls": {
-                    "title": "Max calls",
-                    "type": "integer"
-                },
-                "credits_estimate": {
-                    "title": "Credits estimate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "credit_limited": {
-                    "title": "Credit limited",
-                    "type": "boolean"
-                },
-                "credits_left": {
-                    "title": "Credits left",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "credit_message": {
-                    "title": "Credit message",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "RunInsightEstimateResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/RunInsightEstimateResult"
-                }
-            }
-        },
-        "RunInsightPreview": {
-            "required": [
-                "config"
-            ],
-            "type": "object",
-            "properties": {
-                "config": {
-                    "$ref": "#/definitions/RunInsightConfig"
-                },
-                "call_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 64,
-                        "minLength": 1
-                    },
-                    "maxItems": 3,
-                    "minItems": 1
-                }
-            }
-        },
-        "InsightAttribute": {
-            "required": [
-                "key",
-                "type"
-            ],
-            "type": "object",
-            "properties": {
-                "key": {
-                    "title": "Key",
-                    "type": "string",
-                    "maxLength": 60,
-                    "minLength": 1
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "boolean",
-                        "number",
-                        "string"
-                    ]
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "maxLength": 300
-                },
-                "filter_by": {
-                    "title": "Filter by",
-                    "type": "boolean",
-                    "default": false
-                }
-            }
-        },
-        "RunInsightConfig": {
-            "required": [
-                "name",
-                "lens",
-                "question"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "lens": {
-                    "title": "Lens",
-                    "type": "string",
-                    "enum": [
-                        "usage",
-                        "failures",
-                        "experience",
-                        "personas",
-                        "custom"
-                    ]
-                },
-                "question": {
-                    "title": "Question",
-                    "type": "string",
-                    "maxLength": 500,
-                    "minLength": 1
-                },
-                "agent_description": {
-                    "title": "Agent description",
-                    "type": "string",
-                    "maxLength": 500
-                },
-                "instructions": {
-                    "title": "Instructions",
-                    "type": "string",
-                    "maxLength": 1000
-                },
-                "attributes": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAttribute"
-                    }
-                }
-            }
-        },
         "InsightScope": {
             "type": "object",
             "properties": {
@@ -244012,54 +245323,6 @@
                 }
             }
         },
-        "InsightPreviewResult": {
-            "required": [
-                "units"
-            ],
-            "type": "object",
-            "properties": {
-                "units": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                }
-            }
-        },
-        "InsightPreviewResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightPreviewResult"
-                }
-            }
-        },
-        "RunInsightLaunch": {
-            "type": "object",
-            "properties": {
-                "config_id": {
-                    "title": "Config id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "config": {
-                    "$ref": "#/definitions/RunInsightConfig"
-                },
-                "reset_taxonomy": {
-                    "title": "Reset taxonomy",
-                    "type": "boolean",
-                    "default": false
-                }
-            }
-        },
         "InsightPopulationItem": {
             "required": [
                 "id"
@@ -244122,215 +245385,6 @@
                     "title": "Reset taxonomy",
                     "type": "boolean",
                     "default": false
-                }
-            }
-        },
-        "InsightRunCreatedResult": {
-            "required": [
-                "run_id",
-                "config_id"
-            ],
-            "type": "object",
-            "properties": {
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "config_id": {
-                    "title": "Config id",
-                    "type": "string",
-                    "format": "uuid"
-                }
-            }
-        },
-        "InsightRunCreatedResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightRunCreatedResult"
-                }
-            }
-        },
-        "RunInsightRunDetail": {
-            "required": [
-                "id",
-                "config_id",
-                "project_id",
-                "status",
-                "stage",
-                "progress",
-                "unit",
-                "scope",
-                "settings",
-                "population_size",
-                "sample_size",
-                "analysed_count",
-                "excluded_count",
-                "failed_count",
-                "skipped_count",
-                "taxonomy_mode",
-                "result",
-                "models_used",
-                "cost_usd",
-                "error",
-                "error_code",
-                "created_at",
-                "started_at",
-                "finished_at",
-                "previous_run_id",
-                "next_run_id",
-                "unread_count"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "config_id": {
-                    "title": "Config id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "project_id": {
-                    "title": "Project id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "stage": {
-                    "title": "Stage",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "progress": {
-                    "title": "Progress",
-                    "type": "object"
-                },
-                "unit": {
-                    "title": "Unit",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "scope": {
-                    "title": "Scope",
-                    "type": "object"
-                },
-                "settings": {
-                    "title": "Settings",
-                    "type": "object"
-                },
-                "population_size": {
-                    "title": "Population size",
-                    "type": "integer"
-                },
-                "sample_size": {
-                    "title": "Sample size",
-                    "type": "integer"
-                },
-                "analysed_count": {
-                    "title": "Analysed count",
-                    "type": "integer"
-                },
-                "excluded_count": {
-                    "title": "Excluded count",
-                    "type": "integer"
-                },
-                "failed_count": {
-                    "title": "Failed count",
-                    "type": "integer"
-                },
-                "skipped_count": {
-                    "title": "Skipped count",
-                    "type": "integer"
-                },
-                "taxonomy_mode": {
-                    "title": "Taxonomy mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "object"
-                },
-                "models_used": {
-                    "title": "Models used",
-                    "type": "object"
-                },
-                "cost_usd": {
-                    "title": "Cost usd",
-                    "type": "number"
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string"
-                },
-                "error_code": {
-                    "title": "Error code",
-                    "type": "string"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "started_at": {
-                    "title": "Started at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "finished_at": {
-                    "title": "Finished at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "previous_run_id": {
-                    "title": "Previous run id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "next_run_id": {
-                    "title": "Next run id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "unread_count": {
-                    "title": "Unread count",
-                    "type": "integer"
-                }
-            }
-        },
-        "RunInsightRunResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/RunInsightRunDetail"
                 }
             }
         },
@@ -244503,159 +245557,6 @@
                 }
             }
         },
-        "InsightAskMessage": {
-            "required": [
-                "role",
-                "content"
-            ],
-            "type": "object",
-            "properties": {
-                "role": {
-                    "title": "Role",
-                    "type": "string",
-                    "enum": [
-                        "user",
-                        "assistant"
-                    ]
-                },
-                "content": {
-                    "title": "Content",
-                    "type": "string",
-                    "maxLength": 4000
-                }
-            }
-        },
-        "InsightAsk": {
-            "required": [
-                "question"
-            ],
-            "type": "object",
-            "properties": {
-                "question": {
-                    "title": "Question",
-                    "type": "string",
-                    "maxLength": 500,
-                    "minLength": 1
-                },
-                "history": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskMessage"
-                    }
-                }
-            }
-        },
-        "InsightAskEvidence": {
-            "required": [
-                "unit_id",
-                "quote"
-            ],
-            "type": "object",
-            "properties": {
-                "unit_id": {
-                    "title": "Unit id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "quote": {
-                    "title": "Quote",
-                    "type": "string"
-                },
-                "evidence_id": {
-                    "title": "Evidence id",
-                    "type": "string"
-                }
-            }
-        },
-        "InsightAskParagraph": {
-            "required": [
-                "text",
-                "unit_ids",
-                "category_ids",
-                "evidence"
-            ],
-            "type": "object",
-            "properties": {
-                "text": {
-                    "title": "Text",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "unit_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "category_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "evidence": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskEvidence"
-                    }
-                }
-            }
-        },
-        "InsightAskResult": {
-            "required": [
-                "answer",
-                "follow_ups",
-                "dropped"
-            ],
-            "type": "object",
-            "properties": {
-                "answer": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskParagraph"
-                    }
-                },
-                "follow_ups": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "dropped": {
-                    "title": "Dropped",
-                    "type": "integer"
-                },
-                "unverified_answer": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightAskParagraph"
-                    }
-                },
-                "verification": {
-                    "title": "Verification",
-                    "type": "object"
-                }
-            }
-        },
-        "InsightAskResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightAskResult"
-                }
-            }
-        },
         "InsightRunStopResult": {
             "required": [
                 "id",
@@ -244698,115 +245599,6 @@
                 },
                 "result": {
                     "$ref": "#/definitions/InsightRunStopResult"
-                }
-            }
-        },
-        "InsightUnitItem": {
-            "required": [
-                "unit_id",
-                "label",
-                "user_id",
-                "session_id",
-                "time",
-                "excerpt",
-                "summary",
-                "lens_answer",
-                "facets",
-                "metrics",
-                "category_id",
-                "sub_category_id"
-            ],
-            "type": "object",
-            "properties": {
-                "unit_id": {
-                    "title": "Unit id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string"
-                },
-                "user_id": {
-                    "title": "User id",
-                    "type": "string"
-                },
-                "session_id": {
-                    "title": "Session id",
-                    "type": "string"
-                },
-                "time": {
-                    "title": "Time",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "excerpt": {
-                    "title": "Excerpt",
-                    "type": "string"
-                },
-                "summary": {
-                    "title": "Summary",
-                    "type": "string"
-                },
-                "lens_answer": {
-                    "title": "Lens answer",
-                    "type": "string"
-                },
-                "facets": {
-                    "title": "Facets",
-                    "type": "object"
-                },
-                "metrics": {
-                    "title": "Metrics",
-                    "type": "object"
-                },
-                "category_id": {
-                    "title": "Category id",
-                    "type": "string"
-                },
-                "sub_category_id": {
-                    "title": "Sub category id",
-                    "type": "string"
-                },
-                "content": {
-                    "title": "Content",
-                    "type": "string"
-                }
-            }
-        },
-        "InsightUnitsResult": {
-            "required": [
-                "units",
-                "total"
-            ],
-            "type": "object",
-            "properties": {
-                "units": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/InsightUnitItem"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                }
-            }
-        },
-        "InsightUnitsResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/InsightUnitsResult"
                 }
             }
         },
@@ -251561,6 +252353,26 @@
                 }
             }
         },
+        "LinkedAgentRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "ProjectListItem": {
             "required": [
                 "id",
@@ -251655,6 +252467,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
                 }
             }
         },
@@ -251838,6 +252653,14 @@
                 "sampling_rate": {
                     "title": "Sampling rate",
                     "type": "number"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
+                },
+                "has_traces": {
+                    "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -258134,6 +258957,37 @@
         "UserAlertMonitorBulkMuteRequest": {
             "type": "object",
             "properties": {
+                "search_text": {
+                    "title": "Search text",
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
+                },
+                "status": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "triggered",
+                            "healthy"
+                        ]
+                    },
+                    "default": []
+                },
+                "metric_type": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "ids": {
                     "type": "array",
                     "items": {

@@ -35,6 +35,7 @@ from tfc.ee_gates import RetentionPolicyUnavailable, trace_retention_cutoff
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tracer import ee_boundary
 from tracer.models.insights import (
     InsightConfig,
     InsightLens,
@@ -519,6 +520,14 @@ def observe_config(org, config_id):
     ).first()
 
 
+def observe_project_configs(project):
+    """Observe's saved reports of a project: never a simulation run's. Observe's
+    report list and its launch by report id read here."""
+    return InsightConfig.objects.filter(
+        project=project, deleted=False, test_execution__isnull=True
+    )
+
+
 def observe_report(org, run_id, *, related=(), **extra):
     """Observe's report run with this id: never a simulation run's. Every
     Observe view that starts from a run id in the address finds it here."""
@@ -688,12 +697,14 @@ def _start(run) -> None:
         run.save(update_fields=["status", "error", "updated_at"])
 
 
-def builtin_engine() -> dict:
+def builtin_engine() -> dict | None:
     """The engine a simulation run's report runs on: the built-in one, whether
-    or not an agent is configured. The server sets it; no request does."""
-    from ee.agenthub.insights.agent import BUILTIN_ENGINE_VERSION
-
-    return {"kind": "builtin", "version": BUILTIN_ENGINE_VERSION}
+    or not an agent is configured. The server sets it; no request does. None
+    where the enterprise package is absent."""
+    version = ee_boundary.insights_builtin_engine_version()
+    if version is None:
+        return None
+    return {"kind": "builtin", "version": version}
 
 
 def _pipeline():
@@ -801,7 +812,8 @@ def _credit_verdict(
     if refused.error_code in ("FREE_TIER_LIMIT", "BUDGET_LIMIT"):
         budget = refused.error_code == "BUDGET_LIMIT"
         left = max(0.0, float(refused.limit or 0) - float(refused.current_usage or 0))
-        if unit is not None:
+        # A report on a run's calls reads every call: no smaller sample fits.
+        if unit is not None and unit != "calls":
             fits = billing.largest_sample(
                 left, MIN_SAMPLE, MAX_SAMPLE, **(sizing or {})
             )
@@ -1113,9 +1125,7 @@ class InsightConfigListView(InsightsLicenseRequired, APIView):
         project = _project(request, request.validated_query_data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        configs = InsightConfig.objects.filter(
-            project=project, deleted=False, test_execution__isnull=True
-        ).order_by("-created_at")
+        configs = observe_project_configs(project).order_by("-created_at")
         return self._gm.success_response(
             {"configs": [_config_item(c) for c in configs]}
         )
@@ -1266,60 +1276,89 @@ class InsightPreviewView(InsightsLicenseRequired, APIView):
         modules = _pipeline()
         if modules is None:
             return _unavailable(self._gm)
-        draft, _, InsightModelError = modules
         data = request.validated_data
         org = _org(request)
         project = _project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        denied = _gate(self._gm, org)
-        if denied:
-            return denied
-        if not _spend("draft", org.id, DRAFTS_PER_HOUR):
-            return self._gm.custom_error_response(
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                "Too many previews this hour. Try again later.",
-                code="rate_limited",
-            )
-        refused = _credits_refused(
-            self._gm, org, "preview", unit=data["config"].get("unit"), project=project
-        )
-        if refused:
-            return refused
-        try:
-            from ee.agenthub.insights.llm import Spend
-        except ImportError:
-            return _unavailable(self._gm)
-
-        config = data["config"]
-        spend = Spend()
-        try:
-            units = draft.preview(
-                project_id=str(data["project_id"]),
-                unit=config["unit"],
-                lens_key=config["lens"],
-                question=config["question"],
-                agent_description=config.get("agent_description") or "",
-                instructions=config.get("instructions") or "",
-                attributes=config.get("attributes") or [],
-                unit_ids=data["unit_ids"],
-                spend=spend,
-            )
-        except InsightModelError as exc:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                str(exc),
-                code="insight_unavailable",
-            )
-        _charge(
+        return preview_report(
+            self._gm,
             org,
-            spend.cost_usd,
-            "insights_preview",
-            data["project_id"],
-            spend=spend,
-            models=_ran_on(),
+            data["config"],
+            unit=data["config"]["unit"],
+            unit_ids=data["unit_ids"],
+            source_id=data["project_id"],
+            project=project,
+            project_id=str(data["project_id"]),
         )
-        return self._gm.success_response({"units": units})
+
+
+def preview_report(
+    gm,
+    org,
+    config,
+    *,
+    unit,
+    unit_ids,
+    source_id,
+    project=None,
+    project_id="",
+    engine=None,
+    read_options=None,
+):
+    """What a report would read from a few units: the gate, the rate limit,
+    the credit check, the preview, and its charge. One sequence for Observe's
+    preview and a simulation run's, called after each finds its units.
+    ``engine`` and ``read_options`` are the run's; Observe passes neither."""
+    modules = _pipeline()
+    if modules is None:
+        return _unavailable(gm)
+    draft, _, InsightModelError = modules
+    denied = _gate(gm, org)
+    if denied:
+        return denied
+    if not _spend("draft", org.id, DRAFTS_PER_HOUR):
+        return _rate_limited(gm, "Too many previews this hour. Try again later.")
+    refused = _credits_refused(
+        gm, org, "preview", unit=unit, project=project, engine=engine
+    )
+    if refused:
+        return refused
+    Spend = ee_boundary.insights_spend_type()
+    if Spend is None:
+        return _unavailable(gm)
+    spend = Spend()
+    chosen = {}
+    if engine is not None:
+        chosen = {"engine": engine, "read_options": read_options}
+    try:
+        units = draft.preview(
+            project_id=project_id,
+            unit=unit,
+            lens_key=config["lens"],
+            question=config["question"],
+            agent_description=config.get("agent_description") or "",
+            instructions=config.get("instructions") or "",
+            attributes=config.get("attributes") or [],
+            unit_ids=unit_ids,
+            spend=spend,
+            **chosen,
+        )
+    except InsightModelError as exc:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            str(exc),
+            code="insight_unavailable",
+        )
+    _charge(
+        org,
+        spend.cost_usd,
+        "insights_preview",
+        source_id,
+        spend=spend,
+        models=_ran_on(engine),
+    )
+    return gm.success_response({"units": units})
 
 
 # A count and a price, open to Viewers: nothing is written or spent.
@@ -1434,12 +1473,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         scope = normalize_scope(data.get("scope"))
         config = None
         if data.get("config_id"):
-            config = InsightConfig.objects.filter(
-                id=data["config_id"],
-                project=project,
-                deleted=False,
-                test_execution__isnull=True,
-            ).first()
+            config = (
+                observe_project_configs(project).filter(id=data["config_id"]).first()
+            )
             if config is None:
                 return self._gm.not_found("Report not found")
             active = active_report_run(config)
