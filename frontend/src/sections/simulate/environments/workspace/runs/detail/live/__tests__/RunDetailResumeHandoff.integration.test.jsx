@@ -371,6 +371,21 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
           data: liveFetchCount === 1 ? STOPPED_SNAPSHOT : RUNNING_SNAPSHOT,
         };
       }
+      if (String(url).includes("/resume-plan/")) {
+        return {
+          data: {
+            unfinished: [
+              {
+                scenario_key: "baggage__t1",
+                scenario_name: "Confirm baggage transfer",
+                trial_index: 1,
+              },
+            ],
+            finished_count: 1,
+            external_action_tools: [],
+          },
+        };
+      }
       if (String(url).includes("/cost/")) {
         return { data: COST_PAYLOAD };
       }
@@ -402,7 +417,17 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^Resume/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Retry 1 interrupted/i }),
+    );
+    const confirmRetryButton = await screen.findByRole("button", {
+      name: "Retry 1",
+    });
+    await waitFor(() => {
+      expect(confirmRetryButton).toBeEnabled();
+    });
+    fireEvent.click(confirmRetryButton);
 
     await waitFor(() => {
       expect(axiosPost).toHaveBeenCalledWith(
@@ -414,6 +439,7 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
     await waitFor(() => {
       expect(liveFetchCount).toBeGreaterThanOrEqual(2);
       expect(screen.queryByTestId("run-results-header")).toBeNull();
+      expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
     });
 
     expect(useLiveRunSocket).toHaveBeenLastCalledWith(
@@ -425,7 +451,7 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
     expect(useRunCalls).toHaveBeenLastCalledWith(
       EXECUTION_ID,
       expect.objectContaining({
-        filters: {},
+        enabled: false,
       }),
     );
   });
@@ -478,6 +504,7 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
     await waitFor(() => {
       expect(liveFetchCount).toBeGreaterThanOrEqual(2);
       expect(screen.queryByTestId("run-results-header")).toBeNull();
+      expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
     });
 
     expect(useLiveRunSocket).toHaveBeenLastCalledWith(
@@ -489,7 +516,7 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
     expect(useRunCalls).toHaveBeenLastCalledWith(
       EXECUTION_ID,
       expect.objectContaining({
-        filters: {},
+        enabled: false,
       }),
     );
   });

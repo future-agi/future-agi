@@ -81,24 +81,27 @@ const useLiveRun = vi.fn();
 const useRunCost = vi.fn();
 // The deployment's coding-agent setting, as the capabilities read carries it.
 const codingAgentOn = vi.fn();
-vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useCapabilities: () => ({
-    data: { coding_agent_attempts_enabled: codingAgentOn() },
-    isLoading: false,
-    isError: false,
-  }),
-  useFeatureAllowed: (feature) => ({
-    allowed:
-      feature === "fix_my_agent"
-        ? fixMyAgentAllowed()
-        : feature === "simulate.liveView"
-          ? liveViewAllowed()
-          : true,
-    isLoading: false,
-    isError: false,
-  }),
-}));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useCapabilities: () => ({
+      data: { coding_agent_attempts_enabled: codingAgentOn() },
+      isLoading: false,
+      isError: false,
+    }),
+    useFeatureAllowed: (feature) => ({
+      allowed:
+        feature === actual.CAPABILITY.FIX_MY_AGENT
+          ? fixMyAgentAllowed()
+          : feature === actual.CAPABILITY.SIMULATE_LIVE_VIEW
+            ? liveViewAllowed()
+            : true,
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
 vi.mock("src/api/simulate-environments/liveRun", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -380,13 +383,15 @@ CallDrawerStub.propTypes = {
 };
 vi.mock("../CallDrawer", () => ({ default: CallDrawerStub }));
 
-// Resume's mutation, so a test can see the button call it.
+// Resume's mutation and resume-plan query, so tests can verify both flag-off and live-view retry flows.
 const resumeMutate = vi.fn();
+const useRunResumePlan = vi.fn();
 vi.mock(
   "src/api/simulate-environments/rerunScenarios",
   async (importOriginal) => ({
     ...(await importOriginal()),
     useResumeRun: () => ({ mutate: resumeMutate, isPending: false }),
+    useRunResumePlan: (...args) => useRunResumePlan(...args),
   }),
 );
 
@@ -578,6 +583,14 @@ beforeEach(() => {
     isFinal: false,
     refetch: vi.fn(),
   });
+  useRunResumePlan.mockReset();
+  useRunResumePlan.mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  });
   codingAgentOn.mockReturnValue(false);
   enqueueSnackbar.mockReset();
   runEvaluationsAgain.mockReset();
@@ -658,6 +671,109 @@ describe("RunDetail resume", () => {
     renderDetail();
 
     expect(screen.getByText(/resumed /)).toBeInTheDocument();
+  });
+
+  it("replaces the separate Resume button with Run again -> Retry N interrupted when simulate.liveView is on", async () => {
+    resumeMutate.mockReset();
+    liveViewAllowed.mockReturnValue(true);
+    useRunResumePlan.mockReturnValue({
+      data: {
+        unfinished: [
+          {
+            scenario_key: "cancel-subscription__t1",
+            scenario_name: "Cancel annual subscription",
+            trial_index: 1,
+          },
+          {
+            scenario_key: "address-change__t1",
+            scenario_name: "Update shipping address",
+            trial_index: 1,
+          },
+        ],
+        finished_count: 7,
+        external_action_tools: ["send_refund_email"],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    interrupted({ resumable: true, finished: 7, unfinished: 2, history: [] });
+    const user = userEvent.setup();
+    renderDetail({ onStartRun: vi.fn() });
+
+    expect(
+      screen.queryByRole("button", { name: "Resume" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Run again" }));
+    expect(screen.getByText("Unfinished work")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("menuitem", { name: /Retry 2 interrupted/ }),
+    );
+
+    expect(
+      screen.getByText(
+        "These restart from their seed. The 7 that finished aren't charged again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Cancel annual subscription · Trial 1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("retry-external-action-warning"),
+    ).toHaveTextContent("send_refund_email");
+
+    await user.click(screen.getByRole("button", { name: "Retry 2" }));
+    expect(resumeMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires Re-evaluate and Run all with current versions in Run again when simulate.liveView is on", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    const onStartRun = vi.fn();
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        executionStatus: "completed",
+        pinnedAgentVersion: { id: "av-1", label: "v2" },
+        environmentVersion: { id: "ev-1", label: "v1" },
+        suiteVersion: { id: "sv-1", label: "v3" },
+        split: "test",
+        seed: 42,
+        trials: 3,
+        scenarioIds: ["s1", "s2"],
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const user = userEvent.setup();
+    renderDetail({ onStartRun });
+
+    await user.click(screen.getByRole("button", { name: "Run again" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Run all again · same versions/ }),
+    );
+    expect(onStartRun).toHaveBeenCalledWith(["s1", "s2"], 3, {
+      initialPicks: {
+        agent: "av-1",
+        environment: "ev-1",
+        suite: "sv-1",
+        split: "test",
+      },
+      seed: 42,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Run again" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Run all with current versions/ }),
+    );
+    expect(onStartRun).toHaveBeenLastCalledWith(["s1", "s2"], 3);
+
+    await user.click(screen.getByRole("button", { name: "Run again" }));
+    await user.click(screen.getByRole("menuitem", { name: /Re-evaluate/ }));
+    expect(
+      screen.getByText("all-evals-drawer:rt1:ex1:true:false"),
+    ).toBeInTheDocument();
   });
 });
 

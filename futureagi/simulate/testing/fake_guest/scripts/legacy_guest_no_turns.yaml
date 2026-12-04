@@ -1,0 +1,106 @@
+name: legacy_guest_no_turns
+description: "Legacy pre-v1.4 guest emitting only scenario_started, terminal, and receipts (zero turn, grading, or heartbeat events)."
+modality: text
+source_kind: github
+agent_connector: auto
+scenario_count: 3
+expected_job_state: completed
+expected_cancel_status: null
+expected_counts:
+  total: 3
+  passed: 2
+  failed: 1
+  errored: 0
+  skipped: 0
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    emit_heartbeat: false
+    emit_grading: false
+    upload_transcript: false
+    turns: []
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 2100
+      sub_goals:
+        - name: "answer_faq"
+          held: true
+          judged: false
+          verdict: pass
+      evaluations:
+        - name: "task_completion"
+          kind: checkpoint
+          passed: true
+
+  - action: trial
+    trial_ref: 1
+    world_index: 0
+    delay_before_s: 0.1
+    emit_heartbeat: false
+    emit_grading: false
+    upload_transcript: false
+    turns: []
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 1950
+      sub_goals:
+        - name: "lookup_hours"
+          held: true
+          judged: false
+          verdict: pass
+
+  - action: trial
+    trial_ref: 2
+    world_index: 0
+    delay_before_s: 0.1
+    emit_heartbeat: false
+    emit_grading: false
+    upload_transcript: false
+    turns: []
+    receipt:
+      status: failed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 2300
+      sub_goals:
+        - name: "verify_policy_limit"
+          held: false
+          judged: true
+          verdict: fail
+          reason: "Agent exceeded refund cap."
+
+  - action: event
+    stage: completed
+    type: terminal
+    payload:
+      stage: completed
+      reason: null
+      failure: null
+      scenario_counts:
+        passed: 2
+        failed: 1
+        errored: 0
+        skipped: 0
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none
