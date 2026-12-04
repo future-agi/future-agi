@@ -38,7 +38,7 @@ def _has_control_or_space(value: str) -> bool:
 def _port_is_valid(parts) -> bool:
     # Reading .port raises ValueError for a malformed or out-of-range port.
     try:
-        return parts.port != 0
+        return bool(parts.port != 0)
     except ValueError:
         return False
 

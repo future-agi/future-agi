@@ -463,4 +463,3 @@ class TestLegacyAuthorizeAndConsent:
         redirect_url = response.json()["result"]["redirect_url"]
         assert redirect_url.startswith(f"{redirect_uri}?")
         assert parse_qs(urlsplit(redirect_url).query)["code"][0]
-
