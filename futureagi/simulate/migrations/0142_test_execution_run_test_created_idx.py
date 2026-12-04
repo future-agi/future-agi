@@ -21,7 +21,7 @@ UPDATE_SAFETY = {
         "drops the index concurrently."
     ),
     "reviewer": "KarthikAvinashFI",
-    "review": "",
+    "review": "https://github.com/future-agi/future-agi/pull/5738#discussion_r4796144575",
     "large_volume_rehearsal": True,
 }
 
