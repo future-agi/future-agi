@@ -11,7 +11,7 @@ import base64
 import hashlib
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import structlog
 from django.utils import timezone
@@ -62,7 +62,7 @@ def _endpoint(metadata: dict, key: str) -> str:
         raise RuntimeError(
             f"The OAuth server's {key} must be an https URL; refusing to use it."
         )
-    return value
+    return str(value)
 
 
 def _check_metadata_endpoints(metadata: dict) -> None:
