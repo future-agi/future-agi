@@ -249,13 +249,16 @@ def _validate_github_installation(
 
 
 def _connected_build_runtime(
-    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Any, payload: dict[str, Any]
 ) -> Any:
     """The version a creation from an agent connected on the Agents page builds:
     the named one, else production. None for any other creation, which keeps the
     source it sent."""
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import connected_agent
+    from simulate.services.harness_agent_versions import (
+        connected_agent,
+        selected_agent_scope,
+    )
 
     metadata = payload.get("metadata") or {}
     try:
@@ -263,9 +266,9 @@ def _connected_build_runtime(
     except ValueError:
         return None
     definition = AgentDefinition.no_workspace_objects.filter(
+        selected_agent_scope(workspace),
         id=definition_id,
         organization_id=organization_id,
-        workspace_id=workspace_id,
         deleted=False,
     ).first()
     if definition is None or not connected_agent(definition.id):
@@ -329,10 +332,13 @@ def _with_reused_agent_names(
 
 
 def _environment_build_runtime(
-    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Any, payload: dict[str, Any]
 ) -> Any:
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.harness_agent_versions import (
+        environment_owned,
+        selected_agent_scope,
+    )
 
     metadata = payload.get("metadata") or {}
     try:
@@ -345,11 +351,11 @@ def _environment_build_runtime(
     return _when_buildable(
         definition_id,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            selected_agent_scope(workspace, prefix="agent_definition__"),
             agent_definition_id=definition_id,
             agent_version_id=version_id,
             agent_version__deleted=False,
             agent_definition__organization_id=organization_id,
-            agent_definition__workspace_id=workspace_id,
             agent_definition__deleted=False,
         ).first(),
     )
@@ -1712,6 +1718,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
     from simulate.services.harness_agent_versions import (
         _connector_agent_type,
         environment_owned,
+        selected_agent_scope,
     )
 
     raw = ((payload.get("metadata") or {}).get("agent_definition_id")) or ""
@@ -1721,9 +1728,9 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         return False
     definition = (
         AgentDefinition.no_workspace_objects.filter(
+            selected_agent_scope(workspace),
             id=definition_id,
             organization=organization,
-            workspace=getattr(workspace, "id", None),
             deleted=False,
         )
         .only("id", "agent_type")
@@ -2428,7 +2435,7 @@ class HostedHarnessProvider:
         agent_reused = False
         try:
             connected_runtime = _connected_build_runtime(
-                organization.id, getattr(workspace, "id", None), payload
+                organization.id, workspace, payload
             )
             if connected_runtime is None:
                 from simulate.services.harness_agent_versions import (
@@ -2443,7 +2450,7 @@ class HostedHarnessProvider:
                 payload["source"] = _connected_build_source(connected_runtime, payload)
             else:
                 connected_runtime = _environment_build_runtime(
-                    organization.id, getattr(workspace, "id", None), payload
+                    organization.id, workspace, payload
                 )
                 if connected_runtime is not None:
                     from simulate.services.harness_agent_versions import (

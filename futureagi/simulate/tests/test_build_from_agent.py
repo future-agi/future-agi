@@ -8,6 +8,7 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models import Workspace
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -23,7 +24,12 @@ from simulate.services.agent_versions import (
     manual_version,
     set_production,
 )
-from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
+from simulate.services.harness_agent_versions import (
+    POLICY_KEY,
+    _requested_definition,
+    check_creation_credentials,
+    create_agent_version,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_agent_creation import (
     _body,
@@ -175,6 +181,71 @@ def test_an_environment_follows_production_only_when_asked(
 
     assert job.agent_version_id == production.id
     assert job.payload["metadata"][POLICY_KEY] == "follow"
+
+
+def test_a_saved_agent_with_no_workspace_is_built_from_not_copied(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    AgentDefinition.no_workspace_objects.filter(id=agent.id).update(workspace=None)
+    AgentVersion.no_workspace_objects.filter(agent_definition=agent).update(
+        workspace=None
+    )
+
+    with (
+        patch(PUBLIC_ONLY, return_value=None) as public_only,
+        patch(
+            "simulate.services.harness_agent_versions.check_creation_credentials",
+            wraps=check_creation_credentials,
+        ) as credentials,
+    ):
+        job = _job(
+            _post(
+                client,
+                workspace,
+                _creation(agent, agent_version_id=str(production.id)),
+            )
+        )
+
+    public_only.assert_not_called()
+    credentials.assert_not_called()
+    assert job.agent_version_id == production.id
+    assert job.payload["source"]["commit_sha"] == "a" * 40
+    metadata = job.payload["metadata"]
+    assert metadata["agent_definition_owner"] == "connected"
+    assert metadata["agent_definition_id"] == str(agent.id)
+    assert "requested_agent_definition_id" not in metadata
+    assert (
+        AgentDefinition.no_workspace_objects.filter(
+            organization=user.organization
+        ).count()
+        == 1
+    )
+
+
+@pytest.mark.parametrize(("where", "found"), [("default", True), ("other", False)])
+def test_a_saved_agent_with_no_workspace_is_found_only_from_the_default_workspace(
+    user, workspace, agent, where, found
+):
+    AgentDefinition.no_workspace_objects.filter(id=agent.id).update(workspace=None)
+    job_workspace = workspace
+    if where == "other":
+        job_workspace = Workspace.objects.create(
+            name="Other",
+            organization=user.organization,
+            is_active=True,
+            created_by=user,
+        )
+    job = HostedHarnessJob(organization=user.organization, workspace=job_workspace)
+
+    definition, reason = _requested_definition(job, agent.id, "auto")
+
+    assert (definition is not None) is found
+    assert reason == (None if found else "not_found")
 
 
 def test_a_creation_can_pin_a_specific_ready_version(

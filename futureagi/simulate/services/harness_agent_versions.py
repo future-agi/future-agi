@@ -3715,19 +3715,29 @@ def _definition_columns(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def selected_agent_scope(workspace: Any, prefix: str = "") -> Q:
+    """The agents a creation in ``workspace`` may name: the workspace's own, and in
+    the default workspace also those connected before agents kept a workspace."""
+    field = f"{prefix}workspace_id"
+    scope = Q(**{field: getattr(workspace, "id", None)})
+    if workspace is None or workspace.is_default:
+        scope |= Q(**{f"{field}__isnull": True})
+    return scope
+
+
 def _requested_definition(
     job: HostedHarnessJob, raw_id: Any, connector: str
 ) -> tuple[AgentDefinition | None, str | None]:
-    """The agent a creation names, when it is one of the job's workspace that can run
-    the connector; else why not."""
+    """The agent a creation names, when it is in the job's ``selected_agent_scope``
+    and can run the connector; else why not."""
     try:
         definition_id = uuid.UUID(str(raw_id))
     except (TypeError, ValueError, AttributeError):
         return None, "not_found"
     definition = AgentDefinition.no_workspace_objects.filter(
+        selected_agent_scope(job.workspace),
         id=definition_id,
         organization_id=job.organization_id,
-        workspace_id=job.workspace_id,
         deleted=False,
     ).first()
     if definition is None:
