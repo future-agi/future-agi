@@ -148,7 +148,49 @@ jobs:
           cache-dependency-path: frontend/yarn.lock
 
       - name: Install dependencies
+        id: install
         run: yarn install --frozen-lockfile
+
+      # A dependency change that leaves yarn.lock out of date with package.json
+      # gets the lockfile regenerated here, with this job's Node and yarn, as a
+      # patch the author applies instead of running yarn locally. Only after a
+      # failed install, and only for same-repository PRs: fork artifacts would
+      # be public and the queue re-tests merged code. The re-lock runs no
+      # package scripts, and the PR checkout is the test merge commit, so the
+      # patch is cut against that commit.
+      - name: Re-lock the frontend dependencies
+        id: relock
+        if: failure() && steps.install.outcome == 'failure' && github.event_name == 'pull_request' && github.workflow == 'Frontend Develop Branch Pipeline' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          yarn install --non-interactive --ignore-scripts
+          changed=$(git diff --name-only -- yarn.lock)
+          if [ -z "$changed" ]; then
+            echo "::notice::Re-locking left frontend/yarn.lock unchanged, so the install failed for a reason other than a stale lockfile; no patch."
+            exit 0
+          fi
+          git diff --binary -- yarn.lock > "$RUNNER_TEMP/frontend-lock.patch"
+          echo "patch=true" >> "$GITHUB_OUTPUT"
+          echo "File that differs after re-locking:"
+          sed 's/^/  /' <<<"$changed"
+          tee -a "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Frontend lockfile patch
+
+          `frontend/yarn.lock` is out of date with `frontend/package.json`. Download the `frontend-lock-patch` artifact and apply it from the repository root:
+
+              git apply frontend-lock.patch
+
+          The patch is cut against this pull request's merge commit. If the base branch has moved, merge it first or use `git apply -3`.
+          EOF
+          echo "::error file=frontend/yarn.lock::frontend/yarn.lock is out of date with frontend/package.json. Apply the frontend-lock-patch artifact with git apply frontend-lock.patch from the repository root."
+      - name: Upload the frontend lockfile patch
+        if: failure() && steps.install.outcome == 'failure' && github.event_name == 'pull_request' && github.workflow == 'Frontend Develop Branch Pipeline' && github.event.pull_request.head.repo.full_name == github.repository && steps.relock.outputs.patch == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-lock-patch
+          path: ${{ runner.temp }}/frontend-lock.patch
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Design system lint (changed lines)
         if: github.event_name == 'pull_request'
