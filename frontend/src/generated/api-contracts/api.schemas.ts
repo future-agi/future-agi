@@ -41472,6 +41472,37 @@ export const TestExecutionItemResponseApiSplit = {
   test: "test",
 } as const;
 
+export type RunUnfinishedReasonApiReason =
+  (typeof RunUnfinishedReasonApiReason)[keyof typeof RunUnfinishedReasonApiReason];
+
+export const RunUnfinishedReasonApiReason = {
+  stopped: "stopped",
+  timed_out: "timed_out",
+  usage_limit: "usage_limit",
+  platform_error: "platform_error",
+  could_not_start: "could_not_start",
+  not_started: "not_started",
+  other: "other",
+} as const;
+
+export interface RunUnfinishedReasonApi {
+  readonly reason?: RunUnfinishedReasonApiReason;
+  /** @minimum 1 */
+  readonly count?: number;
+}
+
+/**
+ * Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.
+ */
+export interface RunUnfinishedApi {
+  /** @minimum 1 */
+  readonly count?: number;
+  /** @minimum 1 */
+  readonly total?: number;
+  readonly reasons?: readonly RunUnfinishedReasonApi[];
+  readonly resumable?: boolean;
+}
+
 export interface TestExecutionItemResponseApi {
   /** Calls that passed. */
   graded_passed: number;
@@ -41551,6 +41582,7 @@ export interface TestExecutionItemResponseApi {
   /** The split the run ran; null for the scenarios selected. */
   readonly split?: TestExecutionItemResponseApiSplit | null;
   locked_version?: RunLockedVersionLabelApi | null;
+  unfinished?: RunUnfinishedApi | null;
 }
 
 export interface RunTestExecutionsResponseApi {
@@ -62980,9 +63012,11 @@ export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPagePar
      */
     cursor?: number;
     /**
-     * Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.
+     * Only the scenarios a run of this split would run, as the run plan names them: send the run plan's environment_version_id and agent_version_id picks, absent for the defaults. Absent lists every scenario.
      */
     split?: SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit;
+    agent_version_id?: string;
+    environment_version_id?: string;
   };
 
 export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit =
