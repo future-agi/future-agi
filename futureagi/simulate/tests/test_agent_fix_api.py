@@ -24,8 +24,10 @@ from structlog.testing import capture_logs
 from accounts.models import Organization, Workspace
 from conftest import WorkspaceAwareAPIClient
 from simulate.models import (
+    AgentDefinition,
     AgentFixCandidate,
     AgentFixRun,
+    AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
@@ -1910,10 +1912,24 @@ class TestUserApi:
         other_ws = Workspace.objects.create(
             name="Other workspace", organization=user.organization, created_by=user
         )
-        elsewhere = _environment(user, other_ws, "fix-other-ws", storage)
+        elsewhere = _environment(user, workspace, "fix-other-ws", storage)
         _proved_on(elsewhere, elsewhere.environment_version)
         other_agent = elsewhere.agent_version.agent_definition
-        _fix_run(_run(elsewhere, key="other-ws-run"), state=AgentFixRun.State.READY)
+        other_fix = _fix_run(
+            _run(elsewhere, key="other-ws-run"), state=AgentFixRun.State.READY
+        )
+        AgentDefinition.no_workspace_objects.filter(id=other_agent.id).update(
+            workspace=other_ws
+        )
+        AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=other_agent.id
+        ).update(workspace=other_ws)
+        HostedHarnessJob.no_workspace_objects.filter(id=elsewhere.id).update(
+            workspace=other_ws
+        )
+        AgentFixRun.no_workspace_objects.filter(id=other_fix.id).update(
+            workspace=other_ws
+        )
 
         # Cross-workspace agent leaks no epochs or environments.
         cross = auth_client.get(
