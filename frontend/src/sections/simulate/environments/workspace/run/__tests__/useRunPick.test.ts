@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 
 import useRunPick from "../useRunPick";
 
@@ -51,5 +51,36 @@ describe("useRunPick: the run plan's pick of scenarios", () => {
 
     view.rerender({ ...s2, suiteId: "s1", everyKey: ["k1", "k3"] });
     expect(view.result.current.runAll).toBe(true);
+  });
+
+  it("brings back the last version's pick on switching back to it unchanged, but not after a change by hand", () => {
+    const onChange = vi.fn();
+    const view = renderHook((props: Options) => useRunPick(props), {
+      initialProps: { ...base, onChange, suiteId: "s3" },
+    });
+    view.rerender({ ...base, onChange, suiteId: "s2" });
+    view.rerender({ ...base, onChange, suiteId: "s3" });
+    expect(onChange).toHaveBeenLastCalledWith(undefined, ["k2"]);
+
+    view.rerender({ ...base, onChange, suiteId: "s2" });
+    act(() => view.result.current.tick("k1"));
+    view.rerender({ ...base, onChange, suiteId: "s3" });
+    expect(onChange).toHaveBeenLastCalledWith(undefined, []);
+  });
+
+  it("names a whole pick on a version the table doesn't show, once its every key is known", () => {
+    const onChange = vi.fn();
+    renderHook(() =>
+      useRunPick({
+        ...base,
+        excludeIds: [],
+        onChange,
+        suiteId: "s2",
+        nameAll: true,
+        listSettled: true,
+        everyKey: ["k1", "k3"],
+      }),
+    );
+    expect(onChange).toHaveBeenLastCalledWith(["k1", "k3"], undefined);
   });
 });

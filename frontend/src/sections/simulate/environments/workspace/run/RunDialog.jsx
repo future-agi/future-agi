@@ -205,6 +205,7 @@ export default function RunDialog({
     splitKeys,
     everyKey,
     listSettled,
+    nameAll: Boolean(picks.suite),
   });
   const { current, runAll, runIds, leftOut, pickedCount, askKeys, askLeftOut } =
     scenarioPick;
@@ -976,8 +977,7 @@ RunDialog.propTypes = {
   onViewWorkers: PropTypes.func,
   // The environment's selected evaluations, shown as tags; more can be added.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
-  // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's versions
-  // and split).
+  // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
   onClose: PropTypes.func,
