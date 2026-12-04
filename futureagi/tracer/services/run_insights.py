@@ -131,7 +131,7 @@ def run_is_finished(execution) -> bool:
     )
 
 
-def _finished(scope: RunScope):
+def _finished(scope: RunScope) -> QuerySet:
     from simulate.models.test_execution import CallExecution
 
     statuses = (
