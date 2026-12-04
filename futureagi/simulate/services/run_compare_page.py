@@ -711,7 +711,7 @@ def build_compare_page(
         result_counts.update(
             {one["result"] for one in scenario_results[entry["row_id"]].values()}
         )
-    scenario_status_counts = {
+    scenario_status_counts: dict[str, int] = {
         "all": len(kept),
         **{result: result_counts[result] for result in SCENARIO_RESULTS},
     }
