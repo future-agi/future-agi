@@ -173,15 +173,20 @@ def test_without_billing_run_cost_ledger_and_rates_degrade_cleanly():
             not schedule.pricing_configured and schedule.tiers == ()
             for schedule in schedules.values()
         )
-        assert ee_boundary.prior_period_usage_by_dimension(
+        assert ee_boundary.period_usage_context_by_dimension(
             "org-1",
-            period_cutoffs={
-                ("2026-12", "voice_sim_minutes"): (
-                    datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC),
-                    None,
+            period_windows={
+                ("2026-12", "voice_sim_minutes"): ee_boundary.PeriodUsageWindow(
+                    min_ts=datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC),
+                    min_row_id=None,
+                    max_ts=datetime(2026, 12, 4, 10, 10, 0, tzinfo=UTC),
+                    max_row_id=None,
                 )
             },
-        ) == {("2026-12", "voice_sim_minutes"): Decimal("0")}
+        ) == (
+            {("2026-12", "voice_sim_minutes"): Decimal("0")},
+            {("2026-12", "voice_sim_minutes"): []},
+        )
         assert (
             ee_boundary.price_authoring_stage_credits(
                 {

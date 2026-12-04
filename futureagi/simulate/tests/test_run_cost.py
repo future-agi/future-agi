@@ -220,21 +220,25 @@ def _seed_pricing(
         dimension__in=("voice_sim_minutes", "text_sim_tokens"),
         organization=organization,
     ).delete()
-    PlanPricing.no_workspace_objects.create(
-        dimension="voice_sim_minutes",
-        tier_start=Decimal("0"),
-        tier_end=None,
-        price_per_unit=Decimal(voice_usd_per_min),
-        display_unit="minutes",
-        organization=organization,
-    )
-    PlanPricing.no_workspace_objects.create(
-        dimension="text_sim_tokens",
-        tier_start=Decimal("0"),
-        tier_end=None,
-        price_per_unit=Decimal(text_usd_per_token),
-        display_unit="tokens",
-        organization=organization,
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("0"),
+                tier_end=None,
+                price_per_unit=Decimal(voice_usd_per_min),
+                display_unit="minutes",
+                organization=organization,
+            ),
+            PlanPricing(
+                dimension="text_sim_tokens",
+                tier_start=Decimal("0"),
+                tier_end=None,
+                price_per_unit=Decimal(text_usd_per_token),
+                display_unit="tokens",
+                organization=organization,
+            ),
+        ]
     )
 
 
@@ -1297,21 +1301,25 @@ def test_free_tier_usage_displays_zero_credits_and_finalizes_cleanly(
         dimension="voice_sim_minutes",
         organization__isnull=True,
     ).delete()
-    PlanPricing.no_workspace_objects.create(
-        dimension="voice_sim_minutes",
-        tier_start=Decimal("0"),
-        tier_end=Decimal("60"),
-        price_per_unit=Decimal("0"),
-        display_unit="minutes",
-        organization=None,
-    )
-    PlanPricing.no_workspace_objects.create(
-        dimension="voice_sim_minutes",
-        tier_start=Decimal("60"),
-        tier_end=None,
-        price_per_unit=Decimal("0.08"),
-        display_unit="minutes",
-        organization=None,
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("0"),
+                tier_end=Decimal("60"),
+                price_per_unit=Decimal("0"),
+                display_unit="minutes",
+                organization=None,
+            ),
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("60"),
+                tier_end=None,
+                price_per_unit=Decimal("0.08"),
+                display_unit="minutes",
+                organization=None,
+            ),
+        ]
     )
 
     execution, job, attempt = _create_hosted_run(
@@ -1365,6 +1373,11 @@ def test_zero_price_org_override_beats_paid_default_pricing(
     from ee.usage.models.usage import PlanPricing, UsageEventLog
 
     _seed_pricing(voice_usd_per_min="0.08")
+    assert PlanPricing.no_workspace_objects.filter(
+        dimension="voice_sim_minutes",
+        organization__isnull=True,
+        price_per_unit=Decimal("0.08"),
+    ).exists()
     PlanPricing.no_workspace_objects.filter(
         dimension="voice_sim_minutes",
         organization=organization,
@@ -1451,29 +1464,33 @@ def test_crossing_free_and_paid_tier_boundaries_uses_prior_period_usage(
         dimension="voice_sim_minutes",
         organization__isnull=True,
     ).delete()
-    PlanPricing.no_workspace_objects.create(
-        dimension="voice_sim_minutes",
-        tier_start=Decimal("0"),
-        tier_end=Decimal("60"),
-        price_per_unit=Decimal("0"),
-        display_unit="minutes",
-        organization=None,
-    )
-    PlanPricing.no_workspace_objects.create(
-        dimension="voice_sim_minutes",
-        tier_start=Decimal("60"),
-        tier_end=Decimal("100"),
-        price_per_unit=Decimal("0.08"),
-        display_unit="minutes",
-        organization=None,
-    )
-    PlanPricing.no_workspace_objects.create(
-        dimension="voice_sim_minutes",
-        tier_start=Decimal("100"),
-        tier_end=None,
-        price_per_unit=Decimal("0.05"),
-        display_unit="minutes",
-        organization=None,
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("0"),
+                tier_end=Decimal("60"),
+                price_per_unit=Decimal("0"),
+                display_unit="minutes",
+                organization=None,
+            ),
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("60"),
+                tier_end=Decimal("100"),
+                price_per_unit=Decimal("0.08"),
+                display_unit="minutes",
+                organization=None,
+            ),
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("100"),
+                tier_end=None,
+                price_per_unit=Decimal("0.05"),
+                display_unit="minutes",
+                organization=None,
+            ),
+        ]
     )
 
     t0 = datetime(2026, 12, 4, 12, 0, 0, tzinfo=UTC)
@@ -1569,19 +1586,27 @@ def test_crossing_free_and_paid_tier_boundaries_uses_prior_period_usage(
     other_ws = Workspace.objects.create(
         name="Ent WS", organization=other_org, created_by=other_user
     )
-    PlanPricing.no_workspace_objects.create(
-        dimension="text_sim_tokens",
-        tier_start=Decimal("0"),
-        tier_end=None,
-        price_per_unit=Decimal("0.001"),  # 0.1 credits / token
-        display_unit="tokens",
-        organization=None,
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="text_sim_tokens",
+                tier_start=Decimal("0"),
+                tier_end=None,
+                price_per_unit=Decimal("0.001"),  # 0.1 credits / token
+                display_unit="tokens",
+                organization=None,
+            )
+        ]
     )
-    PlanEntitlement.no_workspace_objects.create(
-        feature="free_text_sim_tokens",
-        plan="free",
-        value_int=100,
-        organization=None,
+    PlanEntitlement.no_workspace_objects.bulk_create(
+        [
+            PlanEntitlement(
+                feature="free_text_sim_tokens",
+                plan="free",
+                value_int=100,
+                organization=None,
+            )
+        ]
     )
     UsageSummary.no_workspace_objects.create(
         organization=other_org,
@@ -1701,9 +1726,234 @@ def test_unresolved_pricing_keeps_sealed_run_provisional_until_charge_settles(
 
 
 @pytest.mark.django_db
+def test_interleaved_org_runs_price_each_event_against_preceding_org_usage(
+    auth_client, organization, workspace
+):
+    from ee.usage.models.usage import PlanPricing, UsageEventLog
+
+    PlanPricing.no_workspace_objects.filter(
+        dimension="voice_sim_minutes",
+        organization__isnull=True,
+    ).delete()
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("0"),
+                tier_end=Decimal("60"),
+                price_per_unit=Decimal("0"),
+                display_unit="minutes",
+                organization=None,
+            ),
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("60"),
+                tier_end=None,
+                price_per_unit=Decimal("0.08"),
+                display_unit="minutes",
+                organization=None,
+            ),
+        ]
+    )
+
+    t0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
+    # Run B (another org run) consumes 60 free minutes BETWEEN Run A's two events.
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=organization,
+        workspace=workspace,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("60"),
+        amount_display=Decimal("60"),
+        period="2026-12",
+        timestamp=t0 + timedelta(minutes=5),
+        properties={
+            "source": "rl_environment",
+            "test_execution_id": str(uuid.uuid4()),
+        },
+        status="success",
+        cost_estimate=Decimal("0.8000"),
+    )
+    # Run C (later org run after Run A finishes) must not affect Run A.
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=organization,
+        workspace=workspace,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("50"),
+        amount_display=Decimal("50"),
+        period="2026-12",
+        timestamp=t0 + timedelta(minutes=20),
+        properties={
+            "source": "rl_environment",
+            "test_execution_id": str(uuid.uuid4()),
+        },
+        status="success",
+        cost_estimate=Decimal("4.0000"),
+    )
+
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    # Anchor attempt lifetime around t0 so _bounded_usage_timestamp preserves exact event times.
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        created_at=t0 - timedelta(minutes=1),
+        expires_at=t0 + timedelta(hours=1),
+    )
+    attempt.refresh_from_db()
+
+    exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="interleaved-1")
+    exec_two, _, _ = _add_trial(execution, job, attempt, scenario_key="interleaved-2")
+    # Event 1: 10 min at 10:00 (org 0 -> 10, all free = 0 credits).
+    # Run B:   60 min at 10:05 (org 10 -> 70).
+    # Event 2: 10 min at 10:10 (org 70 -> 80, all paid @ $0.08/min = 80 credits).
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+            ),
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_two.execution_key,
+                amount=10.0,
+                occurred_at=t0 + timedelta(minutes=10),
+            ),
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-interleaved",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=12)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        resp = auth_client.get(_cost_url(execution.id))
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        _assert_contract_and_invariants(data)
+        assert data["state"] == RunCostState.FINAL.value
+        assert data["credits_total"] == 80.0
+        assert data["by_action"][0]["action"] == "voice_call"
+        assert data["by_action"][0]["quantity"] == 20.0
+        assert data["by_action"][0]["credits"] == 80.0
+        assert data["by_action"][0]["rate"] == pytest.approx(4.0)
+
+    # Also verify partial boundary crossing with both prior and interleaved runs.
+    org_two = Organization.objects.create(
+        name="Interleaved Partial Org",
+        display_name="Interleaved Partial Org",
+    )
+    user_two = User.objects.create_user(
+        email=f"interleaved-{uuid.uuid4().hex[:6]}@example.com",
+        password="testpassword",
+        organization=org_two,
+    )
+    ws_two = Workspace.objects.create(
+        name="Interleaved WS", organization=org_two, created_by=user_two
+    )
+    # 20 prior min at 09:00 + Run A 10 min at 10:00 (20->30, 0 cr)
+    # + Run B 25 min at 10:05 (30->55)
+    # + Run A 10 min at 10:10 (55->65: 5 free + 5 @ $0.08 = 40 cr).
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=org_two,
+        workspace=ws_two,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("20"),
+        amount_display=Decimal("20"),
+        period="2026-12",
+        timestamp=t0 - timedelta(hours=1),
+        properties={
+            "source": "rl_environment",
+            "test_execution_id": str(uuid.uuid4()),
+        },
+        status="success",
+        cost_estimate=Decimal("0"),
+    )
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=org_two,
+        workspace=ws_two,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("25"),
+        amount_display=Decimal("25"),
+        period="2026-12",
+        timestamp=t0 + timedelta(minutes=5),
+        properties={
+            "source": "rl_environment",
+            "test_execution_id": str(uuid.uuid4()),
+        },
+        status="success",
+        cost_estimate=Decimal("0"),
+    )
+    exec_p, job_p, attempt_p = _create_hosted_run(
+        org_two,
+        ws_two,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt_p is not None
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_p.id).update(
+        created_at=t0 - timedelta(minutes=1),
+        expires_at=t0 + timedelta(hours=1),
+    )
+    attempt_p.refresh_from_db()
+    hp1, _, _ = _add_trial(exec_p, job_p, attempt_p, scenario_key="partial-1")
+    hp2, _, _ = _add_trial(exec_p, job_p, attempt_p, scenario_key="partial-2")
+    attempt_p.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=hp1.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+            ),
+            _usage_record(
+                action="voice_call",
+                execution_key=hp2.execution_key,
+                amount=10.0,
+                occurred_at=t0 + timedelta(minutes=10),
+            ),
+        ],
+    }
+    attempt_p.save(update_fields=["usage_report", "updated_at"])
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt_p,
+        provider_ref="sbx-partial-interleaved",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=12)).isoformat()},
+    )
+    partial_payload = get_run_cost(exec_p)
+    _assert_contract_and_invariants(partial_payload)
+    assert partial_payload["state"] == RunCostState.FINAL.value
+    assert partial_payload["credits_total"] == 40.0
+
+
+@pytest.mark.django_db
 def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_state(
     auth_client, organization, workspace
 ):
+    from simulate.services.call_rerun import call_snapshot, clear_call_for_rerun
+
     _seed_pricing(voice_usd_per_min="0.05")
     execution, job, attempt_one = _create_hosted_run(
         organization,
@@ -1717,7 +1967,10 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
     t0 = datetime(2026, 12, 4, 14, 0, 0, tzinfo=UTC)
     t1 = t0 + timedelta(minutes=5)
 
-    # Attempt 1 ran scenario "retry-1" on Vapi (call "vapi-call-1") with NO cost_cents yet (pending).
+    # Use a >50 char customer provider call ID (different from simulator service_provider_call_id)
+    # to prove real call_snapshot() / clear_call_for_rerun() preserves customer_call_id verbatim.
+    earlier_customer_call_id = "vapi-customer-call-" + "x" * 45
+
     harness_exec, call_row, current_receipt = _add_trial(
         execution,
         job,
@@ -1726,13 +1979,36 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
         customer_cost_cents=None,
         target_cost_cents=None,
     )
+    call_row.service_provider_call_id = "sim-twilio-attempt-1"
+    call_row.customer_call_id = earlier_customer_call_id
+    call_row.customer_cost_cents = None
+    call_row.save(
+        update_fields=[
+            "service_provider_call_id",
+            "customer_call_id",
+            "customer_cost_cents",
+            "updated_at",
+        ]
+    )
+
+    # Run the real rerun path (clear_call_for_rerun -> call_snapshot) while Attempt 1's
+    # provider cost is still unreported (customer_cost_cents=None).
+    clear_call_for_rerun(call_row)
+    real_snapshot = CallExecutionSnapshot.no_workspace_objects.get(
+        call_execution=call_row,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+    )
+    assert real_snapshot.customer_call_id == earlier_customer_call_id
+    assert real_snapshot.service_provider_call_id == "sim-twilio-attempt-1"
+    assert real_snapshot.customer_cost_cents is None
+
     attempt_one_body = {
         "scenario_key": harness_exec.execution_key,
         "status": "passed",
         "call": {
             "started": True,
             "ended_at": (t0 + timedelta(minutes=1)).isoformat(),
-            "target_metrics": {"provider_call_id": "vapi-call-1"},
+            "target_metrics": {"provider_call_id": earlier_customer_call_id},
         },
     }
     attempt_one.receipt_history = {
@@ -1802,10 +2078,18 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
     current_receipt.save(
         update_fields=["attempt", "attempt_number", "body", "updated_at"]
     )
+    call_row.status = CallExecution.CallStatus.COMPLETED
+    call_row.service_provider_call_id = "sim-twilio-attempt-2"
     call_row.customer_call_id = "vapi-call-2"
     call_row.customer_cost_cents = 80
     call_row.save(
-        update_fields=["customer_call_id", "customer_cost_cents", "updated_at"]
+        update_fields=[
+            "status",
+            "service_provider_call_id",
+            "customer_call_id",
+            "customer_cost_cents",
+            "updated_at",
+        ]
     )
     HostedHarnessCleanupReceipt.no_workspace_objects.create(
         attempt=attempt_two,
@@ -1823,7 +2107,6 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
         _assert_contract_and_invariants(pending_data)
         assert pending_data["state"] == RunCostState.PROVISIONAL.value
         assert "Vapi" in pending_data["final_reason"]
-        # Simulator credits still include both attempts: (2 + 3) * 5 = 25 credits.
         assert pending_data["credits_total"] == 25.0
         vapi_pending = next(
             row for row in pending_data["not_in_total"] if "Vapi" in row["item"]
@@ -1832,15 +2115,19 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
         assert vapi_pending["amount"] == 0.8
         assert vapi_pending["currency"] == "USD"
 
-        # 2. Once Attempt 1's earlier provider charge ($0.45) is recorded via
-        #    CallExecutionSnapshot, run finalizes with combined $1.25 provider spend!
-        snapshot = CallExecutionSnapshot.no_workspace_objects.create(
-            call_execution=call_row,
-            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
-            service_provider_call_id="vapi-call-1",
-            status=CallExecution.CallStatus.COMPLETED,
-            customer_cost_cents=45,
-        )
+        # 2. Now simulate the real rerun snapshot path where Attempt 1 already had
+        #    customer_cost_cents=45 when call_snapshot() captured it (matched via customer_call_id,
+        #    while service_provider_call_id holds the distinct simulator SID).
+        real_snapshot.delete()
+        call_row_for_snap = CallExecution.no_workspace_objects.get(id=call_row.id)
+        call_row_for_snap.service_provider_call_id = "sim-twilio-attempt-1"
+        call_row_for_snap.customer_call_id = earlier_customer_call_id
+        call_row_for_snap.customer_cost_cents = 45
+        settled_snapshot = call_snapshot(call_row_for_snap)
+        settled_snapshot.save()
+        assert settled_snapshot.customer_call_id == earlier_customer_call_id
+        assert settled_snapshot.service_provider_call_id == "sim-twilio-attempt-1"
+
         settled_snapshot_resp = auth_client.get(_cost_url(execution.id))
         assert settled_snapshot_resp.status_code == status.HTTP_200_OK
         settled_snapshot_data = settled_snapshot_resp.json()
@@ -1859,7 +2146,7 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
 
         # 3. Also verify historical receipt's own target_metrics.cost_cents works without
         #    a snapshot, AND an infrastructure failure on Attempt 2 never drops Attempt 1's charge.
-        snapshot.delete()
+        settled_snapshot.delete()
         attempt_one.receipt_history = {
             harness_exec.execution_key: {
                 "status": "passed",
@@ -1870,7 +2157,7 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
                         "started": True,
                         "ended_at": (t0 + timedelta(minutes=1)).isoformat(),
                         "target_metrics": {
-                            "provider_call_id": "vapi-call-1",
+                            "provider_call_id": earlier_customer_call_id,
                             "cost_cents": 45,
                         },
                     },

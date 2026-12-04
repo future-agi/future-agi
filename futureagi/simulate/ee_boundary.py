@@ -68,6 +68,25 @@ class DimensionPricingSchedule:
     pricing_configured: bool = False
 
 
+@dataclass(frozen=True)
+class PeriodUsageWindow:
+    """Earliest and latest event bounds of one run within a (period, dimension)."""
+
+    min_ts: datetime
+    min_row_id: int | None
+    max_ts: datetime
+    max_row_id: int | None
+
+
+@dataclass(frozen=True)
+class InterleavedUsageEvent:
+    """One other-run org usage event occurring between a run's earliest and latest events."""
+
+    timestamp: datetime
+    row_id: int
+    amount_display: Decimal
+
+
 def _ee(module: str) -> ModuleType | None:
     """``module`` imported, or None where the ``ee`` code is absent. Only the module
     itself (or one of its parents) being missing counts as absent: a dependency that
@@ -564,25 +583,30 @@ def billing_dimension_pricing_schedules(
     return schedules
 
 
-def prior_period_usage_by_dimension(
+def period_usage_context_by_dimension(
     organization_id: Any,
     *,
-    period_cutoffs: Mapping[tuple[str, str], tuple[datetime, int | None]],
+    period_windows: Mapping[tuple[str, str], PeriodUsageWindow],
     exclude_event_ids: Sequence[str] = (),
-) -> dict[tuple[str, str], Decimal]:
-    """Cumulative org usage in display units already consumed before a run's events per (period, dimension)."""
+) -> tuple[
+    dict[tuple[str, str], Decimal], dict[tuple[str, str], list[InterleavedUsageEvent]]
+]:
+    """Return prior org usage before each run window plus sorted interleaved other-run events within it."""
     zero = Decimal("0")
-    if not period_cutoffs:
-        return {}
+    if not period_windows:
+        return {}, {}
 
     usage_models = _ee("ee.usage.models.usage")
     if usage_models is None:
-        return dict.fromkeys(period_cutoffs, zero)
+        return (
+            dict.fromkeys(period_windows, zero),
+            {key: [] for key in period_windows},
+        )
 
     from django.db.models import Q, Sum
 
-    periods = sorted({period for period, _ in period_cutoffs})
-    dimensions = sorted({dimension for _, dimension in period_cutoffs})
+    periods = sorted({period for period, _ in period_windows})
+    dimensions = sorted({dimension for _, dimension in period_windows})
 
     excluded_uuids: list[UUID] = []
     for raw_id in exclude_event_ids:
@@ -592,18 +616,43 @@ def prior_period_usage_by_dimension(
             continue
 
     prior_q = Q()
-    for (period, dimension), (cutoff_ts, min_row_id) in period_cutoffs.items():
-        if min_row_id is not None:
-            pair_q = Q(period=period, dimension=dimension) & (
-                Q(timestamp__lt=cutoff_ts) | Q(timestamp=cutoff_ts, id__lt=min_row_id)
+    interleaved_q = Q()
+    has_interleaved_window = False
+    for (period, dimension), window in period_windows.items():
+        if window.min_row_id is not None:
+            prior_pair = Q(period=period, dimension=dimension) & (
+                Q(timestamp__lt=window.min_ts)
+                | Q(timestamp=window.min_ts, id__lt=window.min_row_id)
+            )
+            after_min = Q(timestamp__gt=window.min_ts) | Q(
+                timestamp=window.min_ts, id__gt=window.min_row_id
             )
         else:
-            pair_q = Q(
+            prior_pair = Q(
                 period=period,
                 dimension=dimension,
-                timestamp__lte=cutoff_ts,
+                timestamp__lte=window.min_ts,
             )
-        prior_q |= pair_q
+            after_min = Q(timestamp__gt=window.min_ts)
+        prior_q |= prior_pair
+
+        window_spans = window.max_ts > window.min_ts or (
+            window.max_ts == window.min_ts
+            and window.min_row_id is not None
+            and window.max_row_id is not None
+            and window.max_row_id > window.min_row_id
+        )
+        if window_spans:
+            if window.max_row_id is not None:
+                before_max = Q(timestamp__lt=window.max_ts) | Q(
+                    timestamp=window.max_ts, id__lt=window.max_row_id
+                )
+            else:
+                before_max = Q(timestamp__lte=window.max_ts)
+            interleaved_q |= (
+                Q(period=period, dimension=dimension) & after_min & before_max
+            )
+            has_interleaved_window = True
 
     prior_filter = prior_q
     if excluded_uuids:
@@ -648,14 +697,39 @@ def prior_period_usage_by_dimension(
         for period, dimension, total_usage in summary_rows
     }
 
-    result: dict[tuple[str, str], Decimal] = {}
-    for key in period_cutoffs:
+    prior_result: dict[tuple[str, str], Decimal] = {}
+    for key in period_windows:
         total_logged = total_logged_map.get(key, zero)
         prior_logged = prior_logged_map.get(key, zero)
         summary_total = summary_map.get(key, zero)
         unlogged_prior = max(zero, summary_total - total_logged)
-        result[key] = prior_logged + unlogged_prior
-    return result
+        prior_result[key] = prior_logged + unlogged_prior
+
+    interleaved_result: dict[tuple[str, str], list[InterleavedUsageEvent]] = {
+        key: [] for key in period_windows
+    }
+    if has_interleaved_window:
+        interleaved_qs = usage_models.UsageEventLog.objects.filter(
+            interleaved_q,
+            organization_id=organization_id,
+            status="success",
+        )
+        if excluded_uuids:
+            interleaved_qs = interleaved_qs.exclude(event_id__in=excluded_uuids)
+        for period, dimension, ts, row_id, amount_display in interleaved_qs.order_by(
+            "timestamp", "id"
+        ).values_list("period", "dimension", "timestamp", "id", "amount_display"):
+            key = (str(period), str(dimension))
+            if key in interleaved_result:
+                interleaved_result[key].append(
+                    InterleavedUsageEvent(
+                        timestamp=ts,
+                        row_id=int(row_id),
+                        amount_display=max(zero, Decimal(str(amount_display))),
+                    )
+                )
+
+    return prior_result, interleaved_result
 
 
 def price_authoring_stage_credits(stage: Mapping[str, Any]) -> Decimal | None:

@@ -231,12 +231,44 @@ class _TieredPricingCursor:
         *,
         schedules: Mapping[str, ee_boundary.DimensionPricingSchedule],
         prior_usage: Mapping[tuple[str, str], Decimal],
+        interleaved_usage: Mapping[
+            tuple[str, str], Sequence[ee_boundary.InterleavedUsageEvent]
+        ],
         ee_billing_available: bool,
     ) -> None:
         self._schedules = schedules
         self._running_usage: dict[tuple[str, str], Decimal] = dict(prior_usage)
+        self._interleaved_usage = interleaved_usage
+        self._interleaved_index: dict[tuple[str, str], int] = {}
         self._ee_billing_available = ee_billing_available
         self.unresolved_cost = False
+
+    def _consume_interleaved_before(
+        self, period_key: tuple[str, str], item: _MeteredItem
+    ) -> None:
+        events = self._interleaved_usage.get(period_key)
+        if not events:
+            return
+        idx = self._interleaved_index.get(period_key, 0)
+        added = _ZERO
+        while idx < len(events):
+            other = events[idx]
+            other_ts = _ensure_aware(other.timestamp, item.occurred_at)
+            if item.ledger_row_id is not None:
+                precedes = other_ts < item.occurred_at or (
+                    other_ts == item.occurred_at and other.row_id < item.ledger_row_id
+                )
+            else:
+                precedes = other_ts <= item.occurred_at
+            if not precedes:
+                break
+            added += other.amount_display
+            idx += 1
+        self._interleaved_index[period_key] = idx
+        if added > _ZERO:
+            self._running_usage[period_key] = (
+                self._running_usage.get(period_key, _ZERO) + added
+            )
 
     def price_item(self, item: _MeteredItem) -> Decimal:
         if item.unpriced_authoring:
@@ -255,6 +287,7 @@ class _TieredPricingCursor:
             display_quantity = max(_ZERO, item.quantity_native)
 
         period_key = (item.period, item.dimension)
+        self._consume_interleaved_before(period_key, item)
         prior_display = self._running_usage.get(period_key, _ZERO)
         self._running_usage[period_key] = prior_display + display_quantity
 
@@ -1049,6 +1082,8 @@ def _collect_remaining_ledger_usage(
 
 
 def _snapshot_provider_call_id(snapshot: CallExecutionSnapshot) -> str | None:
+    if snapshot.customer_call_id:
+        return str(snapshot.customer_call_id).strip()
     if snapshot.service_provider_call_id:
         return str(snapshot.service_provider_call_id).strip()
     provider_data = snapshot.provider_call_data
@@ -1270,43 +1305,73 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
         else {}
     )
 
-    period_cutoffs: dict[tuple[str, str], tuple[datetime, int | None]] = {}
+    tiered_pairs_needing_lookup = {
+        (item.period, item.dimension)
+        for item in metered_items
+        if item.persisted_cost_usd is None
+        and not item.unpriced_authoring
+        and _schedule_depends_on_prior_usage(schedules.get(item.dimension))
+    }
+    period_windows: dict[tuple[str, str], ee_boundary.PeriodUsageWindow] = {}
     for item in metered_items:
-        if item.persisted_cost_usd is not None or item.unpriced_authoring:
-            continue
-        schedule = schedules.get(item.dimension)
-        if not _schedule_depends_on_prior_usage(schedule):
+        if item.unpriced_authoring:
             continue
         pair = (item.period, item.dimension)
-        existing_cutoff = period_cutoffs.get(pair)
-        if existing_cutoff is None:
-            period_cutoffs[pair] = (item.occurred_at, item.ledger_row_id)
+        if pair not in tiered_pairs_needing_lookup:
+            continue
+        existing_window = period_windows.get(pair)
+        if existing_window is None:
+            period_windows[pair] = ee_boundary.PeriodUsageWindow(
+                min_ts=item.occurred_at,
+                min_row_id=item.ledger_row_id,
+                max_ts=item.occurred_at,
+                max_row_id=item.ledger_row_id,
+            )
         else:
-            prev_ts, prev_row_id = existing_cutoff
-            if item.occurred_at < prev_ts:
-                period_cutoffs[pair] = (item.occurred_at, item.ledger_row_id)
-            elif item.occurred_at == prev_ts and (
-                item.ledger_row_id is not None
-                and (prev_row_id is None or item.ledger_row_id < prev_row_id)
+            min_ts, min_row_id = existing_window.min_ts, existing_window.min_row_id
+            if item.occurred_at < min_ts or (
+                item.occurred_at == min_ts
+                and item.ledger_row_id is not None
+                and (min_row_id is None or item.ledger_row_id < min_row_id)
             ):
-                period_cutoffs[pair] = (prev_ts, item.ledger_row_id)
+                min_ts, min_row_id = item.occurred_at, item.ledger_row_id
+            max_ts, max_row_id = existing_window.max_ts, existing_window.max_row_id
+            if item.occurred_at > max_ts or (
+                item.occurred_at == max_ts
+                and (
+                    (item.ledger_row_id is None and max_row_id is not None)
+                    or (
+                        item.ledger_row_id is not None
+                        and max_row_id is not None
+                        and item.ledger_row_id > max_row_id
+                    )
+                )
+            ):
+                max_ts, max_row_id = item.occurred_at, item.ledger_row_id
+            period_windows[pair] = ee_boundary.PeriodUsageWindow(
+                min_ts=min_ts,
+                min_row_id=min_row_id,
+                max_ts=max_ts,
+                max_row_id=max_row_id,
+            )
 
     exclude_event_ids = [
         item.event_id for item in metered_items if item.event_id is not None
     ]
-    prior_usage = (
-        ee_boundary.prior_period_usage_by_dimension(
+    prior_usage, interleaved_usage = (
+        ee_boundary.period_usage_context_by_dimension(
             organization_id,
-            period_cutoffs=period_cutoffs,
+            period_windows=period_windows,
             exclude_event_ids=exclude_event_ids,
         )
-        if period_cutoffs
-        else {}
+        if period_windows
+        else ({}, {})
     )
 
     pricing_cursor = _TieredPricingCursor(
         schedules=schedules,
         prior_usage=prior_usage,
+        interleaved_usage=interleaved_usage,
         ee_billing_available=ee_billing_available,
     )
 
@@ -1478,6 +1543,7 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
             .only(
                 "id",
                 "call_execution_id",
+                "customer_call_id",
                 "service_provider_call_id",
                 "customer_cost_cents",
                 "provider_call_data",
