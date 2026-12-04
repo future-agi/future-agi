@@ -9,13 +9,13 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from accounts.models import Organization, User, Workspace
-from accounts.models.workspace import WorkspaceMembership
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from accounts.models import Organization, User, Workspace
+from accounts.models.workspace import WorkspaceMembership
 from simulate.constants.live_view import (
     LiveAgentConnector,
     RunCostNotInTotalStatus,
@@ -504,7 +504,9 @@ def test_provider_usage_pending_blocks_final_until_reported_and_populates_not_in
         vapi_settled = next(
             row for row in settled_data["not_in_total"] if "Vapi" in row["item"]
         )
-        assert vapi_settled["status"] == RunCostNotInTotalStatus.BILLED_BY_PROVIDER.value
+        assert (
+            vapi_settled["status"] == RunCostNotInTotalStatus.BILLED_BY_PROVIDER.value
+        )
         assert vapi_settled["amount"] == 1.25
         assert vapi_settled["currency"] == "USD"
 
@@ -683,7 +685,10 @@ def test_ledger_entries_deduplicate_attempt_usage_and_merge_grading_and_analysis
         amount_display=Decimal("3"),
         period="2026-12",
         timestamp=t1,
-        properties={"test_execution_id": str(execution.id), "harness_job_id": str(job.id)},
+        properties={
+            "test_execution_id": str(execution.id),
+            "harness_job_id": str(job.id),
+        },
         status="success",
         cost_estimate=Decimal("0.3000"),  # 30 credits
     )

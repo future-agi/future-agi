@@ -537,9 +537,7 @@ def _collect_hosted_usage(
                         _bounded_usage_timestamp(attempt, item["occurred_at"]),
                         attempt.created_at,
                     )
-                bucket = _bucket_for(
-                    buckets, action, unit, rates.get(dimension, _ZERO)
-                )
+                bucket = _bucket_for(buckets, action, unit, rates.get(dimension, _ZERO))
                 bucket.quantity += quantity
                 bucket.credits += credits
                 attempt_trial_keys.add(str(item["scenario_key"]))
@@ -980,12 +978,16 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     billable_provider_costs: list[Decimal | None] = []
     if job is not None:
         for key, linked_call_id in context.billable_call_keys.items():
-            call = call_by_id.get(linked_call_id) if linked_call_id is not None else None
+            call = (
+                call_by_id.get(linked_call_id) if linked_call_id is not None else None
+            )
             if call is not None:
                 evaluated_call_ids.add(call.id)
             cost_usd: Decimal | None = None
             if call is not None and call.customer_cost_cents is not None:
-                cost_usd = max(_ZERO, Decimal(call.customer_cost_cents) / _CENTS_PER_USD)
+                cost_usd = max(
+                    _ZERO, Decimal(call.customer_cost_cents) / _CENTS_PER_USD
+                )
             elif key in context.receipt_target_costs_cents:
                 cost_usd = max(
                     _ZERO,
