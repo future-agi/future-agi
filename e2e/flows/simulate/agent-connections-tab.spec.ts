@@ -129,7 +129,7 @@ test(
       const keyRow = page.getByTestId('connections-key-row');
       await expect(keyRow).toBeVisible();
       await expect(keyRow).toContainText('9042');
-      await expect(page.getByTestId('connections-replace-key')).toBeVisible();
+      await expect(page.getByTestId('connections-replace-key-button')).toBeVisible();
 
       const tracingRow = page.getByTestId('connections-tracing-row');
       await expect(tracingRow).toContainText(seed.observeProjectName);

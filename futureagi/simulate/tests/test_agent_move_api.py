@@ -550,7 +550,7 @@ def test_move_updates_observability_provider_and_keeps_production_project(
 
     agent, _v1 = _hosted_vapi_agent(organization, workspace)
     project = reserve_production_project(
-        agent, name="move-obs-keep", workspace=workspace
+        agent_definition=agent, name="move-obs-keep", workspace=workspace
     )
     obs = ObservabilityProvider.no_workspace_objects.create(
         project=project,

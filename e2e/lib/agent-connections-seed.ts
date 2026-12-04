@@ -97,7 +97,9 @@ def main():
         activate=False,
     )
     make_production(v1)
-    project = reserve_production_project(agent, name=project_name, workspace=workspace)
+    project = reserve_production_project(
+        agent_definition=agent, name=project_name, workspace=workspace
+    )
 
     scenario = Scenarios.objects.create(
         name=f"e2e-conn-scenario-{suffix}",
