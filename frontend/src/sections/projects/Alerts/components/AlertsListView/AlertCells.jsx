@@ -96,10 +96,17 @@ const STATUS_CELL_ROLE = {
   warning: "warning",
   healthy: "success",
   resolved: "success",
+  needs_project: "warning",
+};
+
+// A monitor without a project never runs until one is linked.
+const STATUS_CELL_LABEL = {
+  needs_project: "Needs a project",
 };
 
 export const StatusCell = ({ value }) => {
   if (!value) return "-";
+  const status = _.toLower(value);
   return (
     <Box
       sx={{
@@ -109,9 +116,9 @@ export const StatusCell = ({ value }) => {
       }}
     >
       <StatusBadge
-        status={_.toLower(value)}
-        role={STATUS_CELL_ROLE[_.toLower(value)] || "neutral"}
-        label={_.capitalize(value)}
+        status={status}
+        role={STATUS_CELL_ROLE[status] || "neutral"}
+        label={STATUS_CELL_LABEL[status] || _.capitalize(value)}
       />
     </Box>
   );

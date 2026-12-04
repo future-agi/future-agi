@@ -4,6 +4,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from model_hub.constants import MAX_EMPTY_DATASET_ROWS
+from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
 from model_hub.serializers.optimize_dataset import (
@@ -364,6 +365,11 @@ class CustomAIModelEditResponseSerializer(serializers.Serializer):
     result = CustomAIModelEditResultSerializer()
 
 
+CUSTOM_METRIC_DATASET_KEYS = frozenset({"environment", "model_version"})
+CUSTOM_METRIC_MAX_DATASETS = 100
+CUSTOM_METRIC_MODEL_VERSION_MAX_LENGTH = 255
+
+
 class CustomMetricMutationRequestSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     model_id = serializers.UUIDField(required=False)
@@ -372,6 +378,46 @@ class CustomMetricMutationRequestSerializer(serializers.Serializer):
     metric_type = serializers.CharField(required=False, allow_blank=True)
     evaluation_type = serializers.CharField(required=False, allow_blank=True)
     datasets = serializers.JSONField(required=False)
+
+    def validate_datasets(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("datasets must be a list.")
+        if len(value) > CUSTOM_METRIC_MAX_DATASETS:
+            raise serializers.ValidationError(
+                f"datasets accepts at most {CUSTOM_METRIC_MAX_DATASETS} entries."
+            )
+        allowed_environments = set(AIModel.EnvTypes.values)
+        for index, dataset in enumerate(value):
+            if not isinstance(dataset, dict):
+                raise serializers.ValidationError(
+                    f"datasets[{index}] must be an object."
+                )
+            if set(dataset.keys()) != CUSTOM_METRIC_DATASET_KEYS:
+                raise serializers.ValidationError(
+                    f"datasets[{index}] must contain exactly the keys "
+                    "environment and model_version."
+                )
+            environment = dataset["environment"]
+            if (
+                not isinstance(environment, str)
+                or environment not in allowed_environments
+            ):
+                raise serializers.ValidationError(
+                    f"datasets[{index}].environment must be one of "
+                    f"{', '.join(sorted(allowed_environments))}."
+                )
+            model_version = dataset["model_version"]
+            if (
+                not isinstance(model_version, str)
+                or not model_version
+                or len(model_version) > CUSTOM_METRIC_MODEL_VERSION_MAX_LENGTH
+            ):
+                raise serializers.ValidationError(
+                    f"datasets[{index}].model_version must be a non-empty "
+                    f"string of at most {CUSTOM_METRIC_MODEL_VERSION_MAX_LENGTH} "
+                    "characters."
+                )
+        return value
 
 
 class CustomMetricTestRequestSerializer(serializers.Serializer):
@@ -974,6 +1020,26 @@ class OptimizeDatasetMutationRequestSerializer(StrictInputSerializer):
     )
     prompt = serializers.CharField(required=False, allow_blank=True)
     variables = serializers.JSONField(required=False)
+
+    VERSION_MAX_LENGTH = 255
+
+    def validate_environment(self, value):
+        # Accept an environment label ("Training") or its numeric code ("1");
+        # the model UI posts the numeric code.
+        labels = set(AIModel.EnvTypes.values)
+        codes = {str(AIModel.EnvTypes.get_env_num_types(label)) for label in labels}
+        if value not in labels and value not in codes:
+            raise serializers.ValidationError(
+                "Environment must be one of: " + ", ".join(sorted(labels)) + "."
+            )
+        return value
+
+    def validate_version(self, value):
+        if len(value) > self.VERSION_MAX_LENGTH:
+            raise serializers.ValidationError(
+                f"Version must be at most {self.VERSION_MAX_LENGTH} characters."
+            )
+        return value
 
 
 class OptimizeDatasetFilterSerializer(serializers.Serializer):
@@ -2163,6 +2229,53 @@ class FeedbackDetailsResponseSerializer(serializers.Serializer):
     result = FeedbackDetailsResultSerializer()
 
 
+class EvalApiLogRowQuerySerializer(serializers.Serializer):
+    log_id = serializers.UUIDField(required=True)
+    order = serializers.CharField(required=False, allow_blank=True)
+    include_source_navigation = serializers.ChoiceField(
+        choices=("true", "false"), required=False
+    )
+
+    def get_fields(self):
+        # The ``source`` query parameter is added here: as a class attribute it
+        # would shadow DRF's ``Field.source`` (a str), which mypy rejects.
+        fields = {}
+        for name, field in super().get_fields().items():
+            fields[name] = field
+            if name == "order":
+                fields["source"] = serializers.CharField(
+                    required=False, allow_blank=True
+                )
+        return fields
+
+    def validate_include_source_navigation(self, value):
+        return value == "true"
+
+
+class EvalLogSourceNavigationSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=(
+            "ready",
+            "no_reference",
+            "unsupported_source",
+            "unsupported_target",
+            "incomplete_reference",
+            "invalid_reference",
+            "ambiguous_reference",
+            "unavailable",
+            "source_not_recorded",
+            "temporarily_unavailable",
+        )
+    )
+    kind = serializers.ChoiceField(choices=("trace", "voice_call"), allow_null=True)
+    project_id = serializers.UUIDField(allow_null=True)
+    trace_id = serializers.UUIDField(allow_null=True)
+    span_id = serializers.CharField(
+        max_length=255, trim_whitespace=False, allow_null=True
+    )
+    retryable = serializers.BooleanField()
+
+
 class EvalApiLogRowResponseResultSerializer(serializers.Serializer):
     log_id = serializers.UUIDField()
     created_at = serializers.DateTimeField()
@@ -2176,11 +2289,13 @@ class EvalApiLogRowResponseResultSerializer(serializers.Serializer):
     error_localizer_status = serializers.CharField(required=False, allow_blank=True)
     error_localizer_message = serializers.CharField(required=False, allow_blank=True)
     dataset_id = serializers.UUIDField(required=False, allow_null=True)
-    span_id = serializers.UUIDField(required=False, allow_null=True)
+    # The evaluated span's id as stored, e.g. a 16-hex OTel id for Observe.
+    span_id = serializers.CharField(required=False, allow_null=True)
     trace_id = serializers.UUIDField(required=False, allow_null=True)
     prompt_id = serializers.UUIDField(required=False, allow_null=True)
     optimization_id = serializers.UUIDField(required=False, allow_null=True)
     experiment_id = serializers.UUIDField(required=False, allow_null=True)
+    source_navigation = EvalLogSourceNavigationSerializer(required=False)
 
 
 class EvalApiLogRowResponseSerializer(serializers.Serializer):

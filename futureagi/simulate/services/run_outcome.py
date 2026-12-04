@@ -1,0 +1,376 @@
+"""A run's verdict and pass rate: the one rule every run and summary payload reports, so no client re-derives it."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from typing import TypedDict
+
+from django.db.models import Case, CharField, Count, F, Q, Value, When
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Coalesce
+
+from simulate.constants.run_outcome import OutcomeStatus
+from simulate.models import (
+    CallExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    TestExecution,
+)
+from simulate.services.run_results_v3_scoring import (
+    CANCELLED_CALL_STATUSES,
+    HARNESS_ERROR,
+    SKIPPED_HARNESS_STATUSES,
+)
+
+_TERMINAL = frozenset(
+    {
+        TestExecution.ExecutionStatus.COMPLETED,
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    }
+)
+# A call's own outcome when it ran with no pass or fail, whatever its receipt's status.
+NO_SCORE = "no_score"
+
+
+class OutcomeCounts(TypedDict):
+    """A run's calls by outcome. Passed is scored passes only: a call with no score is counted apart."""
+
+    passed: int
+    failed: int
+    errored: int
+    skipped: int
+    no_score: int
+
+
+class ReceiptTally(TypedDict):
+    """A hosted run's receipts: by receipt status, and how many of each status are calls with no score."""
+
+    by_status: dict[str, int]
+    no_score_by_status: dict[str, int]
+
+
+class RunOutcome(TypedDict):
+    # None for a run with no counts: no verdict was computed.
+    outcome_status: OutcomeStatus | None
+    # Passed over scored calls (passed, failed, skipped); infrastructure errors are reported separately and excluded.
+    pass_rate: int | None
+    # The pass rate's base; None for a run with no counts.
+    scored: int | None
+
+
+class OutcomeFields(TypedDict):
+    """The outcome counts a run payload carries (None for a run without receipts) and its verdict."""
+
+    outcome_passed: int | None
+    outcome_failed: int | None
+    outcome_errored: int | None
+    outcome_skipped: int | None
+    # Calls the user stopped: neither errored nor failed, and outside the pass rate.
+    outcome_cancelled: int | None
+    outcome_no_score: int | None
+    outcome_status: OutcomeStatus | None
+    pass_rate: int | None
+    scored: int | None
+
+
+class CallStatusCounts(TypedDict):
+    """A run's calls by lifecycle: completed, and failed or cancelled."""
+
+    completed: int
+    failed: int
+
+
+_ZERO: OutcomeCounts = {
+    "passed": 0,
+    "failed": 0,
+    "errored": 0,
+    "skipped": 0,
+    "no_score": 0,
+}
+
+
+def pass_rate(*, passed: int, base: int) -> int | None:
+    """Passed over ``base``, rounded half up to a whole percent; None when the base is empty."""
+    if not base:
+        return None
+    return (200 * passed + base) // (2 * base)
+
+
+def run_outcome(*, status: str, counts: OutcomeCounts | None) -> RunOutcome:
+    """A run's verdict and pass rate from its lifecycle status and its calls' outcomes.
+
+    Infrastructure errors are outside the pass-rate denominator; ``counts`` None gives no verdict and no rate."""
+    if counts is None:
+        return {"outcome_status": None, "pass_rate": None, "scored": None}
+    lifecycle = status.lower()
+    passed = counts["passed"]
+    not_passed = counts["failed"] + counts["skipped"]
+    completed = lifecycle == TestExecution.ExecutionStatus.COMPLETED
+    verdict: OutcomeStatus
+    if lifecycle not in _TERMINAL:
+        verdict = "running"
+    elif lifecycle == TestExecution.ExecutionStatus.CANCELLED:
+        verdict = "cancelled"
+    elif (
+        completed
+        and not_passed == 0
+        and not passed
+        and (counts["no_score"] or counts["errored"])
+    ):
+        verdict = "no_score"
+    elif completed and not_passed == 0:
+        verdict = "passed"
+    else:
+        verdict = "failed"
+    base = passed + not_passed
+    return {
+        "outcome_status": verdict,
+        "pass_rate": pass_rate(passed=passed, base=base),
+        "scored": base,
+    }
+
+
+def call_counts(calls: CallStatusCounts) -> OutcomeCounts:
+    """The counts of a run without receipts on the runs list: its completed calls as passed and its failed or
+    cancelled calls as failed."""
+    return {**_ZERO, "passed": calls["completed"], "failed": calls["failed"]}
+
+
+def call_outcome_counts(
+    outcomes: dict[str, int], *, environment_errors: int = 0
+) -> OutcomeCounts:
+    """Count ordinary call errors against the run; only hosted environment errors stay unscored."""
+    return {
+        "passed": outcomes.get("passed", 0),
+        "failed": outcomes.get("failed", 0)
+        + outcomes.get("error", 0)
+        - environment_errors,
+        "errored": environment_errors,
+        "skipped": outcomes.get("inconclusive", 0),
+        "no_score": outcomes.get(NO_SCORE, 0),
+    }
+
+
+def receipt_counts(tally: ReceiptTally) -> OutcomeCounts:
+    """The counts a hosted run is judged by: each receipt by its status, except that a passed receipt whose call has
+    no score is counted as no score rather than passed."""
+    by_status = tally["by_status"]
+    no_score = tally["no_score_by_status"]
+    return {
+        "passed": by_status.get("passed", 0) - no_score.get("passed", 0),
+        "failed": by_status.get("failed", 0),
+        "errored": by_status.get("errored", 0),
+        "skipped": by_status.get("skipped", 0),
+        "no_score": sum(no_score.values()),
+    }
+
+
+def outcome_fields(
+    *,
+    status: str,
+    receipts: ReceiptTally | None,
+    calls: CallStatusCounts | None,
+) -> OutcomeFields:
+    """A run payload's outcome counts and verdict.
+
+    Infrastructure errored receipts are reported separately and excluded from failure counts and scoring."""
+    if receipts is not None:
+        counts: OutcomeCounts | None = receipt_counts(receipts)
+    elif calls is not None:
+        counts = call_counts(calls)
+    else:
+        counts = None
+    by_status = receipts["by_status"] if receipts is not None else None
+    return {
+        # A passed receipt whose call has no score is not a pass, as `receipt_counts` reads it.
+        "outcome_passed": (
+            receipts["by_status"].get("passed", 0)
+            - receipts["no_score_by_status"].get("passed", 0)
+            if receipts is not None
+            else None
+        ),
+        "outcome_failed": (
+            by_status.get("failed", 0) if by_status is not None else None
+        ),
+        "outcome_errored": (
+            by_status.get("errored", 0) if by_status is not None else None
+        ),
+        "outcome_skipped": (
+            by_status.get("skipped", 0) if by_status is not None else None
+        ),
+        "outcome_cancelled": (
+            by_status.get("cancelled", 0) if by_status is not None else None
+        ),
+        "outcome_no_score": (
+            sum(receipts["no_score_by_status"].values())
+            if receipts is not None
+            else None
+        ),
+        **run_outcome(status=status, counts=counts),
+    }
+
+
+def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
+    """Each receipt's call outcome and graded outcome, as run tallies read them.
+
+    Annotate both by name, in this order (``outcome`` reads ``call_outcome``):
+    ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
+    the type checker see the annotated fields.
+    """
+    return (
+        # A receipt with no execution (a registration's own call) reads its
+        # registration's call.
+        Coalesce(
+            KeyTextTransform(
+                "harness_outcome_status", "execution__call_execution__call_metadata"
+            ),
+            KeyTextTransform(
+                "harness_outcome_status", "scenario__call_execution__call_metadata"
+            ),
+            Value(""),
+            output_field=CharField(),
+        ),
+        # A call the user stopped is its own count, never an error; a skipped
+        # scenario stays skipped.
+        Case(
+            When(
+                (
+                    Q(execution__call_execution__status__in=CANCELLED_CALL_STATUSES)
+                    | Q(
+                        execution__isnull=True,
+                        scenario__call_execution__status__in=CANCELLED_CALL_STATUSES,
+                    )
+                )
+                & ~Q(status__in=SKIPPED_HARNESS_STATUSES),
+                then=Value("cancelled"),
+            ),
+            # An errored receipt explicitly attributed to the agent is a failed
+            # verdict. Other errors are infrastructure health data and remain
+            # errored, outside the pass-rate base.
+            When(
+                status="errored",
+                body__failure__domain="agent",
+                then=Value("failed"),
+            ),
+            # Ingestion keeps the sealed status even when grading the call finds an
+            # environment fault.
+            When(
+                Q(status__in=("passed", "failed"), call_outcome__in=HARNESS_ERROR)
+                & (
+                    Q(body__failure__domain__isnull=True)
+                    | ~Q(body__failure__domain="agent")
+                ),
+                then=Value("errored"),
+            ),
+            # A failed receipt its call has no score for (only checks its proof
+            # never verified failed) is not the agent's failure: counted with the
+            # no-score calls, outside the pass rate.
+            When(
+                Q(status="failed") & Q(call_outcome=NO_SCORE),
+                then=Value(NO_SCORE),
+            ),
+            default=F("status"),
+            output_field=CharField(),
+        ),
+    )
+
+
+def graded_receipt_outcome(outcome: str, call_outcome: str) -> str:
+    """One receipt's outcome as ``receipt_counts`` counts it.
+
+    ``outcome`` and ``call_outcome`` come from ``receipt_outcome_expressions``. A
+    passed receipt whose call has no score is counted as no score, not passed.
+    """
+    if outcome == "passed" and call_outcome == NO_SCORE:
+        return NO_SCORE
+    return outcome
+
+
+def receipt_outcome_counts(
+    job_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, ReceiptTally]:
+    """Each job's receipts counted by status, and how many of each belong to a call with no score.
+
+    A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted. ``job_ids`` must
+    already be scoped to the caller."""
+    job_ids = list(job_ids)
+    tallies: dict[uuid.UUID, ReceiptTally] = {}
+    if not job_ids:
+        return tallies
+    from simulate.services.hosted_harness import current_receipt_filter
+
+    current = Q(pk__in=[])
+    for job in HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
+        "id", "current_attempt_number", "payload"
+    ):
+        current |= Q(job_id=job.pk) & current_receipt_filter(job)
+    receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
+        execution__isnull=True, scenario__call_execution__deleted=True
+    )
+    call_outcome, outcome = receipt_outcome_expressions()
+    for row in (
+        HostedHarnessReceipt.no_workspace_objects.filter(current)
+        .exclude(receipt_of_deleted_call)
+        .annotate(call_outcome=call_outcome, outcome=outcome)
+        .values("job_id", "outcome", "call_outcome")
+        .annotate(count=Count("id"))
+        .order_by()
+    ):
+        tally = tallies.setdefault(
+            row["job_id"], {"by_status": {}, "no_score_by_status": {}}
+        )
+        status = row["outcome"]
+        tally["by_status"][status] = tally["by_status"].get(status, 0) + row["count"]
+        if row["call_outcome"] == NO_SCORE:
+            tally["no_score_by_status"][status] = (
+                tally["no_score_by_status"].get(status, 0) + row["count"]
+            )
+    # A call stopped before its receipt arrived (its seal timed out, or its sandbox never started) is cancelled too.
+    for row in (
+        CallExecution.no_workspace_objects.filter(
+            test_execution__hosted_harness_job__id__in=job_ids,
+            status__in=CANCELLED_CALL_STATUSES,
+            deleted=False,
+            hosted_harness_execution__receipt__isnull=True,
+            hosted_registration__receipts__isnull=True,
+        )
+        .annotate(
+            harness_status=Coalesce(
+                KeyTextTransform("harness_outcome_status", "call_metadata"),
+                Value(""),
+                output_field=CharField(),
+            )
+        )
+        .exclude(harness_status__in=SKIPPED_HARNESS_STATUSES)
+        .values("test_execution__hosted_harness_job__id")
+        .annotate(count=Count("id"))
+        .order_by()
+    ):
+        tally = tallies.setdefault(
+            row["test_execution__hosted_harness_job__id"],
+            {"by_status": {}, "no_score_by_status": {}},
+        )
+        tally["by_status"]["cancelled"] = (
+            tally["by_status"].get("cancelled", 0) + row["count"]
+        )
+    return tallies
+
+
+def hosted_receipt_outcomes(
+    execution_ids: Iterable[uuid.UUID], *, organization_id: uuid.UUID
+) -> dict[uuid.UUID, ReceiptTally]:
+    """Each hosted run's receipt tally by its execution id; a run with no hosted job of the caller's organisation is
+    absent. ``execution_ids`` must already be scoped to the caller's workspace."""
+    jobs = dict(
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id__in=list(execution_ids), organization_id=organization_id
+        ).values_list("test_execution_id", "id")
+    )
+    tallies = receipt_outcome_counts(jobs.values())
+    empty: ReceiptTally = {"by_status": {}, "no_score_by_status": {}}
+    return {
+        execution_id: tallies.get(job_id, empty)
+        for execution_id, job_id in jobs.items()
+    }

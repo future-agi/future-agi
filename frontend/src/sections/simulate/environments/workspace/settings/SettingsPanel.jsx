@@ -8,6 +8,9 @@ import SectionCard from "../../components/SectionCard";
 import CopyField from "../../components/CopyField";
 import { validateEnvName, MAX_ENV_NAME } from "../renameEnvironment";
 import { envVarGroups } from "./envVarGroups";
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
 
@@ -40,6 +43,7 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   // the input follows the detail until then (§6 may resolve after first render).
   const currentName = detail?.overview?.name ?? env?.name ?? "";
   const rename = useRenameEnvironment();
+  const { canEdit } = useSimulationAccess();
   const [nameDraft, setNameDraft] = useState(null);
   const [nameError, setNameError] = useState(null);
   const displayName = nameDraft ?? currentName;
@@ -100,19 +104,29 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                         onChange={(e) => setNameDraft(e.target.value)}
                         error={Boolean(nameError)}
                         helperText={nameError || `1–${MAX_ENV_NAME} characters.`}
-                        inputProps={{ maxLength: MAX_ENV_NAME + 1 }}
+                        inputProps={{
+                          maxLength: MAX_ENV_NAME + 1,
+                          readOnly: !canEdit,
+                        }}
                         sx={{ flex: 1, maxWidth: 460 }}
                       />
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={saveName}
-                        disabled={!nameChanged || rename.isPending}
-                        color="inherit"
-                        sx={{ mt: { sm: 0.25 } }}
+                      <ViewerLock
+                        locked={!canEdit}
+                        title={WORKSPACE_COPY.viewer.rename}
                       >
-                        {rename.isPending ? "Renaming…" : "Rename"}
-                      </Button>
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={saveName}
+                          disabled={
+                            !canEdit || !nameChanged || rename.isPending
+                          }
+                          color="inherit"
+                          sx={{ mt: { sm: 0.25 } }}
+                        >
+                          {rename.isPending ? "Renaming…" : "Rename"}
+                        </Button>
+                      </ViewerLock>
                     </Stack>
                     <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.625 }}>
                       Renaming changes the identifier used by runs and SDK clients.
@@ -229,11 +243,21 @@ function envVarRows(groups) {
     ...groups.secrets.map((name) => ({ key: name, kind: "Secret", masked: true })),
     ...Object.entries(groups.config).map(([key, value]) => ({
       key,
-      value: String(value),
+      value: configText(value),
       kind: "Config",
       masked: false,
     })),
   ];
+}
+
+// A code agent's config holds its declared tools: list them by name, and show any other
+// structured value as JSON rather than "[object Object]".
+function configText(value) {
+  if (Array.isArray(value) && value.every((item) => item?.name)) {
+    return value.map((item) => item.name).join(", ");
+  }
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  return String(value);
 }
 
 /**

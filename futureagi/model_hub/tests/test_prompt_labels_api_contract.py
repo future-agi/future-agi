@@ -1,7 +1,9 @@
 import json
+import uuid
 from pathlib import Path
 
 import pytest
+from django.db.models import Q
 from rest_framework import status as http_status
 
 from accounts.models.workspace import Workspace
@@ -311,3 +313,276 @@ def test_prompt_label_assignment_default_and_lookup_lifecycle(
     )
     assert remove_response.status_code == http_status.HTTP_200_OK
     assert not version_two.labels.filter(id=custom_label_id).exists()
+
+
+def _version_label_ids(version):
+    return set(
+        PromptVersion.labels.through.objects.filter(
+            promptversion_id=version.id
+        ).values_list("promptlabel_id", flat=True)
+    )
+
+
+@pytest.mark.django_db
+def test_assign_multiple_labels_rejects_version_from_other_workspace(
+    auth_client, organization, workspace, user
+):
+    system_response = auth_client.post("/model-hub/prompt-labels/create-system-labels/")
+    assert system_response.status_code == http_status.HTTP_200_OK
+    production_label = PromptLabel.no_workspace_objects.get(
+        name="Production",
+        organization__isnull=True,
+        type=LabelTypeChoices.SYSTEM.value,
+    )
+
+    other_workspace = Workspace.objects.create(
+        name="Prompt Label Assign Other Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    other_template = PromptTemplate.no_workspace_objects.create(
+        name="Prompt Label Assign Other Template",
+        organization=organization,
+        workspace=other_workspace,
+        created_by=user,
+    )
+    other_v1 = PromptVersion.no_workspace_objects.create(
+        original_template=other_template,
+        template_version="v1",
+        is_default=True,
+    )
+    other_v2 = PromptVersion.no_workspace_objects.create(
+        original_template=other_template,
+        template_version="v2",
+        is_default=False,
+    )
+    other_v1.labels.add(production_label)
+
+    hidden_response = auth_client.post(
+        "/model-hub/prompt-labels/assign-multiple-labels/",
+        {
+            "template_version_id": str(other_v2.id),
+            "label_ids": [str(production_label.id)],
+        },
+        format="json",
+    )
+
+    assert hidden_response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert "Template version does not exist" in str(hidden_response.json()["result"])
+    assert _version_label_ids(other_v1) == {production_label.id}
+    assert _version_label_ids(other_v2) == set()
+
+    own_template = PromptTemplate.no_workspace_objects.create(
+        name="Prompt Label Assign Own Template",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    own_v1 = PromptVersion.no_workspace_objects.create(
+        original_template=own_template,
+        template_version="v1",
+        is_default=True,
+    )
+    own_v2 = PromptVersion.no_workspace_objects.create(
+        original_template=own_template,
+        template_version="v2",
+        is_default=False,
+    )
+    own_v1.labels.add(production_label)
+
+    own_response = auth_client.post(
+        "/model-hub/prompt-labels/assign-multiple-labels/",
+        {
+            "template_version_id": str(own_v2.id),
+            "label_ids": [str(production_label.id)],
+        },
+        format="json",
+    )
+
+    assert own_response.status_code == http_status.HTTP_200_OK
+    assert _version_label_ids(own_v1) == set()
+    assert _version_label_ids(own_v2) == {production_label.id}
+    assert _version_label_ids(other_v1) == {production_label.id}
+
+
+def test_workspace_filter_matches_request_workspace_filter():
+    from types import SimpleNamespace
+
+    from model_hub.utils.workspace_scope import (
+        request_workspace_filter,
+        workspace_filter,
+    )
+
+    # Unsaved model instances: hashable, so Q equality can compare them.
+    organization_id = uuid.uuid4()
+    default_workspace = Workspace(
+        id=uuid.uuid4(), organization_id=organization_id, is_default=True
+    )
+    other_workspace = Workspace(
+        id=uuid.uuid4(), organization_id=organization_id, is_default=False
+    )
+
+    for candidate in (default_workspace, other_workspace):
+        for field_name in ("workspace", "original_template__workspace"):
+            assert workspace_filter(
+                candidate, field_name=field_name
+            ) == request_workspace_filter(
+                SimpleNamespace(workspace=candidate), field_name=field_name
+            )
+
+    assert workspace_filter(other_workspace) == Q(workspace=other_workspace)
+    assert workspace_filter(None) == Q()
+
+
+def _template_with_two_versions(organization, workspace, user, name):
+    template = PromptTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    first = PromptVersion.no_workspace_objects.create(
+        original_template=template,
+        template_version="v1",
+        is_default=True,
+    )
+    second = PromptVersion.no_workspace_objects.create(
+        original_template=template,
+        template_version="v2",
+        is_default=False,
+    )
+    label = PromptLabel.no_workspace_objects.create(
+        name=f"{name} Label",
+        organization=organization,
+        workspace=workspace,
+        type=LabelTypeChoices.CUSTOM.value,
+    )
+    return template, first, second, label
+
+
+def _label_version_ids(label):
+    return set(
+        PromptVersion.labels.through.objects.filter(
+            promptlabel_id=label.id
+        ).values_list("promptversion_id", flat=True)
+    )
+
+
+@pytest.mark.django_db
+def test_assign_labels_locks_parent_template_before_version(
+    organization, workspace, user
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from model_hub.services.prompt_label import assign_labels_to_version
+
+    _, _, second, label = _template_with_two_versions(
+        organization, workspace, user, "Prompt Label Lock Order"
+    )
+
+    with CaptureQueriesContext(connection) as captured:
+        assign_labels_to_version(str(second.id), [str(label.id)], user, workspace)
+
+    locking = [
+        query["sql"]
+        for query in captured.captured_queries
+        if "FOR UPDATE" in query["sql"]
+    ]
+    assert len(locking) == 2, locking
+    assert 'FROM "model_hub_prompttemplate"' in locking[0]
+    assert 'FOR UPDATE OF "model_hub_prompttemplate"' in locking[0]
+    assert 'FROM "model_hub_promptversion"' in locking[1]
+    assert _label_version_ids(label) == {second.id}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_label_assignments_keep_label_on_one_version(
+    organization, workspace, user
+):
+    """Two assignments of one label to sibling versions must not both stick.
+
+    The first call pauses after writing its label row, inside its transaction,
+    until the second call is either waiting on a lock or has finished. Without
+    a shared lock on the parent template, the second call commits next to the
+    first one and the label ends up on both versions.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import close_old_connections, connection
+
+    from model_hub.services.prompt_label import assign_labels_to_version
+
+    _, first, second, label = _template_with_two_versions(
+        organization, workspace, user, "Prompt Label Concurrent Assign"
+    )
+    first_written = Event()
+    second_done = Event()
+    second_pid = []
+
+    def second_waiting_on_lock():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted)",
+                [second_pid[0]],
+            )
+            return cursor.fetchone()[0]
+
+    def pause_after_label_write(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if (
+            not first_written.is_set()
+            and 'INSERT INTO "model_hub_promptversion_labels"' in sql
+        ):
+            first_written.set()
+            deadline = time.monotonic() + 10
+            while not second_done.is_set():
+                if second_pid and second_waiting_on_lock():
+                    break
+                assert time.monotonic() < deadline, (
+                    "Second assignment neither waited nor finished"
+                )
+                time.sleep(0.05)
+        return result
+
+    def run_first():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '8s'")
+            with connection.execute_wrapper(pause_after_label_write):
+                assign_labels_to_version(
+                    str(first.id), [str(label.id)], user, workspace
+                )
+        finally:
+            connection.close()
+
+    def run_second():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '8s'")
+                cursor.execute("SELECT pg_backend_pid()")
+                second_pid.append(cursor.fetchone()[0])
+            assert first_written.wait(10), "First assignment did not write its label"
+            try:
+                assign_labels_to_version(
+                    str(second.id), [str(label.id)], user, workspace
+                )
+            finally:
+                second_done.set()
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_call = pool.submit(run_first)
+        second_call = pool.submit(run_second)
+        first_call.result(timeout=30)
+        second_call.result(timeout=30)
+
+    assert first_written.is_set() and second_done.is_set()
+    assert _label_version_ids(label) == {second.id}

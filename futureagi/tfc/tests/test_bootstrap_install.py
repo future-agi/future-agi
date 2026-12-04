@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
 from tfc.management.commands import bootstrap_install as command
@@ -68,6 +69,7 @@ def recorded_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         "clickhouse_native_schema",
         lambda log, timeout: steps.append(f"clickhouse {timeout}"),
     )
+    monkeypatch.setattr(command, "metrics_schema", lambda log: steps.append("metrics"))
     monkeypatch.setattr(
         command, "property_catalog", lambda log: steps.append("catalog")
     )
@@ -96,6 +98,7 @@ def test_runs_every_step_in_order(local_operator, recorded_steps) -> None:
         "wait Temporal",
         "migrate",
         "clickhouse 321",
+        "metrics",
         "catalog",
         "search attributes",
         "cdc",
@@ -243,10 +246,43 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     command.migrate_and_seed(logged.append)
 
     # createcachetable failing is logged and does not stop the bootstrap.
-    assert [name for name, _ in ran] == ["migrate", "seed_system_evals"]
+    assert [name for name, _ in ran] == [
+        "migrate",
+        "seed_system_evals",
+        "seed_ready_environments",
+    ]
     assert ran[0][1] == {"interactive": False, "verbosity": 1}
     assert connected == ["model_hub_seed_default_prompt_labels"]
     assert any("createcachetable failed (continuing)" in line for line in logged)
+
+
+def test_ready_environments_failure_never_stops_the_bootstrap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failing(name, log, **options):
+        raise CommandError("2 ready environment(s) were not registered")
+
+    monkeypatch.setattr(command, "call", failing)
+    logged: list[str] = []
+
+    command.ready_environments(logged.append)
+
+    assert logged == [
+        "seed_ready_environments failed (continuing): "
+        "2 ready environment(s) were not registered"
+    ]
+
+
+def test_ready_environments_refused_authorization_is_fatal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(name, log, **options):
+        raise command.BootstrapError("seed_ready_environments is not authorized here.")
+
+    monkeypatch.setattr(command, "call", refused)
+
+    with pytest.raises(command.BootstrapError):
+        command.ready_environments(lambda _: None)
 
 
 def test_clickhouse_native_schema_failure_is_fatal(
@@ -266,6 +302,28 @@ def test_clickhouse_native_schema_failure_is_fatal(
         command.clickhouse_native_schema(lambda _: None, 42)
 
     assert seen == [["--phase", "native", "--apply", "--timeout", "42"]]
+
+
+def test_metrics_schema_applies_and_a_failure_never_stops_the_bootstrap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracer.services.derived_metrics import schema_install
+
+    seen: list[list[str]] = []
+    exits = [0, 2]
+    monkeypatch.setattr(
+        schema_install, "main", lambda argv: seen.append(argv) or exits.pop(0)
+    )
+    logged: list[str] = []
+
+    command.metrics_schema(logged.append)
+    assert logged[0] == "Metrics schema ..."
+    assert logged[1].startswith("Metrics schema done in ")
+    # A failing run (drift here) never stops the bootstrap.
+    command.metrics_schema(logged.append)
+    assert logged[3].startswith("Metrics schema done in ")
+
+    assert seen == [["--apply", "--advisory"], ["--apply", "--advisory"]]
 
 
 def test_wait_tcp_gives_up_with_an_actionable_message(
@@ -925,7 +983,8 @@ def test_register_search_attributes_adds_only_the_missing_ones(
     assert service.requests == [
         ("list", "futureagi-helm"),
         ("add", "futureagi-helm", sorted(SEARCH_ATTRIBUTE_NAMES[1:])),
-        ("list", "futureagi-helm"),
+        ("list", "futureagi-helm"),  # Verify the add before returning.
+        ("list", "futureagi-helm"),  # The second registration is a no-op.
     ]
     assert logged == [
         "registered the eval-task search attributes",

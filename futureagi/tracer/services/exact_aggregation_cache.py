@@ -58,7 +58,6 @@ _DEFAULT_REFRESH_RECONCILE_SECONDS = 5
 _DEFAULT_REFRESH_STATUS_TIMEOUT_SECONDS = 0.5
 _DEFAULT_REFRESH_FAILURE_SECONDS = 5 * 60
 _CACHE_FENCE_FALLBACK_LOCK = RLock()
-_ALLOWED_EXACT_AGGREGATION_TASK_QUEUES = frozenset({"tasks_xl", "exact_aggregation"})
 _DEFAULT_MAX_INFLIGHT_PER_SCOPE = 2
 # Open-window revalidation (``read_or_schedule_exact_snapshot``) applies only to
 # the Observe charts that read the hour-stable toolbar window: the three
@@ -280,12 +279,37 @@ def _canonical_json(value: Any) -> str:
     )
 
 
+# B7 (SKILLS_LOAD_VIA_DENYLIST) is applied in the SQL, which only runs on a
+# miss. An identity that can read skill loads (a SKILL filter item, a
+# skill.* column, a skill-version split) therefore keys on the active
+# denylist, so a change reads as a miss rather than serving loads it now
+# denies. The match is deliberately broad: a false positive only costs one
+# recompute after a denylist change. Other identities, and every identity
+# while the denylist is empty, keep their keys byte for byte. A worker whose
+# denylist differs mid-restart computes other lock keys, so its refresh is
+# fenced out at activation and cannot publish under this key.
+_SKILL_IDENTITY_MARKER = "skill"
+
+
+def _skill_load_via_key_suffix() -> str:
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_load_via_denylist_fingerprint,
+    )
+
+    fingerprint = skill_load_via_denylist_fingerprint()
+    # Canonical JSON escapes control characters, so no identity ends in "\n".
+    return f"\nskill-load-via-denylist:{fingerprint}" if fingerprint else ""
+
+
 def snapshot_cache_key(namespace: str, identity: Any) -> str:
     """Return a tenant-safe fixed-width key for one normalized query."""
 
     if not namespace:
         raise ValueError("snapshot namespace is required")
-    digest = hashlib.sha256(_canonical_json(identity).encode("utf-8")).hexdigest()
+    canonical = _canonical_json(identity)
+    if _SKILL_IDENTITY_MARKER in canonical.lower():
+        canonical += _skill_load_via_key_suffix()
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return f"exact-aggregation:v{_CACHE_VERSION}:{namespace}:{digest}"
 
 
@@ -849,19 +873,9 @@ def _refresh_status_timeout_seconds() -> float:
 
 
 def _configured_exact_aggregation_task_queue() -> str | None:
-    """Return an explicitly supported queue, or fail closed on configuration drift."""
+    from tfc.temporal.queues import configured_exact_aggregation_task_queue
 
-    task_queue = str(
-        getattr(settings, "EXACT_AGGREGATION_TASK_QUEUE", "tasks_xl")
-    ).strip()
-    if task_queue in _ALLOWED_EXACT_AGGREGATION_TASK_QUEUES:
-        return task_queue
-    logger.error(
-        "exact_aggregation_task_queue_invalid",
-        configured_queue=task_queue,
-        allowed_queues=sorted(_ALLOWED_EXACT_AGGREGATION_TASK_QUEUES),
-    )
-    return None
+    return configured_exact_aggregation_task_queue()
 
 
 def _decorate(snapshot: ExactAggregationSnapshot) -> Any:

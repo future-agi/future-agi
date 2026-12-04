@@ -431,6 +431,12 @@ if [ "$1" = "compose" ]; then
           printf 'backend  | Applying accounts.%04d_auto... OK\n' "$line"
           line=$((line + 1))
         done
+      elif [ "$FAGI_STUB_MIGRATIONS" = "retrying" ]; then
+        line=1
+        while [ "$line" -le "$polls" ]; do
+          printf 'backend  | Applying accounts.0001_initial...\n'
+          line=$((line + 1))
+        done
       else
         printf 'backend  | poll %s: waiting for the database to accept connections\n' "$polls"
       fi
@@ -784,7 +790,13 @@ def test_the_admin_password_reaches_create_user_on_stdin_only(
     if typed:
         script, environment, state = _installer_sandbox(tmp_path)
         # The last answer declines the one-time automatic-update opt-in.
-        answers = ["abhijai@futureagi.com", "Abhijai", ADMIN_PASSWORD, ADMIN_PASSWORD, "n"]
+        answers = [
+            "abhijai@futureagi.com",
+            "Abhijai",
+            ADMIN_PASSWORD,
+            ADMIN_PASSWORD,
+            "n",
+        ]
         code, _, stderr = _run_installer(
             script, environment, typed="\n".join(answers + [""]).encode(), timeout=120
         )
@@ -876,7 +888,9 @@ def test_installer_extends_the_readiness_window_while_migrations_are_applying(
     assert code == 0, stderr
     applied = [
         int(match)
-        for match in re.findall(r"migrations in progress \((\d+) applied\)", stdout)
+        for match in re.findall(
+            r"migrations in progress \((\d+) migration attempts seen\)", stdout
+        )
     ]
     assert applied == sorted(applied)
     assert len(applied) >= 5
@@ -884,6 +898,28 @@ def test_installer_extends_the_readiness_window_while_migrations_are_applying(
     assert "Backend healthy at http://localhost:8000" in stdout
     assert "did not become fully ready" not in stdout + stderr
     assert _readiness_ticks(state) >= 20
+
+
+def test_installer_reports_repeated_migration_attempts(tmp_path: Path) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_HEALTH="after:20", FAGI_STUB_MIGRATIONS="retrying"
+    )
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (
+        "migrations in progress (2 migration attempts seen), extending the readiness window"
+        in stdout
+    )
+    assert "applied)" not in stdout + stderr
+
+
+def test_installers_label_migration_progress_as_attempts() -> None:
+    suffix = " migration attempts seen), extending the readiness window"
+    assert "(${migrations_applied}" + suffix in _read(INSTALL_SH)
+    powershell = _read(INSTALL_PS1)
+    assert "($migrationsApplied" + suffix in powershell
+    assert "applied), extending" not in powershell
 
 
 def test_installer_gives_up_at_the_base_timeout_when_the_backend_stalls(
@@ -936,7 +972,7 @@ def test_installer_stops_extending_at_the_absolute_readiness_ceiling(
 
     assert code == 1
     assert "still waiting on backend /health/ on port 8000" in stderr
-    assert "migrations in progress (50 applied)" in stdout
+    assert "migrations in progress (50 migration attempts seen)" in stdout
     assert 40 <= _readiness_ticks(state) <= 70
 
 
@@ -1912,7 +1948,10 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
     assert builds[:4] == [
         "build -t futureagi/future-agi:local -f futureagi/Dockerfile.oss "
         "--build-arg IMAGE_VARIANT=slim futureagi",
-        "build -t futureagi/frontend:local frontend",
+        # The Skills trace UI and the Insights hub stay off unless a local
+        # builder opts in.
+        "build -t futureagi/frontend:local --build-arg VITE_SKILL_TRACES=off "
+        "--build-arg VITE_INSIGHTS_HUB=off frontend",
         "build -t futureagi/fi-collector:local fi-collector",
         "build -t futureagi/agentcc-gateway:local agentcc-gateway",
     ]
@@ -2210,7 +2249,9 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     script, environment, _ = _installer_sandbox(tmp_path)
 
     # A blank email skips the account; "n" declines the automatic-update opt-in.
-    code, stdout, stderr = _run_installer(script, environment, typed=b"\nn\n", timeout=120)
+    code, stdout, stderr = _run_installer(
+        script, environment, typed=b"\nn\n", timeout=120
+    )
 
     assert code == 0, stderr
     notice = stdout.index("this install registers with api.futureagi.com")
@@ -2471,7 +2512,8 @@ def test_the_first_trace_goes_to_the_collector_url_the_app_shows(
     tmp_path: Path, setting: str, url: str
 ) -> None:
     """The compose files give the app FI_COLLECTOR_PUBLIC_URL with the same
-    default; the setup screen and SDK snippet in the UI show it."""
+    default; the setup screen and SDK snippet in the UI show it as
+    FI_TRACES_URL. FI_BASE_URL stays on the API."""
     script, environment, _ = _installer_sandbox(tmp_path, CI="1")
     (script.parents[1] / ".env").write_text(
         SANDBOX_ENV_EXAMPLE + setting, encoding="utf-8"
@@ -2480,8 +2522,37 @@ def test_the_first_trace_goes_to_the_collector_url_the_app_shows(
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert f'FI_BASE_URL="{url}"' in stdout
+    assert f'FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="{url}"' in stdout
     assert f"     Traces       {url}  (OTLP/HTTP" in stdout
+
+
+@pytest.mark.parametrize(
+    "setting, url",
+    [
+        ("BASE_URL=https://api.example.com/\n", "https://api.example.com"),
+        ("VITE_HOST_API=http://localhost:8100\n", "http://localhost:8100"),
+        (
+            "VITE_HOST_API=http://localhost:8100\nBASE_URL=https://api.example.com\n",
+            "https://api.example.com",
+        ),
+    ],
+)
+def test_the_first_trace_calls_the_api_url_the_app_shows(
+    tmp_path: Path, setting: str, url: str
+) -> None:
+    """The in-app SDK snippet's FI_BASE_URL (settings.FI_API_PUBLIC_URL):
+    BASE_URL, then VITE_HOST_API, then the published API port, without a
+    trailing slash."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + setting, encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert f'FI_BASE_URL="{url}" FI_TRACES_URL="http://localhost:4318"' in stdout
+    assert 'pip install -U "fi-instrumentation-otel>=1.5.0"' in stdout
 
 
 def _standalone_build(text: str) -> str:

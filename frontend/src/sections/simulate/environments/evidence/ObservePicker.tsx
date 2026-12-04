@@ -1,0 +1,609 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Collapse,
+  IconButton,
+  Link,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableRow,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
+import ContentSkeleton from "src/components/content-skeleton";
+import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import Iconify from "src/components/iconify";
+import ListToolbar from "src/components/list-toolbar";
+import StatusBadge from "src/components/status-badge";
+import { useDebounce } from "src/hooks/use-debounce";
+import { fDateTime } from "src/utils/format-time";
+import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
+import {
+  defaultScope,
+  makeScope,
+  presetWindow,
+  scopeApiFilters,
+  withDate,
+} from "src/sections/projects/observeScope";
+import {
+  MAX_IMPORT_SOURCES,
+  fetchObservePage,
+  observeSelection,
+  searchFilter,
+  useEvidencePeek,
+  useObserveRows,
+  type ObserveRow,
+} from "src/api/simulate-environments/evidenceReview";
+import { observeHref } from "./evidence.constants";
+import PanelFooter from "./PanelFooter";
+import type {
+  ObserveKind,
+  ObservePicks,
+  ObservePreselect,
+  SourcePanelEnv,
+} from "./sourcePanel";
+import { KIND_NOUN, OBSERVE_COPY } from "./reviewCopy";
+
+type Picked = ObservePicks & { kind: ObserveKind };
+
+interface ObservePickerProps {
+  env: SourcePanelEnv;
+  project: { id: string; name: string };
+  voice: boolean;
+  preselected: ObservePreselect | null;
+  onContinue: (picks: Picked) => void;
+  // The drawer's pinned footer, for Continue; null while Draft settings shows.
+  footer: HTMLElement | null;
+}
+
+// Sessions read the Observe Sessions filters; traces and calls read the trace
+// filters, as the LLM Tracing grid does for both.
+const unitOf = (kind: ObserveKind) =>
+  kind === "session" ? "sessions" : "traces";
+const MONO = { fontFamily: "monospace", typography: "s3" };
+
+// What is picked: rows one by one, or every row matching the filter but the
+// ones unticked since.
+type Selection =
+  | { mode: "ids"; ids: Set<string> }
+  | { mode: "all"; count: number; excluded: Set<string> };
+const NONE: Selection = { mode: "ids", ids: new Set() };
+
+const pickedCount = (selection: Selection) =>
+  selection.mode === "ids"
+    ? selection.ids.size
+    : Math.max(selection.count - selection.excluded.size, 0);
+const isPicked = (selection: Selection, id: string) =>
+  selection.mode === "ids"
+    ? selection.ids.has(id)
+    : !selection.excluded.has(id);
+
+const formatTotal = (total: number | null, lowerBound: boolean) =>
+  total == null
+    ? "—"
+    : `${total.toLocaleString("en-US")}${lowerBound ? "+" : ""}`;
+
+const duration = (ms: number | null) => {
+  if (ms == null) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1000;
+  return seconds < 60
+    ? `${seconds.toFixed(1)} s`
+    : `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+};
+
+// One source, opened under its row: the first turns, the tool calls and
+// whether its starting state was recorded, redacted as the review shows it.
+function Peek({
+  envId,
+  projectId,
+  kind,
+  row,
+}: {
+  envId: string;
+  projectId: string;
+  kind: ObserveKind;
+  row: ObserveRow;
+}) {
+  const peek = useEvidencePeek(envId, { projectId, kind, id: row.id });
+  const href = observeHref(projectId, kind, {
+    source_id: row.id,
+    started_at: row.startedAt,
+  });
+  if (peek.isLoading)
+    return <ContentSkeleton variant="rows" rows={3} sx={{ py: 1 }} />;
+  if (peek.error || !peek.data)
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {OBSERVE_COPY.peekError}
+        </Typography>
+        <Button size="small" onClick={() => peek.refetch()}>
+          Retry
+        </Button>
+      </Stack>
+    );
+  const data = peek.data;
+  return (
+    <Stack spacing={0.5} sx={{ py: 1 }} data-testid={`observe-peek-${row.id}`}>
+      {data.turns.map((turn, index) => (
+        <Typography
+          key={index}
+          sx={{ typography: "s1", color: "text.secondary" }}
+        >
+          <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>
+            {turn.role === "user" ? OBSERVE_COPY.caller : OBSERVE_COPY.agent}:
+          </Box>{" "}
+          {turn.text}
+        </Typography>
+      ))}
+      {data.turns_more > 0 ? (
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {OBSERVE_COPY.moreTurns(data.turns_more)}
+        </Typography>
+      ) : null}
+      {data.tool_calls.length ? (
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {data.tool_calls
+            .map((tool) =>
+              tool.failed
+                ? `${tool.name} ${OBSERVE_COPY.toolFailed}`
+                : tool.name,
+            )
+            .join(" · ")}
+        </Typography>
+      ) : null}
+      <Typography
+        sx={{
+          typography: "s3",
+          color:
+            data.starting_state === "recorded"
+              ? "text.tertiary"
+              : "status.warning.main",
+        }}
+      >
+        {data.starting_state === "recorded"
+          ? OBSERVE_COPY.startingRecorded
+          : OBSERVE_COPY.startingMissing}
+      </Typography>
+      {href ? (
+        <Link
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="hover"
+          sx={{ typography: "s3", alignSelf: "flex-start" }}
+        >
+          {OBSERVE_COPY.openInObserve}
+        </Link>
+      ) : null}
+    </Stack>
+  );
+}
+
+// The pick step of "From production": the kind, a search, the Observe date and
+// filters, and the rows, each with a checkbox and an inline peek. "Select all
+// N matching" switches to the filter itself, so any size works.
+export default function ObservePicker({
+  env,
+  project,
+  voice,
+  preselected,
+  onContinue,
+  footer,
+}: ObservePickerProps) {
+  const kinds: ObserveKind[] = voice ? ["call"] : ["session", "trace"];
+  const startKind =
+    preselected?.kind && kinds.includes(preselected.kind)
+      ? preselected.kind
+      : kinds[0];
+  const [kind, setKind] = useState<ObserveKind>(startKind);
+  // A select-all from Observe brings its filter: the list shows what it picks.
+  const [scope, setScope] = useState(() =>
+    preselected?.selection
+      ? makeScope({
+          unit: unitOf(startKind),
+          filters: preselected.selection.filter as never[],
+        })
+      : defaultScope(unitOf(startKind)),
+  );
+  const [search, setSearch] = useState("");
+  const term = useDebounce(search.trim(), 300) as string;
+  const [selection, setSelection] = useState<Selection>(() => {
+    if (preselected?.selection)
+      return {
+        mode: "all",
+        count: 0,
+        excluded: new Set(preselected.selection.exclude_ids ?? []),
+      };
+    return { mode: "ids", ids: new Set(preselected?.ids ?? []) };
+  });
+  const fromObserve = useRef(
+    Boolean(preselected?.ids?.length || preselected?.selection),
+  );
+  const [counting, setCounting] = useState(false);
+  const [capError, setCapError] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+
+  const filters = useMemo(
+    () => [...scopeApiFilters(scope), ...searchFilter(kind, term)],
+    [scope, kind, term],
+  );
+  const list = useObserveRows({ kind, projectId: project.id, filters });
+  const rows = useMemo(
+    () => list.data?.pages.flatMap((page) => page.rows) ?? [],
+    [list.data],
+  );
+  const first = list.data?.pages[0];
+  const total = first?.total ?? null;
+  const lowerBound = Boolean(first?.totalIsLowerBound);
+  const degraded = Boolean(list.data?.pages.some((page) => page.degraded));
+
+  // The count drives the cost warning, so it must be exact: a lower-bound
+  // total is counted again. Over one import's cap, nothing is selected.
+  const countAll = async () => {
+    setCapError(false);
+    let all = total ?? 0;
+    if (lowerBound && kind !== "call") {
+      setCounting(true);
+      try {
+        const exact = await fetchObservePage({
+          kind,
+          projectId: project.id,
+          filters,
+          exact: true,
+        });
+        all = exact.total ?? all;
+      } finally {
+        setCounting(false);
+      }
+    }
+    if (all > MAX_IMPORT_SOURCES) {
+      setCapError(true);
+      return null;
+    }
+    return all;
+  };
+
+  // A select-all brought from Observe is counted the same way, once its
+  // filter's first page is in.
+  const handedAll = useRef(selection.mode === "all");
+  useEffect(() => {
+    if (!handedAll.current || total == null) return;
+    handedAll.current = false;
+    countAll()
+      .then((all) =>
+        setSelection((current) => {
+          if (current.mode !== "all") return current;
+          return all == null ? NONE : { ...current, count: all };
+        }),
+      )
+      // Fail closed: not counted means nothing picked. "Select all" counts again.
+      .catch(() => setSelection(NONE));
+    // Counted once, when the first page's total is known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [total]);
+
+  // A changed filter, date or search means another set: "all matching" no
+  // longer names what was counted, so it clears, as the Sessions grid does.
+  const filterKey = JSON.stringify(filters);
+  const firstFilterKey = useRef(filterKey);
+  useEffect(() => {
+    if (filterKey === firstFilterKey.current) return;
+    firstFilterKey.current = filterKey;
+    setSelection((current) => (current.mode === "all" ? NONE : current));
+    setCapError(false);
+  }, [filterKey]);
+
+  // The next page loads as the end of the list scrolls into view.
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage)
+        fetchNextPage();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const toggle = (id: string) =>
+    setSelection((current) => {
+      if (current.mode === "ids") {
+        const ids = new Set(current.ids);
+        if (ids.has(id)) ids.delete(id);
+        else ids.add(id);
+        return { mode: "ids", ids };
+      }
+      const excluded = new Set(current.excluded);
+      if (excluded.has(id)) excluded.delete(id);
+      else excluded.add(id);
+      return { ...current, excluded };
+    });
+
+  const selectAll = async () => {
+    const all = await countAll();
+    if (all != null)
+      setSelection({ mode: "all", count: all, excluded: new Set() });
+  };
+
+  const changeKind = (next: ObserveKind | null) => {
+    if (!next || next === kind) return;
+    setKind(next);
+    setSelection(NONE);
+    setScope((current) => makeScope({ ...current, unit: unitOf(next) }));
+    setOpen(null);
+  };
+
+  const count = pickedCount(selection);
+  const totalText = formatTotal(total, lowerBound);
+  const onContinueClick = () =>
+    onContinue({
+      kind,
+      count,
+      projectId: project.id,
+      projectName: project.name,
+      ...(selection.mode === "all"
+        ? {
+            ids: rows
+              .filter((row) => isPicked(selection, row.id))
+              .map((r) => r.id),
+            selection: observeSelection(kind, project.id, filters, [
+              ...selection.excluded,
+            ]),
+          }
+        : { ids: [...selection.ids] }),
+    });
+
+  const noun = KIND_NOUN[kind];
+  let body;
+  if (list.isLoading) {
+    body = <ContentSkeleton variant="rows" rows={6} sx={{ mt: 1 }} />;
+  } else if (list.error) {
+    body = (
+      <ErrorState
+        title={OBSERVE_COPY.loadError}
+        onRetry={() => list.refetch()}
+        sx={{ mt: 1 }}
+      />
+    );
+  } else if (!rows.length) {
+    body = (
+      <EmptyState
+        variant="no-results"
+        title={OBSERVE_COPY.empty(kind)}
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() =>
+              setScope((current) =>
+                withDate(current, "30D", presetWindow("30D")),
+              )
+            }
+          >
+            {OBSERVE_COPY.widen}
+          </Button>
+        }
+      />
+    );
+  } else {
+    body = (
+      <Table size="small" data-testid="observe-rows">
+        <TableBody>
+          {rows.map((row) => {
+            const opened = open === row.id;
+            return (
+              <Fragment key={row.id}>
+                <TableRow hover>
+                  <TableCell padding="checkbox">
+                    <Checkbox
+                      size="small"
+                      checked={isPicked(selection, row.id)}
+                      onChange={() => toggle(row.id)}
+                      inputProps={{
+                        "aria-label": `Pick ${noun} ${row.id.slice(0, 8)}`,
+                      }}
+                    />
+                  </TableCell>
+                  <TableCell sx={{ ...MONO, whiteSpace: "nowrap" }}>
+                    {row.id.slice(0, 8)}
+                  </TableCell>
+                  <TableCell sx={{ maxWidth: 320 }}>
+                    <Typography noWrap sx={{ typography: "s1" }}>
+                      {row.title}
+                    </Typography>
+                  </TableCell>
+                  <TableCell
+                    sx={{ whiteSpace: "nowrap", color: "text.tertiary" }}
+                  >
+                    {row.startedAt ? fDateTime(row.startedAt) : ""}
+                  </TableCell>
+                  <TableCell
+                    sx={{ whiteSpace: "nowrap", color: "text.tertiary" }}
+                  >
+                    {duration(row.durationMs)}
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: "nowrap" }}>
+                    {kind === "session" && row.traces != null ? (
+                      <Typography
+                        sx={{ typography: "s3", color: "text.tertiary" }}
+                      >
+                        {OBSERVE_COPY.traces(row.traces)}
+                      </Typography>
+                    ) : null}
+                    {row.failed ? (
+                      <StatusBadge
+                        role="danger"
+                        label={OBSERVE_COPY.failed}
+                        size="sm"
+                      />
+                    ) : null}
+                  </TableCell>
+                  <TableCell padding="checkbox" align="right">
+                    <IconButton
+                      size="small"
+                      aria-expanded={opened}
+                      aria-label={`${opened ? OBSERVE_COPY.hidePeek : OBSERVE_COPY.peek} ${row.id.slice(0, 8)}`}
+                      onClick={() => setOpen(opened ? null : row.id)}
+                    >
+                      <Iconify
+                        icon={
+                          opened
+                            ? "solar:alt-arrow-up-linear"
+                            : "solar:alt-arrow-down-linear"
+                        }
+                        width={16}
+                      />
+                    </IconButton>
+                  </TableCell>
+                </TableRow>
+                {opened ? (
+                  <TableRow>
+                    <TableCell colSpan={7} sx={{ py: 0 }}>
+                      <Collapse in>
+                        <Peek
+                          envId={env.id}
+                          projectId={project.id}
+                          kind={kind}
+                          row={row}
+                        />
+                      </Collapse>
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+              </Fragment>
+            );
+          })}
+        </TableBody>
+      </Table>
+    );
+  }
+
+  return (
+    <Stack data-testid="observe-panel">
+      <Box sx={{ px: 2, pt: 2 }}>
+        <Typography sx={{ typography: "m3", fontWeight: "fontWeightMedium" }}>
+          {OBSERVE_COPY.title}
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {OBSERVE_COPY.subtitle(project.name)}
+        </Typography>
+        <ListToolbar sx={{ flexWrap: "wrap", rowGap: 1 }}>
+          {kinds.length > 1 ? (
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={kind}
+              onChange={(_, next) => changeKind(next)}
+            >
+              {kinds.map((one) => (
+                <ToggleButton key={one} value={one}>
+                  {OBSERVE_COPY.kinds[one]}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          ) : (
+            <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+              {OBSERVE_COPY.kinds[kind]}
+            </Typography>
+          )}
+          <FormSearchField
+            searchQuery={search}
+            onChange={(event: { target: { value: string } }) =>
+              setSearch(event.target.value)
+            }
+            placeholder={OBSERVE_COPY.search}
+            inputProps={{ "aria-label": OBSERVE_COPY.search, maxLength: 200 }}
+            sx={{ width: 260 }}
+          />
+          <ScopeFilterBar
+            projectId={project.id}
+            unit={unitOf(kind)}
+            scope={scope}
+            onChange={setScope}
+          />
+        </ListToolbar>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ py: 1 }}
+          data-testid="observe-count"
+        >
+          <Typography
+            sx={{ typography: "s1", color: "text.secondary", flex: 1 }}
+          >
+            {count
+              ? OBSERVE_COPY.picked(
+                  count,
+                  selection.mode === "all"
+                    ? selection.count.toLocaleString("en-US")
+                    : totalText,
+                )
+              : OBSERVE_COPY.inRange(totalText, kind)}
+            {fromObserve.current && count
+              ? ` · ${OBSERVE_COPY.preselected(count)}`
+              : ""}
+          </Typography>
+          {selection.mode === "all" ? (
+            <Button size="small" onClick={() => setSelection(NONE)}>
+              {OBSERVE_COPY.clearSelection}
+            </Button>
+          ) : (
+            <LoadingButton
+              size="small"
+              variant="outlined"
+              disabled={!rows.length}
+              loading={counting}
+              onClick={selectAll}
+            >
+              {OBSERVE_COPY.selectAll(totalText)}
+            </LoadingButton>
+          )}
+        </Stack>
+        {capError ? (
+          <Alert severity="warning" sx={{ mb: 1 }}>
+            {OBSERVE_COPY.overCap(kind)}
+          </Alert>
+        ) : null}
+        {degraded ? (
+          <Alert severity="info" sx={{ mb: 1 }}>
+            {OBSERVE_COPY.degraded}
+          </Alert>
+        ) : null}
+      </Box>
+      <Box sx={{ px: 2, maxHeight: 420, overflow: "auto" }}>
+        {body}
+        <Box ref={sentinel} sx={{ height: 1 }} />
+        {isFetchingNextPage ? (
+          <ContentSkeleton variant="rows" rows={2} />
+        ) : null}
+      </Box>
+      <PanelFooter slot={footer}>
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          disabled={!count}
+          onClick={onContinueClick}
+        >
+          {count
+            ? OBSERVE_COPY.continueWith(count, kind)
+            : OBSERVE_COPY.pickFirst(kind)}
+        </Button>
+      </PanelFooter>
+    </Stack>
+  );
+}

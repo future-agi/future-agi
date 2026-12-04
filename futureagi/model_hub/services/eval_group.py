@@ -4,7 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from model_hub.models.choices import OwnerChoices, StatusType
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.develop_dataset import Dataset, KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup, History
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
@@ -16,6 +16,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.workspace_scope import workspace_filter
 from model_hub.views.utils.utils import (
     fetch_required_keys_for_eval_template,
     fetch_specific_mapping_for_specific_eval_template,
@@ -292,6 +293,17 @@ def apply_eval_group(
     if not handler_name:
         raise ValueError(f"Unknown page_id: {page_id}. Valid: {list(PageType)}")
 
+    # Every handler stores filters["kb_id"] on the configs it writes, so the
+    # knowledge base must belong to the caller's organization and be visible
+    # from the request workspace before any write.
+    kb_id = (filters or {}).get("kb_id")
+    if kb_id:
+        _org = get_current_organization() or user.organization
+        if not KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_filter(workspace), id=kb_id, organization=_org
+        ).exists():
+            raise ValueError("Knowledge base not found")
+
     handler = globals()[handler_name]
     return handler(
         eval_group,
@@ -324,14 +336,20 @@ def apply_eval_group_to_observation_span(
     model = filters.get("model", None)
     error_localizer = filters.get("error_localizer", False)
 
+    # Both deduplication and name allocation must see previously applied groups,
+    # including configs the read replica has not applied yet.
     # Pre-fetch existing configs for deduplication by template_id + mapping
-    existing_configs = CustomEvalConfig.objects.filter(
-        eval_group=eval_group,
-        kb_id__id=kb_id,
-        model=model,
-        error_localizer=error_localizer,
-        project=project,
-    ).select_related("eval_template")
+    existing_configs = (
+        CustomEvalConfig.objects.using("default")
+        .filter(
+            eval_group=eval_group,
+            kb_id__id=kb_id,
+            model=model,
+            error_localizer=error_localizer,
+            project=project,
+        )
+        .select_related("eval_template")
+    )
 
     existing_configs_lookup = {
         (
@@ -342,9 +360,13 @@ def apply_eval_group_to_observation_span(
     }
 
     # Count existing configs per template for versioning
-    naming_configs = CustomEvalConfig.objects.filter(
-        eval_group=eval_group, eval_template__in=eval_templates, project=project
-    ).values_list("eval_template_id", "name")
+    naming_configs = (
+        CustomEvalConfig.objects.using("default")
+        .filter(
+            eval_group=eval_group, eval_template__in=eval_templates, project=project
+        )
+        .values_list("eval_template_id", "name")
+    )
 
     template_names_count = {}
     for template_id, _name in naming_configs:

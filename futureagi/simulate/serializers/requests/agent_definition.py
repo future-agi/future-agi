@@ -1,17 +1,26 @@
 import re
+from typing import Any
 
 from rest_framework import serializers
 
+from simulate.constants.agent_filters import (
+    AGENT_ENVIRONMENT_FILTERS,
+    AGENT_OBSERVE_FILTERS,
+    AGENT_SOURCE_FILTERS,
+)
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
+from simulate.serializers.requests.production_project import (
+    ProductionProjectFieldsMixin,
+)
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
 
 
-class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
+class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for POST /agent-definitions/create/.
     Validates all incoming fields for agent definition creation.
@@ -164,6 +173,7 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """Object-level validations that depend on multiple fields."""
+        attrs = super().validate(attrs)
         agent_type = attrs.get("agent_type")
         contact_number = attrs.get("contact_number")
         inbound = attrs.get("inbound", True)
@@ -285,12 +295,13 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class AgentDefinitionEditRequestSerializer(serializers.Serializer):
+class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for PUT /agent-definitions/{id}/edit/.
     All fields are optional to support partial updates.
     """
 
+    source_version_id = serializers.UUIDField(required=False)
     observability_enabled = serializers.BooleanField(required=False)
     agent_name = serializers.CharField(max_length=255, required=False)
     agent_type = serializers.ChoiceField(
@@ -411,21 +422,45 @@ class AgentDefinitionBulkDeleteRequestSerializer(serializers.Serializer):
     )
 
 
+class OneOrManyField(serializers.ListField):
+    swagger_collection_format = "multi"
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            data = [data]
+        return super().to_internal_value(data)
+
+
 class AgentDefinitionFilterSerializer(serializers.Serializer):
     """
     Serializer for validating GET /agent-definitions/ query parameters.
     """
 
     search = serializers.CharField(required=False, allow_blank=True, default="")
-    agent_type = serializers.ChoiceField(
-        choices=AgentTypeChoices.choices,
+    agent_type = OneOrManyField(
+        child=serializers.ChoiceField(
+            choices=AgentTypeChoices.choices, allow_blank=True
+        ),
         required=False,
-        allow_blank=True,
-        allow_null=True,
+    )
+    source: Any = OneOrManyField(
+        child=serializers.ChoiceField(choices=AGENT_SOURCE_FILTERS),
+        required=False,
+    )
+    environments = OneOrManyField(
+        child=serializers.ChoiceField(choices=AGENT_ENVIRONMENT_FILTERS),
+        required=False,
+    )
+    observe = OneOrManyField(
+        child=serializers.ChoiceField(choices=AGENT_OBSERVE_FILTERS),
+        required=False,
     )
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1)
+
+    def validate_agent_type(self, value):
+        return [agent_type for agent_type in value if agent_type]
 
 
 class AgentRunsQuerySerializer(serializers.Serializer):

@@ -211,11 +211,14 @@ class TestGetAgentSuggestions:
 
         mock_get_agent_def_from_sessions.return_value = None
 
-        with patch(
-            "tracer.utils.replay_session._get_next_replay_scenario_version",
-            return_value=1,
-        ), patch(
-            "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+        with (
+            patch(
+                "tracer.utils.replay_session._get_next_replay_scenario_version",
+                return_value=1,
+            ),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+            ),
         ):
             exists, suggestions, agent_def = get_agent_suggestions(
                 mock_project, "trace", [str(uuid.uuid4())], False
@@ -238,11 +241,14 @@ class TestGetAgentSuggestions:
 
         mock_get_agent_def_from_sessions.return_value = None
 
-        with patch(
-            "tracer.utils.replay_session._get_next_replay_scenario_version",
-            return_value=1,
-        ), patch(
-            "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+        with (
+            patch(
+                "tracer.utils.replay_session._get_next_replay_scenario_version",
+                return_value=1,
+            ),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+            ),
         ):
             exists, suggestions, agent_def = get_agent_suggestions(
                 mock_project, "trace", [], False
@@ -636,12 +642,15 @@ class TestGetTranscriptsFromSessionQuery:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
 
-        with patch(
-            "tracer.services.clickhouse.v2.get_reader",
-            return_value=mock_reader,
-        ), patch(
-            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
-            return_value=set(),
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
         ):
             result = _get_transcripts_from_session_query(mock_queryset)
 
@@ -679,12 +688,15 @@ class TestGetTranscriptsFromSessionQuery:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
 
-        with patch(
-            "tracer.services.clickhouse.v2.get_reader",
-            return_value=mock_reader,
-        ), patch(
-            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
-            return_value=set(),
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
         ):
             result = _get_transcripts_from_session_query(mock_queryset)
 
@@ -737,12 +749,15 @@ class TestGetTranscriptsFromSessionQuery:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
 
-        with patch(
-            "tracer.services.clickhouse.v2.get_reader",
-            return_value=mock_reader,
-        ), patch(
-            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
-            return_value=set(),
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
         ):
             result = _get_transcripts_from_session_query(mock_queryset)
 
@@ -821,12 +836,20 @@ class TestVoiceRawLogFromClickHouse:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
         trace_query = MagicMock()
-        trace_query.values_list.return_value.first.return_value = span.trace_id
+        trace_query.values_list.return_value.first.return_value = (
+            span.trace_id,
+            span.project_id,
+        )
 
         with patch(
             "tracer.services.clickhouse.v2.get_reader", return_value=mock_reader
         ):
-            return _extract_voice_trace_original_config(trace_query)
+            config = _extract_voice_trace_original_config(trace_query)
+        # The span read is pinned to the trace's own project.
+        mock_reader.list_by_trace.assert_called_once_with(
+            span.trace_id, project_id=str(span.project_id)
+        )
+        return config
 
     def test_original_config_reads_a_json_string_raw_log(self):
         span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
@@ -840,6 +863,20 @@ class TestVoiceRawLogFromClickHouse:
         assert config["first_message"] == "Hello, how can I help?"
         assert config["contact_number"] == "+15550100001"
         assert config["model"] == "gpt-4o"
+
+    def test_a_redacted_caller_number_is_no_contact_number(self):
+        # A redacting project stores the caller's number as a token; with no
+        # phoneNumber object there is no number to replay.
+        raw_log = {
+            key: value for key, value in _VAPI_RAW_LOG.items() if key != "phoneNumber"
+        }
+        raw_log["customer"] = {"number": "<PHONE_NUMBER>"}
+        span = _ch_conversation_span(json.dumps(raw_log))
+
+        config = self._read_first_span_config(span)
+
+        assert config is not None
+        assert config["contact_number"] == ""
 
     def test_unparseable_raw_log_has_no_config(self):
         span = _ch_conversation_span("{not json")
@@ -1026,6 +1063,7 @@ class TestResolveAgentDefinitionForProject:
 
     def test_empty_and_no_providers_returns_none(self, project):
         from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
         result = _resolve_agent_definition_for_project(project)
         assert result is None
 

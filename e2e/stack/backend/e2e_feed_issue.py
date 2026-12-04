@@ -3,6 +3,7 @@
 import uuid
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -11,7 +12,14 @@ from rest_framework.views import APIView
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
 from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
+
+
+class E2EIssueAnalysisRequest(serializers.Serializer):
+    mechanism = serializers.CharField(max_length=10_000)
+    suggested_change = serializers.CharField(max_length=10_000)
+    wrong_if = serializers.CharField(max_length=10_000)
 
 
 class E2EIssueRequest(serializers.Serializer):
@@ -20,7 +28,7 @@ class E2EIssueRequest(serializers.Serializer):
     title = serializers.CharField(max_length=200, required=False)
     source = serializers.ChoiceField(choices=["scanner", "eval"], required=False)
     status = serializers.ChoiceField(
-        choices=["for_review", "escalating", "acknowledged", "resolved"],
+        choices=["for_review", "reopened", "escalating", "acknowledged", "resolved"],
         required=False,
     )
     severity = serializers.ChoiceField(
@@ -29,6 +37,7 @@ class E2EIssueRequest(serializers.Serializer):
     occurrences = serializers.IntegerField(min_value=0, required=False)
     issue_group = serializers.CharField(max_length=100, required=False)
     issue_category = serializers.CharField(max_length=100, required=False)
+    analysis = E2EIssueAnalysisRequest(required=False)
 
 
 class E2EFeedIssueView(APIView):
@@ -66,6 +75,9 @@ class E2EFeedIssueView(APIView):
                 before = issue_snapshot(issue)
             else:
                 title = data.get("title") or "E2E Error Feed issue"
+                # The real feed defaults to a last_seen window. A newly seeded
+                # issue must be visible there without rewriting its list response.
+                now = timezone.now()
                 issue = TraceErrorGroup.no_workspace_objects.create(
                     project=project,
                     cluster_id=f"E2E-{uuid.uuid4().hex[:8].upper()}",
@@ -77,9 +89,28 @@ class E2EFeedIssueView(APIView):
                         data.get("severity"), data.get("severity", "medium")
                     ),
                     error_count=data.get("occurrences", 1),
+                    first_seen=now,
+                    last_seen=now,
                     issue_group=data.get("issue_group", ""),
                     issue_category=data.get("issue_category", ""),
                 )
+                analysis = data.get("analysis")
+                if analysis is not None:
+                    issue.combined_description = analysis["mechanism"]
+                    issue.save(update_fields=["combined_description", "updated_at"])
+                    scope, _ = TraceGroupingScope.no_workspace_objects.get_or_create(
+                        project=project,
+                        defaults={"organization": organization, "workspace": workspace},
+                    )
+                    TraceGroupingIssueState.no_workspace_objects.create(
+                        scope=scope,
+                        cluster=issue,
+                        mechanism={
+                            "mechanism": analysis["mechanism"],
+                            "fix_hypothesis": analysis["suggested_change"],
+                            "falsifier": analysis["wrong_if"],
+                        },
+                    )
                 before = None
             if before is not None:
                 fields = []

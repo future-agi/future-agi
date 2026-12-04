@@ -4,6 +4,8 @@ import math
 
 from rest_framework import serializers
 
+from simulate.types import WORKER_SUBJECT_PREFIX
+
 _SHA256 = r"^sha256:[0-9a-f]{64}$"
 
 
@@ -17,15 +19,6 @@ class HarnessIngressRequestSerializer(serializers.Serializer):
 class HarnessIngressResponseSerializer(serializers.Serializer):
     url = serializers.URLField()
     expires_in_seconds = serializers.IntegerField(min_value=60, max_value=86400)
-
-
-class HarnessIngressProxyRequestSerializer(serializers.Serializer):
-    """Accept arbitrary callback payloads while keeping the relay in the API contract."""
-
-    payload = serializers.JSONField(required=False)
-
-    def to_internal_value(self, data):
-        return {"payload": data}
 
 
 class HarnessGitHubPushRepositorySerializer(serializers.Serializer):
@@ -42,6 +35,15 @@ class HarnessGitHubPushSerializer(serializers.Serializer):
     ref = serializers.CharField(max_length=512)
     deleted = serializers.BooleanField(required=False, default=False)
     repository = HarnessGitHubPushRepositorySerializer()
+
+
+class HarnessGitHubInstallationRefSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+
+
+class HarnessGitHubInstallationSerializer(serializers.Serializer):
+    action = serializers.CharField(max_length=64)
+    installation = HarnessGitHubInstallationRefSerializer()
 
 
 def _reject_non_finite(value: float) -> None:
@@ -75,6 +77,18 @@ class HarnessSubGoalSerializer(serializers.Serializer):
     held = serializers.BooleanField(allow_null=True)
     reason = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     judged = serializers.BooleanField()
+    verdict = serializers.ChoiceField(
+        choices=("pass", "fail", "not_applicable", "inconclusive", "unmeasured"),
+        required=False,
+    )
+    # What the sub-goal was decided from: world_state, transcript, recording, tool_calls.
+    evidence = serializers.ListField(
+        child=serializers.CharField(max_length=64), max_length=16, required=False
+    )
+    # Whose result this is: the task, or one of the agent's workers; reported beside the task verdict.
+    subject = serializers.RegexField(
+        rf"^(task|{WORKER_SUBJECT_PREFIX}.*\S.*)$", required=False, max_length=255
+    )
 
 
 class HarnessMetricEvaluationSerializer(serializers.Serializer):
@@ -145,6 +159,8 @@ class HarnessCallSerializer(serializers.Serializer):
     )
     script_completed = serializers.BooleanField(required=False)
     target_metrics = HarnessTargetMetricsSerializer(required=False, allow_null=True)
+    # Writes the world applied twice after the agent's answer was lost: the agent's failure, whatever the checks say.
+    duplicate_commits = serializers.IntegerField(min_value=0, required=False)
 
 
 HARNESS_FAILURE_DOMAINS = (
@@ -155,6 +171,7 @@ HARNESS_FAILURE_DOMAINS = (
     "infrastructure",
     "grading",
     "platform_sync",
+    "artifact",
 )
 
 
@@ -179,6 +196,8 @@ class HarnessResultReceiptSerializer(serializers.Serializer):
     evaluations = serializers.JSONField()
     call = HarnessCallSerializer(allow_null=True)
     failure = HarnessFailureSerializer(allow_null=True)
+    # Why a scenario was skipped, when the harness gave a reason.
+    reason = serializers.CharField(required=False, max_length=500)
     digest = serializers.RegexField(_SHA256)
 
     def validate_evaluations(self, value):
