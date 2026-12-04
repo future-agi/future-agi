@@ -372,9 +372,15 @@ def configured_ca_locations() -> tuple[str | None, str | None]:
     return certifi.where(), None
 
 
-def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
+def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None):
     if scheme == "https":
-        ca_certs, ca_cert_dir = configured_ca_locations()
+        # A caller's own CA bundle (PEM) replaces the configured trust store.
+        trust: dict[str, Any]
+        if ca_cert_data:
+            trust = {"ca_cert_data": ca_cert_data}
+        else:
+            ca_certs, ca_cert_dir = configured_ca_locations()
+            trust = {"ca_certs": ca_certs, "ca_cert_dir": ca_cert_dir}
         return urllib3.HTTPSConnectionPool(
             pinned_ip,
             port=port,
@@ -383,8 +389,7 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
             assert_hostname=host,
             server_hostname=host,
             cert_reqs="CERT_REQUIRED",
-            ca_certs=ca_certs,
-            ca_cert_dir=ca_cert_dir,
+            **trust,
         )
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
@@ -408,6 +413,7 @@ def safe_fetch(
     follow_redirects: bool = True,
     allow_private: bool = False,
     body: bytes | None = None,
+    ca_cert_data: str | None = None,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -419,6 +425,7 @@ def safe_fetch(
     follow_redirects=False. The connection goes to the
     address that was checked, never to a second lookup. `allow_private` also
     allows private/LAN addresses (an operator's opt-in), never the others.
+    `ca_cert_data` (PEM) replaces the default CA bundle for HTTPS hops.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
@@ -495,7 +502,14 @@ def safe_fetch(
                 hop_headers.pop(sensitive, None)
                 hop_headers.pop(sensitive.lower(), None)
 
-        pool = _open_pinned_pool(parsed.scheme, pinned_ip, host, port, timeout)
+        # The CA bundle is passed only when there is one, so fakes of
+        # _open_pinned_pool that predate it keep working.
+        pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
+        pool = (
+            _open_pinned_pool(*pool_args, ca_cert_data=ca_cert_data)
+            if ca_cert_data
+            else _open_pinned_pool(*pool_args)
+        )
         if deadline is not None:
             pool.ConnectionCls = (
                 _DeadlineHTTPSConnection
