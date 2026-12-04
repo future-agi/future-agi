@@ -11,7 +11,7 @@ import base64
 import hashlib
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode, urljoin, urlparse
+from urllib.parse import urlencode, urlparse
 
 import structlog
 from django.utils import timezone
@@ -55,9 +55,10 @@ def same_origin(first_url: str, second_url: str) -> bool:
     if first_url == second_url:
         return True
     try:
-        return _origin_key(first_url) == _origin_key(second_url)
+        same: bool = _origin_key(first_url) == _origin_key(second_url)
     except ValueError:
         return False
+    return same
 
 
 def clear_authorization(connector) -> list[str]:
