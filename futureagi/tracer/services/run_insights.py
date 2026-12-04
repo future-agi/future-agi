@@ -131,8 +131,7 @@ def run_is_finished(execution) -> bool:
     )
 
 
-def finished_calls(scope: RunScope) -> list[tuple[str, Any]]:
-    """The run's calls a report reads, oldest first, as (id, created_at)."""
+def _finished(scope: RunScope):
     from simulate.models.test_execution import CallExecution
 
     statuses = (
@@ -140,14 +139,25 @@ def finished_calls(scope: RunScope) -> list[tuple[str, Any]]:
         CallExecution.CallStatus.FAILED,
         CallExecution.CallStatus.CANCELLED,
     )
+    return CallExecution._base_manager.filter(
+        test_execution_id=scope.execution.id, deleted=False, status__in=statuses
+    )
+
+
+def finished_calls(scope: RunScope) -> list[tuple[str, Any]]:
+    """The run's calls a report reads, oldest first, as (id, created_at)."""
     return [
         (str(pk), stamp)
-        for pk, stamp in CallExecution._base_manager.filter(
-            test_execution_id=scope.execution.id, deleted=False, status__in=statuses
-        )
+        for pk, stamp in _finished(scope)
         .order_by("created_at", "id")
         .values_list("id", "created_at")
     ]
+
+
+def finished_call_count(scope: RunScope) -> int:
+    """How many calls a report on the run reads: a saved setup shows this, never
+    Observe's default sample."""
+    return _finished(scope).count()
 
 
 def population_for(scope: RunScope) -> list[tuple[str, Any]]:

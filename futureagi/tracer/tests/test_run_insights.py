@@ -196,10 +196,35 @@ class TestLaunch:
     def test_a_run_whose_agent_has_no_project_is_refused_without_a_guess(
         self, auth_client, execution
     ):
+        from accounts.models.user import User
+        from accounts.models.workspace import Workspace
         from tracer.services.simulation_project import SimulationProjectError
 
         calls_of(execution, 2)
-        before = Project.objects.count()
+        # A project of another organisation is in the table, as rows other
+        # tests leave behind are on a shared run: the count must not depend on
+        # which organisation the test client's request leaves in context.
+        other = Organization.objects.create(name="Other organisation")
+        owner = User.objects.create_user(
+            email=f"o-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="x",
+            name="Owner",
+            organization=other,
+        )
+        Project.no_workspace_objects.create(
+            name="Theirs",
+            organization=other,
+            workspace=Workspace.objects.create(
+                name="Other",
+                organization=other,
+                is_default=True,
+                is_active=True,
+                created_by=owner,
+            ),
+            model_type="GenerativeLLM",
+            trace_type="observe",
+        )
+        before = Project.with_simulation.count()
         with patch(
             "tracer.services.simulation_project.ensure_simulation_project",
             side_effect=SimulationProjectError("no"),
@@ -207,8 +232,19 @@ class TestLaunch:
             refused = launch(auth_client, execution)
         assert refused.status_code == status.HTTP_409_CONFLICT
         assert refused.json()["code"] == "no_project"
-        assert Project.objects.count() == before
+        assert Project.with_simulation.count() == before
         assert not InsightConfig.objects.exists()
+
+    def test_a_saved_setup_shows_the_calls_a_report_reads_not_a_default_sample(
+        self, auth_client, execution
+    ):
+        calls_of(execution, 3)
+        saved = made(auth_client.post(at(execution, "configs/"), SPEC, format="json"))
+        assert saved["sample_size"] == 3
+        calls_of(execution, 2)
+        made(launch(auth_client, execution, config_id=saved["id"]))
+        (listed,) = made(auth_client.get(at(execution, "configs/")))["configs"]
+        assert listed["sample_size"] == 5
 
     def test_a_saved_report_runs_again_and_joins_the_one_in_flight(
         self, auth_client, execution
@@ -415,9 +451,10 @@ VIEWS = Path(__file__).resolve().parents[1] / "views"
 READERS = {
     ("insights.py", "InsightConfig", "observe_config"),
     ("insights.py", "InsightRun", "observe_report"),
-    # Observe: the project's list and a launch by config id both carry
-    # ``test_execution__isnull=True`` (checked below).
-    ("insights.py", "InsightConfig", "InsightConfigListView.get"),
+    # Observe's project list and its launch by config id read this one, which
+    # carries ``test_execution__isnull=True`` (checked below).
+    ("insights.py", "InsightConfig", "observe_project_configs"),
+    # The launch's taxonomy reset, of the config it found through that one.
     ("insights.py", "InsightConfig", "InsightRunCreateView.post"),
     # Reports of a config already found through the pair.
     ("insights.py", "InsightRun", "InsightConfigDetailView.delete"),
@@ -459,14 +496,94 @@ def test_no_view_reaches_the_insights_tables_except_through_the_lookups():
 
 
 def test_observes_two_project_keyed_reads_leave_a_runs_rows_out():
+    """Observe's report list and its launch by report id read one function,
+    which leaves a run's rows out; the rule is written there and nowhere else
+    in the two views."""
     source = (VIEWS / "insights.py").read_text()
     for owner in ("class InsightConfigListView", "class InsightRunCreateView"):
         body = source.split(owner, 1)[1].split("\nclass ", 1)[0]
-        assert "test_execution__isnull=True" in body, owner
-    # The two lookups carry it as well.
-    for name in ("def observe_config", "def observe_report"):
+        assert "observe_project_configs(project)" in body, owner
+        assert "test_execution__isnull" not in body, owner
+    for name in (
+        "def observe_project_configs",
+        "def observe_config",
+        "def observe_report",
+    ):
         body = source.split(name, 1)[1].split("\ndef ", 1)[0]
         assert "test_execution__isnull=True" in body, name
+    assert source.count("test_execution__isnull") == 3
+
+
+def _enterprise_imports(path):
+    """The lines of ``path`` that import the enterprise package."""
+    found = []
+    for node in ast.walk(ast.parse(Path(path).read_text())):
+        if isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        elif isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        else:
+            continue
+        if any(name.split(".")[0] == "ee" for name in names):
+            found.append(node.lineno)
+    return found
+
+
+def test_the_runs_files_import_nothing_from_the_enterprise_package():
+    """What a run's report needs from the enterprise package comes through
+    tracer's boundary module."""
+    from tracer.views import run_insights as views
+
+    for module in (views, run_insights):
+        assert _enterprise_imports(module.__file__) == [], module.__name__
+
+
+def test_observes_views_import_the_enterprise_package_no_more_than_before():
+    # Thirteen on the base this change started from.
+    assert len(_enterprise_imports(VIEWS / "insights.py")) <= 13
+
+
+@pytest.mark.django_db
+def test_without_the_enterprise_engine_the_runs_paid_routes_say_not_available(
+    auth_client, execution, monkeypatch
+):
+    """With the licence passing but the engine's code absent, the preview,
+    the estimate and the launch answer as Observe does, not with an error."""
+    from tracer import ee_boundary
+
+    calls_of(execution, 2)
+    # Only the two boundary functions answer "absent"; the pipeline imports.
+    monkeypatch.setattr(ee_boundary, "insights_builtin_engine_version", lambda: None)
+    monkeypatch.setattr(ee_boundary, "insights_spend_type", lambda: None)
+    for tail, body in (
+        ("preview/", {"config": SPEC}),
+        ("estimate/", {}),
+        ("runs/", {"config": SPEC}),
+    ):
+        response = auth_client.post(at(execution, tail), body, format="json")
+        assert response.status_code == status.HTTP_403_FORBIDDEN, (
+            tail,
+            response.content,
+        )
+        assert response.json()["code"] == "feature_unavailable", tail
+    assert not InsightConfig.objects.exists()
+    assert not InsightRun.objects.exists()
+
+
+@pytest.mark.django_db
+def test_without_the_spend_tally_a_runs_preview_and_observes_say_not_available(
+    auth_client, execution, monkeypatch
+):
+    from tracer import ee_boundary
+
+    calls_of(execution, 2)
+    monkeypatch.setattr(ee_boundary, "insights_spend_type", lambda: None)
+    monkeypatch.setattr(observe, "_credits_refused", lambda *a, **k: None)
+    response = auth_client.post(
+        at(execution, "preview/"), {"config": SPEC}, format="json"
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] == "feature_unavailable"
 
 
 def test_a_runs_reads_all_filter_on_the_runs_own_key():
@@ -475,6 +592,53 @@ def test_a_runs_reads_all_filter_on_the_runs_own_key():
         body = source.split(name, 1)[1].split("\ndef ", 1)[0]
         assert "test_execution_id=scope.execution.id" in body
         assert "organization=scope.organization" in body
+
+
+def test_each_route_that_can_refuse_with_409_documents_it():
+    """A route that reads the run's calls or its project can answer 409 (the
+    run has not finished, its project can't be had, its calls are past
+    retention); the generated contract the screen is built on must say so."""
+    from tracer.views import run_insights as views
+
+    refusing = {
+        views.RunInsightConfigsView.post,
+        views.RunInsightPreviewView.post,
+        views.RunInsightEstimateView.post,
+        views.RunInsightRunsView.post,
+    }
+    for handler in refusing:
+        declared = handler._swagger_auto_schema["responses"]
+        assert 409 in declared, handler.__qualname__
+    for view in (
+        views.RunInsightConfigsView,
+        views.RunInsightConfigDetailView,
+        views.RunInsightRunDetailView,
+        views.RunInsightUnitsView,
+        views.RunInsightAskView,
+    ):
+        for method in ("get", "patch", "delete", "post"):
+            handler = getattr(view, method, None)
+            if handler is None or handler in refusing:
+                continue
+            declared = handler._swagger_auto_schema["responses"]
+            assert 409 not in declared, handler.__qualname__
+
+
+@pytest.mark.django_db
+def test_a_report_takes_at_most_eight_attributes(auth_client, execution):
+    attribute = {"type": "string", "description": "d"}
+    nine = [{**attribute, "key": f"k{n}"} for n in range(9)]
+    refused = auth_client.post(
+        at(execution, "configs/"), {**SPEC, "attributes": nine}, format="json"
+    )
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+    assert not InsightConfig.objects.exists()
+    saved = made(
+        auth_client.post(
+            at(execution, "configs/"), {**SPEC, "attributes": nine[:8]}, format="json"
+        )
+    )
+    assert len(saved["attributes"]) == 8
 
 
 # --- the table's own check ----------------------------------------------------

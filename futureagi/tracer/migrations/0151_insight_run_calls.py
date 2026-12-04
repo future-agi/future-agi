@@ -9,7 +9,7 @@
 # transactions and writes queue behind it: run with a short lock_timeout and
 # retry, or off-peak. The new check scans the two small Insights tables once;
 # every existing row has no run and a unit other than calls, so it holds.
-# Rollback: migrate tracer 0149 drops the constraints, the keys and the choice.
+# Rollback: migrate tracer 0150 drops the constraints, the keys and the choice.
 
 import django.db.models.deletion
 from django.db import migrations, models

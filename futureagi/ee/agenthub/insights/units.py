@@ -848,8 +848,12 @@ def load_calls(test_execution_id: str, call_ids: list[str]) -> dict[str, UnitTex
         .filter(id=test_execution_id, deleted=False, run_test__deleted=False)
         .first()
     )
+    if run is None:
+        return {
+            original: _unreadable(original, "not_found") for original in asked.values()
+        }
     found = {}
-    if run is not None and asked:
+    if asked:
         found = {
             str(call.id): call
             for call in CallExecution._base_manager.filter(

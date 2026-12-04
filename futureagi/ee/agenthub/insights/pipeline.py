@@ -29,6 +29,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from functools import partial
+from typing import Any
 
 import structlog
 from django.db import transaction
@@ -64,6 +65,9 @@ from tracer.services.analysis_retention import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Why a call of a run could not be read (units.load_calls marks each).
+UNREAD_REASONS = ("not_found", "refused", "store_failed")
 
 MAX_SAMPLE = 1000
 EXTRACT_WORKERS = 8
@@ -406,7 +410,7 @@ def prepare(run_id: str) -> list[int]:
     # A v2 unit is read whole by the agent: one whose root has no input or
     # output of its own may still hold everything in its spans.
     v2 = insight_agent.is_v2(engine)
-    read_options = {}
+    read_options: dict[str, Any] = {}
     if v2:
         from ee.agenthub.insights.evidence import version_of
 
@@ -433,6 +437,7 @@ def prepare(run_id: str) -> list[int]:
     ready = []
     source_times = []
     unread = 0
+    unread_reasons = dict.fromkeys(UNREAD_REASONS, 0)
     for unit in units:
         text = loaded.get(unit.unit_id)
         if text is not None and (text.metrics or {}).get("unreadable"):
@@ -441,6 +446,8 @@ def prepare(run_id: str) -> list[int]:
             unit.status = "unread"
             unit.error = "This call could not be read."
             unread += 1
+            reason = str(text.metrics["unreadable"])
+            unread_reasons[reason] = unread_reasons.get(reason, 0) + 1
         elif text is None or not (v2 or text.content.strip()):
             unit.status = "skipped"
             unit.error = "No readable input or output."
@@ -456,6 +463,15 @@ def prepare(run_id: str) -> list[int]:
             source_times.append(_aware(text.source_created_at))
             unit.metrics = text.metrics
             ready.append(unit.pk)
+    if run.unit == "calls":
+        # The unit keeps only a generic sentence, so the reason a call could
+        # not be read is logged here, counted, without any call text.
+        logger.info(
+            "insight_calls_unread",
+            run_id=str(run.id),
+            unread=unread,
+            **unread_reasons,
+        )
     earliest = oldest_source(run.source_created_at, *source_times)
     if ready:
         # An unknown source timestamp cannot establish finite-retention eligibility.

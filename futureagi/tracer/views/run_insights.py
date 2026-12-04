@@ -21,6 +21,8 @@ no stop, and no cited media.
 
 from __future__ import annotations
 
+from typing import cast
+
 import structlog
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -42,6 +44,7 @@ from tracer.services.insight_runs import active_report_run, reserve_report_run
 from tracer.services.run_insights import (
     MAX_CALLS,
     RunInsightsRefused,
+    finished_call_count,
     population_for,
     project_for_run,
     resolve_run_scope,
@@ -56,6 +59,10 @@ logger = structlog.get_logger(__name__)
 ERRORS = observe.ERROR_RESPONSES
 # A write also answers a Viewer's 403, which the viewer_denied mark documents.
 WRITE_ERRORS = {code: body for code, body in ERRORS.items() if code != 403}
+# A write that reads the run's calls or its project also answers 409: the run
+# has not finished, its project can't be had, or its calls are past retention.
+RUN_WRITE_ERRORS = dict(sorted({**WRITE_ERRORS, 409: ERRORS[400]}.items()))
+MAX_ATTRIBUTES = 8
 
 
 class RunInsightConfigSerializer(serializers.Serializer):
@@ -71,9 +78,14 @@ class RunInsightConfigSerializer(serializers.Serializer):
     instructions = serializers.CharField(
         max_length=1000, required=False, allow_blank=True
     )
-    attributes = observe.InsightAttributeSerializer(
-        many=True, required=False, max_length=8
-    )
+    attributes = observe.InsightAttributeSerializer(many=True, required=False)
+
+    def validate_attributes(self, value):
+        if len(value) > MAX_ATTRIBUTES:
+            raise serializers.ValidationError(
+                f"Ensure this field has no more than {MAX_ATTRIBUTES} elements."
+            )
+        return value
 
 
 class RunInsightLaunchSerializer(serializers.Serializer):
@@ -176,7 +188,7 @@ class RunInsightConfigsView(InsightsLicenseRequired, APIView):
     @viewer_denied("save a report on calls")
     @validated_request(
         request_serializer=RunInsightConfigSerializer,
-        responses={200: observe.InsightConfigResponseSerializer, **WRITE_ERRORS},
+        responses={200: observe.InsightConfigResponseSerializer, **RUN_WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """Save a report's setup over this run's calls, without running it."""
@@ -192,7 +204,7 @@ class RunInsightConfigsView(InsightsLicenseRequired, APIView):
             workspace_id=scope.workspace_id,
             created_by=request.user,
             test_execution=scope.execution,
-            sample_size=observe.DEFAULT_SAMPLE,
+            sample_size=finished_call_count(scope),
             scope={"label": "Every finished call of this run"},
             **_spec_fields(spec),
         )
@@ -238,71 +250,30 @@ class RunInsightPreviewView(InsightsLicenseRequired, APIView):
     @viewer_denied("preview a report on calls")
     @validated_request(
         request_serializer=RunInsightPreviewSerializer,
-        responses={200: observe.InsightPreviewResponseSerializer, **WRITE_ERRORS},
+        responses={200: observe.InsightPreviewResponseSerializer, **RUN_WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """What a report reads from up to three of the run's calls, on the
         built-in engine whether or not an agent is configured."""
         scope = resolve_run_scope(request, test_execution_id)
-        modules = observe._pipeline()
-        if modules is None:
+        engine = observe.builtin_engine()
+        if observe._pipeline() is None or engine is None:
             return observe._unavailable(self._gm)
-        draft, _, InsightModelError = modules
         try:
             calls = population_for(scope)
         except RunInsightsRefused as refusal:
             return _refused(self._gm, refusal)
-        org = scope.organization
-        denied = observe._gate(self._gm, org)
-        if denied:
-            return denied
-        if not observe._spend("draft", org.id, observe.DRAFTS_PER_HOUR):
-            return observe._rate_limited(
-                self._gm, "Too many previews this hour. Try again later."
-            )
-        engine = observe.builtin_engine()
-        refused = observe._credits_refused(
-            self._gm, org, "preview", unit="calls", engine=engine
-        )
-        if refused:
-            return refused
-        try:
-            from ee.agenthub.insights.llm import Spend
-        except ImportError:
-            return observe._unavailable(self._gm)
         data = request.validated_data
-        config = data["config"]
-        spend = Spend()
-        ids = data.get("call_ids") or [call_id for call_id, _ in calls[:3]]
-        try:
-            units = draft.preview(
-                project_id="",
-                unit="calls",
-                lens_key=config["lens"],
-                question=config["question"],
-                agent_description=config.get("agent_description") or "",
-                instructions=config.get("instructions") or "",
-                attributes=config.get("attributes") or [],
-                unit_ids=ids,
-                spend=spend,
-                engine=engine,
-                read_options={"test_execution_id": str(scope.execution.id)},
-            )
-        except InsightModelError as exc:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                str(exc),
-                code="insight_unavailable",
-            )
-        observe._charge(
-            org,
-            spend.cost_usd,
-            "insights_preview",
-            scope.execution.id,
-            spend=spend,
-            models=observe._ran_on(engine),
+        return observe.preview_report(
+            self._gm,
+            scope.organization,
+            data["config"],
+            unit="calls",
+            unit_ids=data.get("call_ids") or [call_id for call_id, _ in calls[:3]],
+            source_id=scope.execution.id,
+            engine=engine,
+            read_options={"test_execution_id": str(scope.execution.id)},
         )
-        return self._gm.success_response({"units": units})
 
 
 class RunInsightEstimateView(InsightsLicenseRequired, APIView):
@@ -312,22 +283,21 @@ class RunInsightEstimateView(InsightsLicenseRequired, APIView):
     @viewer_denied("price a report on calls")
     @validated_request(
         request_serializer=EmptyRequestSerializer,
-        responses={200: RunInsightEstimateResponseSerializer, **WRITE_ERRORS},
+        responses={200: RunInsightEstimateResponseSerializer, **RUN_WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """How many calls a report reads (all of them) and what it costs, for
         the engine a launch would use."""
         scope = resolve_run_scope(request, test_execution_id)
+        engine = observe.builtin_engine()
+        if engine is None:
+            return observe._unavailable(self._gm)
         try:
             calls = population_for(scope)
         except RunInsightsRefused as refusal:
             return _refused(self._gm, refusal)
         estimate = observe._credit_estimate(
-            scope.organization,
-            len(calls),
-            "calls",
-            None,
-            engine=observe.builtin_engine(),
+            scope.organization, len(calls), "calls", None, engine=engine
         )
         return self._gm.success_response(
             {
@@ -348,13 +318,17 @@ class RunInsightRunsView(InsightsLicenseRequired, APIView):
     @viewer_denied("run a report on calls")
     @validated_request(
         request_serializer=RunInsightLaunchSerializer,
-        responses={200: observe.InsightRunCreatedResponseSerializer, **WRITE_ERRORS},
+        responses={
+            200: observe.InsightRunCreatedResponseSerializer,
+            **RUN_WRITE_ERRORS,
+        },
     )
     def post(self, request, test_execution_id):
         """Start a report over every finished call of the run."""
         scope = resolve_run_scope(request, test_execution_id)
         modules = observe._pipeline()
-        if modules is None:
+        engine = observe.builtin_engine()
+        if modules is None or engine is None:
             return observe._unavailable(self._gm)
         _, pipeline, _ = modules
         gm = self._gm
@@ -394,7 +368,6 @@ class RunInsightRunsView(InsightsLicenseRequired, APIView):
                 return gm.success_response(
                     {"run_id": active.id, "config_id": config.id}
                 )
-        engine = observe.builtin_engine()
         refused = observe._credits_refused(
             gm,
             org,
@@ -430,15 +403,18 @@ class RunInsightRunsView(InsightsLicenseRequired, APIView):
         def create(locked: InsightConfig) -> InsightRun:
             # Every call is read: the size is the number of calls, never a
             # default, and the engine is the server's.
-            return pipeline.create_run(
-                config=locked,
-                scope=locked.scope or {},
-                population=population,
-                sample_size=len(calls),
-                user=request.user,
-                discover=bool(data.get("reset_taxonomy")),
-                engine=engine,
-                retention_cutoff=cutoff,
+            return cast(
+                InsightRun,
+                pipeline.create_run(
+                    config=locked,
+                    scope=locked.scope or {},
+                    population=population,
+                    sample_size=len(calls),
+                    user=request.user,
+                    discover=bool(data.get("reset_taxonomy")),
+                    engine=engine,
+                    retention_cutoff=cutoff,
+                ),
             )
 
         try:
@@ -447,6 +423,11 @@ class RunInsightRunsView(InsightsLicenseRequired, APIView):
             return gm.not_found("Report not found")
         config, run = reservation.config, reservation.run
         if reservation.created:
+            if config.sample_size != len(calls):
+                # The saved setup shows how many calls its latest report read.
+                InsightConfig.objects.filter(id=config.id).update(
+                    sample_size=len(calls)
+                )
             observe._start(run)
             if data.get("reset_taxonomy") and run.status != "failed":
                 InsightConfig.objects.filter(
