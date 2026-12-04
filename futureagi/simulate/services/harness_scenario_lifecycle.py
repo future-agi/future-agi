@@ -9,9 +9,9 @@ Active: no proof showed its checks hold. A case with no negative control is Draf
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 
 import structlog
 from django.db.models import F
@@ -38,6 +38,9 @@ from simulate.services.harness_versioning.versions import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.types import LifecycleState
+
+if TYPE_CHECKING:
+    from simulate.selectors.harness_scenario_runs import ScenarioRecentRun
 
 logger = structlog.get_logger(__name__)
 # The states a run may pick: Active, and Kept as written, which runs labelled as not proved so a
@@ -428,6 +431,55 @@ def runnable(view: LifecycleView | None) -> bool:
         return True
     return (
         view["state"] in RUNNABLE_STATES or view["reason"] == "validation_unavailable"
+    )
+
+
+class MustPassSummary(TypedDict):
+    total: int
+    not_protected: int
+    failing_now: int
+    not_proved: int
+    unrun: int
+
+
+def must_pass_summary(
+    views: Mapping[str, LifecycleView],
+    latest_runs: Mapping[str, Sequence[ScenarioRecentRun]],
+) -> MustPassSummary:
+    """Rollup over non-archived must-pass scenarios: total, not_protected, failing_now, not_proved, unrun."""
+    from simulate.selectors.harness_scenario_runs import ScenarioRunOutcome
+
+    total = 0
+    not_protected = 0
+    failing_now = 0
+    not_proved = 0
+    unrun = 0
+    for key, view in views.items():
+        if view["state"] == "archived" or not view.get("must_pass"):
+            continue
+        total += 1
+        if view["state"] == "draft":
+            not_proved += 1
+        runs = latest_runs.get(key) or ()
+        latest_run = runs[0] if runs else None
+        latest_outcome = latest_run["outcome"] if latest_run is not None else None
+        latest_fresh_pass = (
+            latest_run is not None
+            and latest_outcome == ScenarioRunOutcome.PASSED
+            and not latest_run.get("stale", False)
+        )
+        if view["state"] != "active" or not latest_fresh_pass:
+            not_protected += 1
+        if not runs:
+            unrun += 1
+        elif latest_outcome in (ScenarioRunOutcome.FAILED, ScenarioRunOutcome.FLAKY):
+            failing_now += 1
+    return MustPassSummary(
+        total=total,
+        not_protected=not_protected,
+        failing_now=failing_now,
+        not_proved=not_proved,
+        unrun=unrun,
     )
 
 

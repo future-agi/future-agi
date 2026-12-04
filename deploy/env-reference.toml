@@ -809,6 +809,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
+    keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page or the API, and rerunning or resuming a run are refused with `platform_telephony_paused` (HTTP 503) before the run's rows are reset or created. Every launch of such a job is refused with that code before a sandbox is created, so runs started another way (chat, fixes, verification, releases, build retries) are made and then end failed with that code, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
     default = "`2400`"
     setups = ["S", "D", "H"]
@@ -2004,6 +2010,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
+    keys = ["INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets integration connections (a self-hosted Langfuse or PostHog) use host URLs on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose Langfuse or PostHog runs beside it. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add an integration can then reach every service on that network, so turn it on only when they are all trusted."
+
+    [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]
     default = "`true`; Helm: `agentccGateway.tls.httpEnabled`"
     setups = ["D", "H"]
@@ -2508,7 +2520,7 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     keys = ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"]
     default = "the image's trust store"
     setups = ["S", "D", "H"]
-    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`."
+    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Set `SSL_CERT_FILE` (or `SSL_CERT_DIR`) whenever you set the others: connections that check the address they connect to (integration host URLs, file and model URL fetches, the pinned HTTP clients) read only those two. Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`, sets all of them."
 
     [[part.section.row]]
     keys = ["LITELLM_LOCAL_MODEL_COST_MAP"]
