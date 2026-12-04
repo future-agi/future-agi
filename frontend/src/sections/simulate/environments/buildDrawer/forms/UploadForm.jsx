@@ -10,6 +10,8 @@ import { CODE_UPLOAD_COPY } from "../../codeUpload.constants";
 import { OUTLINED_BTN_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { Field, FormCard, HintLine, MONO, ToggleRow } from "./formBits";
+import RunWithAlk from "./shared/RunWithAlk";
+import { DEFAULT_BUNDLE_PATH } from "./shared/runWithAlk.constants";
 
 /** A local folder, uploaded once and built in our sandbox for every run. */
 export default function UploadForm({ onBusyChange }) {
@@ -187,6 +189,7 @@ export default function UploadForm({ onBusyChange }) {
         checked={observabilityEnabled}
         onChange={set("observabilityEnabled")}
       />
+      <RunWithAlk path={DEFAULT_BUNDLE_PATH} />
     </FormCard>
   );
 }

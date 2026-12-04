@@ -13,6 +13,11 @@ import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
 import { Field, FormCard, MONO, ToggleRow } from "./formBits";
+import RunWithAlk from "./shared/RunWithAlk";
+import {
+  DEFAULT_BUNDLE_PATH,
+  alkRepoPath,
+} from "./shared/runWithAlk.constants";
 import TextLink from "./shared/TextLink";
 
 const connectedAgentOf = (kind, picked) =>
@@ -107,6 +112,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         draftKey={buildDraftKey(way, "flow")}
         outcome={outcome}
         returnTo={`${pathname}?${query}`}
+        showLocalAlk
         onComplete={(next) => {
           build.resetPreflight();
           setPicked(next);
@@ -137,7 +143,10 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
       canRun={!selectionError && !!form.name.trim()}
-      blockedReason={selectionError || "Name the agent, then preflight checks it and its values."}
+      blockedReason={
+        selectionError ||
+        "Name the agent, then preflight checks it and its values."
+      }
       onRun={() => build.runPreflight(draftFor(kind, picked, form))}
       onBusyChange={onBusyChange}
     >
@@ -199,6 +208,13 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         hint="We can observe the agent only if its code already sends telemetry (OpenTelemetry or traceAI). Without it the environment still builds."
         checked={form.observabilityEnabled}
         onChange={set("observabilityEnabled")}
+      />
+      <RunWithAlk
+        path={
+          kind === "upload"
+            ? DEFAULT_BUNDLE_PATH
+            : alkRepoPath(picked.source?.repository)
+        }
       />
     </FormCard>
   );
