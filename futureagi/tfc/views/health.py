@@ -119,7 +119,7 @@ class AuthStackHealthView(APIView):
                 # but True, is a down dependency. Nothing it raises may escape
                 # as a 401 or a 500.
                 failure = None if probe() is True else "unexpected_result"
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - any failure is a down dependency
                 # Error text can carry hosts and ports, so only the type is kept.
                 failure = type(exc).__name__
             if failure is not None:
