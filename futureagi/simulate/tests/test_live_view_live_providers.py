@@ -38,10 +38,13 @@ from simulate.testing.live_provider_lane import (
     LIVE_VIEW_BASE_URL_ENV_VAR,
     LIVE_VIEW_LIVE_ENV_VAR,
     LIVE_VIEW_PROVIDERS_ENV_VAR,
+    LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR,
     LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR,
     LIVE_VIEW_RETELL_API_KEY_ENV_VAR,
     LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR,
+    LIVE_VIEW_SERVER_LOG_AUTH_TOKEN_ENV_VAR,
     LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR,
+    LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR,
     LIVE_VIEW_VAPI_API_KEY_ENV_VAR,
     LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR,
     LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR,
@@ -66,9 +69,11 @@ from simulate.testing.live_provider_lane import (
     LiveTurnsAssertionError,
     ProviderPreflightError,
     ProviderTargetConfig,
+    PsycopgRawEventInspector,
     RunStopStatus,
     SnapshotInvariantError,
     StopConfirmationError,
+    T17AuditSummary,
     WebSocketHandshakeResult,
     assert_no_secret_leak_in_logs,
     assert_no_secret_leak_in_raw_persisted_events,
@@ -160,8 +165,94 @@ def _make_lane_config(
         ws_timeout_seconds=5.0,
         check_share=check_share,
         require_livekit_listen=require_livekit_listen,
+        verify_raw_db_events=True,
+        server_log_query_url="https://logs.example/api/simulate-logs",
+        server_log_auth_token="secret-log-query-token",
     )
     return config, target
+
+
+@dataclass
+class _StubRawEventInspector:
+    rows: list[dict[str, Any]] = field(
+        default_factory=lambda: [
+            {
+                "event_id": "evt-monitor-redacted",
+                "event_type": LiveViewEventType.CALL_MONITOR.value,
+                "payload": {
+                    "scenario_key": "scenario-alpha__t1",
+                    "provider": "vapi",
+                    "expires_at": "2026-12-04T10:30:00.000Z",
+                    "redacted": True,
+                },
+                "rejection_message": None,
+            }
+        ]
+    )
+    available_error: Exception | None = None
+    checked_available: int = 0
+    queried_execution_ids: list[str] = field(default_factory=list)
+
+    def check_available(self) -> None:
+        self.checked_available += 1
+        if self.available_error is not None:
+            raise self.available_error
+
+    def load_raw_events(self, test_execution_id: str) -> list[dict[str, Any]]:
+        self.queried_execution_ids.append(test_execution_id)
+        return list(self.rows)
+
+
+@dataclass
+class _StubServerLogReader:
+    lines: list[str] = field(
+        default_factory=lambda: ["INFO live view call monitor redacted=true"]
+    )
+    available_error: Exception | None = None
+    checked_available: int = 0
+    queried_execution_ids: list[str] = field(default_factory=list)
+
+    def check_available(self) -> None:
+        self.checked_available += 1
+        if self.available_error is not None:
+            raise self.available_error
+
+    def read_log_lines(self, test_execution_id: str) -> list[str]:
+        self.queried_execution_ids.append(test_execution_id)
+        return list(self.lines)
+
+
+def _make_runner(
+    config: LiveProviderLaneConfig,
+    *,
+    http_transport: Any,
+    ws_probe: Any = None,
+    raw_event_inspector: Any = None,
+    server_log_reader: Any = None,
+    sleep_fn: Any = None,
+    monotonic_fn: Any = None,
+    now_epoch_fn: Any = None,
+) -> LiveProviderLaneRunner:
+    return LiveProviderLaneRunner(
+        config,
+        http_transport=http_transport,
+        ws_probe=ws_probe if ws_probe is not None else _StubWebSocketProbe(),
+        raw_event_inspector=(
+            raw_event_inspector
+            if raw_event_inspector is not None
+            else _StubRawEventInspector()
+        ),
+        server_log_reader=(
+            server_log_reader
+            if server_log_reader is not None
+            else _StubServerLogReader()
+        ),
+        sleep_fn=sleep_fn if sleep_fn is not None else (lambda _: None),
+        monotonic_fn=monotonic_fn if monotonic_fn is not None else (lambda: 0.0),
+        now_epoch_fn=(
+            now_epoch_fn if now_epoch_fn is not None else (lambda: FIXED_NOW_EPOCH)
+        ),
+    )
 
 
 @dataclass
@@ -1089,6 +1180,54 @@ class TestLiveProviderOptInGatingAndConfig:
         ):
             load_live_provider_lane_config(explicit_both_missing_retell)
 
+    def test_t17_sources_are_required_when_live_enabled(self, tmp_path: Path) -> None:
+        base_env = {
+            LIVE_VIEW_LIVE_ENV_VAR: "1",
+            LIVE_VIEW_BASE_URL_ENV_VAR: "https://staging.futureagi.com",
+            LIVE_VIEW_AUTH_TOKEN_ENV_VAR: "token-1",
+            LIVE_VIEW_PROVIDERS_ENV_VAR: "vapi",
+            LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR: VAPI_ENV_ID,
+            LIVE_VIEW_VAPI_API_KEY_ENV_VAR: "vapi-key",
+            LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR: "vapi-asst-1",
+        }
+        with pytest.raises(LiveProviderConfigError) as exc_both:
+            load_live_provider_lane_config(base_env)
+        both_msg = str(exc_both.value)
+        assert LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR in both_msg
+        assert LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR in both_msg
+
+        with pytest.raises(
+            LiveProviderConfigError, match=LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR
+        ):
+            load_live_provider_lane_config(
+                {
+                    **base_env,
+                    LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR: "postgresql://ro:pw@db.example:5432/futureagi",
+                }
+            )
+
+        log_file = tmp_path / "worker.log"
+        log_file.write_text("ready\n", encoding="utf-8")
+        with pytest.raises(
+            LiveProviderConfigError, match=LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR
+        ):
+            load_live_provider_lane_config(
+                {**base_env, LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR: str(log_file)}
+            )
+
+        with pytest.raises(LiveProviderConfigError) as exc_bad_dsn:
+            load_live_provider_lane_config(
+                {
+                    **base_env,
+                    LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR: "mysql://user:secret-dsn-pass@db.example/db",
+                    LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR: "ftp://bad-log-host",
+                }
+            )
+        bad_msg = str(exc_bad_dsn.value)
+        assert LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR in bad_msg
+        assert LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR in bad_msg
+        assert "secret-dsn-pass" not in bad_msg
+
     def test_single_explicit_and_dual_provider_configs_parse_cleanly(
         self, tmp_path: Path
     ) -> None:
@@ -1132,6 +1271,9 @@ class TestLiveProviderOptInGatingAndConfig:
             LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR: RETELL_ENV_ID,
             LIVE_VIEW_RETELL_API_KEY_ENV_VAR: "retell-key",
             LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR: "retell-agent-1",
+            LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR: "postgresql://ro:pw@db.example:5432/futureagi",
+            LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR: "https://logs.example/query",
+            LIVE_VIEW_SERVER_LOG_AUTH_TOKEN_ENV_VAR: "log-token-1",
         }
         dual_config = load_live_provider_lane_config(dual_env)
         assert dual_config is not None
@@ -1139,6 +1281,12 @@ class TestLiveProviderOptInGatingAndConfig:
             LiveProviderName.VAPI,
             LiveProviderName.RETELL,
         }
+        assert (
+            dual_config.raw_events_db_url
+            == "postgresql://ro:pw@db.example:5432/futureagi"
+        )
+        assert dual_config.server_log_query_url == "https://logs.example/query"
+        assert dual_config.server_log_auth_token == "log-token-1"
 
 
 class TestLiveProviderLaneRunnerHappyPaths:
@@ -1151,13 +1299,12 @@ class TestLiveProviderLaneRunnerHappyPaths:
         def advance_sleep(seconds: float) -> None:
             clock[0] += seconds
 
-        runner = LiveProviderLaneRunner(
+        runner = _make_runner(
             config,
             http_transport=platform,
             ws_probe=ws_probe,
             sleep_fn=advance_sleep,
             monotonic_fn=lambda: clock[0],
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
         )
         result = runner.run_provider(target)
 
@@ -1181,7 +1328,12 @@ class TestLiveProviderLaneRunnerHappyPaths:
         assert result.stop.finished_trial_count == 1
         assert result.stop.unfinished_trial_count == 2
         assert result.stop.verified_final_receipt_count == 1
+        assert result.t17.share_checked is True
+        assert result.t17.raw_db_events_checked is True
+        assert result.t17.server_logs_checked is True
         assert result.share_checked is True
+        assert result.raw_db_events_checked is True
+        assert result.server_logs_checked is True
         assert platform.run_post_bodies == [
             {
                 "trials": 1,
@@ -1204,14 +1356,7 @@ class TestLiveProviderLaneRunnerHappyPaths:
             scenario_ids=None,
         )
         platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
-        )
+        runner = _make_runner(config, http_transport=platform)
         result = runner.run_provider(target)
         assert result.scenario_count == 3
         assert platform.run_post_bodies == [
@@ -1236,14 +1381,7 @@ class TestLiveProviderLaneRunnerHappyPaths:
             },
         )
         ws_probe = _StubWebSocketProbe()
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=ws_probe,
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
-        )
+        runner = _make_runner(config, http_transport=platform, ws_probe=ws_probe)
         result = runner.run_provider(target)
         assert result.listen.outcome == ListenCheckOutcome.VAPI_WS_VERIFIED
         assert result.listen.ws_handshake_ok is True
@@ -1258,14 +1396,7 @@ class TestLiveProviderLaneRunnerHappyPaths:
         )
         platform = _StubLiveProviderPlatform(provider=LiveProviderName.RETELL)
         ws_probe = _StubWebSocketProbe()
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=ws_probe,
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
-        )
+        runner = _make_runner(config, http_transport=platform, ws_probe=ws_probe)
         result = runner.run_provider(target)
 
         assert result.provider == LiveProviderName.RETELL
@@ -1276,6 +1407,8 @@ class TestLiveProviderLaneRunnerHappyPaths:
         assert result.listen.livekit_hidden is True
         assert result.listen.livekit_subscribe_only is True
         assert result.stop.confirmed is True
+        assert result.t17.raw_db_events_checked is True
+        assert result.t17.server_logs_checked is True
         assert ws_probe.probed_urls == []
 
     def test_retell_pre_b14_provider_unsupported_respects_require_flag(self) -> None:
@@ -1292,13 +1425,8 @@ class TestLiveProviderLaneRunnerHappyPaths:
             provider=LiveProviderName.RETELL,
             listen_payload=pre_b14_listen,
         )
-        result = LiveProviderLaneRunner(
-            config_optional,
-            http_transport=platform_optional,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+        result = _make_runner(
+            config_optional, http_transport=platform_optional
         ).run_provider(target)
         assert result.listen.outcome == ListenCheckOutcome.NOT_AVAILABLE_PRE_B14
         assert result.stop.confirmed is True
@@ -1312,13 +1440,8 @@ class TestLiveProviderLaneRunnerHappyPaths:
             listen_payload=pre_b14_listen,
         )
         with pytest.raises(ListenLiveError, match="LiveKit Listen Live required"):
-            LiveProviderLaneRunner(
-                config_required,
-                http_transport=platform_required,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-                now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+            _make_runner(
+                config_required, http_transport=platform_required
             ).run_provider(target_req)
         assert platform_required.cancel_calls == 1
 
@@ -1331,13 +1454,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
             emit_trial_turns=False,
             emit_event_turns=False,
         )
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-        )
+        runner = _make_runner(config, http_transport=platform)
         with pytest.raises(LiveTurnsAssertionError, match="before live turns arrived"):
             runner.run_provider(target)
 
@@ -1349,10 +1466,9 @@ class TestLiveProviderLaneRunnerFailureDetection:
         def tick(seconds: float) -> None:
             clock[0] += max(seconds, 6.0)
 
-        runner = LiveProviderLaneRunner(
+        runner = _make_runner(
             config,
             http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
             sleep_fn=tick,
             monotonic_fn=lambda: clock[0],
         )
@@ -1368,10 +1484,9 @@ class TestLiveProviderLaneRunnerFailureDetection:
         def tick(seconds: float) -> None:
             clock[0] += max(seconds, 6.0)
 
-        runner = LiveProviderLaneRunner(
+        runner = _make_runner(
             config,
             http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
             sleep_fn=tick,
             monotonic_fn=lambda: clock[0],
         )
@@ -1410,26 +1525,14 @@ class TestLiveProviderLaneRunnerFailureDetection:
             stop_final_status=final_stop_status,
             stop_final_confirmed_by=confirmed_by,
         )
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-        )
+        runner = _make_runner(config, http_transport=platform)
         with pytest.raises(StopConfirmationError):
             runner.run_provider(target)
 
     def test_catches_unfinished_trial_verdict_corruption_after_stop(self) -> None:
         config, target = _make_lane_config()
         platform = _StubLiveProviderPlatform(corrupt_stopped_trial_verdict=True)
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-        )
+        runner = _make_runner(config, http_transport=platform)
         with pytest.raises(SnapshotInvariantError, match="verdict=None"):
             runner.run_provider(target)
 
@@ -1447,13 +1550,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
             leak_listen_in_events=leak_url,
             unredacted_call_monitor=unredacted,
         )
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-        )
+        runner = _make_runner(config, http_transport=platform)
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
         assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
@@ -1472,13 +1569,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
             leak_listen_in_share=leak_url,
             leak_forbidden_key_in_share=leak_key,
         )
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-        )
+        runner = _make_runner(config, http_transport=platform)
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
         assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
@@ -1498,13 +1589,9 @@ class TestLiveProviderLaneRunnerFailureDetection:
             }
         )
         with pytest.raises(ListenLiveError, match="wss://"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_bad_scheme,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform_bad_scheme).run_provider(
+                target
+            )
         assert platform_bad_scheme.cancel_calls == 1
 
         platform_rejected = _StubLiveProviderPlatform()
@@ -1515,12 +1602,10 @@ class TestLiveProviderLaneRunnerFailureDetection:
             )
         )
         with pytest.raises(ListenLiveError) as exc_info:
-            LiveProviderLaneRunner(
+            _make_runner(
                 config,
                 http_transport=platform_rejected,
                 ws_probe=failed_probe,
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
             ).run_provider(target)
         assert VAPI_SECRET_LISTEN_URL not in str(exc_info.value)
         assert platform_rejected.cancel_calls == 1
@@ -1565,13 +1650,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
     def test_catches_provider_preflight_failure_before_creating_run(self) -> None:
         config, target = _make_lane_config()
         platform = _StubLiveProviderPlatform(preflight_status=401)
-        runner = LiveProviderLaneRunner(
-            config,
-            http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-        )
+        runner = _make_runner(config, http_transport=platform)
         with pytest.raises(ProviderPreflightError, match="HTTP 401"):
             runner.run_provider(target)
         assert not any(url.endswith("/run/") for _, url, _ in platform.requests_seen)
@@ -1580,23 +1659,15 @@ class TestLiveProviderLaneRunnerFailureDetection:
         config, target = _make_lane_config()
         platform_unconfirmed = _StubLiveProviderPlatform(run_submit_unconfirmed=True)
         with pytest.raises(LiveProviderLaneError, match="run_submit_unconfirmed"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_unconfirmed,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform_unconfirmed).run_provider(
+                target
+            )
 
         platform_bad_counts = _StubLiveProviderPlatform(corrupt_snapshot_counts=True)
         with pytest.raises(SnapshotInvariantError, match="Count invariant violated"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_bad_counts,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform_bad_counts).run_provider(
+                target
+            )
         assert platform_bad_counts.cancel_calls == 1
 
     def test_catches_secret_leak_in_logs(self) -> None:
@@ -1623,13 +1694,10 @@ class TestLiveProviderLaneRunnerFailureDetection:
                 )
                 return WebSocketHandshakeResult(connected=True)
 
-        runner = LiveProviderLaneRunner(
+        runner = _make_runner(
             config,
             http_transport=platform,
             ws_probe=_LeakyWebSocketProbe(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
         )
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
@@ -1710,11 +1778,283 @@ class TestLiveProviderLaneRunnerFailureDetection:
         monkeypatch.setenv(LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR, VAPI_ENV_ID)
         monkeypatch.setenv(LIVE_VIEW_VAPI_API_KEY_ENV_VAR, "vapi-key")
         monkeypatch.setenv(LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR, "vapi-asst")
+        monkeypatch.setenv(
+            LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR,
+            "postgresql://ro:pw@db.example:5432/futureagi",
+        )
+        monkeypatch.setenv(
+            LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR,
+            "https://logs.example/query",
+        )
         monkeypatch.delenv(LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR, raising=False)
         monkeypatch.delenv(LIVE_VIEW_RETELL_API_KEY_ENV_VAR, raising=False)
         monkeypatch.delenv(LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR, raising=False)
         with pytest.raises(pytest.skip.Exception, match="not configured/selected"):
             e2e_case.test_live_provider_e2e_three_scenario_run(LiveProviderName.RETELL)
+
+    def test_e2e_entrypoint_asserts_both_t17_flags_true(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        e2e_case = TestLiveProviderE2ELane()
+        monkeypatch.setenv(LIVE_VIEW_LIVE_ENV_VAR, "1")
+        monkeypatch.setenv(LIVE_VIEW_BASE_URL_ENV_VAR, "https://staging.futureagi.com")
+        monkeypatch.setenv(LIVE_VIEW_AUTH_TOKEN_ENV_VAR, "token-1")
+        monkeypatch.setenv(LIVE_VIEW_PROVIDERS_ENV_VAR, "vapi")
+        monkeypatch.setenv(LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR, VAPI_ENV_ID)
+        monkeypatch.setenv(LIVE_VIEW_VAPI_API_KEY_ENV_VAR, "vapi-key")
+        monkeypatch.setenv(LIVE_VIEW_VAPI_ASSISTANT_ID_ENV_VAR, "vapi-asst")
+        monkeypatch.setenv(
+            LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR,
+            "postgresql://ro:pw@db.example:5432/futureagi",
+        )
+        monkeypatch.setenv(
+            LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR,
+            "https://logs.example/query",
+        )
+
+        config, target = _make_lane_config(provider=LiveProviderName.VAPI)
+        base_result = _make_runner(
+            config, http_transport=_StubLiveProviderPlatform()
+        ).run_provider(target)
+
+        for bad_t17 in (
+            T17AuditSummary(
+                events_checked_count=4,
+                share_checked=True,
+                raw_db_events_checked=False,
+                server_logs_checked=True,
+            ),
+            T17AuditSummary(
+                events_checked_count=4,
+                share_checked=True,
+                raw_db_events_checked=True,
+                server_logs_checked=False,
+            ),
+        ):
+            bad_result = type(base_result)(
+                provider=base_result.provider,
+                test_execution_id=base_result.test_execution_id,
+                scenario_count=base_result.scenario_count,
+                turns=base_result.turns,
+                listen=base_result.listen,
+                stop=base_result.stop,
+                t17=bad_t17,
+            )
+            monkeypatch.setattr(
+                LiveProviderLaneRunner,
+                "run_provider",
+                lambda self, _target, res=bad_result: res,
+            )
+            with pytest.raises(AssertionError):
+                e2e_case.test_live_provider_e2e_three_scenario_run(
+                    LiveProviderName.VAPI
+                )
+
+    def test_t17_source_preflight_fails_fast_before_launching_any_live_calls(
+        self,
+    ) -> None:
+        config, target = _make_lane_config()
+
+        platform_missing_db = _StubLiveProviderPlatform()
+        no_db_config = LiveProviderLaneConfig(
+            **{
+                **config.__dict__,
+                "verify_raw_db_events": False,
+                "raw_events_db_url": None,
+            }
+        )
+        with pytest.raises(LiveProviderConfigError, match="Raw DB event T17 inspector"):
+            LiveProviderLaneRunner(
+                no_db_config,
+                http_transport=platform_missing_db,
+                ws_probe=_StubWebSocketProbe(),
+                server_log_reader=_StubServerLogReader(),
+            ).run_provider(target)
+        assert platform_missing_db.run_post_bodies == []
+
+        platform_missing_logs = _StubLiveProviderPlatform()
+        no_log_config = LiveProviderLaneConfig(
+            **{
+                **config.__dict__,
+                "server_log_paths": (),
+                "server_log_query_url": None,
+            }
+        )
+        with pytest.raises(LiveProviderConfigError, match="Server/worker log T17"):
+            LiveProviderLaneRunner(
+                no_log_config,
+                http_transport=platform_missing_logs,
+                ws_probe=_StubWebSocketProbe(),
+                raw_event_inspector=_StubRawEventInspector(),
+            ).run_provider(target)
+        assert platform_missing_logs.run_post_bodies == []
+
+        platform_db_down = _StubLiveProviderPlatform()
+        with pytest.raises(LiveProviderLaneError, match="db unreachable"):
+            _make_runner(
+                config,
+                http_transport=platform_db_down,
+                raw_event_inspector=_StubRawEventInspector(
+                    available_error=LiveProviderLaneError("db unreachable")
+                ),
+            ).run_provider(target)
+        assert platform_db_down.run_post_bodies == []
+
+        platform_logs_down = _StubLiveProviderPlatform()
+        with pytest.raises(LiveProviderLaneError, match="log endpoint down"):
+            _make_runner(
+                config,
+                http_transport=platform_logs_down,
+                server_log_reader=_StubServerLogReader(
+                    available_error=LiveProviderLaneError("log endpoint down")
+                ),
+            ).run_provider(target)
+        assert platform_logs_down.run_post_bodies == []
+
+    def test_http_server_log_reader_preflight_auth_and_leak_detection(self) -> None:
+        config, target = _make_lane_config()
+        log_requests: list[tuple[str, str, dict[str, str], dict[str, str]]] = []
+
+        class _LogApiTransport:
+            def __init__(
+                self, *, preflight_code: int = 200, leak: bool = False
+            ) -> None:
+                self._preflight_code = preflight_code
+                self._leak = leak
+                self._inner = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
+
+            def request(
+                self,
+                method: str,
+                url: str,
+                *,
+                headers: Mapping[str, str] | None = None,
+                json_body: Mapping[str, Any] | None = None,
+                params: Mapping[str, str] | None = None,
+                timeout_seconds: float = 30.0,
+            ) -> HttpResponse:
+                if url.startswith("https://logs.example/"):
+                    log_requests.append(
+                        (method, url, dict(headers or {}), dict(params or {}))
+                    )
+                    if (params or {}).get("execution_id") == "preflight":
+                        return HttpResponse(
+                            status_code=self._preflight_code, body=None, text="ok"
+                        )
+                    text = (
+                        f"WARN leaked={VAPI_SECRET_LISTEN_URL}\n"
+                        if self._leak
+                        else "INFO monitor redacted=true\n"
+                    )
+                    return HttpResponse(status_code=200, body=None, text=text)
+                return self._inner.request(
+                    method,
+                    url,
+                    headers=headers,
+                    json_body=json_body,
+                    params=params,
+                    timeout_seconds=timeout_seconds,
+                )
+
+        unhealthy_transport = _LogApiTransport(preflight_code=503)
+        with pytest.raises(LiveProviderLaneError, match="HTTP 503"):
+            LiveProviderLaneRunner(
+                config,
+                http_transport=unhealthy_transport,
+                ws_probe=_StubWebSocketProbe(),
+                raw_event_inspector=_StubRawEventInspector(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+                now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+            ).run_provider(target)
+        assert unhealthy_transport._inner.run_post_bodies == []
+
+        leaky_transport = _LogApiTransport(preflight_code=200, leak=True)
+        with pytest.raises(ListenLeakError, match="server/worker logs") as exc_leak:
+            LiveProviderLaneRunner(
+                config,
+                http_transport=leaky_transport,
+                ws_probe=_StubWebSocketProbe(),
+                raw_event_inspector=_StubRawEventInspector(),
+                sleep_fn=lambda _: None,
+                monotonic_fn=lambda: 0.0,
+                now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+            ).run_provider(target)
+        assert VAPI_SECRET_LISTEN_URL not in str(exc_leak.value)
+        assert any(
+            req[2].get("Authorization") == "Bearer secret-log-query-token"
+            and req[3].get("execution_id") == TEST_EXECUTION_ID
+            for req in log_requests
+        )
+
+    def test_psycopg_raw_event_inspector_readonly_and_redacted_errors(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import psycopg
+
+        secret_dsn = "postgresql://ro:super-secret-db-pass@db.example:5432/futureagi"
+        inspector = PsycopgRawEventInspector(secret_dsn)
+
+        def _failing_connect(*args: Any, **kwargs: Any) -> Any:
+            raise psycopg.OperationalError(f"failed connecting to {secret_dsn}")
+
+        monkeypatch.setattr(psycopg, "connect", _failing_connect)
+        with pytest.raises(LiveProviderLaneError, match="OperationalError") as exc_err:
+            inspector.check_available()
+        assert "super-secret-db-pass" not in str(exc_err.value)
+
+        captured_connect: list[dict[str, Any]] = []
+        captured_sql: list[tuple[str, Any]] = []
+
+        class _FakeCursor:
+            def __enter__(self) -> _FakeCursor:
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+            def execute(self, sql: str, params: Any = None) -> None:
+                captured_sql.append((sql, params))
+
+            def fetchone(self) -> tuple[int]:
+                return (1,)
+
+            def fetchall(self) -> list[tuple[Any, ...]]:
+                return [
+                    (
+                        "evt-1",
+                        LiveViewEventType.CALL_MONITOR.value,
+                        {"redacted": True, "provider": "vapi"},
+                        None,
+                    )
+                ]
+
+        class _FakeConn:
+            def __enter__(self) -> _FakeConn:
+                return self
+
+            def __exit__(self, *_args: Any) -> None:
+                return None
+
+            def cursor(self) -> _FakeCursor:
+                return _FakeCursor()
+
+        def _ok_connect(*args: Any, **kwargs: Any) -> _FakeConn:
+            captured_connect.append({"args": args, "kwargs": kwargs})
+            return _FakeConn()
+
+        monkeypatch.setattr(psycopg, "connect", _ok_connect)
+        inspector.check_available()
+        rows = inspector.load_raw_events(TEST_EXECUTION_ID)
+        assert len(rows) == 1
+        assert rows[0]["event_id"] == "evt-1"
+        assert all(
+            call["kwargs"]["options"] == "-c default_transaction_read_only=on"
+            for call in captured_connect
+        )
+        assert captured_sql[-1][1] == (uuid.UUID(TEST_EXECUTION_ID),)
 
     def test_post_start_validation_failure_cancels_already_created_run(self) -> None:
         config, target = _make_lane_config()
@@ -1723,12 +2063,8 @@ class TestLiveProviderLaneRunnerFailureDetection:
             run_response_total_calls=5,
         )
         with pytest.raises(LiveProviderLaneError, match="exact scenario_count=3"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_bad_scenario_count,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
+            _make_runner(
+                config, http_transport=platform_bad_scenario_count
             ).run_provider(target)
         assert platform_bad_scenario_count.cancel_calls == 1
 
@@ -1737,13 +2073,9 @@ class TestLiveProviderLaneRunnerFailureDetection:
             run_response_total_calls=6,
         )
         with pytest.raises(LiveProviderLaneError, match="exact total_calls=3"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_bad_total_calls,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform_bad_total_calls).run_provider(
+                target
+            )
         assert platform_bad_total_calls.cancel_calls == 1
 
     def test_fewer_than_three_runnable_scenarios_fails_before_post_run(self) -> None:
@@ -1756,13 +2088,7 @@ class TestLiveProviderLaneRunnerFailureDetection:
             ]
         )
         with pytest.raises(LiveProviderLaneError, match="need exactly 3"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform).run_provider(target)
         assert platform.run_post_bodies == []
 
     def test_stopped_done_trial_must_have_final_receipt_and_closed_listen(self) -> None:
@@ -1771,58 +2097,43 @@ class TestLiveProviderLaneRunnerFailureDetection:
             stopped_done_trial_final=False
         )
         with pytest.raises(StopConfirmationError, match="final=True receipt evidence"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_missing_receipt,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform_missing_receipt).run_provider(
+                target
+            )
 
         platform_open_listen = _StubLiveProviderPlatform(
             stopped_done_trial_final=True,
             stopped_done_trial_listen_available=True,
         )
         with pytest.raises(StopConfirmationError, match="listen.available=True"):
-            LiveProviderLaneRunner(
-                config,
-                http_transport=platform_open_listen,
-                ws_probe=_StubWebSocketProbe(),
-                sleep_fn=lambda _: None,
-                monotonic_fn=lambda: 0.0,
-            ).run_provider(target)
+            _make_runner(config, http_transport=platform_open_listen).run_provider(
+                target
+            )
 
     def test_t17_catches_leak_in_raw_persisted_db_events_even_when_api_redacts(
         self,
     ) -> None:
         config, target = _make_lane_config()
         platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
-
-        class _LeakyRawEventInspector:
-            def load_raw_events(self, test_execution_id: str) -> list[dict[str, Any]]:
-                assert test_execution_id == TEST_EXECUTION_ID
-                return [
-                    {
-                        "event_id": "evt-call-monitor-1",
-                        "event_type": LiveViewEventType.CALL_MONITOR.value,
-                        "payload": {
-                            "scenario_key": "scenario-alpha__t1",
-                            "provider": "vapi",
-                            "listen_url": VAPI_SECRET_LISTEN_URL,
-                            "redacted": True,
-                        },
-                        "rejection_message": None,
-                    }
-                ]
-
-        runner = LiveProviderLaneRunner(
+        leaky_inspector = _StubRawEventInspector(
+            rows=[
+                {
+                    "event_id": "evt-call-monitor-1",
+                    "event_type": LiveViewEventType.CALL_MONITOR.value,
+                    "payload": {
+                        "scenario_key": "scenario-alpha__t1",
+                        "provider": "vapi",
+                        "listen_url": VAPI_SECRET_LISTEN_URL,
+                        "redacted": True,
+                    },
+                    "rejection_message": None,
+                }
+            ]
+        )
+        runner = _make_runner(
             config,
             http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
-            raw_event_inspector=_LeakyRawEventInspector(),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
+            raw_event_inspector=leaky_inspector,
         )
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
@@ -1836,14 +2147,10 @@ class TestLiveProviderLaneRunnerFailureDetection:
         )
         config, target = _make_lane_config()
         platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
-        runner = LiveProviderLaneRunner(
+        runner = _make_runner(
             config,
             http_transport=platform,
-            ws_probe=_StubWebSocketProbe(),
             server_log_reader=FileServerLogReader((str(log_file),)),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
         )
         with pytest.raises(ListenLeakError) as exc_info:
             runner.run_provider(target)
@@ -1853,15 +2160,12 @@ class TestLiveProviderLaneRunnerFailureDetection:
         clean_log = tmp_path / "worker_clean.log"
         clean_log.write_text("INFO call monitor redacted=true\n", encoding="utf-8")
         clean_platform = _StubLiveProviderPlatform(provider=LiveProviderName.VAPI)
-        clean_result = LiveProviderLaneRunner(
+        clean_result = _make_runner(
             config,
             http_transport=clean_platform,
-            ws_probe=_StubWebSocketProbe(),
             server_log_reader=FileServerLogReader((str(clean_log),)),
-            sleep_fn=lambda _: None,
-            monotonic_fn=lambda: 0.0,
-            now_epoch_fn=lambda: FIXED_NOW_EPOCH,
         ).run_provider(target)
+        assert clean_result.t17.server_logs_checked is True
         assert clean_result.server_logs_checked is True
 
     @pytest.mark.integration
@@ -1997,7 +2301,21 @@ class TestLiveProviderLaneRunnerFailureDetection:
             if (step.get("env") or {}).get("LIVE_VIEW_LIVE") == "1"
         ]
         assert len(live_steps) == 1
-        providers_expr = str(live_steps[0]["env"]["LIVE_VIEW_PROVIDERS"])
+        live_env = live_steps[0]["env"]
+        assert live_env["LIVE_VIEW_VERIFY_RAW_DB_EVENTS"] == "1"
+        assert (
+            live_env["LIVE_VIEW_RAW_EVENTS_DB_URL"]
+            == "${{ secrets.LIVE_VIEW_RAW_EVENTS_DB_URL }}"
+        )
+        assert (
+            live_env["LIVE_VIEW_SERVER_LOG_QUERY_URL"]
+            == "${{ vars.LIVE_VIEW_SERVER_LOG_QUERY_URL }}"
+        )
+        assert (
+            live_env["LIVE_VIEW_SERVER_LOG_AUTH_TOKEN"]
+            == "${{ secrets.LIVE_VIEW_SERVER_LOG_AUTH_TOKEN }}"
+        )
+        providers_expr = str(live_env["LIVE_VIEW_PROVIDERS"])
         assert (
             "(!inputs.providers || inputs.providers == 'all') && 'vapi,retell' || inputs.providers"
             in providers_expr
@@ -2018,6 +2336,9 @@ class TestLiveProviderLaneRunnerFailureDetection:
             LIVE_VIEW_RETELL_ENVIRONMENT_ID_ENV_VAR: RETELL_ENV_ID,
             LIVE_VIEW_RETELL_API_KEY_ENV_VAR: "retell-key",
             LIVE_VIEW_RETELL_AGENT_ID_ENV_VAR: "retell-agent",
+            LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR: "postgresql://ro:pw@db.example:5432/futureagi",
+            LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR: "https://logs.example/query",
+            LIVE_VIEW_SERVER_LOG_AUTH_TOKEN_ENV_VAR: "log-token",
         }
         expected_sets = {
             "": {LiveProviderName.VAPI, LiveProviderName.RETELL},
@@ -2072,6 +2393,9 @@ class TestLiveProviderE2ELane:
         assert (
             result.stop.verified_final_receipt_count == result.stop.finished_trial_count
         )
+        assert result.t17.raw_db_events_checked is True
+        assert result.t17.server_logs_checked is True
+        assert result.t17.share_checked is True
         if provider == LiveProviderName.VAPI:
             assert result.listen.outcome in {
                 ListenCheckOutcome.VAPI_WS_VERIFIED,

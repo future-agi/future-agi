@@ -1,10 +1,11 @@
 """Opt-in nightly live-provider E2E lane for Simulation Live View (LIVE_VIEW_LIVE=1).
 
-Remote-only runs verify T17 non-leak containment across API `/live/events/`,
-public share payloads, and root-logger client logs. Local/DB-attached runs can
-also enable raw persisted `HostedHarnessEvent` inspection
-(`LIVE_VIEW_VERIFY_RAW_DB_EVENTS=1`) and platform/worker log scanning
-(`LIVE_VIEW_SERVER_LOG_PATHS`).
+Every live-provider run requires both raw persisted `HostedHarnessEvent`
+inspection (via read-only PostgreSQL `LIVE_VIEW_RAW_EVENTS_DB_URL` or Django
+ORM `LIVE_VIEW_VERIFY_RAW_DB_EVENTS=1`) and platform/worker log inspection
+(via `LIVE_VIEW_SERVER_LOG_QUERY_URL` or `LIVE_VIEW_SERVER_LOG_PATHS`), and
+fails fast before starting any live provider call if either source is missing
+or unreachable.
 """
 
 from __future__ import annotations
@@ -52,7 +53,10 @@ LIVE_VIEW_WS_TIMEOUT_ENV_VAR = "LIVE_VIEW_WS_TIMEOUT_SECONDS"
 LIVE_VIEW_CHECK_SHARE_ENV_VAR = "LIVE_VIEW_CHECK_SHARE"
 LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN_ENV_VAR = "LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN"
 LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR = "LIVE_VIEW_VERIFY_RAW_DB_EVENTS"
+LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR = "LIVE_VIEW_RAW_EVENTS_DB_URL"
 LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR = "LIVE_VIEW_SERVER_LOG_PATHS"
+LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR = "LIVE_VIEW_SERVER_LOG_QUERY_URL"
+LIVE_VIEW_SERVER_LOG_AUTH_TOKEN_ENV_VAR = "LIVE_VIEW_SERVER_LOG_AUTH_TOKEN"
 
 LIVE_VIEW_VAPI_ENVIRONMENT_ID_ENV_VAR = "LIVE_VIEW_VAPI_ENVIRONMENT_ID"
 LIVE_VIEW_VAPI_API_KEY_ENV_VAR = "LIVE_VIEW_VAPI_API_KEY"
@@ -230,8 +234,11 @@ class LiveProviderLaneConfig:
     ws_timeout_seconds: float = DEFAULT_WS_TIMEOUT_SECONDS
     check_share: bool = True
     require_livekit_listen: bool = False
-    verify_raw_db_events: bool = False
+    verify_raw_db_events: bool = True
+    raw_events_db_url: str | None = None
     server_log_paths: tuple[str, ...] = ()
+    server_log_query_url: str | None = None
+    server_log_auth_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -271,13 +278,17 @@ class WebSocketProbe(Protocol):
 
 
 class RawEventInspector(Protocol):
+    def check_available(self) -> None: ...
+
     def load_raw_events(
         self, test_execution_id: str
     ) -> Sequence[Mapping[str, Any]]: ...
 
 
 class ServerLogReader(Protocol):
-    def read_log_lines(self) -> Sequence[str]: ...
+    def check_available(self) -> None: ...
+
+    def read_log_lines(self, test_execution_id: str) -> Sequence[str]: ...
 
 
 @dataclass(frozen=True)
@@ -327,6 +338,14 @@ class StopVerificationResult:
 
 
 @dataclass(frozen=True)
+class T17AuditSummary:
+    events_checked_count: int
+    share_checked: bool
+    raw_db_events_checked: bool
+    server_logs_checked: bool
+
+
+@dataclass(frozen=True)
 class LiveProviderRunResult:
     provider: LiveProviderName
     test_execution_id: str
@@ -334,10 +353,23 @@ class LiveProviderRunResult:
     turns: LiveTurnsObservation
     listen: ListenLiveObservation
     stop: StopVerificationResult
-    share_checked: bool
-    events_checked_count: int
-    raw_db_events_checked: bool = False
-    server_logs_checked: bool = False
+    t17: T17AuditSummary
+
+    @property
+    def share_checked(self) -> bool:
+        return self.t17.share_checked
+
+    @property
+    def events_checked_count(self) -> int:
+        return self.t17.events_checked_count
+
+    @property
+    def raw_db_events_checked(self) -> bool:
+        return self.t17.raw_db_events_checked
+
+    @property
+    def server_logs_checked(self) -> bool:
+        return self.t17.server_logs_checked
 
 
 class _ListLogHandler(logging.Handler):
@@ -591,7 +623,67 @@ def load_live_provider_lane_config(
     verify_raw_db_events = _parse_bool_flag(
         env, LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR, False, errors
     )
+    raw_events_db_url_raw = str(
+        env.get(LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR, "")
+    ).strip()
+    raw_events_db_url: str | None = None
+    if raw_events_db_url_raw:
+        parsed_db = urlsplit(raw_events_db_url_raw)
+        if (
+            parsed_db.scheme not in {"postgres", "postgresql"}
+            or not parsed_db.hostname
+            or not parsed_db.path.strip("/")
+        ):
+            errors.append(
+                f"{LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR} must be a valid "
+                "postgres:// or postgresql:// DSN with host and database name"
+            )
+        else:
+            raw_events_db_url = raw_events_db_url_raw
+
+    if not verify_raw_db_events and raw_events_db_url is None:
+        errors.append(
+            "Raw persisted event T17 inspection is required: set "
+            f"{LIVE_VIEW_RAW_EVENTS_DB_URL_ENV_VAR} or "
+            f"{LIVE_VIEW_VERIFY_RAW_DB_EVENTS_ENV_VAR}=1"
+        )
+
     server_log_paths = _parse_server_log_paths(env, errors)
+    server_log_query_url_raw = str(
+        env.get(LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR, "")
+    ).strip()
+    server_log_query_url: str | None = None
+    if server_log_query_url_raw:
+        parsed_log_url = urlsplit(server_log_query_url_raw)
+        if parsed_log_url.scheme not in {"http", "https"} or not parsed_log_url.netloc:
+            errors.append(
+                f"{LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR} must be a valid http(s) URL"
+            )
+        else:
+            server_log_query_url = server_log_query_url_raw
+
+    server_log_auth_token_raw = str(
+        env.get(LIVE_VIEW_SERVER_LOG_AUTH_TOKEN_ENV_VAR, "")
+    ).strip()
+    server_log_auth_token = server_log_auth_token_raw or None
+
+    has_server_log_path_error = any(
+        LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR in err for err in errors
+    )
+    has_server_log_url_error = any(
+        LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR in err for err in errors
+    )
+    if (
+        not server_log_paths
+        and server_log_query_url is None
+        and not has_server_log_path_error
+        and not has_server_log_url_error
+    ):
+        errors.append(
+            "Server/worker log T17 inspection is required: set "
+            f"{LIVE_VIEW_SERVER_LOG_QUERY_URL_ENV_VAR} or "
+            f"{LIVE_VIEW_SERVER_LOG_PATHS_ENV_VAR}"
+        )
 
     requested_providers = _parse_requested_providers(env, errors)
     providers: dict[LiveProviderName, ProviderTargetConfig] = {}
@@ -626,8 +718,11 @@ def load_live_provider_lane_config(
         ws_timeout_seconds=ws_timeout_seconds,
         check_share=check_share,
         require_livekit_listen=require_livekit_listen,
-        verify_raw_db_events=verify_raw_db_events,
+        verify_raw_db_events=verify_raw_db_events or raw_events_db_url is not None,
+        raw_events_db_url=raw_events_db_url,
         server_log_paths=server_log_paths,
+        server_log_query_url=server_log_query_url,
+        server_log_auth_token=server_log_auth_token,
     )
 
 
@@ -700,8 +795,75 @@ class DefaultWebSocketProbe:
             )
 
 
+_RAW_EVENTS_SELECT_SQL = (
+    "SELECT e.event_id, e.event_type, e.payload, e.rejection_message "
+    "FROM simulate_hosted_harness_event e "
+    "INNER JOIN simulate_hosted_harness_attempt a ON a.id = e.attempt_id "
+    "INNER JOIN simulate_hosted_harness_job j ON j.id = a.job_id "
+    "WHERE j.test_execution_id = %s "
+    "ORDER BY e.sequence ASC"
+)
+
+
+class PsycopgRawEventInspector:
+    """Reads raw persisted HostedHarnessEvent rows over a read-only PostgreSQL DSN."""
+
+    def __init__(self, db_url: str, *, connect_timeout_seconds: int = 10) -> None:
+        self._db_url = db_url
+        self._connect_timeout_seconds = connect_timeout_seconds
+
+    def _connect(self) -> Any:
+        import psycopg
+
+        return psycopg.connect(
+            self._db_url,
+            connect_timeout=self._connect_timeout_seconds,
+            options="-c default_transaction_read_only=on",
+        )
+
+    def check_available(self) -> None:
+        import psycopg
+
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                    cursor.fetchone()
+        except (psycopg.Error, OSError) as exc:
+            raise LiveProviderLaneError(
+                "Raw DB T17 inspector failed connectivity preflight "
+                f"({type(exc).__name__})"
+            ) from exc
+
+    def load_raw_events(self, test_execution_id: str) -> Sequence[Mapping[str, Any]]:
+        execution_uuid = uuid.UUID(test_execution_id)
+        with self._connect() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(_RAW_EVENTS_SELECT_SQL, (execution_uuid,))
+                rows = cursor.fetchall()
+        return [
+            {
+                "event_id": row[0],
+                "event_type": row[1],
+                "payload": row[2],
+                "rejection_message": row[3],
+            }
+            for row in rows
+        ]
+
+
 class DjangoOrmRawEventInspector:
     """Reads raw persisted HostedHarnessEvent rows directly from PostgreSQL."""
+
+    def check_available(self) -> None:
+        from django.db import DatabaseError, connection
+
+        try:
+            connection.ensure_connection()
+        except DatabaseError as exc:
+            raise LiveProviderLaneError(
+                f"Django ORM raw DB T17 inspector unavailable ({type(exc).__name__})"
+            ) from exc
 
     def load_raw_events(self, test_execution_id: str) -> Sequence[Mapping[str, Any]]:
         from simulate.models.hosted_harness import HostedHarnessEvent
@@ -722,12 +884,79 @@ class FileServerLogReader:
     def __init__(self, paths: Sequence[str]) -> None:
         self._paths = tuple(paths)
 
-    def read_log_lines(self) -> Sequence[str]:
+    def check_available(self) -> None:
+        if not self._paths:
+            raise LiveProviderLaneError(
+                "Server log T17 reader has no configured log paths"
+            )
+        for log_path in self._paths:
+            if not Path(log_path).is_file():
+                raise LiveProviderLaneError(
+                    f"Server log T17 path is missing or unreadable: {log_path}"
+                )
+
+    def read_log_lines(self, test_execution_id: str) -> Sequence[str]:
+        del test_execution_id
         lines: list[str] = []
         for log_path in self._paths:
             content = Path(log_path).read_text(encoding="utf-8", errors="replace")
             lines.extend(content.splitlines())
         return lines
+
+
+class HttpServerLogReader:
+    """Queries a remote HTTP log endpoint (e.g. Loki/Grafana proxy) for T17 inspection."""
+
+    def __init__(
+        self,
+        query_url: str,
+        *,
+        http_transport: HttpTransport,
+        auth_token: str | None = None,
+        timeout_seconds: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+    ) -> None:
+        self._query_url = query_url
+        self._http = http_transport
+        self._auth_token = auth_token
+        self._timeout_seconds = timeout_seconds
+
+    def _headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {"Accept": "application/json, text/plain"}
+        if self._auth_token:
+            headers["Authorization"] = f"Bearer {self._auth_token}"
+        return headers
+
+    def check_available(self) -> None:
+        response = self._http.request(
+            "GET",
+            self._query_url,
+            headers=self._headers(),
+            params={"execution_id": "preflight"},
+            timeout_seconds=self._timeout_seconds,
+        )
+        if response.status_code != 200:
+            raise LiveProviderLaneError(
+                "Server log T17 query endpoint preflight failed with HTTP "
+                f"{response.status_code}"
+            )
+
+    def read_log_lines(self, test_execution_id: str) -> Sequence[str]:
+        response = self._http.request(
+            "GET",
+            self._query_url,
+            headers=self._headers(),
+            params={"execution_id": test_execution_id},
+            timeout_seconds=self._timeout_seconds,
+        )
+        if response.status_code != 200:
+            raise LiveProviderLaneError(
+                f"Server log T17 query endpoint failed with HTTP {response.status_code}"
+            )
+        if response.text:
+            return response.text.splitlines()
+        if response.body is not None:
+            return [json.dumps(response.body, sort_keys=True, default=str)]
+        return []
 
 
 def validate_wss_url(url: Any, *, field_name: str) -> str:
@@ -1155,20 +1384,31 @@ class LiveProviderLaneRunner:
         self._config = config
         self._http = http_transport or RequestsHttpTransport()
         self._ws_probe = ws_probe or DefaultWebSocketProbe()
-        self._raw_event_inspector: RawEventInspector | None = (
-            raw_event_inspector
-            if raw_event_inspector is not None
-            else (DjangoOrmRawEventInspector() if config.verify_raw_db_events else None)
-        )
-        self._server_log_reader: ServerLogReader | None = (
-            server_log_reader
-            if server_log_reader is not None
-            else (
-                FileServerLogReader(config.server_log_paths)
-                if config.server_log_paths
-                else None
+        if raw_event_inspector is not None:
+            self._raw_event_inspector: RawEventInspector | None = raw_event_inspector
+        elif config.raw_events_db_url is not None:
+            self._raw_event_inspector = PsycopgRawEventInspector(
+                config.raw_events_db_url,
+                connect_timeout_seconds=max(1, int(config.http_timeout_seconds)),
             )
-        )
+        elif config.verify_raw_db_events:
+            self._raw_event_inspector = DjangoOrmRawEventInspector()
+        else:
+            self._raw_event_inspector = None
+
+        if server_log_reader is not None:
+            self._server_log_reader: ServerLogReader | None = server_log_reader
+        elif config.server_log_query_url is not None:
+            self._server_log_reader = HttpServerLogReader(
+                config.server_log_query_url,
+                http_transport=self._http,
+                auth_token=config.server_log_auth_token,
+                timeout_seconds=config.http_timeout_seconds,
+            )
+        elif config.server_log_paths:
+            self._server_log_reader = FileServerLogReader(config.server_log_paths)
+        else:
+            self._server_log_reader = None
         self._sleep = sleep_fn
         self._monotonic = monotonic_fn
         self._now_epoch = now_epoch_fn
@@ -1866,17 +2106,34 @@ class LiveProviderLaneRunner:
                     type(exc).__name__,
                 )
 
+    def _preflight_t17_sources(self) -> None:
+        if self._raw_event_inspector is None:
+            raise LiveProviderConfigError(
+                "Raw DB event T17 inspector is required before starting a live run"
+            )
+        if self._server_log_reader is None:
+            raise LiveProviderConfigError(
+                "Server/worker log T17 reader is required before starting a live run"
+            )
+        self._raw_event_inspector.check_available()
+        self._server_log_reader.check_available()
+
     def run_provider(self, target: ProviderTargetConfig) -> LiveProviderRunResult:
         log_handler = _ListLogHandler()
         root_logger = logging.getLogger()
         root_logger.addHandler(log_handler)
         observed_secrets: list[str] = [self._config.auth_token, target.api_key]
+        if self._config.raw_events_db_url:
+            observed_secrets.append(self._config.raw_events_db_url)
+        if self._config.server_log_auth_token:
+            observed_secrets.append(self._config.server_log_auth_token)
         all_events: list[Mapping[str, Any]] = []
         test_execution_id: str | None = None
         cancel_requested = False
         completed = False
 
         try:
+            self._preflight_t17_sources()
             if self._preflight_provider:
                 self._preflight_target_provider(target)
 
@@ -1912,20 +2169,17 @@ class LiveProviderLaneRunner:
                 all_events, forbidden_secrets=observed_secrets
             )
 
-            raw_db_events_checked = False
-            if self._raw_event_inspector is not None:
-                raw_events = self._raw_event_inspector.load_raw_events(
-                    test_execution_id
+            assert self._raw_event_inspector is not None
+            raw_events = self._raw_event_inspector.load_raw_events(test_execution_id)
+            if not raw_events and all_events:
+                raise SnapshotInvariantError(
+                    "Raw DB event inspection returned zero HostedHarnessEvent "
+                    f"rows for execution_id={test_execution_id}"
                 )
-                if not raw_events and all_events:
-                    raise SnapshotInvariantError(
-                        "Raw DB event inspection returned zero HostedHarnessEvent "
-                        f"rows for execution_id={test_execution_id}"
-                    )
-                assert_no_secret_leak_in_raw_persisted_events(
-                    raw_events, forbidden_secrets=observed_secrets
-                )
-                raw_db_events_checked = True
+            assert_no_secret_leak_in_raw_persisted_events(
+                raw_events, forbidden_secrets=observed_secrets
+            )
+            raw_db_events_checked = True
 
             share_checked = False
             if self._config.check_share:
@@ -1940,15 +2194,14 @@ class LiveProviderLaneRunner:
                 surface="runner logs",
             )
 
-            server_logs_checked = False
-            if self._server_log_reader is not None:
-                server_log_lines = self._server_log_reader.read_log_lines()
-                assert_no_secret_leak_in_logs(
-                    server_log_lines,
-                    forbidden_secrets=observed_secrets,
-                    surface="server/worker logs",
-                )
-                server_logs_checked = True
+            assert self._server_log_reader is not None
+            server_log_lines = self._server_log_reader.read_log_lines(test_execution_id)
+            assert_no_secret_leak_in_logs(
+                server_log_lines,
+                forbidden_secrets=observed_secrets,
+                surface="server/worker logs",
+            )
+            server_logs_checked = True
 
             completed = True
             return LiveProviderRunResult(
@@ -1958,10 +2211,12 @@ class LiveProviderLaneRunner:
                 turns=turns_observation,
                 listen=listen_observation,
                 stop=stop_result,
-                share_checked=share_checked,
-                events_checked_count=len(all_events),
-                raw_db_events_checked=raw_db_events_checked,
-                server_logs_checked=server_logs_checked,
+                t17=T17AuditSummary(
+                    events_checked_count=len(all_events),
+                    share_checked=share_checked,
+                    raw_db_events_checked=raw_db_events_checked,
+                    server_logs_checked=server_logs_checked,
+                ),
             )
         finally:
             if not completed and test_execution_id is not None and not cancel_requested:

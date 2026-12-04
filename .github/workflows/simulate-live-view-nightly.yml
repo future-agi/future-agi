@@ -95,6 +95,10 @@ jobs:
           LIVE_VIEW_RETELL_API_KEY: ${{ secrets.LIVE_VIEW_RETELL_API_KEY }}
           LIVE_VIEW_PROVIDERS: ${{ (!inputs.providers || inputs.providers == 'all') && 'vapi,retell' || inputs.providers }}
           LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN: ${{ inputs.require_livekit_listen && '1' || vars.LIVE_VIEW_REQUIRE_LIVEKIT_LISTEN }}
+          LIVE_VIEW_VERIFY_RAW_DB_EVENTS: "1"
+          LIVE_VIEW_RAW_EVENTS_DB_URL: ${{ secrets.LIVE_VIEW_RAW_EVENTS_DB_URL }}
+          LIVE_VIEW_SERVER_LOG_QUERY_URL: ${{ vars.LIVE_VIEW_SERVER_LOG_QUERY_URL }}
+          LIVE_VIEW_SERVER_LOG_AUTH_TOKEN: ${{ secrets.LIVE_VIEW_SERVER_LOG_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           uv run --no-sync pytest -v -rs \
