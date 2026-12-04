@@ -3028,7 +3028,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if refusal is not None:
             return refusal
         return Response(
-            {"evaluations": addable_evals(job.run_test, eval_modality(job))}
+            {
+                "evaluations": addable_evals(
+                    job.run_test,
+                    eval_modality(job),
+                    artifact_level=job.artifact_level,
+                )
+            }
         )
 
     @viewer_denied("add evaluations")
@@ -3063,6 +3069,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_modality(job),
                 required=request.validated_data.get("required"),
                 pass_threshold=request.validated_data.get("pass_threshold"),
+                artifact_level=job.artifact_level,
             )
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
@@ -3186,7 +3193,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         try:
             with transaction.atomic():
                 eval_config = _bound_by_name(job.run_test, wanted) or add_selected_eval(
-                    job.run_test, wanted, modality
+                    job.run_test,
+                    wanted,
+                    modality,
+                    artifact_level=job.artifact_level,
                 )
                 if regrade_mapping(eval_config) is None:
                     # The bind above can return a row with an empty mapping

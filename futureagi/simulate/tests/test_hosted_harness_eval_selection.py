@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -18,11 +19,16 @@ from simulate.services.harness_evals import (
     AGENT_KIND_VOICE,
     EVAL_RUN_CREDITS,
     MOST_SELECTED_EVALS,
+    EvalSelectionRefused,
     UnknownEvalSelection,
+    add_selected_eval,
     briefing_evals,
     create_selected_eval_configs,
+    eligible_selections,
     offerable_eval_names,
     offered_evals,
+    reads_recording,
+    recordings_kept,
     resolve_eval_mapping,
     runnable_eval_config_ids,
 )
@@ -104,6 +110,8 @@ CAP_FILLERS = [
     "customer_agent_conversation_quality",
 ]
 ONE_TOO_MANY = "customer_agent_human_escalation"
+# The catalog evals that analyse the call audio itself.
+AUDIO_EVALS = {"audio_quality", "audio_signal_metrics", "unclear_audio_handling"}
 
 
 def _template(
@@ -1987,3 +1995,212 @@ def test_a_switch_lookup_failure_never_loses_the_receipt(
         hosted_registration__scenario_key="tool-switch-lookup-failure"
     )
     assert call.status == CallExecution.CallStatus.COMPLETED
+
+
+# --- The offer follows the artifact level --------------------------------------
+
+
+def _names_at(organization, workspace, modality, artifact_level):
+    return {
+        entry["name"]
+        for entry in offered_evals(
+            organization, workspace, modality, artifact_level=artifact_level
+        )
+    }
+
+
+def _voice_run_test(organization, workspace, name):
+    from simulate.services.alk_simulate_ingestion import provision_alk_sim_run_test
+
+    run_test, _scenarios, _agent = provision_alk_sim_run_test(
+        organization,
+        workspace=workspace,
+        name=name,
+        personas=[{"name": "Customer", "situation": "Asks", "outcome": "Answered"}],
+        modality="voice",
+    )
+    return run_test
+
+
+def _environment_job(run_test, artifact_level):
+    """The few job fields the saved-eval listing reads, for a voice connector."""
+    return SimpleNamespace(
+        run_test=run_test,
+        run_test_id=run_test.id,
+        payload={"agent": {"connector": "livekit"}},
+        artifact_level=artifact_level,
+    )
+
+
+@pytest.mark.parametrize(
+    "level", ["traces-and-recordings", "full", "standard", "summary", "none", "", None]
+)
+def test_recordings_are_kept_at_levels_that_allow_them_and_at_legacy_levels(level):
+    assert recordings_kept(level) is True
+
+
+@pytest.mark.parametrize("level", ["metadata-only", "traces"])
+def test_recordings_are_not_kept_at_levels_that_exclude_them(level):
+    assert recordings_kept(level) is False
+
+
+def test_a_mapping_reads_a_recording_only_through_a_recording_source():
+    assert reads_recording({"conversation": "voice_recording"}) is True
+    assert reads_recording({"input_audio": "call.assistant_recording"}) is True
+    text_only = {"output": "transcript", "context": "agent_prompt"}
+    assert reads_recording(text_only) is False
+    assert reads_recording({}) is False
+    assert reads_recording(None) is False
+
+
+@pytest.mark.django_db
+def test_a_voice_offer_drops_the_audio_evals_on_traces_and_keeps_them_otherwise(
+    seeded_evals, organization, workspace
+):
+    traces = _names_at(organization, workspace, "voice", "traces")
+    assert not (traces & AUDIO_EVALS), sorted(traces & AUDIO_EVALS)
+    assert traces <= set(VOICE_OFFER)
+    for level in ("traces-and-recordings", "full", None):
+        kept = sorted(_names_at(organization, workspace, "voice", level))
+        assert kept == VOICE_OFFER, (level, sorted(set(kept) ^ set(VOICE_OFFER)))
+
+
+@pytest.mark.django_db
+def test_no_eval_offered_on_traces_reads_a_recording(
+    seeded_evals, organization, workspace
+):
+    entries = offered_evals(organization, workspace, "voice", artifact_level="traces")
+    for entry in entries:
+        assert not reads_recording(
+            {row["key"]: row["source"] for row in entry["inputs"]}
+        ), entry["name"]
+
+
+@pytest.mark.django_db
+def test_the_chat_offer_is_the_same_at_every_artifact_level(
+    seeded_evals, organization, workspace
+):
+    for level in ("traces", "metadata-only", "traces-and-recordings", None):
+        offered = sorted(_names_at(organization, workspace, "text", level))
+        assert offered == CHAT_OFFER, level
+
+
+@pytest.mark.django_db
+def test_the_briefing_on_traces_omits_the_audio_evals(
+    seeded_evals, organization, workspace
+):
+    traces = {
+        entry["name"]
+        for entry in briefing_evals(organization, workspace, artifact_level="traces")
+    }
+    recorded = {
+        entry["name"]
+        for entry in briefing_evals(
+            organization, workspace, artifact_level="traces-and-recordings"
+        )
+    }
+    assert not (traces & AUDIO_EVALS)
+    assert AUDIO_EVALS <= recorded
+
+
+@pytest.mark.django_db
+def test_a_saved_audio_eval_is_listed_but_not_runnable_on_traces(
+    organization, workspace
+):
+    from simulate.services.harness_environment import _selected_evals
+
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "saved-audio-on-traces")
+    create_selected_eval_configs(run_test, ["audio_quality"], "voice")
+
+    rows = _selected_evals(_environment_job(run_test, "traces"))
+
+    assert [row["name"] for row in rows] == ["audio_quality"]
+    assert rows[0]["runnable"] is False
+    assert SimulateEvalConfig.objects.filter(run_test=run_test).count() == 1
+
+
+@pytest.mark.django_db
+def test_a_saved_audio_eval_is_runnable_on_traces_and_recordings(
+    organization, workspace
+):
+    from simulate.services.harness_environment import _selected_evals
+
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "saved-audio-with-recordings")
+    create_selected_eval_configs(run_test, ["audio_quality"], "voice")
+
+    rows = _selected_evals(_environment_job(run_test, "traces-and-recordings"))
+
+    assert [row["name"] for row in rows] == ["audio_quality"]
+    assert rows[0]["runnable"] is True
+
+
+@pytest.mark.django_db
+def test_a_saved_transcript_eval_stays_runnable_on_traces(organization, workspace):
+    from simulate.services.harness_environment import _selected_evals
+
+    _template("conversation_coherence", ["output"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "saved-transcript-on-traces")
+    create_selected_eval_configs(run_test, ["conversation_coherence"], "voice")
+
+    rows = _selected_evals(_environment_job(run_test, "traces"))
+
+    assert [row["runnable"] for row in rows] == [True]
+
+
+@pytest.mark.django_db
+def test_adding_an_audio_eval_on_traces_is_refused_and_binds_nothing(
+    organization, workspace
+):
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "add-audio-on-traces")
+
+    with pytest.raises(EvalSelectionRefused) as raised:
+        add_selected_eval(run_test, "audio_quality", "voice", artifact_level="traces")
+
+    assert raised.value.reason == (
+        "needs the call recording, which this environment's artifact level "
+        "(traces) does not keep"
+    )
+    assert not SimulateEvalConfig.objects.filter(run_test=run_test).exists()
+
+
+@pytest.mark.django_db
+def test_adding_an_audio_eval_on_traces_and_recordings_binds_it(
+    organization, workspace
+):
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "add-audio-with-recordings")
+
+    config = add_selected_eval(
+        run_test, "audio_quality", "voice", artifact_level="traces-and-recordings"
+    )
+
+    assert config.eval_template.name == "audio_quality"
+
+
+@pytest.mark.django_db
+def test_an_audio_pick_on_traces_is_dropped_with_a_warning(organization, workspace):
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    _template("conversation_coherence", ["output"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "audio-pick-on-traces")
+    picks = ["audio_quality", "conversation_coherence"]
+
+    with capture_logs() as logs:
+        survivors = eligible_selections(
+            run_test, picks, "voice", artifact_level="traces"
+        )
+
+    assert [name for name, _template_row, _mapping in survivors] == [
+        "conversation_coherence"
+    ]
+    assert any(
+        entry["event"] == "harness_eval_selection_needs_recording"
+        and entry.get("template") == "audio_quality"
+        for entry in logs
+    )
+    kept = eligible_selections(
+        run_test, picks, "voice", artifact_level="traces-and-recordings"
+    )
+    assert [name for name, _template_row, _mapping in kept] == picks
